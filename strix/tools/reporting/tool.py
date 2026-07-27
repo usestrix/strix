@@ -791,7 +791,7 @@ async def _check_duplicate_of_filed(
     checked: set[Any] = set()
     dedupe: dict[str, Any] = {}
     while True:
-        existing = report_state.get_existing_vulnerabilities()
+        existing = report_state.get_dedupe_vulnerabilities()
         unchecked = [r for r in existing if r.get("id") not in checked]
         if not unchecked:
             return dedupe, existing
