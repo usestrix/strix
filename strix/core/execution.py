@@ -79,6 +79,8 @@ _IMAGE_REJECTION = re.compile(
     re.IGNORECASE,
 )
 _MAX_COMPACTIONS_PER_CYCLE = 2
+_UNLIMITED_CHILD_AGENTS = 0
+_CHILD_AGENT_LIMIT_ERROR = "child agent limit reached"
 
 
 @cache
@@ -416,6 +418,7 @@ async def spawn_child_agent(
     model: str | None = None,
     effort: int | None = None,
     child_models: Mapping[str, tuple[Any, RunConfig, dict[str, Any]]] | None = None,
+    max_child_agents: int = _UNLIMITED_CHILD_AGENTS,
 ) -> dict[str, Any]:
     """Start a sub-agent on ``factory`` and ``run_config``.
 
@@ -433,43 +436,67 @@ async def spawn_child_agent(
         factory, run_config, child_context = child_model
 
     child_id = uuid.uuid4().hex[:8]
-    child_agent = factory(name=name, skills=skills)
-    await coordinator.register(
+    registered, child_count = await coordinator.register_child_if_capacity(
         child_id,
         name,
         parent_id,
+        max_child_agents=max_child_agents,
         task=task,
         skills=skills,
         model=model if child_model is not None else None,
         effort=effort if child_model is not None else None,
     )
+    if not registered:
+        logger.info(
+            "refusing to spawn child agent %r: limit %d already reached",
+            name,
+            max_child_agents,
+        )
+        return {
+            "success": False,
+            "error": _CHILD_AGENT_LIMIT_ERROR,
+            "message": (
+                f"Cannot spawn '{name}': configured child agent limit "
+                f"({max_child_agents}) is already reached."
+            ),
+            "limit": max_child_agents,
+            "current_child_agents": child_count,
+        }
 
-    await _start_child_runner(
-        parent_ctx=parent_ctx,
-        coordinator=coordinator,
-        agents_db_path=agents_db_path,
-        sessions_to_close=sessions_to_close,
-        run_config=run_config,
-        max_turns=max_turns,
-        interactive=interactive,
-        child_agent=child_agent,
-        child_id=child_id,
-        name=name,
-        parent_id=parent_id,
-        task=task,
-        skills=skills,
-        initial_input=child_initial_input(
-            name=name,
+    try:
+        child_agent = factory(name=name, skills=skills)
+        await _start_child_runner(
+            parent_ctx=parent_ctx,
+            coordinator=coordinator,
+            agents_db_path=agents_db_path,
+            sessions_to_close=sessions_to_close,
+            run_config=run_config,
+            max_turns=max_turns,
+            interactive=interactive,
+            child_agent=child_agent,
             child_id=child_id,
+            name=name,
             parent_id=parent_id,
             task=task,
-            parent_history=parent_history,
-            finish_tool=subagent_finish_tool(parent_ctx),
-        ),
-        event_sink=event_sink,
-        hooks=hooks,
-        child_context=child_context,
-    )
+            skills=skills,
+            initial_input=child_initial_input(
+                name=name,
+                child_id=child_id,
+                parent_id=parent_id,
+                task=task,
+                parent_history=parent_history,
+                finish_tool=subagent_finish_tool(parent_ctx),
+            ),
+            event_sink=event_sink,
+            hooks=hooks,
+            child_context=child_context,
+        )
+    except BaseException:
+        # Free the reserved slot on any failure, including cancellation
+        # (CancelledError is a BaseException), so a failed spawn never leaks
+        # child-agent capacity. The error/cancellation is re-raised unchanged.
+        await coordinator.discard_child_reservation(child_id)
+        raise
 
     return {
         "success": True,
