@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -312,8 +313,11 @@ def _parse_dedupe_response(content: str) -> dict[str, Any]:
     reason = str(parsed.get("reason") or "")[:500]
     try:
         confidence = float(parsed.get("confidence", 0.0))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         confidence = 0.0
+    if not math.isfinite(confidence):
+        confidence = 0.0
+    confidence = min(1.0, max(0.0, confidence))
 
     return {
         "is_duplicate": is_duplicate,

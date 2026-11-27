@@ -105,6 +105,28 @@ def test_dedupe_parser_requires_a_boolean(value: Any) -> None:
 
 
 @pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("nan", 0.0),
+        ("inf", 0.0),
+        ("-inf", 0.0),
+        (str(float("nan")), 0.0),
+        (-3, 0.0),
+        (99, 1.0),
+        (0.5, 0.5),
+        ("0.25", 0.25),
+        (None, 0.0),
+        ("abc", 0.0),
+        (True, 1.0),
+        (10**400, 0.0),
+    ],
+)
+def test_dedupe_parser_bounds_confidence(value: Any, expected: float) -> None:
+    result = dedupe._parse_dedupe_response(json.dumps({"is_duplicate": False, "confidence": value}))
+    assert result["confidence"] == expected
+
+
+@pytest.mark.parametrize(
     "decision",
     [
         {"is_duplicate": "false", "duplicate_id": "vuln-0001"},
