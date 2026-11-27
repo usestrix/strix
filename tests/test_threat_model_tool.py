@@ -365,3 +365,12 @@ def test_different_repositories_on_one_host_stay_separate(tmp_path: Path) -> Non
     _git(second, "remote", "add", "origin", "git@github.com:acme/payments.git")
 
     assert _get_impl(str(second))["found"] is False
+
+
+def test_hydrate_invalid_utf8_starts_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(threat_model_tools, "_store_path", None)
+    (tmp_path / "threat_models.json").write_bytes(b'{"truncated": "\xff\xfe"}')
+
+    hydrate_threat_models_from_disk(tmp_path)
+
+    assert threat_model_tools._MODELS == {}

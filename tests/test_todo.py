@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from agents.tool_context import ToolContext
 
 from strix.tools.todo import tools
 from strix.tools.todo.tools import _coerce_priority, create_todo
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 @pytest.fixture(autouse=True)
@@ -103,3 +107,12 @@ async def test_non_string_priority_does_not_fail_the_batch() -> None:
     assert result["success"] is True
     assert result["created_count"] == 3
     assert {c["priority"] for c in result["created"]} == {"normal"}
+
+
+def test_hydrate_invalid_utf8_starts_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tools, "_todos_path", None)
+    (tmp_path / "todos.json").write_bytes(b'{"truncated": "\xff\xfe"}')
+
+    tools.hydrate_todos_from_disk(tmp_path)
+
+    assert tools._todos_storage == {}
