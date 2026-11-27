@@ -1254,7 +1254,7 @@ def read_target_list_file(path_str: str) -> list[str]:
 
 def sanitize_name(name: str) -> str:
     sanitized = re.sub(r"[^A-Za-z0-9._-]", "-", name.strip())
-    return sanitized or "target"
+    return sanitized if sanitized.strip(".") else "target"
 
 
 def derive_repo_base_name(repo_url: str) -> str:
@@ -1562,12 +1562,18 @@ def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None)
     temp_dir = Path(tempfile.gettempdir()) / "strix_repos" / run_name
     temp_dir.mkdir(parents=True, exist_ok=True)
 
-    if dest_name:
-        repo_name = dest_name
-    else:
-        repo_name = Path(repo_url).stem if repo_url.endswith(".git") else Path(repo_url).name
+    repo_name = dest_name or derive_repo_base_name(repo_url)
 
     clone_path = temp_dir / repo_name
+    resolved_clone_path = clone_path.resolve()
+    resolved_temp_dir = temp_dir.resolve()
+    if (
+        not resolved_clone_path.is_relative_to(resolved_temp_dir)
+        or resolved_clone_path == resolved_temp_dir
+    ):
+        raise ValueError(
+            f"Refusing to clone into {repo_name!r}: it resolves outside the run directory"
+        )
 
     if clone_path.exists():
         shutil.rmtree(clone_path)
