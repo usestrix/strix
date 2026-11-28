@@ -878,31 +878,45 @@ def test_compare_runs_clean_retest_marks_baseline_findings_fixed(
     assert diff.current.completed
 
 
-def test_compare_runs_reports_withdrawn_false_positive_apart_from_fixed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("candidate_count", "withdrawal_count"), [(1, 1), (2, 1), (2, 2)])
+def test_compare_runs_matches_withdrawals_one_to_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    candidate_count: int,
+    withdrawal_count: int,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    candidates = [
+        sample_finding(f"vuln-{index:04d}", "SQL Injection in get_user", file=f"app{index}.py")
+        for index in range(candidate_count)
+    ]
     baseline = write_fixture_run(
         tmp_path,
         "before-fix",
         [
-            sample_finding("vuln-0001", "SQL Injection in get_user"),
-            sample_finding("vuln-0002", "CSRF on settings form", cwe="CWE-352", file="form.py"),
+            *candidates,
+            sample_finding("vuln-0003", "CSRF on settings form", cwe="CWE-352", file="form.py"),
         ],
     )
     state = ReportState(run_name="after-fix")
     state.run_record["scan_mode"] = "quick"
     state.run_record["targets_info"] = [{"original": "https://app.example.com"}]
-    report_id = state.add_vulnerability_report(title="SQL injection in  get_user", severity="high")
-    assert report_id
-    assert state.delete_vulnerability_report(report_id, delete_reason="Not exploitable.")
+    for _ in range(withdrawal_count):
+        report_id = state.add_vulnerability_report(
+            title="SQL injection in  get_user", severity="high"
+        )
+        assert report_id
+        assert state.delete_vulnerability_report(report_id, delete_reason="Not exploitable.")
     state.save_run_data(mark_complete=True)
 
     diff = compare_runs(baseline, state.get_run_dir())
 
-    assert [item.title for item in diff.withdrawn] == ["SQL Injection in get_user"]
+    candidate_ids = [item["id"] for item in candidates]
+    ambiguous = candidate_count > withdrawal_count
+    assert [item.id_baseline for item in diff.withdrawn] == ([] if ambiguous else candidate_ids)
+    assert [item.id_baseline for item in diff.not_rechecked] == (candidate_ids if ambiguous else [])
     assert [item.title for item in diff.fixed] == ["CSRF on settings form"]
-    assert diff.to_json()["summary"]["withdrawn"] == 1
+    assert diff.to_json()["summary"]["withdrawn"] == (0 if ambiguous else candidate_count)
 
 
 @pytest.mark.parametrize(

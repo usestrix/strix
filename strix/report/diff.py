@@ -121,7 +121,7 @@ class RunMeta:
     targets: list[str]
     status: str
     raw_targets: list[str] = field(compare=False, repr=False)
-    withdrawn_titles: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
+    withdrawn_titles: Counter[str] = field(default_factory=Counter, compare=False, repr=False)
 
     @property
     def completed(self) -> bool:
@@ -251,25 +251,28 @@ def compare_runs(
         current_findings,
         match=match,
     )
-    # A finding the current run reported and then withdrew as a false
-    # positive was seen again and judged not real: that is not a fix.
-    withdrawn = [
-        item
-        for item in unmatched_baseline
-        if _normalized_title(item.title) in current_meta.withdrawn_titles
-    ]
-    unmatched_baseline = [item for item in unmatched_baseline if item not in withdrawn]
     # A running or interrupted re-test may already have saved one finding
     # while others have not been checked, and a narrower scan mode may never
     # have looked. Those absences are unknown, not fixes.
-    if current_meta.completed and _covers_scan_mode(
+    covers_baseline = current_meta.completed and _covers_scan_mode(
         current_meta.scan_mode, baseline_meta.scan_mode
-    ):
-        fixed = unmatched_baseline
-        not_rechecked: list[DiffFinding] = []
-    else:
-        fixed = []
-        not_rechecked = unmatched_baseline
+    )
+    # Deletion records omit locations. Pair one withdrawal per finding only
+    # when the title count covers every unmatched candidate for that title.
+    # If there are fewer withdrawals, the candidates are all ambiguous.
+    baseline_counts = Counter(_normalized_title(item.title) for item in unmatched_baseline)
+    withdrawn: list[DiffFinding] = []
+    fixed: list[DiffFinding] = []
+    not_rechecked: list[DiffFinding] = []
+    for item in unmatched_baseline:
+        title = _normalized_title(item.title)
+        withdrawal_count = current_meta.withdrawn_titles[title]
+        if withdrawal_count >= baseline_counts[title]:
+            withdrawn.append(item)
+        elif withdrawal_count or not covers_baseline:
+            not_rechecked.append(item)
+        else:
+            fixed.append(item)
     return RunDiff(
         baseline=baseline_meta,
         current=current_meta,
@@ -426,7 +429,7 @@ def _meta(run_dir: Path, record: dict[str, Any]) -> RunMeta:
         targets=[_redact_target(target) for target in raw_targets],
         status=str(record.get("status") or ""),
         raw_targets=raw_targets,
-        withdrawn_titles=frozenset(
+        withdrawn_titles=Counter(
             _normalized_title(str(entry.get("title") or ""))
             for entry in _json_objects(record.get("deleted_vulnerability_reports")) or []
             if entry.get("title")
