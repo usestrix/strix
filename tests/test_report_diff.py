@@ -280,18 +280,14 @@ def test_strict_match_pairs_line_move_without_weakness_by_normalized_title(tmp_p
 def test_match_findings_pairs_line_move(
     tmp_path: Path, match: MatchMode, current_severity: str
 ) -> None:
-    baseline = write_fixture_run(
-        tmp_path, "a", [sample_finding("vuln-0001", "SQL Injection in search", line=40)]
+    baseline_finding = sample_finding("vuln-0001", "SQL Injection in search", line=40)
+    baseline_finding.update(method=" get ", endpoint=" /search ")
+    current_finding = sample_finding(
+        "vuln-0002", "SQL Injection in search", line=52, severity=current_severity
     )
-    current = write_fixture_run(
-        tmp_path,
-        "b",
-        [
-            sample_finding(
-                "vuln-0002", "SQL Injection in search", line=52, severity=current_severity
-            )
-        ],
-    )
+    current_finding.update(method="GET", endpoint="/search")
+    baseline = write_fixture_run(tmp_path, "a", [baseline_finding])
+    current = write_fixture_run(tmp_path, "b", [current_finding])
 
     diff = compare_runs(baseline, current, match=match)
 
@@ -303,6 +299,21 @@ def test_match_findings_pairs_line_move(
     assert finding.location_current == "app.py:52"
     assert finding.severity_baseline == "high"
     assert finding.severity_current == current_severity
+
+
+def test_strict_match_leaves_line_moves_on_different_routes_unpaired(tmp_path: Path) -> None:
+    baseline_finding = sample_finding("vuln-0001", "SQL Injection", line=40)
+    baseline_finding.update(method="GET", endpoint="/search")
+    current_finding = sample_finding("vuln-0002", "SQL Injection", line=52)
+    current_finding.update(method="POST", endpoint="/billing")
+    baseline = write_fixture_run(tmp_path, "a", [baseline_finding])
+    current = write_fixture_run(tmp_path, "b", [current_finding])
+
+    diff = compare_runs(baseline, current, match="strict")
+
+    assert [item.id_current for item in diff.new] == ["vuln-0002"]
+    assert [item.id_baseline for item in diff.fixed] == ["vuln-0001"]
+    assert diff.still_present == []
 
 
 def test_strict_match_leaves_ambiguous_line_moves_unpaired(tmp_path: Path) -> None:

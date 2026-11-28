@@ -352,7 +352,11 @@ def _snapshot(report: dict[str, Any]) -> FindingSnapshot:
     move_key = None
     if locations:
         uri = locations[0]["physicalLocation"]["artifactLocation"]["uri"]
-        move_key = json.dumps([_weakness_id(report), _normalized_title(title), uri])
+        method = str(report.get("method") or "").strip().upper()
+        endpoint = str(report.get("endpoint") or "").strip()
+        move_key = json.dumps(
+            [_weakness_id(report), _normalized_title(title), uri, method, endpoint]
+        )
     return FindingSnapshot(
         id=str(report.get("id") or ""),
         title=title,
