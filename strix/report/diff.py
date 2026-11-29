@@ -435,7 +435,7 @@ def _meta(run_dir: Path, record: dict[str, Any]) -> RunMeta:
     )
 
 
-def _redact_target(value: str) -> str:
+def _redact_target(value: str, *, depth: int = 0) -> str:
     try:
         parts = urlsplit(value)
         if not parts.scheme or not parts.netloc:
@@ -451,22 +451,29 @@ def _redact_target(value: str) -> str:
         ):
             netloc = f"***@{host}"
 
-        query = parts.query
-        pairs = parse_qsl(query, keep_blank_values=True)
-        if any(key.casefold() in _SENSITIVE_QUERY_KEYS for key, _ in pairs):
-            query = urlencode(
-                [
-                    (key, "***" if key.casefold() in _SENSITIVE_QUERY_KEYS else query_value)
-                    for key, query_value in pairs
-                ],
-                safe="*",
-            )
-
-        if netloc == parts.netloc and query == parts.query:
+        query = _redact_target_pairs(parts.query, depth)
+        fragment = (
+            _redact_target_pairs(parts.fragment, depth) if "=" in parts.fragment else parts.fragment
+        )
+        if netloc == parts.netloc and query == parts.query and fragment == parts.fragment:
             return value
-        return urlunsplit(parts._replace(netloc=netloc, query=query))
+        return urlunsplit(parts._replace(netloc=netloc, query=query, fragment=fragment))
     except ValueError:
         return value
+
+
+def _redact_target_pairs(component: str, depth: int) -> str:
+    pairs = parse_qsl(component, keep_blank_values=True)
+    redacted = []
+    for key, value in pairs:
+        if key.casefold() in _SENSITIVE_QUERY_KEYS:
+            display_value = "***"
+        elif depth < 3:
+            display_value = _redact_target(value, depth=depth + 1)
+        else:
+            display_value = value
+        redacted.append((key, display_value))
+    return urlencode(redacted, safe="*") if redacted != pairs else component
 
 
 def _target_originals(record: dict[str, Any]) -> list[str]:

@@ -637,6 +637,14 @@ def test_class_fingerprint_without_cwe_or_cve_keeps_classes_apart() -> None:
             "HTTPS://example.com/app?view=a%20b&empty#top",
             "HTTPS://example.com/app?view=a%20b&empty#top",
         ),
+        (
+            "HTTPS://example.com/?next=https%3a%2f%2fb.example%2f#view=a%20b",
+            "HTTPS://example.com/?next=https%3a%2f%2fb.example%2f#view=a%20b",
+        ),
+        (
+            "https://example.com/#next=https%3A%2F%2Fb.example%2F%23TOKEN%3Dfragment-secret",
+            "https://example.com/#next=https%3A%2F%2Fb.example%2F%23TOKEN%3D***",
+        ),
         ("https://example.com/app", "https://example.com/app"),
         ("/work/repo", "/work/repo"),
         ("owner/repo", "owner/repo"),
@@ -653,12 +661,28 @@ def test_redact_target(target: str, expected: str) -> None:
         ("https://admin:{}@example.com/app", "s3cret", "https://admin:***@example.com/app"),
         ("https://{}@example.com/app", "ghp_example", "https://***@example.com/app"),
         ("https://example.com/app?token={}", "query-secret", "https://example.com/app?token=***"),
+        (
+            "https://app.example/#access_token={}",
+            "fragment-secret",
+            "https://app.example/#access_token=***",
+        ),
+        (
+            "https://a.example/login?next=https%3A%2F%2Fuser%3A{}%40b.example%2F%3Ftoken%3Dxyz",
+            "nested-password",
+            "https://a.example/login?next=https%3A%2F%2Fuser%3A***%40b.example%2F%3Ftoken%3D***",
+        ),
     ],
 )
 def test_compare_runs_redacts_target_credentials(
     tmp_path: Path, target: str, secret: str, redacted: str
 ) -> None:
-    baseline = write_fixture_run(tmp_path, "baseline", [], targets=[target.format(secret)])
+    baseline_target = target.format(secret)
+    finding = {
+        **sample_finding("vuln-0001", "SQL Injection in search"),
+        "code_locations": [],
+        "target": baseline_target,
+    }
+    baseline = write_fixture_run(tmp_path, "baseline", [finding], targets=[baseline_target])
     current = write_fixture_run(
         tmp_path, "current", [], targets=[target.format(f"{secret}-changed")]
     )
@@ -668,7 +692,8 @@ def test_compare_runs_redacts_target_credentials(
     metadata = diff.baseline.to_json()
     assert metadata["targets"] == [redacted]
     assert diff.current.to_json()["targets"] == [redacted]
-    assert secret not in json.dumps(metadata)
+    assert diff.fixed[0].location == redacted
+    assert secret not in dumps_diff(diff)
     assert diff.warnings == [f"targets differ ({redacted} vs {redacted})"]
 
 

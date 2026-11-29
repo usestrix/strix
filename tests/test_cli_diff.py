@@ -744,6 +744,16 @@ def test_path_arguments(
             "query-secret",
             "https://example.com/app?access_token=***",
         ),
+        (
+            "https://app.example/#access_token=fragment-secret",
+            "fragment-secret",
+            "https://app.example/#access_token=***",
+        ),
+        (
+            "https://a.example/login?next=https%3A%2F%2Fuser%3Anested-secret%40b.example%2F",
+            "nested-secret",
+            "https://a.example/login?next=https%3A%2F%2Fuser%3A***%40b.example%2F",
+        ),
     ],
 )
 def test_different_targets_warning_does_not_refuse(
@@ -757,7 +767,14 @@ def test_different_targets_warning_does_not_refuse(
     write_fixture_run(
         tmp_path,
         "run-a",
-        [sample_finding("vuln-0001", "SQL Injection in get_user")],
+        [
+            sample_finding("vuln-0001", "SQL Injection in get_user"),
+            {
+                **sample_finding("vuln-0002", "Open redirect in login", cwe="CWE-601"),
+                "code_locations": [],
+                "target": target,
+            },
+        ],
         targets=[target],
     )
     write_fixture_run(
@@ -776,12 +793,18 @@ def test_different_targets_warning_does_not_refuse(
     assert any("run-a" in line and redacted in line for line in output.splitlines())
     assert f"Warning: targets differ ({redacted} vs" in output
     assert "Warning: scan modes differ" in output
-    assert "0 new, 0 fixed, 1 still present" in output
+    assert "0 new, 1 fixed, 1 still present" in output
+    assert any(
+        "Open redirect in login" in line and redacted in line for line in output.splitlines()
+    )
 
     assert run_diff(["run-a", "run-b", "--json"]) == 0
     output = capsys.readouterr().out
     assert secret not in output
-    assert json.loads(output)["baseline"]["targets"] == [redacted]
+    payload = json.loads(output)
+    assert payload["baseline"]["targets"] == [redacted]
+    assert payload["fixed"][0]["location"] == redacted
+    assert f"targets differ ({redacted} vs https://staging.example.com)" in payload["warnings"]
 
 
 def test_finding_endpoint_and_target_credentials_are_redacted_in_human_and_json_output(
