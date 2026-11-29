@@ -124,6 +124,44 @@ def test_config_file_and_empty_env_override_precedence(
     assert runs_base_dir() == tmp_path / "strix_runs"
 
 
+def test_one_off_runs_dir_is_not_persisted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    config_path = tmp_path / "cli-config.json"
+    loader.apply_config_override(config_path)
+    monkeypatch.setenv(RUNS_DIR_ENV, "one-off-runs")
+    monkeypatch.setenv("STRIX_LLM", "test/model")
+
+    loader.persist_current()
+
+    env = json.loads(config_path.read_text(encoding="utf-8"))["env"]
+    assert RUNS_DIR_ENV not in env
+    assert env["STRIX_LLM"] == "test/model"
+    monkeypatch.delenv(RUNS_DIR_ENV)
+    loader.apply_config_override(config_path)
+    assert runs_base_dir() == tmp_path / "strix_runs"
+
+
+def test_persist_current_keeps_hand_written_runs_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    config_path = tmp_path / "cli-config.json"
+    config_path.write_text(json.dumps({"env": {RUNS_DIR_ENV: "configured-runs"}}), encoding="utf-8")
+    loader.apply_config_override(config_path)
+
+    loader.persist_current()
+    assert json.loads(config_path.read_text(encoding="utf-8"))["env"][RUNS_DIR_ENV] == (
+        "configured-runs"
+    )
+
+    monkeypatch.setenv(RUNS_DIR_ENV, "one-off-runs")
+    loader.persist_current()
+    assert json.loads(config_path.read_text(encoding="utf-8"))["env"][RUNS_DIR_ENV] == (
+        "configured-runs"
+    )
+
+
 def test_latest_run_dir_and_list_run_summaries_use_configured_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
