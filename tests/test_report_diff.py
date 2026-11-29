@@ -1118,14 +1118,43 @@ def test_completed_current_run_still_reports_missing_findings_as_fixed(tmp_path:
     assert diff.current.completed
 
 
-def _write_coverage(run_dir: Path, *, agent_status: str, exit_reason: str) -> None:
-    """Write ``coverage.json`` with the real builder for a completed run."""
+def _coverage_entry(**overrides: Any) -> dict[str, Any]:
+    """One closed ledger row recorded by the child agent, for a gap-free record."""
+    entry: dict[str, Any] = {
+        "surface": "GET /health",
+        "risk_area": "information disclosure",
+        "outcome": "no_issue_found",
+        "evidence": "returns no sensitive data",
+        "agent_id": "child",
+        "agent_name": "sqli-agent",
+        "created_at": "2026-11-02 10:00:00 UTC",
+    }
+    entry.update(overrides)
+    return entry
+
+
+def _write_coverage(
+    run_dir: Path,
+    *,
+    agent_status: str,
+    exit_reason: str,
+    entries: list[dict[str, Any]] | None = None,
+    agent_graph: dict[str, Any] | None = None,
+) -> None:
+    """Write ``coverage.json`` with the real builder for a completed run.
+
+    The child agent records one closed surface by default, so the document
+    carries no gaps of its own and completeness depends only on the agent
+    status and exit reason.
+    """
     write_coverage(
         run_dir,
         build_coverage_document(
             run_record=read_run_record(run_dir),
-            entries=[],
-            agent_graph={
+            entries=[_coverage_entry()] if entries is None else entries,
+            agent_graph=agent_graph
+            if agent_graph is not None
+            else {
                 "statuses": {"root": "completed", "child": agent_status},
                 "names": {"root": "root", "child": "sqli-agent"},
                 "parent_of": {"child": "root"},
@@ -1133,6 +1162,47 @@ def _write_coverage(run_dir: Path, *, agent_status: str, exit_reason: str) -> No
             vulnerability_reports=[],
             exit_reason=exit_reason,
         ),
+    )
+
+
+def _write_gapped_coverage(run_dir: Path, gap_kind: str) -> None:
+    """Write ``coverage.json`` via the real builder recording one *gap_kind*.
+
+    The producer's completeness flag reacts to how a run ended, not to the
+    work its own ``gaps`` list says was never examined, so every document
+    built here says ``complete: true`` while naming unexamined work.
+    """
+    agent_graph: dict[str, Any] = {
+        "statuses": {"root": "completed", "child": "completed"},
+        "names": {"root": "root", "child": "sqli-agent"},
+        "parent_of": {"child": "root"},
+    }
+    entries: list[dict[str, Any]] = [_coverage_entry()]
+    if gap_kind == "needs_follow_up":
+        entries.append(
+            _coverage_entry(
+                surface="POST /api/orders/{id}",
+                risk_area="IDOR / object-level authorization",
+                outcome="needs_follow_up",
+                evidence="no credentials for a second account",
+            )
+        )
+    elif gap_kind == "unrecorded_risk_class":
+        # The child carried a risk-class skill but recorded only an
+        # unrelated surface, so the class is unaccounted for.
+        agent_graph["metadata"] = {
+            "child": {"skills": ["vulnerabilities/sql_injection"], "task": "hunt for sqli"}
+        }
+    elif gap_kind == "agent_recorded_no_coverage":
+        entries = []
+    else:
+        raise AssertionError(f"unknown gap kind: {gap_kind}")
+    _write_coverage(
+        run_dir,
+        agent_status="completed",
+        exit_reason="finished_by_tool",
+        entries=entries,
+        agent_graph=agent_graph,
     )
 
 
@@ -1258,6 +1328,154 @@ def test_partial_coverage_baseline_current_finding_is_not_confirmed_new(
     assert diff.fixed == []
     assert diff.warnings == [
         "run 'before-partial' completed but its coverage record marks it incomplete"
+    ]
+
+
+_GAP_KINDS = ("needs_follow_up", "unrecorded_risk_class", "agent_recorded_no_coverage")
+
+
+@pytest.mark.parametrize("gap_kind", _GAP_KINDS)
+def test_completed_run_with_coverage_gaps_reports_missing_findings_as_not_rechecked(
+    tmp_path: Path, gap_kind: str
+) -> None:
+    """A completed run whose coverage names unexamined work is an incomplete re-test.
+
+    ``completeness.complete`` stays true through every one of these gap
+    kinds, so the completeness flag alone would call the run clean. The
+    gaps say surfaces in scope were never examined, so a baseline finding
+    the run did not report is not re-checked, not fixed.
+    """
+    baseline = write_fixture_run(
+        tmp_path,
+        "before-fix",
+        [
+            sample_finding("vuln-0001", "SQL Injection in get_user"),
+            sample_finding(
+                "vuln-0002",
+                "Cross-site scripting in search",
+                file="search.py",
+                line=18,
+                cwe="CWE-79",
+            ),
+        ],
+    )
+    current = write_fixture_run(
+        tmp_path,
+        "after-gaps",
+        [sample_finding("vuln-0001", "SQL Injection in get_user")],
+        start_time="2026-11-02T10:00:00+00:00",
+    )
+    _write_gapped_coverage(current, gap_kind)
+
+    diff = compare_runs(baseline, current)
+
+    assert diff.current.completed
+    assert diff.current.coverage_complete is True
+    assert diff.current.coverage_gap_kinds == (gap_kind,)
+    assert diff.current.coverage_partial
+    assert not diff.scope_narrowed
+    assert [item.title for item in diff.still_present] == ["SQL Injection in get_user"]
+    assert [item.title for item in diff.not_rechecked] == ["Cross-site scripting in search"]
+    assert diff.fixed == []
+    assert any(
+        f"reports unexamined work ({gap_kind})" in warning
+        and "not re-checked, not fixed" in warning
+        for warning in diff.warnings
+    )
+
+
+@pytest.mark.parametrize("gap_kind", _GAP_KINDS)
+def test_coverage_gap_baseline_clean_retest_is_not_confirmed_fixed(
+    tmp_path: Path, gap_kind: str
+) -> None:
+    """A baseline whose coverage names unexamined work is treated like a partial one.
+
+    The completed current run did re-check the baseline's finding, so the
+    classification stays ``fixed`` exactly as with a coverage-partial
+    baseline, but the warning names the gap kind and the exit code in
+    ``run_diff`` keeps the fix from being confirmed by a passing gate.
+    """
+    baseline = write_fixture_run(
+        tmp_path, "before-gaps", [sample_finding("vuln-0001", "SQL Injection in get_user")]
+    )
+    _write_gapped_coverage(baseline, gap_kind)
+    current = write_fixture_run(tmp_path, "after-fix", [], start_time="2026-11-02T10:00:00+00:00")
+
+    diff = compare_runs(baseline, current)
+
+    assert diff.baseline.completed
+    assert diff.baseline.coverage_complete is True
+    assert diff.baseline.coverage_gap_kinds == (gap_kind,)
+    assert diff.baseline.coverage_partial
+    assert diff.current.completed
+    assert [item.title for item in diff.fixed] == ["SQL Injection in get_user"]
+    assert diff.new == []
+    assert diff.not_rechecked == []
+    assert diff.warnings == [
+        f"run 'before-gaps' completed but its coverage record reports unexamined work ({gap_kind})"
+    ]
+
+
+@pytest.mark.parametrize("gap_kind", _GAP_KINDS)
+def test_coverage_gap_baseline_current_finding_is_not_confirmed_new(
+    tmp_path: Path, gap_kind: str
+) -> None:
+    """A finding on a surface the gapped baseline never reached stays unconfirmed.
+
+    Like a coverage-partial baseline, the comparison still classifies the
+    current-only finding as ``new``; the warning and the ``run_diff`` exit
+    code keep that result from confirming a regression or failing
+    ``--fail-on-new`` as one.
+    """
+    baseline = write_fixture_run(tmp_path, "before-gaps", [])
+    _write_gapped_coverage(baseline, gap_kind)
+    current = write_fixture_run(
+        tmp_path,
+        "after-fix",
+        [
+            sample_finding(
+                "vuln-0001",
+                "Command injection in upload handler",
+                file="upload.py",
+                line=40,
+                cwe="CWE-77",
+            )
+        ],
+        start_time="2026-11-02T10:00:00+00:00",
+    )
+
+    diff = compare_runs(baseline, current)
+
+    assert diff.baseline.completed
+    assert diff.baseline.coverage_partial
+    assert [item.title for item in diff.new] == ["Command injection in upload handler"]
+    assert diff.fixed == []
+    assert diff.warnings == [
+        f"run 'before-gaps' completed but its coverage record reports unexamined work ({gap_kind})"
+    ]
+
+
+def test_coverage_warning_names_incomplete_flag_and_gap_kinds_together(
+    tmp_path: Path,
+) -> None:
+    """A record that both stopped short and named unexamined work says both."""
+    baseline = write_fixture_run(
+        tmp_path, "before-fix", [sample_finding("vuln-0001", "SQL Injection in get_user")]
+    )
+    current = write_fixture_run(
+        tmp_path, "after-partial", [], start_time="2026-11-02T10:00:00+00:00"
+    )
+    _write_coverage(current, agent_status="running", exit_reason="budget_exceeded", entries=[])
+
+    diff = compare_runs(baseline, current)
+
+    assert diff.current.coverage_gap_kinds == ("agent_recorded_no_coverage",)
+    assert [item.id_baseline for item in diff.not_rechecked] == ["vuln-0001"]
+    assert diff.fixed == []
+    assert diff.warnings == [
+        "run 'after-partial' completed but its coverage record marks it incomplete "
+        "and reports unexamined work (agent_recorded_no_coverage); "
+        "findings missing from this run are not re-checked, not fixed"
     ]
 
 

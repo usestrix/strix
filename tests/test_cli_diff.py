@@ -13,7 +13,12 @@ from strix.core.paths import run_dir_for
 from strix.interface.diff_cli import run_diff
 from strix.report.state import ReportState
 from strix.report.writer import read_run_record, write_run_record
-from tests.test_report_diff import _write_coverage, sample_finding, write_fixture_run
+from tests.test_report_diff import (
+    _write_coverage,
+    _write_gapped_coverage,
+    sample_finding,
+    write_fixture_run,
+)
 
 
 if TYPE_CHECKING:
@@ -278,6 +283,39 @@ def test_fail_on_new_high_for_completed_retest_with_incomplete_coverage(
     assert run_diff(["before-fix", "after-fix", "--fail-on-new", "high"]) == 1
     out = capsys.readouterr().out
     assert "coverage record marks it incomplete" in out
+    assert "0 new, 0 fixed, 0 still present, 1 not re-checked" in out
+
+
+@pytest.mark.parametrize(
+    "gap_kind", ["needs_follow_up", "unrecorded_risk_class", "agent_recorded_no_coverage"]
+)
+def test_fail_on_new_high_for_completed_retest_with_coverage_gaps(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    gap_kind: str,
+) -> None:
+    """A re-test whose coverage names unexamined work cannot pass the gate.
+
+    ``completeness.complete`` stays true through these gaps, so only the
+    gaps (surfaced in the warning) mark the re-test incomplete, and the
+    baseline finding it did not report fails ``--fail-on-new`` as not
+    re-checked.
+    """
+    write_fixture_run(
+        tmp_path,
+        "before-fix",
+        [sample_finding("vuln-0001", "SQL Injection in get_user")],
+        scan_mode="deep",
+    )
+    current = write_fixture_run(tmp_path, "after-fix", [], scan_mode="deep")
+    _write_gapped_coverage(current, gap_kind)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "160")
+
+    assert run_diff(["before-fix", "after-fix", "--fail-on-new", "high"]) == 1
+    out = capsys.readouterr().out
+    assert f"reports unexamined work ({gap_kind})" in out
     assert "0 new, 0 fixed, 0 still present, 1 not re-checked" in out
 
 
@@ -649,6 +687,89 @@ def test_partial_coverage_baseline_exits_one_for_current_only_finding(
     assert "Command injection in upload handler" in output
 
     assert run_diff(["before-partial", "after-fix", "--fail-on-new", "high"]) == 1
+
+
+@pytest.mark.parametrize(
+    "gap_kind", ["needs_follow_up", "unrecorded_risk_class", "agent_recorded_no_coverage"]
+)
+def test_coverage_gap_baseline_exits_one_even_when_current_is_clean(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    gap_kind: str,
+) -> None:
+    """A baseline whose coverage names unexamined work cannot confirm fixes.
+
+    Like a coverage-partial baseline, the comparison still prints and the
+    finding missing from the completed current run stays under Fixed (the
+    current run did re-check it), but the command exits 1 so no gate can
+    pass on it.
+    """
+    baseline = write_fixture_run(
+        tmp_path, "before-gaps", [sample_finding("vuln-0001", "SQL Injection in get_user")]
+    )
+    _write_gapped_coverage(baseline, gap_kind)
+    write_fixture_run(tmp_path, "after-fix", [], start_time="2026-11-02T10:00:00+00:00")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "160")
+
+    assert run_diff(["before-gaps", "after-fix", "--fail-on-new", "high"]) == 1
+    output = capsys.readouterr().out
+    assert (
+        f"run 'before-gaps' completed but its coverage record "
+        f"reports unexamined work ({gap_kind})" in output
+    )
+    assert "Fixed (1)" in output
+    assert "SQL Injection in get_user" in output
+
+    assert run_diff(["before-gaps", "after-fix"]) == 1
+
+
+@pytest.mark.parametrize(
+    "gap_kind", ["needs_follow_up", "unrecorded_risk_class", "agent_recorded_no_coverage"]
+)
+def test_coverage_gap_baseline_exits_one_for_current_only_finding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    gap_kind: str,
+) -> None:
+    """A finding on a surface the gapped baseline never examined is not confirmed.
+
+    Like a coverage-partial baseline, the comparison still prints the
+    current-only finding under New, but it exits 1 as an incomplete
+    comparison before ``--fail-on-new`` is consulted, so the new finding
+    is not what fails.
+    """
+    baseline = write_fixture_run(tmp_path, "before-gaps", [])
+    _write_gapped_coverage(baseline, gap_kind)
+    write_fixture_run(
+        tmp_path,
+        "after-fix",
+        [
+            sample_finding(
+                "vuln-0001",
+                "Command injection in upload handler",
+                file="upload.py",
+                line=40,
+                cwe="CWE-77",
+            )
+        ],
+        start_time="2026-11-02T10:00:00+00:00",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "160")
+
+    assert run_diff(["before-gaps", "after-fix"]) == 1
+    output = capsys.readouterr().out
+    assert (
+        f"run 'before-gaps' completed but its coverage record "
+        f"reports unexamined work ({gap_kind})" in output
+    )
+    assert "New (1)" in output
+    assert "Command injection in upload handler" in output
+
+    assert run_diff(["before-gaps", "after-fix", "--fail-on-new", "high"]) == 1
 
 
 def test_incomplete_retest_json_lists_not_rechecked(

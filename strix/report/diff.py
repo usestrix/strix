@@ -31,6 +31,18 @@ _SEVERITY_RANK = {
     "info": 4,
 }
 
+#: Gap kinds a run's ``coverage.json`` uses for work the scan never examined:
+#: the kinds :mod:`strix.report.coverage` writes. ``completeness.complete``
+#: stays true through them, yet each names surfaces in scope that were left
+#: untested, so any one of them makes a re-test incomplete.
+_UNEXAMINED_WORK_GAP_KINDS: frozenset[str] = frozenset(
+    {
+        "needs_follow_up",
+        "unrecorded_risk_class",
+        "agent_recorded_no_coverage",
+    }
+)
+
 _TOKEN_PREFIXES = (
     "ghp_",
     "gho_",
@@ -127,6 +139,10 @@ class RunMeta:
     #: ``completeness.complete`` from the run's ``coverage.json``, or None
     #: when the run saved no readable coverage record.
     coverage_complete: bool | None = field(default=None, compare=False, repr=False)
+    #: Distinct unexamined-work gap kinds recorded by the run's
+    #: ``coverage.json`` (see :data:`_UNEXAMINED_WORK_GAP_KINDS`), empty when
+    #: none are recorded.
+    coverage_gap_kinds: tuple[str, ...] = field(default_factory=tuple, compare=False, repr=False)
 
     @property
     def completed(self) -> bool:
@@ -134,8 +150,14 @@ class RunMeta:
 
     @property
     def coverage_partial(self) -> bool:
-        """Whether the run's own coverage record says it did not cover its scope."""
-        return self.coverage_complete is False
+        """Whether the run's own coverage record says it did not cover its scope.
+
+        The record says so in two ways the producer keeps apart: the run
+        stopped short (``completeness.complete`` is false), or its ``gaps``
+        list names work the scan never examined, which the completeness
+        flag stays true through.
+        """
+        return self.coverage_complete is False or bool(self.coverage_gap_kinds)
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -264,9 +286,12 @@ def compare_runs(
     )
     # A running or interrupted re-test may already have saved one finding
     # while others have not been checked, and a narrower scan mode may never
-    # have looked. A completed run whose coverage record says it stopped short
-    # (an agent died or was still live, or the run hit a budget ceiling) is
-    # partial too. Those absences are unknown, not fixes.
+    # have looked. A completed run whose coverage record says it stopped
+    # short (an agent died or was still live, or the run hit a budget
+    # ceiling) is partial too, and so is one whose record names work the
+    # scan never examined (an open needs_follow_up, an unrecorded risk
+    # class, an agent that recorded nothing), which the completeness flag
+    # alone stays true through. Those absences are unknown, not fixes.
     covers_baseline = (
         current_meta.completed
         and not current_meta.coverage_partial
@@ -464,8 +489,10 @@ def _location(report: dict[str, Any]) -> str:
 
 def _meta(run_dir: Path, record: dict[str, Any]) -> RunMeta:
     raw_targets = _target_originals(record)
+    coverage_complete, coverage_gap_kinds = _coverage_record(run_dir)
     return RunMeta(
-        coverage_complete=_coverage_complete(run_dir),
+        coverage_complete=coverage_complete,
+        coverage_gap_kinds=coverage_gap_kinds,
         name=str(record.get("run_name") or run_dir.name),
         path=str(run_dir),
         started_at=str(record.get("start_time") or ""),
@@ -482,15 +509,29 @@ def _meta(run_dir: Path, record: dict[str, Any]) -> RunMeta:
     )
 
 
-def _coverage_complete(run_dir: Path) -> bool | None:
-    """Read ``completeness.complete`` from ``coverage.json``, if the run saved one."""
+def _coverage_record(run_dir: Path) -> tuple[bool | None, tuple[str, ...]]:
+    """Read the completeness flag and the unexamined-work gaps from ``coverage.json``.
+
+    The producer keeps the two apart: ``completeness.complete`` goes false
+    only when a run stopped short, while its ``gaps`` list names unexamined
+    work the flag stays true through. Either one makes a re-test incomplete
+    here. Returns ``(complete, gap_kinds)``, both empty when the run saved no
+    readable coverage record.
+    """
     try:
         document = json.loads((run_dir / "coverage.json").read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    completeness = document.get("completeness") if isinstance(document, dict) else None
+        return None, ()
+    if not isinstance(document, dict):
+        return None, ()
+    completeness = document.get("completeness")
     complete = completeness.get("complete") if isinstance(completeness, dict) else None
-    return complete if isinstance(complete, bool) else None
+    gap_kinds: set[str] = set()
+    for gap in _json_objects(document.get("gaps")) or []:
+        kind = gap.get("kind")
+        if isinstance(kind, str) and kind in _UNEXAMINED_WORK_GAP_KINDS:
+            gap_kinds.add(kind)
+    return (complete if isinstance(complete, bool) else None), tuple(sorted(gap_kinds))
 
 
 def _redact_target(value: str, *, depth: int = 0) -> str:
@@ -667,6 +708,21 @@ def _sort_findings(findings: list[DiffFinding]) -> list[DiffFinding]:
     )
 
 
+def _coverage_incomplete(meta: RunMeta) -> str:
+    """Why a completed run's own coverage record speaks against trusting its absences.
+
+    The record can say it two ways, and both are named when both apply:
+    ``completeness.complete`` false means the run stopped short, and its
+    ``gaps`` list names the kinds of work the scan never examined.
+    """
+    reasons: list[str] = []
+    if meta.coverage_complete is False:
+        reasons.append("marks it incomplete")
+    if meta.coverage_gap_kinds:
+        reasons.append(f"reports unexamined work ({', '.join(meta.coverage_gap_kinds)})")
+    return f"run '{meta.name}' completed but its coverage record {' and '.join(reasons)}"
+
+
 def _warnings(baseline: RunMeta, current: RunMeta) -> list[str]:
     warnings: list[str] = []
     if not current.completed:
@@ -677,16 +733,14 @@ def _warnings(baseline: RunMeta, current: RunMeta) -> list[str]:
         )
     elif current.coverage_partial:
         warnings.append(
-            f"run '{current.name}' completed but its coverage record marks it incomplete; "
+            f"{_coverage_incomplete(current)}; "
             "findings missing from this run are not re-checked, not fixed"
         )
     if not baseline.completed:
         status = baseline.status or "unknown"
         warnings.append(f"run '{baseline.name}' is not completed (status: {status})")
     elif baseline.coverage_partial:
-        warnings.append(
-            f"run '{baseline.name}' completed but its coverage record marks it incomplete"
-        )
+        warnings.append(_coverage_incomplete(baseline))
     if set(baseline.raw_targets) != set(current.raw_targets):
         warnings.append(
             "targets differ "
