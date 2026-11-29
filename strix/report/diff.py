@@ -683,6 +683,10 @@ def _warnings(baseline: RunMeta, current: RunMeta) -> list[str]:
     if not baseline.completed:
         status = baseline.status or "unknown"
         warnings.append(f"run '{baseline.name}' is not completed (status: {status})")
+    elif baseline.coverage_partial:
+        warnings.append(
+            f"run '{baseline.name}' completed but its coverage record marks it incomplete"
+        )
     if set(baseline.raw_targets) != set(current.raw_targets):
         warnings.append(
             "targets differ "

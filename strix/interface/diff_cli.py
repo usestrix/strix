@@ -94,8 +94,13 @@ def run_diff(argv: list[str]) -> int:
         _print_human(console, diff)
 
     # A comparison is only complete when both runs completed. An unfinished
-    # baseline may be missing findings, so its "new" list cannot gate a job.
-    if not (diff.baseline.completed and diff.current.completed):
+    # baseline may be missing findings, so its "new" list cannot gate a job,
+    # and a completed baseline whose coverage record marks it incomplete may
+    # not have reached every surface either.
+    comparison_complete = (
+        diff.baseline.completed and diff.current.completed and not diff.baseline.coverage_partial
+    )
+    if not comparison_complete:
         return 1
     # A narrower re-test never looked for some baseline findings, so it cannot
     # pass a regression gate.

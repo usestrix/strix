@@ -13,7 +13,7 @@ from strix.core.paths import run_dir_for
 from strix.interface.diff_cli import run_diff
 from strix.report.state import ReportState
 from strix.report.writer import read_run_record, write_run_record
-from tests.test_report_diff import sample_finding, write_fixture_run
+from tests.test_report_diff import _write_coverage, sample_finding, write_fixture_run
 
 
 if TYPE_CHECKING:
@@ -586,6 +586,69 @@ def test_incomplete_baseline_exits_one_even_when_current_is_clean(
     assert run_diff(["before-partial", "after-fix"]) == 1
     output = capsys.readouterr().out
     assert f"run 'before-partial' is not completed (status: {status})" in output
+
+
+def test_partial_coverage_baseline_exits_one_even_when_current_is_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A coverage-partial baseline cannot confirm fixes with a passing gate.
+
+    Like an unfinished baseline, the comparison still prints and the finding
+    missing from the completed current run stays under Fixed (the current
+    run did re-check it), but the command exits 1 so no gate can pass on it.
+    """
+    baseline = write_fixture_run(
+        tmp_path, "before-partial", [sample_finding("vuln-0001", "SQL Injection in get_user")]
+    )
+    _write_coverage(baseline, agent_status="crashed", exit_reason="finished_by_tool")
+    write_fixture_run(tmp_path, "after-fix", [], start_time="2026-11-02T10:00:00+00:00")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "160")
+
+    assert run_diff(["before-partial", "after-fix", "--fail-on-new", "high"]) == 1
+    output = capsys.readouterr().out
+    assert "run 'before-partial' completed but its coverage record marks it incomplete" in output
+    assert "Fixed (1)" in output
+    assert "SQL Injection in get_user" in output
+
+    assert run_diff(["before-partial", "after-fix"]) == 1
+
+
+def test_partial_coverage_baseline_exits_one_for_current_only_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A finding on a surface the partial baseline never reached is not a regression.
+
+    Like an unfinished baseline, the comparison still prints the current-only
+    finding under New, but it exits 1 as an incomplete comparison before
+    ``--fail-on-new`` is consulted, so the new finding is not what fails.
+    """
+    baseline = write_fixture_run(tmp_path, "before-partial", [])
+    _write_coverage(baseline, agent_status="completed", exit_reason="budget_exceeded")
+    write_fixture_run(
+        tmp_path,
+        "after-fix",
+        [
+            sample_finding(
+                "vuln-0001",
+                "Command injection in upload handler",
+                file="upload.py",
+                line=40,
+                cwe="CWE-77",
+            )
+        ],
+        start_time="2026-11-02T10:00:00+00:00",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "160")
+
+    assert run_diff(["before-partial", "after-fix"]) == 1
+    output = capsys.readouterr().out
+    assert "run 'before-partial' completed but its coverage record marks it incomplete" in output
+    assert "New (1)" in output
+    assert "Command injection in upload handler" in output
+
+    assert run_diff(["before-partial", "after-fix", "--fail-on-new", "high"]) == 1
 
 
 def test_incomplete_retest_json_lists_not_rechecked(

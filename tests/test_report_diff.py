@@ -1180,6 +1180,87 @@ def test_completed_run_with_incomplete_coverage_reports_missing_findings_as_not_
     assert any("coverage record marks it incomplete" in w for w in diff.warnings) is partial
 
 
+@pytest.mark.parametrize(
+    ("agent_status", "exit_reason"),
+    [
+        pytest.param("crashed", "finished_by_tool", id="agent-crashed"),
+        pytest.param("completed", "budget_exceeded", id="budget-stop"),
+    ],
+)
+def test_partial_coverage_baseline_clean_retest_is_not_confirmed_fixed(
+    tmp_path: Path, agent_status: str, exit_reason: str
+) -> None:
+    """A coverage-partial baseline is treated like an unfinished one.
+
+    The completed current run did re-check the baseline's finding, so the
+    classification stays ``fixed`` exactly as with an unfinished baseline,
+    but the warning marks the comparison incomplete and the exit code in
+    ``run_diff`` keeps the fix from being confirmed by a passing gate.
+    """
+    baseline = write_fixture_run(
+        tmp_path, "before-partial", [sample_finding("vuln-0001", "SQL Injection in get_user")]
+    )
+    _write_coverage(baseline, agent_status=agent_status, exit_reason=exit_reason)
+    current = write_fixture_run(tmp_path, "after-fix", [], start_time="2026-11-02T10:00:00+00:00")
+
+    diff = compare_runs(baseline, current)
+
+    assert diff.baseline.completed
+    assert diff.baseline.coverage_partial
+    assert diff.current.completed
+    assert [item.title for item in diff.fixed] == ["SQL Injection in get_user"]
+    assert diff.new == []
+    assert diff.not_rechecked == []
+    assert diff.warnings == [
+        "run 'before-partial' completed but its coverage record marks it incomplete"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("agent_status", "exit_reason"),
+    [
+        pytest.param("crashed", "finished_by_tool", id="agent-crashed"),
+        pytest.param("completed", "budget_exceeded", id="budget-stop"),
+    ],
+)
+def test_partial_coverage_baseline_current_finding_is_not_confirmed_new(
+    tmp_path: Path, agent_status: str, exit_reason: str
+) -> None:
+    """A finding on a surface the partial baseline never reached stays unconfirmed.
+
+    Like an unfinished baseline, the comparison still classifies the
+    current-only finding as ``new``; the warning and the ``run_diff`` exit
+    code keep that result from confirming a regression or failing
+    ``--fail-on-new`` as one.
+    """
+    baseline = write_fixture_run(tmp_path, "before-partial", [])
+    _write_coverage(baseline, agent_status=agent_status, exit_reason=exit_reason)
+    current = write_fixture_run(
+        tmp_path,
+        "after-fix",
+        [
+            sample_finding(
+                "vuln-0001",
+                "Command injection in upload handler",
+                file="upload.py",
+                line=40,
+                cwe="CWE-77",
+            )
+        ],
+        start_time="2026-11-02T10:00:00+00:00",
+    )
+
+    diff = compare_runs(baseline, current)
+
+    assert diff.baseline.completed
+    assert diff.baseline.coverage_partial
+    assert [item.title for item in diff.new] == ["Command injection in upload handler"]
+    assert diff.fixed == []
+    assert diff.warnings == [
+        "run 'before-partial' completed but its coverage record marks it incomplete"
+    ]
+
+
 def test_unreadable_coverage_record_does_not_change_classification(tmp_path: Path) -> None:
     baseline = write_fixture_run(
         tmp_path, "before-fix", [sample_finding("vuln-0001", "SQL Injection in get_user")]
