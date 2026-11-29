@@ -31,7 +31,9 @@ def test_sanitize_name(name: str, expected: str) -> None:
     assert sanitize_name(name) == expected
 
 
-@pytest.mark.parametrize("repo_url", ["git@host:..", "https://host/org/.."])
+@pytest.mark.parametrize(
+    "repo_url", ["git@host:..", "https://host/org/..", "https://host/org/..git", "git@host:..git"]
+)
 def test_derive_repo_base_name_rejects_dot_segments(repo_url: str) -> None:
     assert derive_repo_base_name(repo_url) == "target"
 
