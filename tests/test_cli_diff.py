@@ -1123,3 +1123,32 @@ def test_root_help_lists_diff(
         cli_main.main()
     assert exc.value.code == 0
     assert "strix diff RUN-A RUN-B" in capsys.readouterr().out
+
+
+def test_partial_coverage_current_fails_gate_with_empty_baseline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An incomplete re-test fails --fail-on-new even when the baseline is empty."""
+    write_fixture_run(tmp_path, "before", [])
+    current = write_fixture_run(
+        tmp_path, "after-partial", [], start_time="2026-11-02T10:00:00+00:00"
+    )
+    _write_coverage(current, agent_status="completed", exit_reason="budget_exceeded")
+    monkeypatch.chdir(tmp_path)
+
+    assert run_diff(["before", "after-partial", "--fail-on-new", "high"]) == 1
+
+
+def test_partial_coverage_current_fails_gate_when_every_baseline_finding_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An incomplete re-test fails --fail-on-new even when nothing is missing from it."""
+    finding = sample_finding("vuln-0001", "SQL Injection in get_user")
+    write_fixture_run(tmp_path, "before", [finding])
+    current = write_fixture_run(
+        tmp_path, "after-partial", [finding], start_time="2026-11-02T10:00:00+00:00"
+    )
+    _write_coverage(current, agent_status="completed", exit_reason="budget_exceeded")
+    monkeypatch.chdir(tmp_path)
+
+    assert run_diff(["before", "after-partial", "--fail-on-new", "high"]) == 1

@@ -103,8 +103,10 @@ def run_diff(argv: list[str]) -> int:
     if not comparison_complete:
         return 1
     # A narrower re-test never looked for some baseline findings, so it cannot
-    # pass a regression gate.
-    if args.fail_on_new and diff.scope_narrowed:
+    # pass a regression gate. Nor can a completed re-test whose own coverage
+    # record says it did not cover its scope, even when no baseline finding is
+    # missing from it (an empty baseline, or every finding still matched).
+    if args.fail_on_new and (diff.scope_narrowed or diff.current.coverage_partial):
         return 1
     # A baseline finding the re-test could not settle (an ambiguous
     # withdrawal) is unknown, not fixed, so it cannot pass the gate either.
