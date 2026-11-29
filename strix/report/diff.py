@@ -303,9 +303,9 @@ def match_findings(
 ) -> tuple[list[DiffFinding], list[DiffFinding], list[DiffFinding]]:
     """Group findings by strict or class identity and pair the best matches.
 
-    Strict mode pairs within each primary fingerprint group by normalized title
-    or location, then pairs unique line-only moves by weakness, normalized
-    title and first code file. Other findings remain unmatched.
+    Strict mode pairs within each primary fingerprint group by normalized title,
+    then pairs unique line-only moves by weakness, normalized title and first
+    code file. Other findings remain unmatched.
     Class mode tries primary fingerprint, normalized title, then location within
     each class group, and pairs a lone remaining finding on each side.
     """
@@ -517,10 +517,12 @@ def _pair_group(
     pairs: list[tuple[FindingSnapshot, FindingSnapshot]] = []
     tiers: list[Callable[[FindingSnapshot], str | None]] = [
         lambda item: _normalized_title(item.title),
-        lambda item: item.location if item.location != "-" else None,
     ]
+    # Strict mode never pairs two different titles on a shared location: a
+    # new finding at the same code line as a fixed one must stay new.
     if match == "class":
         tiers.insert(0, lambda item: item.primary)
+        tiers.append(lambda item: item.location if item.location != "-" else None)
     for tier_key in tiers:
         candidates: dict[str, deque[int]] = {}
         for index, item in enumerate(right):

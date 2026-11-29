@@ -316,6 +316,37 @@ def test_strict_match_leaves_line_moves_on_different_routes_unpaired(tmp_path: P
     assert diff.still_present == []
 
 
+def test_strict_match_keeps_new_finding_at_shared_line_new(tmp_path: Path) -> None:
+    # One primary group: same weakness, file and line; only the title names the route.
+    def finding(vuln_id: str, title: str) -> dict[str, Any]:
+        return sample_finding(vuln_id, title, line=40)
+
+    baseline = write_fixture_run(
+        tmp_path,
+        "a",
+        [
+            finding("vuln-0001", "SQL Injection in /admin"),
+            finding("vuln-0002", "SQL Injection in /billing"),
+        ],
+    )
+    current = write_fixture_run(
+        tmp_path,
+        "b",
+        [
+            finding("vuln-0003", "SQL Injection in /admin"),
+            finding("vuln-0004", "SQL Injection in /exports"),
+        ],
+    )
+
+    diff = compare_runs(baseline, current, match="strict")
+
+    assert [(item.id_baseline, item.id_current) for item in diff.still_present] == [
+        ("vuln-0001", "vuln-0003")
+    ]
+    assert [item.id_current for item in diff.new] == ["vuln-0004"]
+    assert [item.id_baseline for item in diff.fixed] == ["vuln-0002"]
+
+
 def test_strict_match_leaves_ambiguous_line_moves_unpaired(tmp_path: Path) -> None:
     baseline = write_fixture_run(
         tmp_path,
