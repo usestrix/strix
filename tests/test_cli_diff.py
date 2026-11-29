@@ -274,6 +274,8 @@ def test_fail_on_new_critical_passes_when_new_is_high(
         ("high", "critical", "critical", 1),
         ("critical", "critical", "critical", 0),
         ("high", "medium", "medium", 0),
+        ("high", "critical", "high", 1),
+        ("medium", "high", "medium", 1),
     ],
 )
 def test_fail_on_new_for_still_present_finding(
@@ -299,7 +301,13 @@ def test_fail_on_new_for_still_present_finding(
 
 @pytest.mark.parametrize(
     ("current_severity", "threshold", "exit_code"),
-    [("high", "high", 0), ("low", "high", 0), ("low", "low", 0), ("critical", "critical", 1)],
+    [
+        ("high", "high", 0),
+        ("low", "high", 0),
+        ("low", "low", 0),
+        ("critical", "critical", 1),
+        ("critical", "high", 1),
+    ],
 )
 def test_fail_on_new_for_line_move(
     tmp_path: Path,

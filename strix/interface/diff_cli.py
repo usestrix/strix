@@ -124,15 +124,24 @@ def _escalated_past(finding: DiffFinding, threshold: str) -> bool:
     """Whether a still-present finding crossed the threshold since the baseline.
 
     A change between a ranked and an unrankable label counts as crossing, so
-    ``unknown -> critical`` and ``high -> severe`` fail the gate. Two
-    unrankable labels stay unchanged.
+    ``unknown -> critical`` and ``high -> severe`` fail the gate. A strict
+    increase between two ranked labels also fails, so ``high -> critical``
+    fails a ``high`` gate. Two unrankable labels stay unchanged.
     """
-    if not severity_meets_fail_on(finding.severity_current, threshold):
+    current = finding.severity_current
+    if not severity_meets_fail_on(current, threshold):
         return False
     baseline = finding.severity_baseline
     if baseline is None or not severity_meets_fail_on(baseline, threshold):
         return True
-    return _is_ranked(baseline) != _is_ranked(finding.severity_current)
+    if _is_ranked(baseline) != _is_ranked(current):
+        return True
+    return _is_ranked(baseline) and _severity_rank(current) < _severity_rank(baseline)
+
+
+def _severity_rank(severity: object) -> int:
+    """Position in ``FAIL_ON_SEVERITIES``; lower is more severe."""
+    return FAIL_ON_SEVERITIES.index(str(severity or "").strip().lower())
 
 
 def _print_plain(console: Console, text: str) -> None:
