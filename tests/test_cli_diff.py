@@ -259,6 +259,28 @@ def test_fail_on_new_high_for_deep_baseline_and_quick_retest(
     assert "0 new, 0 fixed, 0 still present, 1 not re-checked" in out
 
 
+def test_fail_on_new_high_for_completed_retest_with_incomplete_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_fixture_run(
+        tmp_path,
+        "before-fix",
+        [sample_finding("vuln-0001", "SQL Injection in get_user")],
+        scan_mode="deep",
+    )
+    current = write_fixture_run(tmp_path, "after-fix", [], scan_mode="deep")
+    (current / "coverage.json").write_text(
+        json.dumps({"completeness": {"complete": False, "scan_status": "completed"}}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    assert run_diff(["before-fix", "after-fix", "--fail-on-new", "high"]) == 1
+    out = capsys.readouterr().out
+    assert "coverage record marks it incomplete" in out
+    assert "0 new, 0 fixed, 0 still present, 1 not re-checked" in out
+
+
 @pytest.mark.parametrize(
     ("scan_mode", "omit_scan_mode"),
     [

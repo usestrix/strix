@@ -124,10 +124,18 @@ class RunMeta:
     status: str
     raw_targets: list[str] = field(compare=False, repr=False)
     withdrawn_titles: Counter[str] = field(default_factory=Counter, compare=False, repr=False)
+    #: ``completeness.complete`` from the run's ``coverage.json``, or None
+    #: when the run saved no readable coverage record.
+    coverage_complete: bool | None = field(default=None, compare=False, repr=False)
 
     @property
     def completed(self) -> bool:
         return self.status.strip().lower() == "completed"
+
+    @property
+    def coverage_partial(self) -> bool:
+        """Whether the run's own coverage record says it did not cover its scope."""
+        return self.coverage_complete is False
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -225,9 +233,10 @@ def load_run(run_dir: Path) -> tuple[RunMeta, list[FindingSnapshot]]:
     except (RuntimeError, TypeError) as exc:
         raise DiffError(str(exc)) from exc
 
+    meta = _meta(run_dir, record)
     findings_path = run_dir / "vulnerabilities.json"
     if not findings_path.is_file():
-        return _meta(run_dir, record), []
+        return meta, []
     try:
         raw = json.loads(findings_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -236,7 +245,7 @@ def load_run(run_dir: Path) -> tuple[RunMeta, list[FindingSnapshot]]:
     items = _finding_objects(raw, findings_path)
 
     findings = [_snapshot(item) for item in items]
-    return _meta(run_dir, record), findings
+    return meta, findings
 
 
 def compare_runs(
@@ -255,9 +264,13 @@ def compare_runs(
     )
     # A running or interrupted re-test may already have saved one finding
     # while others have not been checked, and a narrower scan mode may never
-    # have looked. Those absences are unknown, not fixes.
-    covers_baseline = current_meta.completed and _covers_scan_mode(
-        current_meta.scan_mode, baseline_meta.scan_mode
+    # have looked. A completed run whose coverage record says it stopped short
+    # (an agent died or was still live, or the run hit a budget ceiling) is
+    # partial too. Those absences are unknown, not fixes.
+    covers_baseline = (
+        current_meta.completed
+        and not current_meta.coverage_partial
+        and _covers_scan_mode(current_meta.scan_mode, baseline_meta.scan_mode)
     )
     # Deletion records omit locations. Pair one withdrawal per finding only
     # when the title count covers every unmatched candidate for that title.
@@ -452,6 +465,7 @@ def _location(report: dict[str, Any]) -> str:
 def _meta(run_dir: Path, record: dict[str, Any]) -> RunMeta:
     raw_targets = _target_originals(record)
     return RunMeta(
+        coverage_complete=_coverage_complete(run_dir),
         name=str(record.get("run_name") or run_dir.name),
         path=str(run_dir),
         started_at=str(record.get("start_time") or ""),
@@ -466,6 +480,17 @@ def _meta(run_dir: Path, record: dict[str, Any]) -> RunMeta:
             if entry.get("title")
         ),
     )
+
+
+def _coverage_complete(run_dir: Path) -> bool | None:
+    """Read ``completeness.complete`` from ``coverage.json``, if the run saved one."""
+    try:
+        document = json.loads((run_dir / "coverage.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    completeness = document.get("completeness") if isinstance(document, dict) else None
+    complete = completeness.get("complete") if isinstance(completeness, dict) else None
+    return complete if isinstance(complete, bool) else None
 
 
 def _redact_target(value: str, *, depth: int = 0) -> str:
@@ -648,6 +673,11 @@ def _warnings(baseline: RunMeta, current: RunMeta) -> list[str]:
         status = current.status or "unknown"
         warnings.append(
             f"run '{current.name}' is not completed (status: {status}); "
+            "findings missing from this run are not re-checked, not fixed"
+        )
+    elif current.coverage_partial:
+        warnings.append(
+            f"run '{current.name}' completed but its coverage record marks it incomplete; "
             "findings missing from this run are not re-checked, not fixed"
         )
     if not baseline.completed:

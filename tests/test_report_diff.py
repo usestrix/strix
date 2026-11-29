@@ -17,9 +17,10 @@ from strix.report.diff import (
     match_findings,
     resolve_run_spec,
 )
+from strix.report.coverage import build_coverage_document, write_coverage
 from strix.report.sarif import fingerprints_for_finding, write_sarif
 from strix.report.state import ReportState
-from strix.report.writer import write_run_record, write_vulnerabilities
+from strix.report.writer import read_run_record, write_run_record, write_vulnerabilities
 
 
 if TYPE_CHECKING:
@@ -1115,6 +1116,81 @@ def test_completed_current_run_still_reports_missing_findings_as_fixed(tmp_path:
     assert [item.title for item in diff.fixed] == ["Cross-site scripting in search"]
     assert diff.not_rechecked == []
     assert diff.current.completed
+
+
+def _write_coverage(run_dir: Path, *, agent_status: str, exit_reason: str) -> None:
+    """Write ``coverage.json`` with the real builder for a completed run."""
+    write_coverage(
+        run_dir,
+        build_coverage_document(
+            run_record=read_run_record(run_dir),
+            entries=[],
+            agent_graph={
+                "statuses": {"root": "completed", "child": agent_status},
+                "names": {"root": "root", "child": "sqli-agent"},
+                "parent_of": {"child": "root"},
+            },
+            vulnerability_reports=[],
+            exit_reason=exit_reason,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("agent_status", "exit_reason", "partial"),
+    [
+        pytest.param("completed", "finished_by_tool", False, id="complete"),
+        pytest.param("crashed", "finished_by_tool", True, id="agent-crashed"),
+        pytest.param("completed", "budget_exceeded", True, id="budget-stop"),
+    ],
+)
+def test_completed_run_with_incomplete_coverage_reports_missing_findings_as_not_rechecked(
+    tmp_path: Path, agent_status: str, exit_reason: str, partial: bool
+) -> None:
+    baseline = write_fixture_run(
+        tmp_path,
+        "before-fix",
+        [
+            sample_finding("vuln-0001", "SQL Injection in get_user"),
+            sample_finding(
+                "vuln-0002",
+                "Cross-site scripting in search",
+                file="search.py",
+                line=18,
+                cwe="CWE-79",
+            ),
+        ],
+    )
+    current = write_fixture_run(
+        tmp_path,
+        "after-partial",
+        [sample_finding("vuln-0001", "SQL Injection in get_user")],
+        start_time="2026-11-02T10:00:00+00:00",
+    )
+    _write_coverage(current, agent_status=agent_status, exit_reason=exit_reason)
+
+    diff = compare_runs(baseline, current)
+
+    assert diff.current.completed
+    assert not diff.scope_narrowed
+    assert [item.title for item in diff.still_present] == ["SQL Injection in get_user"]
+    missing = ["Cross-site scripting in search"]
+    assert [item.title for item in diff.not_rechecked] == (missing if partial else [])
+    assert [item.title for item in diff.fixed] == ([] if partial else missing)
+    assert any("coverage record marks it incomplete" in w for w in diff.warnings) is partial
+
+
+def test_unreadable_coverage_record_does_not_change_classification(tmp_path: Path) -> None:
+    baseline = write_fixture_run(
+        tmp_path, "before-fix", [sample_finding("vuln-0001", "SQL Injection in get_user")]
+    )
+    current = write_fixture_run(tmp_path, "after-fix", [])
+    (current / "coverage.json").write_text("{not json", encoding="utf-8")
+
+    diff = compare_runs(baseline, current)
+
+    assert [item.id_baseline for item in diff.fixed] == ["vuln-0001"]
+    assert diff.not_rechecked == []
 
 
 def test_load_run_rejects_non_object_findings_entries(tmp_path: Path) -> None:
