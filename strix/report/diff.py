@@ -81,6 +81,8 @@ class FindingSnapshot:
     primary: str | None
     class_hash: str | None
     move_key: str | None = None
+    move_key_without_weakness: tuple[str, str, str, str] | None = None
+    weakness: str | None = None
 
 
 @dataclass(frozen=True)
@@ -302,8 +304,10 @@ def match_findings(
     """Group findings by strict or class identity and pair the best matches.
 
     Strict mode pairs within each primary fingerprint group by normalized title,
-    then pairs unique line-only moves by weakness, normalized title and first
-    code file. Other findings remain unmatched.
+    then pairs unique line-only moves by weakness, normalized title, first
+    code file, method, and endpoint. Among the remaining findings, it retries
+    without weakness in the key when each side has a unique candidate and
+    their weaknesses match or one is missing.
     Class mode tries primary fingerprint, normalized title, then location within
     each class group, and pairs a lone remaining finding on each side.
     """
@@ -320,7 +324,6 @@ def match_findings(
         unmatched_baseline.extend(unmatched_left)
         unmatched_current.extend(unmatched_right)
 
-    moves: dict[str, FindingSnapshot] = {}
     if match == "strict":
         baseline_counts = Counter(item.move_key for item in unmatched_baseline)
         current_counts = Counter(item.move_key for item in unmatched_current)
@@ -335,8 +338,35 @@ def match_findings(
             for item in unmatched_current
             if (move_key := item.move_key) is not None and move_key in moves
         )
-    new = [_new(item) for item in unmatched_current if item.move_key not in moves]
-    fixed = [_fixed(item) for item in unmatched_baseline if item.move_key not in moves]
+        unmatched_baseline = [item for item in unmatched_baseline if item.move_key not in moves]
+        unmatched_current = [item for item in unmatched_current if item.move_key not in moves]
+        baseline_move_counts = Counter(
+            item.move_key_without_weakness for item in unmatched_baseline
+        )
+        current_move_counts = Counter(item.move_key_without_weakness for item in unmatched_current)
+        unique_baseline_moves = {
+            fallback_key: item
+            for item in unmatched_baseline
+            if (fallback_key := item.move_key_without_weakness) is not None
+            and baseline_move_counts[fallback_key] == current_move_counts[fallback_key] == 1
+        }
+        paired_keys = set()
+        for item in unmatched_current:
+            fallback_key = item.move_key_without_weakness
+            if fallback_key is None or (before := unique_baseline_moves.get(fallback_key)) is None:
+                continue
+            if before.weakness and item.weakness and before.weakness != item.weakness:
+                continue
+            still_present.append(_still(before, item))
+            paired_keys.add(fallback_key)
+        unmatched_baseline = [
+            item for item in unmatched_baseline if item.move_key_without_weakness not in paired_keys
+        ]
+        unmatched_current = [
+            item for item in unmatched_current if item.move_key_without_weakness not in paired_keys
+        ]
+    new = [_new(item) for item in unmatched_current]
+    fixed = [_fixed(item) for item in unmatched_baseline]
     return new, fixed, still_present
 
 
@@ -350,14 +380,15 @@ def _snapshot(report: dict[str, Any]) -> FindingSnapshot:
     fingerprints = fingerprints_for_finding(report)
     locations, _ = _build_physical_locations(report.get("code_locations"))
     title = str(report.get("title") or "Untitled")
+    weakness = _weakness_id(report)
     move_key = None
+    move_key_without_weakness = None
     if locations:
         uri = locations[0]["physicalLocation"]["artifactLocation"]["uri"]
         method = str(report.get("method") or "").strip().upper()
         endpoint = str(report.get("endpoint") or "").strip()
-        move_key = json.dumps(
-            [_weakness_id(report), _normalized_title(title), uri, method, endpoint]
-        )
+        move_key_without_weakness = (_normalized_title(title), uri, method, endpoint)
+        move_key = json.dumps([weakness, *move_key_without_weakness])
     return FindingSnapshot(
         id=str(report.get("id") or ""),
         title=title,
@@ -366,6 +397,8 @@ def _snapshot(report: dict[str, Any]) -> FindingSnapshot:
         primary=fingerprints.primary,
         class_hash=fingerprints.vuln_class,
         move_key=move_key,
+        move_key_without_weakness=move_key_without_weakness,
+        weakness=weakness,
     )
 
 

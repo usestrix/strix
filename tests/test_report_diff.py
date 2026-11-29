@@ -274,6 +274,43 @@ def test_strict_match_pairs_line_move_without_weakness_by_normalized_title(tmp_p
     ]
 
 
+@pytest.mark.parametrize(("baseline_cwe", "current_cwe"), [("CWE-89", None), (None, "CWE-89")])
+def test_strict_match_pairs_line_move_with_weakness_on_one_side(
+    tmp_path: Path, baseline_cwe: str | None, current_cwe: str | None
+) -> None:
+    before = sample_finding("vuln-0001", "SQL Injection in search", line=40, cwe=baseline_cwe)
+    after = sample_finding("vuln-0002", "SQL INJECTION  in search", line=52, cwe=current_cwe)
+    baseline = write_fixture_run(tmp_path, "a", [before])
+    current = write_fixture_run(tmp_path, "b", [after])
+
+    diff = compare_runs(baseline, current)
+
+    assert diff.new == diff.fixed == []
+    assert [(item.id_baseline, item.id_current) for item in diff.still_present] == [
+        ("vuln-0001", "vuln-0002")
+    ]
+    assert not _new_findings_fail(diff, "high")
+
+
+@pytest.mark.parametrize("current_cwes", [("CWE-79",), (None, "CWE-79")])
+def test_strict_match_requires_unique_compatible_line_move(
+    tmp_path: Path, current_cwes: tuple[str | None, ...]
+) -> None:
+    title = "Injection in search"
+    baseline = write_fixture_run(tmp_path, "a", [sample_finding("vuln-0001", title, line=40)])
+    candidates = [
+        sample_finding(f"vuln-{index:04d}", title, line=50 + index, cwe=cwe)
+        for index, cwe in enumerate(current_cwes, start=2)
+    ]
+    current = write_fixture_run(tmp_path, "b", candidates)
+
+    diff = compare_runs(baseline, current)
+
+    assert diff.still_present == []
+    assert [item.id_baseline for item in diff.fixed] == ["vuln-0001"]
+    assert {item.id_current for item in diff.new} == {item["id"] for item in candidates}
+
+
 @pytest.mark.parametrize(
     ("match", "current_severity"),
     [("strict", "high"), ("strict", "low"), ("class", "high")],
