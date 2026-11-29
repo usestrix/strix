@@ -38,6 +38,7 @@ def sample_finding(
     line: int = 4,
     cwe: str | None = "CWE-89",
     timestamp: str = "2026-11-01T10:00:00+00:00",
+    snippet: str | None = None,
 ) -> dict[str, Any]:
     finding: dict[str, Any] = {
         "id": vuln_id,
@@ -48,6 +49,8 @@ def sample_finding(
     }
     if cwe is not None:
         finding["cwe"] = cwe
+    if snippet is not None:
+        finding["code_locations"][0]["snippet"] = snippet
     return finding
 
 
@@ -261,10 +264,18 @@ def test_strict_match_leaves_unrelated_locationless_findings_unpaired(
 
 def test_strict_match_pairs_line_move_without_weakness_by_normalized_title(tmp_path: Path) -> None:
     baseline = write_fixture_run(
-        tmp_path, "a", [sample_finding("vuln-0001", "Open redirect in login", cwe=None)]
+        tmp_path,
+        "a",
+        [sample_finding("vuln-0001", "Open redirect in login", cwe=None, snippet="sink(value)")],
     )
     current = write_fixture_run(
-        tmp_path, "b", [sample_finding("vuln-0002", "OPEN  REDIRECT in login", line=8, cwe=None)]
+        tmp_path,
+        "b",
+        [
+            sample_finding(
+                "vuln-0002", "OPEN  REDIRECT in login", line=8, cwe=None, snippet="sink(value)"
+            )
+        ],
     )
 
     diff = compare_runs(baseline, current)
@@ -279,8 +290,12 @@ def test_strict_match_pairs_line_move_without_weakness_by_normalized_title(tmp_p
 def test_strict_match_pairs_line_move_with_weakness_on_one_side(
     tmp_path: Path, baseline_cwe: str | None, current_cwe: str | None
 ) -> None:
-    before = sample_finding("vuln-0001", "SQL Injection in search", line=40, cwe=baseline_cwe)
-    after = sample_finding("vuln-0002", "SQL INJECTION  in search", line=52, cwe=current_cwe)
+    before = sample_finding(
+        "vuln-0001", "SQL Injection in search", line=40, cwe=baseline_cwe, snippet="sink(value)"
+    )
+    after = sample_finding(
+        "vuln-0002", "SQL INJECTION  in search", line=52, cwe=current_cwe, snippet="sink(value)"
+    )
     baseline = write_fixture_run(tmp_path, "a", [before])
     current = write_fixture_run(tmp_path, "b", [after])
 
@@ -298,9 +313,11 @@ def test_strict_match_requires_unique_compatible_line_move(
     tmp_path: Path, current_cwes: tuple[str | None, ...]
 ) -> None:
     title = "Injection in search"
-    baseline = write_fixture_run(tmp_path, "a", [sample_finding("vuln-0001", title, line=40)])
+    baseline = write_fixture_run(
+        tmp_path, "a", [sample_finding("vuln-0001", title, line=40, snippet="sink(value)")]
+    )
     candidates = [
-        sample_finding(f"vuln-{index:04d}", title, line=50 + index, cwe=cwe)
+        sample_finding(f"vuln-{index:04d}", title, line=50 + index, cwe=cwe, snippet="sink(value)")
         for index, cwe in enumerate(current_cwes, start=2)
     ]
     current = write_fixture_run(tmp_path, "b", candidates)
@@ -319,10 +336,16 @@ def test_strict_match_requires_unique_compatible_line_move(
 def test_match_findings_pairs_line_move(
     tmp_path: Path, match: MatchMode, current_severity: str
 ) -> None:
-    baseline_finding = sample_finding("vuln-0001", "SQL Injection in search", line=40)
+    baseline_finding = sample_finding(
+        "vuln-0001", "SQL Injection in search", line=40, snippet="sink(query, value)"
+    )
     baseline_finding.update(method=" get ", endpoint=" /search ")
     current_finding = sample_finding(
-        "vuln-0002", "SQL Injection in search", line=52, severity=current_severity
+        "vuln-0002",
+        "SQL Injection in search",
+        line=52,
+        severity=current_severity,
+        snippet="sink(query,\n    value)",
     )
     current_finding.update(method="GET", endpoint="/search")
     baseline = write_fixture_run(tmp_path, "a", [baseline_finding])
@@ -340,10 +363,32 @@ def test_match_findings_pairs_line_move(
     assert finding.severity_current == current_severity
 
 
+@pytest.mark.parametrize(
+    ("baseline_snippet", "current_snippet"),
+    [("sink(search)", "sink(billing)"), (None, None)],
+    ids=["different-sinks", "missing-snippets"],
+)
+def test_strict_match_leaves_line_moves_without_matching_snippets_unpaired(
+    tmp_path: Path, baseline_snippet: str | None, current_snippet: str | None
+) -> None:
+    before = sample_finding("vuln-0001", "Finding", line=40, snippet=baseline_snippet)
+    after = sample_finding("vuln-0002", "Finding", line=52, snippet=current_snippet)
+    before.update(method="GET", endpoint="/search")
+    after.update(method="GET", endpoint="/search")
+    baseline = write_fixture_run(tmp_path, "a", [before])
+    current = write_fixture_run(tmp_path, "b", [after])
+
+    diff = compare_runs(baseline, current)
+
+    assert [item.id_current for item in diff.new] == ["vuln-0002"]
+    assert [item.id_baseline for item in diff.fixed] == ["vuln-0001"]
+    assert diff.still_present == []
+
+
 def test_strict_match_leaves_line_moves_on_different_routes_unpaired(tmp_path: Path) -> None:
-    baseline_finding = sample_finding("vuln-0001", "SQL Injection", line=40)
+    baseline_finding = sample_finding("vuln-0001", "SQL Injection", line=40, snippet="sink(value)")
     baseline_finding.update(method="GET", endpoint="/search")
-    current_finding = sample_finding("vuln-0002", "SQL Injection", line=52)
+    current_finding = sample_finding("vuln-0002", "SQL Injection", line=52, snippet="sink(value)")
     current_finding.update(method="POST", endpoint="/billing")
     baseline = write_fixture_run(tmp_path, "a", [baseline_finding])
     current = write_fixture_run(tmp_path, "b", [current_finding])
@@ -391,16 +436,16 @@ def test_strict_match_leaves_ambiguous_line_moves_unpaired(tmp_path: Path) -> No
         tmp_path,
         "a",
         [
-            sample_finding("vuln-0001", "SQL Injection in search", line=40),
-            sample_finding("vuln-0002", "SQL Injection in search", line=60),
+            sample_finding("vuln-0001", "SQL Injection in search", line=40, snippet="sink(value)"),
+            sample_finding("vuln-0002", "SQL Injection in search", line=60, snippet="sink(value)"),
         ],
     )
     current = write_fixture_run(
         tmp_path,
         "b",
         [
-            sample_finding("vuln-0001", "SQL Injection in search", line=52),
-            sample_finding("vuln-0002", "SQL Injection in search", line=72),
+            sample_finding("vuln-0001", "SQL Injection in search", line=52, snippet="sink(value)"),
+            sample_finding("vuln-0002", "SQL Injection in search", line=72, snippet="sink(value)"),
         ],
     )
 
@@ -416,16 +461,16 @@ def test_strict_match_pairs_line_moves_of_same_weakness_by_title(tmp_path: Path)
         tmp_path,
         "a",
         [
-            sample_finding("vuln-0001", "SQL Injection in search", line=40),
-            sample_finding("vuln-0002", "SQL Injection in lookup", line=60),
+            sample_finding("vuln-0001", "SQL Injection in search", line=40, snippet="sink(value)"),
+            sample_finding("vuln-0002", "SQL Injection in lookup", line=60, snippet="sink(value)"),
         ],
     )
     current = write_fixture_run(
         tmp_path,
         "b",
         [
-            sample_finding("vuln-0001", "SQL Injection in search", line=52),
-            sample_finding("vuln-0002", "SQL Injection in lookup", line=72),
+            sample_finding("vuln-0001", "SQL Injection in search", line=52, snippet="sink(value)"),
+            sample_finding("vuln-0002", "SQL Injection in lookup", line=72, snippet="sink(value)"),
         ],
     )
 

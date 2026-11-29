@@ -407,16 +407,43 @@ def test_fail_on_new_for_line_move(
     threshold: str,
     exit_code: int,
 ) -> None:
-    write_fixture_run(tmp_path, "before-fix", [sample_finding("vuln-0001", "Finding", line=40)])
+    write_fixture_run(
+        tmp_path,
+        "before-fix",
+        [sample_finding("vuln-0001", "Finding", line=40, snippet="sink(search)")],
+    )
     write_fixture_run(
         tmp_path,
         "after-fix",
-        [sample_finding("vuln-0002", "Finding", severity=current_severity, line=52)],
+        [
+            sample_finding(
+                "vuln-0002", "Finding", severity=current_severity, line=52, snippet="sink(search)"
+            )
+        ],
     )
     monkeypatch.chdir(tmp_path)
 
     assert run_diff(["before-fix", "after-fix", "--fail-on-new", threshold]) == exit_code
     assert "0 new, 0 fixed, 1 still present" in capsys.readouterr().out
+
+
+def test_fail_on_new_critical_for_different_sink_at_another_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = sample_finding(
+        "vuln-0001", "Finding", severity="critical", line=40, snippet="sink(search)"
+    )
+    after = sample_finding(
+        "vuln-0002", "Finding", severity="critical", line=52, snippet="sink(billing)"
+    )
+    before.update(method="GET", endpoint="/search")
+    after.update(method="GET", endpoint="/search")
+    write_fixture_run(tmp_path, "before-fix", [before])
+    write_fixture_run(tmp_path, "after-fix", [after])
+    monkeypatch.chdir(tmp_path)
+
+    assert run_diff(["before-fix", "after-fix", "--fail-on-new", "critical"]) == 1
+    assert "1 new, 1 fixed, 0 still present" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("baseline", [None, "", "  ", "severe", "unknown"])

@@ -93,7 +93,7 @@ class FindingSnapshot:
     primary: str | None
     class_hash: str | None
     move_key: str | None = None
-    move_key_without_weakness: tuple[str, str, str, str] | None = None
+    move_key_without_weakness: tuple[str, str, str, str, str] | None = None
     weakness: str | None = None
 
 
@@ -343,7 +343,8 @@ def match_findings(
 
     Strict mode pairs within each primary fingerprint group by normalized title,
     then pairs unique line-only moves by weakness, normalized title, first
-    code file, method, and endpoint. Among the remaining findings, it retries
+    code file, method, and endpoint, requiring a matching first-location code
+    snippet. Among the remaining findings, it retries
     without weakness in the key when each side has a unique candidate and
     their weaknesses match or one is missing.
     Class mode tries primary fingerprint, normalized title, then location within
@@ -422,11 +423,14 @@ def _snapshot(report: dict[str, Any]) -> FindingSnapshot:
     move_key = None
     move_key_without_weakness = None
     if locations:
-        uri = locations[0]["physicalLocation"]["artifactLocation"]["uri"]
-        method = str(report.get("method") or "").strip().upper()
-        endpoint = str(report.get("endpoint") or "").strip()
-        move_key_without_weakness = (_normalized_title(title), uri, method, endpoint)
-        move_key = json.dumps([weakness, *move_key_without_weakness])
+        physical_location = locations[0]["physicalLocation"]
+        snippet = " ".join(physical_location["region"].get("snippet", {}).get("text", "").split())
+        if snippet:
+            uri = physical_location["artifactLocation"]["uri"]
+            method = str(report.get("method") or "").strip().upper()
+            endpoint = str(report.get("endpoint") or "").strip()
+            move_key_without_weakness = (_normalized_title(title), uri, method, endpoint, snippet)
+            move_key = json.dumps([weakness, *move_key_without_weakness])
     return FindingSnapshot(
         id=str(report.get("id") or ""),
         title=title,
