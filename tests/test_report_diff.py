@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from strix.interface.diff_cli import _new_findings_fail
+from strix.report.coverage import build_coverage_document, write_coverage
 from strix.report.diff import (
     DiffError,
     _redact_target,
@@ -17,7 +18,6 @@ from strix.report.diff import (
     match_findings,
     resolve_run_spec,
 )
-from strix.report.coverage import build_coverage_document, write_coverage
 from strix.report.sarif import fingerprints_for_finding, write_sarif
 from strix.report.state import ReportState
 from strix.report.writer import read_run_record, write_run_record, write_vulnerabilities
