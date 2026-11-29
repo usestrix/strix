@@ -57,7 +57,8 @@ def write_fixture_run(
     *,
     under_strix_runs: bool = True,
     targets: list[str] | None = None,
-    scan_mode: str = "quick",
+    scan_mode: str | None = "quick",
+    omit_scan_mode: bool = False,
     start_time: str = "2026-11-01T10:00:00+00:00",
     status: str = "completed",
 ) -> Path:
@@ -72,7 +73,7 @@ def write_fixture_run(
             "start_time": start_time,
             "end_time": start_time if status == "completed" else None,
             "status": status,
-            "scan_mode": scan_mode,
+            **({} if omit_scan_mode else {"scan_mode": scan_mode}),
             "targets_info": [
                 {"original": target} for target in (targets or ["https://app.example.com"])
             ],
@@ -951,24 +952,41 @@ def test_compare_runs_matches_withdrawals_one_to_one(
 
 
 @pytest.mark.parametrize(
-    ("baseline_mode", "current_mode", "narrowed"),
-    [("deep", "quick", True), ("standard", "quick", True), ("quick", "deep", False)],
+    ("baseline_mode", "current_mode", "narrowed", "omit_scan_mode"),
+    [
+        ("deep", "quick", True, False),
+        ("standard", "quick", True, False),
+        ("quick", "deep", False, False),
+        ("quick", "quick", False, False),
+        ("deep", "deep", False, False),
+        pytest.param(None, None, True, True, id="absent"),
+        pytest.param(None, None, True, False, id="null"),
+        pytest.param("", "", True, False, id="blank"),
+        pytest.param("custom", "custom", True, False, id="unknown"),
+    ],
 )
-def test_compare_runs_narrower_scan_mode_marks_missing_findings_not_rechecked(
-    tmp_path: Path, baseline_mode: str, current_mode: str, narrowed: bool
+def test_compare_runs_scan_mode_coverage(
+    tmp_path: Path,
+    baseline_mode: str | None,
+    current_mode: str | None,
+    narrowed: bool,
+    omit_scan_mode: bool,
 ) -> None:
     baseline = write_fixture_run(
         tmp_path,
         "a",
         [sample_finding("vuln-0001", "SQL Injection in get_user")],
         scan_mode=baseline_mode,
+        omit_scan_mode=omit_scan_mode,
     )
-    current = write_fixture_run(tmp_path, "b", [], scan_mode=current_mode)
+    current = write_fixture_run(
+        tmp_path, "b", [], scan_mode=current_mode, omit_scan_mode=omit_scan_mode
+    )
 
     diff = compare_runs(baseline, current)
 
     assert diff.scope_narrowed is narrowed
-    assert len(diff.not_rechecked) == (1 if narrowed else 0)
+    assert [item.id_baseline for item in diff.not_rechecked] == (["vuln-0001"] if narrowed else [])
     assert len(diff.fixed) == (0 if narrowed else 1)
 
 

@@ -259,6 +259,36 @@ def test_fail_on_new_high_for_deep_baseline_and_quick_retest(
     assert "0 new, 0 fixed, 0 still present, 1 not re-checked" in out
 
 
+@pytest.mark.parametrize(
+    ("scan_mode", "omit_scan_mode"),
+    [
+        pytest.param(None, True, id="absent"),
+        pytest.param(None, False, id="null"),
+        pytest.param("", False, id="blank"),
+        pytest.param("custom", False, id="unknown"),
+    ],
+)
+def test_fail_on_new_high_for_unknown_scan_modes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    scan_mode: str | None,
+    omit_scan_mode: bool,
+) -> None:
+    write_fixture_run(
+        tmp_path,
+        "before-fix",
+        [sample_finding("vuln-0001", "SQL Injection in get_user")],
+        scan_mode=scan_mode,
+        omit_scan_mode=omit_scan_mode,
+    )
+    write_fixture_run(tmp_path, "after-fix", [], scan_mode=scan_mode, omit_scan_mode=omit_scan_mode)
+    monkeypatch.chdir(tmp_path)
+
+    assert run_diff(["before-fix", "after-fix", "--fail-on-new", "high"]) == 1
+    assert "0 new, 0 fixed, 0 still present, 1 not re-checked" in capsys.readouterr().out
+
+
 def test_fail_on_new_critical_passes_when_new_is_high(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

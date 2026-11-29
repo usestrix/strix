@@ -153,7 +153,7 @@ class RunDiff:
 
     @property
     def scope_narrowed(self) -> bool:
-        """Whether the current run used a narrower or unknown scan mode."""
+        """Whether the current scan mode is narrower or either scan mode is unknown."""
         return not _covers_scan_mode(self.current.scan_mode, self.baseline.scan_mode)
 
     @property
@@ -288,8 +288,6 @@ def compare_runs(
 
 def _covers_scan_mode(current: str, baseline: str) -> bool:
     """Whether a run in *current* scan mode re-checks a *baseline* scan's scope."""
-    if current.strip().lower() == baseline.strip().lower():
-        return True
     current_rank = _SCAN_MODE_RANK.get(current.strip().lower())
     baseline_rank = _SCAN_MODE_RANK.get(baseline.strip().lower())
     return current_rank is not None and baseline_rank is not None and current_rank >= baseline_rank
