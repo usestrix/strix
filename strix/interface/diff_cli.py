@@ -101,6 +101,10 @@ def run_diff(argv: list[str]) -> int:
     # pass a regression gate.
     if args.fail_on_new and diff.scope_narrowed:
         return 1
+    # A baseline finding the re-test could not settle (an ambiguous
+    # withdrawal) is unknown, not fixed, so it cannot pass the gate either.
+    if args.fail_on_new and diff.not_rechecked:
+        return 1
     if args.fail_on_new and _new_findings_fail(diff, args.fail_on_new):
         return 1
     return 0

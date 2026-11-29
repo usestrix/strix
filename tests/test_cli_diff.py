@@ -459,6 +459,32 @@ def test_incomplete_retest_reports_not_rechecked_and_fails_gate(
     assert "not re-checked, not fixed" in output
 
 
+def test_completed_retest_with_ambiguous_withdrawal_fails_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    write_fixture_run(
+        tmp_path,
+        "before-fix",
+        [
+            sample_finding("vuln-0001", "SQL Injection in get_user", file="app1.py"),
+            sample_finding("vuln-0002", "SQL Injection in get_user", file="app2.py"),
+        ],
+    )
+    state = ReportState(run_name="after-fix")
+    state.run_record["scan_mode"] = "quick"
+    state.run_record["targets_info"] = [{"original": "https://app.example.com"}]
+    report_id = state.add_vulnerability_report(title="SQL Injection in get_user", severity="high")
+    assert report_id
+    assert state.delete_vulnerability_report(report_id, delete_reason="Not exploitable.")
+    state.save_run_data(mark_complete=True)
+
+    assert run_diff(["before-fix", "after-fix", "--fail-on-new", "high"]) == 1
+    output = capsys.readouterr().out
+    assert "Not re-checked (2)" in output
+    assert "2 not re-checked" in output
+
+
 def test_incomplete_retest_exits_one_without_fail_on_new(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
