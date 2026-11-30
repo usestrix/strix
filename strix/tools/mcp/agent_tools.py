@@ -228,7 +228,9 @@ async def get_mcp_tool_schema(
     connection: str,
     tool: str,
 ) -> dict[str, Any] | str:
-    """Return one MCP tool's exact input schema.
+    """Return one MCP tool's input schema and any server-provided annotations.
+
+    Annotations are optional metadata hints, not guarantees about tool behavior.
 
     Args:
         connection: The connection name exactly as reported by ``list_mcps``.
