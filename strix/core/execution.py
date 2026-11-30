@@ -621,6 +621,13 @@ async def _run_until_lifecycle(
                 await coordinator.reset_recovery(agent_id)
                 return result
             await coordinator.consume_pending(agent_id)
+            # A stop can land while the drain awaits the session write.
+            if (
+                not coordinator.budget_stopped
+                and await _agent_status(coordinator, agent_id) != "running"
+            ):
+                await coordinator.reset_recovery(agent_id)
+                return result
             if session is not None:
                 input_data = []
             continue
