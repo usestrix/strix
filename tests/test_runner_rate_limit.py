@@ -45,6 +45,7 @@ async def test_persistent_rate_limit_stops_gracefully(
             extra_headers=None,
             extra_body=None,
         ),
+        root=types.SimpleNamespace(model=None, api_key=None, reasoning_effort=None),
         runtime=types.SimpleNamespace(max_context_images=3),
         telemetry=types.SimpleNamespace(run_record_timings=False),
     )

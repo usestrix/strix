@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 _DEFAULT_PATH: Path = Path.home() / ".strix" / "cli-config.json"
 _override: Path | None = None
 _cached: Settings | None = None
+# Values given on the command line for this process only: they win over the
+# environment and the config file, and ``persist_current`` never saves them.
+_run_overrides: dict[str, dict[str, Any]] = {}
 
 # Model, API key, and API base describe one provider connection. When the shell
 # changes any of them, the stored values of the others no longer belong together
@@ -43,6 +46,8 @@ def load_settings() -> Settings:
     if _cached is None:
         source_path = _override or _DEFAULT_PATH
         init_kwargs: dict[str, Any] = _read_json_overrides(source_path)
+        for sub_name, values in _run_overrides.items():
+            init_kwargs[sub_name] = {**init_kwargs.get(sub_name, {}), **values}
         _cached = Settings(**init_kwargs)
         logger.debug(
             "load_settings: resolved (override=%s, file_used=%s, json_keys=%d)",
@@ -59,6 +64,13 @@ def apply_config_override(path: Path) -> None:
     _override = path
     _cached = None
     logger.info("config override applied: %s", path)
+
+
+def apply_run_override(section: str, field: str, value: Any) -> None:
+    """Set ``Settings.<section>.<field>`` for this process only and invalidate the cache."""
+    global _cached  # noqa: PLW0603
+    _run_overrides.setdefault(section, {})[field] = value
+    _cached = None
 
 
 def persist_current() -> None:

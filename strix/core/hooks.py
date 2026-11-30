@@ -169,6 +169,7 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         self,
         *,
         model: str,
+        root_model: str | None = None,
         max_budget_usd: float | None = None,
         max_turns: int | None = None,
         interactive: bool = False,
@@ -181,6 +182,8 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         if budget_policy not in ("stop", "pause"):
             raise ValueError(f"unknown budget_policy: {budget_policy!r}")
         self._model = model
+        # The root agent's model when it differs from the one sub-agents run on.
+        self._root_model = root_model or model
         self._max_budget_usd = max_budget_usd
         self._budget_increment = max_budget_usd
         self._max_turns = max_turns
@@ -411,13 +414,15 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         agent_id = ctx.get("agent_id")
         if not isinstance(agent_id, str) or not agent_id:
             agent_id = agent_name or "unknown"
+        is_root = ctx.get("parent_id") is None
 
         try:
             report_state.record_sdk_usage(
                 agent_id=agent_id,
                 agent_name=agent_name,
-                model=self._model,
+                model=self._root_model if is_root else self._model,
                 usage=response.usage,
+                is_root=is_root,
             )
         except Exception:
             logger.exception("failed to record SDK usage for agent %s", agent_id)
@@ -438,7 +443,6 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
                 raise BudgetExceededError(
                     f"Token budget of ${self._max_budget_usd:.2f} exceeded (spent ${cost:.4f})"
                 )
-            is_root = ctx.get("parent_id") is None
             if not self._interactive and not is_root:
                 reserve_limit = self._max_budget_usd * _SUBAGENT_BUDGET_RESERVE
                 if cost >= reserve_limit:

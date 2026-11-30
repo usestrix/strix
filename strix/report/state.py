@@ -646,6 +646,7 @@ class ReportState:
         usage: "Usage | None",
         agent_name: str | None = None,
         model: str | None = None,
+        is_root: bool = False,
     ) -> None:
         """Record SDK-native token usage for one completed model run/cycle."""
         if self._llm_usage.record(
@@ -653,6 +654,7 @@ class ReportState:
             agent_name=agent_name,
             model=model,
             usage=usage,
+            is_root=is_root,
         ):
             self.save_run_data()
 

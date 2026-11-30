@@ -74,6 +74,14 @@ strix (--target <target> | --target-list <path>) [options]
   Path to a custom config file (JSON) to use instead of `~/.strix/cli-config.json`.
 </ParamField>
 
+<ParamField path="--root-model" type="string">
+  Run the root agent on this model for this run, in the same format as
+  `STRIX_LLM`. Sub-agents stay on `STRIX_LLM`. Overrides `STRIX_ROOT_LLM` and is
+  not saved to the config file, so pass it again when resuming. See
+  [Configuration](/advanced/configuration) for the root agent's API key,
+  reasoning effort and prices.
+</ParamField>
+
 <ParamField path="--max-budget" type="number">
   Maximum LLM spend in USD for the whole scan, counted cumulatively across the
   root agent and every child agent. The budget is checked after each model
@@ -147,6 +155,9 @@ strix -n --target ./ --scan-mode quick --fail-on high
 
 # Cap cost and per-agent turns
 strix --target https://example.com --max-budget 25 --max-turns 300
+
+# Plan and report with a stronger root model, run sub-agents on STRIX_LLM
+strix --target https://example.com --root-model openrouter/anthropic/claude-opus-4.7
 
 # Force diff-scope against a specific base ref
 strix -n --target ./ --scan-mode quick --scope-mode diff --diff-base origin/main

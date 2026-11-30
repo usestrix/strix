@@ -140,6 +140,40 @@ class DedupeSettings(BaseSettings):
         return _lowercase(value)
 
 
+class RootSettings(BaseSettings):
+    """Optional overrides for the root agent only; sub-agents stay on ``STRIX_LLM``.
+
+    Unset fields fall back to the main model's: ``STRIX_LLM``, ``LLM_API_KEY``
+    and ``STRIX_REASONING_EFFORT``. The endpoint (``LLM_API_BASE``) is shared.
+    """
+
+    model_config = _BASE_CONFIG
+
+    model: str | None = Field(default=None, alias="STRIX_ROOT_LLM")
+    api_key: str | None = Field(default=None, alias="ROOT_LLM_API_KEY", repr=False)
+    reasoning_effort: ReasoningEffort | None = Field(
+        default=None,
+        alias="STRIX_ROOT_REASONING_EFFORT",
+    )
+    input_cost_per_mtok: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False, alias="STRIX_ROOT_LLM_INPUT_COST_PER_MTOK"
+    )
+    output_cost_per_mtok: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False, alias="STRIX_ROOT_LLM_OUTPUT_COST_PER_MTOK"
+    )
+    cached_input_cost_per_mtok: float | None = Field(
+        default=None,
+        ge=0,
+        allow_inf_nan=False,
+        alias="STRIX_ROOT_LLM_CACHED_INPUT_COST_PER_MTOK",
+    )
+
+    @field_validator("reasoning_effort", mode="before")
+    @classmethod
+    def _normalize_case(cls, value: object) -> object:
+        return _lowercase(value)
+
+
 class ContextSettings(BaseSettings):
     """Context-window management: per-tool-output caps and history compaction."""
 
@@ -231,6 +265,7 @@ class Settings(BaseSettings):
 
     llm: LlmSettings = Field(default_factory=LlmSettings)
     dedupe: DedupeSettings = Field(default_factory=DedupeSettings)
+    root: RootSettings = Field(default_factory=RootSettings)
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
     context: ContextSettings = Field(default_factory=ContextSettings)
     telemetry: TelemetrySettings = Field(default_factory=TelemetrySettings)

@@ -13,6 +13,7 @@ Public surface:
 
 from strix.config.loader import (
     apply_config_override,
+    apply_run_override,
     load_settings,
     persist_current,
 )
@@ -21,6 +22,7 @@ from strix.config.settings import (
     DedupeSettings,
     IntegrationSettings,
     LlmSettings,
+    RootSettings,
     RuntimeSettings,
     Settings,
     TelemetrySettings,
@@ -32,10 +34,12 @@ __all__ = [
     "DedupeSettings",
     "IntegrationSettings",
     "LlmSettings",
+    "RootSettings",
     "RuntimeSettings",
     "Settings",
     "TelemetrySettings",
     "apply_config_override",
+    "apply_run_override",
     "load_settings",
     "persist_current",
 ]
