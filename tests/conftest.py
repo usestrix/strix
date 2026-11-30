@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from strix.interface.tui import approval_history
+
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -151,3 +153,13 @@ def assert_secret_file_permissions() -> Callable[[Path], None]:
         )
 
     return _assert
+
+
+@pytest.fixture(autouse=True)
+def _isolate_approval_history(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Keep approval history out of the developer's real ``~/.strix``."""
+    monkeypatch.setattr(
+        approval_history, "HISTORY_DIR", tmp_path_factory.mktemp("approval-history")
+    )
