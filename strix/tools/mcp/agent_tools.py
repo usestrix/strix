@@ -250,12 +250,18 @@ async def get_mcp_tool_schema(
             f"Unknown tool {tool!r} on MCP connection {connection!r}. "
             "Call search_mcp_tools to find an available tool."
         )
-    return {
+    result = {
         "connection": connection,
         "name": match.name,
         "description": (match.description or "").strip() or None,
         "input_schema": match.inputSchema or {"type": "object"},
     }
+    if match.annotations is not None:
+        result["annotations"] = match.annotations.model_dump(
+            exclude_none=True,
+            by_alias=True,
+        )
+    return result
 
 
 @guard_function_tool
