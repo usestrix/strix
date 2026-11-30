@@ -335,8 +335,7 @@ COPY --from=gobuilder --chown=pentester:pentester /out/bin/ /home/pentester/go/b
 COPY --from=gobuilder /out/gitleaks/gitleaks /usr/local/bin/gitleaks
 
 # Strix-authored rules that close gaps in the community ruleset.
-COPY containers/opengrep-rules/ /opt/opengrep-rules/strix/
-RUN chmod -R a+rX /opt/opengrep-rules/strix
+COPY --link --chmod=a+rX containers/opengrep-rules/ /opt/opengrep-rules/strix/
 
 USER pentester
 WORKDIR /workspace
