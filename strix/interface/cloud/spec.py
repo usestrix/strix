@@ -55,12 +55,14 @@ def _q(*names: str) -> tuple[P, ...]:
 _ACTION_APPROVALS = P(
     "action_approvals",
     "json",
-    help="Pentest-only approval checks as a JSON object: enabled (default false), mode auto or ask "
+    help="The API rejects enabled: true with 400 at this time. It accepts enabled: false. "
+    "Pentest-only approval settings as a JSON object: enabled (default false), mode auto or ask "
     "(default ask), timeout_seconds above 0 (default 300), on_timeout block or allow "
-    "(default block). Supply-chain scans and schedules reject enabled: true.",
+    "(default block).",
 )
 
 _APPROVAL_DECISION_HELP = (
+    "Action approvals are not available at this time, so new scans do not ask for approval. "
     "Requires scans:approve and a personal API token. "
     "Only a current workspace member with scan access can decide. "
     "The engine accepts the first decision. Later decisions or decisions after the deadline "
@@ -242,6 +244,8 @@ SPEC: dict[str, dict[str, Cmd]] = {
             "GET",
             "/scans/{scanId}/approvals",
             "List pending approvals and the 100 most recently settled ones. Requires scans:read. "
+            "Action approvals are not available at this time, "
+            "so new scans do not ask for approval. "
             "When truncated is true, read the whole action on its step in the scan "
             "before you approve it.",
         ),
@@ -579,7 +583,8 @@ SPEC: dict[str, dict[str, Cmd]] = {
             "POST",
             "/schedules",
             "Create a scan schedule. Use --data for every scans start field, "
-            "including action_approvals.",
+            "including action_approvals. The API rejects action_approvals with enabled: true "
+            "with 400 at this time. It accepts enabled: false.",
             idempotent=True,
         ),
         "get": Cmd("GET", "/schedules/{scheduleId}", "Get one schedule."),
@@ -935,7 +940,8 @@ SPEC: dict[str, dict[str, Cmd]] = {
                     "slack_notify_action_approvals",
                     "bool",
                     help="Post actions that need approval to Slack so channel members can "
-                    "approve or deny them. Off by default.",
+                    "approve or deny them. Off by default. "
+                    "This setting has no effect while action approvals are not available.",
                 ),
                 P("slack_notify_scan_complete", "bool", help="Post scan completion to Slack."),
                 P("slack_notify_status_change", "bool", help="Post status changes to Slack."),

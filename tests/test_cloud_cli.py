@@ -192,15 +192,28 @@ def test_action_approvals_human_output(
 def test_action_approval_help(capsys: Any) -> None:
     for verb in ("approve", "deny"):
         assert cloud.run_cloud(["scans", verb, "--help"]) == 0
-        output = capsys.readouterr().out
-        for text in ("scans:approve", "personal API token", "409", "502", "503"):
+        output = " ".join(capsys.readouterr().out.split())
+        for text in ("scans:approve", "personal API token", "409", "502", "503", "not available"):
             assert text in output
+        assert "new scans do not ask for approval" in SPEC["scans"][verb].help
     help_text = SPEC["scans"]["approvals"].help
     assert all(text in help_text for text in ("100", "scans:read", "truncated", "whole action"))
+    assert "not available at this time, so new scans do not ask for approval" in help_text
     for group, verb in (("scans", "start"), ("schedules", "update")):
         param = next(p for p in SPEC[group][verb].body if p.name == "action_approvals")
         assert param.kind == "json"
         assert all(t in param.help for t in ("false", "auto", "ask", "300", "block", "allow"))
+        assert "rejects enabled: true with 400 at this time" in param.help
+        assert "accepts enabled: false" in param.help
+    create_help = SPEC["schedules"]["create"].help
+    assert "rejects action_approvals with enabled: true with 400 at this time" in create_help
+    assert "accepts enabled: false" in create_help
+    slack_param = next(
+        p
+        for p in SPEC["integrations"]["settings update"].body
+        if p.name == "slack_notify_action_approvals"
+    )
+    assert "has no effect while action approvals are not available" in slack_param.help
 
 
 @pytest.mark.parametrize("status", [409, 502, 503])
