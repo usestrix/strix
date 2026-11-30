@@ -594,7 +594,16 @@ SPEC: dict[str, dict[str, Cmd]] = {
             "Update a schedule. Use --data for fields that have no option.",
             body=(
                 P("action", help="Lifecycle action, for example pause or resume."),
-                _ACTION_APPROVALS,
+                P(
+                    "action_approvals",
+                    "json",
+                    help="Turning approvals on returns 400 at this time. "
+                    "A schedule that already has approvals enabled can send enabled: true back. "
+                    "Its scans still run with approvals off. "
+                    "JSON object: enabled (default false), mode auto or ask (default ask), "
+                    "timeout_seconds above 0 (default 300), "
+                    "on_timeout block or allow (default block).",
+                ),
                 P("cron_expression", help="Cron expression for the schedule."),
                 P("timezone", help="Time zone for the cron expression."),
                 P("name", help="Display name of the schedule."),

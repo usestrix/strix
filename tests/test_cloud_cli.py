@@ -203,8 +203,18 @@ def test_action_approval_help(capsys: Any) -> None:
         param = next(p for p in SPEC[group][verb].body if p.name == "action_approvals")
         assert param.kind == "json"
         assert all(t in param.help for t in ("false", "auto", "ask", "300", "block", "allow"))
-        assert "rejects enabled: true with 400 at this time" in param.help
-        assert "accepts enabled: false" in param.help
+        if group == "scans":
+            assert "rejects enabled: true with 400 at this time" in param.help
+            assert "accepts enabled: false" in param.help
+        else:
+            assert "Turning approvals on returns 400 at this time" in param.help
+            assert "already has approvals enabled can send enabled: true back" in param.help
+            assert "Its scans still run with approvals off" in param.help
+            assert cloud.run_cloud(["schedules", "update", "--help"]) == 0
+            output = " ".join(capsys.readouterr().out.split())
+            assert "Turning approvals on returns 400 at this time" in output
+            assert "already has approvals enabled can send enabled: true back" in output
+            assert "Its scans still run with approvals off" in output
     create_help = SPEC["schedules"]["create"].help
     assert "rejects action_approvals with enabled: true with 400 at this time" in create_help
     assert "accepts enabled: false" in create_help
