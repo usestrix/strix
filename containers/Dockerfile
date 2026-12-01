@@ -264,6 +264,39 @@ RUN pipx install bandit
 
 RUN npm install -g jshint
 
+# Fork-only EVM tooling for hybrid web2/web3 targets (skills web3/* and
+# tooling/foundry_fork). The real Foundry binaries live outside PATH; `cast` and
+# `forge` resolve to strix-evm-guard, which refuses to broadcast a transaction to
+# anything but a local fork (loopback or STRIX_EVM_FORK_HOSTS) and refuses
+# contract verification. `anvil` is linked directly: it only serves the fork.
+USER root
+ARG FOUNDRY_VERSION=v1.10.1
+ARG FOUNDRY_SHA256_X86=577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc
+ARG FOUNDRY_SHA256_AARCH64=a040ac0f6ec0953ede57a7a130d46b43f185a5167feb69856e37ef03710b230d
+COPY containers/evm-guard/strix_evm_guard.py /usr/local/bin/strix-evm-guard
+RUN set -eux; \
+    case "$(uname -m)" in \
+        x86_64) FOUNDRY_ARCH="amd64"; FOUNDRY_SHA256="${FOUNDRY_SHA256_X86}" ;; \
+        aarch64|arm64) FOUNDRY_ARCH="arm64"; FOUNDRY_SHA256="${FOUNDRY_SHA256_AARCH64}" ;; \
+        *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/foundry-rs/foundry/releases/download/${FOUNDRY_VERSION}/foundry_${FOUNDRY_VERSION}_linux_${FOUNDRY_ARCH}.tar.gz" -o /tmp/foundry.tgz; \
+    echo "${FOUNDRY_SHA256}  /tmp/foundry.tgz" | sha256sum -c -; \
+    mkdir -p /opt/foundry/bin; \
+    tar -xzf /tmp/foundry.tgz -C /opt/foundry/bin; \
+    rm -f /tmp/foundry.tgz; \
+    chmod 0755 /usr/local/bin/strix-evm-guard /opt/foundry/bin/*; \
+    ln -sf /opt/foundry/bin/anvil /usr/local/bin/anvil; \
+    ln -sf strix-evm-guard /usr/local/bin/cast; \
+    ln -sf strix-evm-guard /usr/local/bin/forge; \
+    anvil --version; cast --version; forge --version; \
+    if cast publish 0x00 --rpc-url https://rpc.invalid; then exit 1; fi
+
+USER pentester
+ARG SLITHER_VERSION=0.11.6
+RUN pipx install "slither-analyzer==${SLITHER_VERSION}" && \
+    slither --version
+
 USER root
 
 RUN apt-get autoremove -y && \

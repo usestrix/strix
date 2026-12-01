@@ -1,0 +1,79 @@
+---
+title: "Hybrid Web2/Web3 Targets"
+description: "Scan fintech and crypto products whose web app, backend and smart contracts move the same money"
+---
+
+Products such as a smart-wallet app with a debit card, bank deposits, cashback and stablecoin balances keep one set of books off-chain (ledger, card holds, KYC tiers, withdrawal allowlists, webhooks) and another on-chain (token balances, smart-account signatures, session keys). Their most damaging bugs sit where the two are supposed to agree: a card hold that only exists in the ledger while the tokens can still be moved on-chain, a deposit webhook credited twice, a withdrawal allowlist the smart account never enforces.
+
+Strix ships a skill pack and tooling for these products. Nothing needs to be enabled: when the target looks like one, the root agent loads the `hybrid_web3_coordination` playbook and splits the work into web/API agents, contract agents and a dedicated **seam analyst**.
+
+<Warning>
+Scan only systems you are authorized to test. Every state-changing on-chain action runs on a local `anvil` fork inside the sandbox; public RPC URLs are used read-only. Use test accounts, the card issuer's sandbox and the KYC provider's test identities — never real funds or real card transactions.
+</Warning>
+
+## What is included
+
+| Skill | Covers |
+|---|---|
+| `hybrid_web3_coordination` | Root playbook: value-flow and seam map, threat model with a named source of truth, agent split, per-seam coverage |
+| `ledger_reconciliation` | Ledger vs on-chain balance drift, credit before finality, decimals, overdraft, cash/crypto mode |
+| `deposit_crediting` | Confirmations and reorgs, Transfer parsing, fake tokens, on-ramp/bank/card webhook spoofing and replay, idempotency |
+| `card_onchain_race` | Card authorization hold vs concurrent on-chain spend, reversals, refunds after withdrawal |
+| `rewards_refunds_fx` | Cashback on reversed spend, refund > capture, rounding direction, stale or replayed FX quotes |
+| `smart_account_wallets` | ERC-4337 / EIP-7702 accounts, session keys, paymasters, signature and permit replay, allowlist bypass |
+| `custody_kyc_boundary` | IDOR on wallets, cards, IBANs and deposit addresses; KYC tier enforcement; key and MPC-share exposure |
+| `signing_ux_trust` | What the app shows vs what it signs; backend-built calldata, UserOps and EIP-712 payloads |
+| `foundry_fork` (tooling) | `anvil` / `cast` / `forge` / `slither` on a pinned fork |
+
+The sandbox image includes Foundry and Slither. `cast` and `forge` are wrapped by a guard that refuses to broadcast a transaction to anything but a loopback host (or a host you list in `STRIX_EVM_FORK_HOSTS`), refuses `--flashbots`, and refuses contract verification. The guard is defence in depth; the skills instruct agents to stay on the fork regardless.
+
+## Running a scan
+
+Give Strix every surface of the product in one run, plus the context the seam analyst needs:
+
+```bash
+strix -n \
+  -t https://staging.wallet.example \
+  -t ./wallet-backend \
+  -t ./wallet-contracts \
+  --instruction-file ./engagement.md \
+  --scan-mode deep
+```
+
+A useful `engagement.md` names, for each chain, the deployed contract addresses (account factory, implementation, paymaster, tokens, settlement), a read-only RPC URL the agents may fork from, a pinned block, two test accounts with their credentials, the card issuer sandbox and how to simulate authorizations, and what is out of scope (third-party token contracts, the real card network, production).
+
+To force the pack regardless of what the root agent infers, preload it:
+
+```bash
+strix -n -t ... --skills hybrid_web3_coordination
+```
+
+## The web2→web3 flow
+
+The pack's main pattern is an app that manages a wallet for its users (or for itself) where an API can hand out signing power — key export, recovery, MPC shares, session keys, a relayer that signs whatever the API builds — and that wallet holds allowances or privileged roles on-chain. Strix works it in three steps:
+
+1. **Asset map.** Every agent records wallet-related artifacts with `record_web3_asset` (wallet and deposit addresses, key export/recovery/MPC-share endpoints, session-key APIs, signer services, relayers, paymasters, signing actions, contracts). The map is shared across agents and saved as `web3_assets.json` in the run's state directory. Key material itself is never stored: values that look like private keys, extended keys or PEM blocks are redacted on write.
+2. **Privilege expansion.** For each address, `evm_address_privileges` lists the allowances it holds and grants (ERC-20/721, Permit2), AccessControl roles, ownerships, Safe ownership/modules and proxy-admin rights; `evm_inspect_contract`, `evm_fetch_source` and `evm_slither` describe the contracts it reaches. `list_web3_assets` joins both sides and lists the branches: recoverable wallets with their on-chain privileges.
+3. **Branch exploration.** The root agent spawns one agent per branch. Each proves the web2 step against staging with test accounts and the on-chain impact on the fork with `evm_simulate` (impersonating the address, with a before/after balance diff) or `evm_forge_poc`. A chained finding is filed as one report whose severity reflects the combined impact.
+
+Recovered key material is evidence only: agents are instructed never to sign with it, store it or send it anywhere, and to redact it in reports.
+
+## Native EVM tools
+
+Agents spawned with any `web3/*` skill or `foundry_fork` get these tools; they run inside the sandbox and return JSON:
+
+| Tool | Purpose |
+|---|---|
+| `evm_fork` | Start/stop/reset a named anvil fork pinned to a block (loopback only) |
+| `evm_inspect_contract` | Code, proxy slots, owner/admin, Safe owners/modules, role and timelock members |
+| `evm_call`, `evm_decode` | Typed reads; calldata, transaction and log decoding |
+| `evm_fetch_source` | Verified source and ABI from Sourcify, then Etherscan v2 if `ETHERSCAN_API_KEY` is set on the host |
+| `evm_address_privileges` | Allowances, Permit2, roles, ownerships, admin rights of one address, as graph edges |
+| `evm_simulate` | Impersonated transaction on the fork with before/after balance diff |
+| `evm_slither`, `evm_forge_poc` | Static triage of fetched source; Foundry PoC tests against the fork |
+
+No tool accepts a private key: transactions on the fork use anvil impersonation, and the simulation and PoC tools refuse anything but a fork they started. Reads against a public RPC URL you provide are allowed; writes are not.
+
+## Reading the results
+
+Besides the usual findings, the report's coverage table lists one row per seam and risk (surfaces named `seam:<flow>/<asset>`, for example `seam:card-hold/eurc`). A seam with no row was not tested; `needs_follow_up` rows say what blocked the test — often a missing test account, sandbox or RPC.
