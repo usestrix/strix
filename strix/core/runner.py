@@ -64,6 +64,7 @@ from strix.report.state import get_global_report_state
 from strix.runtime import session_manager
 from strix.telemetry import set_scan_phase
 from strix.telemetry.logging import set_scan_id, setup_scan_logging
+from strix.tools.evm import EVM_TOOLS_CONTEXT_KEY, agent_has_evm_tools
 from strix.tools.finish.tool import finish_scan
 from strix.tools.output_store import (
     WORKSPACE_SPILL_DIR,
@@ -701,6 +702,7 @@ async def run_strix_scan(
             "max_context_images": settings.runtime.max_context_images,
             "supports_images": supports_images,
             "coverage_tools": coverage_tools,
+            EVM_TOOLS_CONTEXT_KEY: agent_has_evm_tools(root_agent),
             SUBAGENT_TURN_LIMITS_KEY: dict(subagent_turn_limits or {}),
             # Children copy this dict, so every agent of the scan runs on this engine.
             ENGINE_KEY: engine,

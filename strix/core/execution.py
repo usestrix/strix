@@ -52,6 +52,7 @@ from strix.llm.claude_code.errors import (
 )
 from strix.llm.compaction import is_context_overflow, maybe_compact
 from strix.skills import skill_turn_limit
+from strix.tools.evm import EVM_TOOLS_CONTEXT_KEY, agent_has_evm_tools
 
 
 if TYPE_CHECKING:
@@ -1225,6 +1226,7 @@ async def _start_child_runner(
     child_ctx["agent_id"] = child_id
     child_ctx["parent_id"] = parent_id
     child_ctx["task"] = task
+    child_ctx[EVM_TOOLS_CONTEXT_KEY] = agent_has_evm_tools(child_agent)
     child_ctx[TURN_LIMIT_KEY] = skill_turn_limit(
         skills, parent_ctx.get(SUBAGENT_TURN_LIMITS_KEY) or {}
     )

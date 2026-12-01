@@ -42,7 +42,7 @@ from strix.tools.agents_graph.tools import (
 )
 from strix.tools.coverage.tools import list_coverage, record_coverage, update_coverage
 from strix.tools.credentials import CREDENTIAL_TOOLS
-from strix.tools.evm import EVM_TOOLS
+from strix.tools.evm import EVM_TOOLS, is_evm_skill
 from strix.tools.finish.tool import finish_scan
 from strix.tools.load_skill.tool import load_skill
 from strix.tools.mcp import (
@@ -781,26 +781,10 @@ _PROXY_TOOLS: tuple[Tool, ...] = (
     view_sitemap_entry,
     scope_rules,
 )
-# Skills whose agents get the native EVM tools (contract reads, privilege
-# expansion, fork simulation). Other agents keep a smaller toolset; they still
-# record wallet artifacts in the shared web3 asset map.
-EVM_SKILLS: frozenset[str] = frozenset(
-    {
-        "hybrid_web3_coordination",
-        "ledger_reconciliation",
-        "deposit_crediting",
-        "card_onchain_race",
-        "rewards_refunds_fx",
-        "smart_account_wallets",
-        "custody_kyc_boundary",
-        "signing_ux_trust",
-        "foundry_fork",
-    }
-)
 
 
 def _wants_evm_tools(skills: Sequence[str] | None) -> bool:
-    return any(skill.rsplit("/", 1)[-1] in EVM_SKILLS for skill in skills or ())
+    return any(is_evm_skill(skill) for skill in skills or ())
 
 
 _BASE_TOOLS: tuple[Tool, ...] = (

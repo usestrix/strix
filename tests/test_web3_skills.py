@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
+from agents.tool_context import ToolContext
 
 from strix.agents import factory
 from strix.agents.prompt import render_system_prompt
@@ -14,7 +16,8 @@ from strix.skills import (
     load_skills,
     validate_requested_skills,
 )
-from strix.tools.evm import EVM_TOOLS
+from strix.tools.evm import EVM_TOOLS, EVM_TOOLS_CONTEXT_KEY, agent_has_evm_tools
+from strix.tools.load_skill.tool import load_skill
 from strix.tools.web3_assets import VALID_KINDS
 from strix.utils.resource_paths import get_strix_resource_path
 
@@ -106,3 +109,38 @@ def test_root_prompt_points_hybrid_targets_at_the_playbook() -> None:
     assert "hybrid_web3_coordination" not in child.split("<available_skills>")[0]
     for name in WEB3_SKILLS:
         assert name in root
+
+
+async def _load_skill(context: dict[str, object], skills: list[str]) -> str:
+    args = {"skills": skills}
+    ctx = ToolContext(
+        context=context,
+        tool_name="load_skill",
+        tool_call_id="call_test_1",
+        tool_arguments=json.dumps(args),
+    )
+    return str(await load_skill.on_invoke_tool(ctx, json.dumps(args)))
+
+
+def test_agent_has_evm_tools_matches_built_toolset() -> None:
+    assert not agent_has_evm_tools(factory.build_strix_agent(is_root=True))
+    assert not agent_has_evm_tools(factory.build_strix_agent(is_root=False, skills=["idor"]))
+    assert agent_has_evm_tools(factory.build_strix_agent(is_root=False, skills=["foundry_fork"]))
+
+
+@pytest.mark.asyncio
+async def test_load_skill_tells_agent_without_evm_tools_to_delegate() -> None:
+    # The root never gets the evm_* tools, so loading a web3 playbook mid-run
+    # must point it at a child instead of leaving it to report them missing.
+    out = await _load_skill({EVM_TOOLS_CONTEXT_KEY: False}, ["hybrid_web3_coordination"])
+    assert "you do not have the evm_* tools" in out
+    assert 'skills=["hybrid_web3_coordination"]' in out
+    assert "## Skill: hybrid_web3_coordination" in out
+
+
+@pytest.mark.asyncio
+async def test_load_skill_no_delegation_note_when_agent_has_evm_tools() -> None:
+    with_tools = await _load_skill({EVM_TOOLS_CONTEXT_KEY: True}, ["hybrid_web3_coordination"])
+    plain = await _load_skill({EVM_TOOLS_CONTEXT_KEY: False}, ["idor"])
+    assert "you do not have the evm_* tools" not in with_tools
+    assert "you do not have the evm_* tools" not in plain
