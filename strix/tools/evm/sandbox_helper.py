@@ -48,7 +48,7 @@ DEFAULT_POC_DIR = Path("/workspace/evm/poc")
 
 FORK_PORT_BASE = 8545
 FORK_PORT_COUNT = 20
-FORK_READY_TIMEOUT = 30.0
+FORK_READY_TIMEOUT = 60.0
 MAX_LOG_CHUNKS = 2000
 MAX_ROLE_MEMBERS = 50
 MAX_SLITHER_FINDINGS = 60
@@ -573,15 +573,50 @@ def _build_anvil_argv(
     return argv
 
 
-def _wait_for_fork_ready(url: str, pid: int, name: str) -> int:
+def _log_tail(log_path: Path | None, limit: int = 600) -> str:
+    if log_path is None or not log_path.is_file():
+        return ""
+    text = log_path.read_text(encoding="utf-8", errors="replace").strip()
+    return text[-limit:]
+
+
+def _pid_alive(pid: int) -> bool:
+    # anvil is this helper's child: reap it first, or an exited anvil stays a zombie
+    # that still answers kill(pid, 0).
+    try:
+        reaped, _status = os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        reaped = 0
+    if reaped == pid:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _wait_for_fork_ready(url: str, pid: int, name: str, log_path: Path | None = None) -> int:
     deadline = time.monotonic() + FORK_READY_TIMEOUT
     while time.monotonic() < deadline:
         live_block = _probe_fork_block(url)
         if live_block is not None:
             return live_block
+        if not _pid_alive(pid):
+            tail = _log_tail(log_path)
+            raise HelperError(
+                f"anvil fork '{name}' exited before becoming ready"
+                + (f"; anvil output: {tail}" if tail else "")
+            )
         time.sleep(0.15)
     _terminate_pid(pid)
-    raise HelperError(f"anvil fork '{name}' failed to become ready within {FORK_READY_TIMEOUT}s")
+    tail = _log_tail(log_path)
+    raise HelperError(
+        f"anvil fork '{name}' failed to become ready within {FORK_READY_TIMEOUT}s"
+        + (f"; anvil output: {tail}" if tail else "")
+    )
 
 
 def cmd_fork_start(args: dict[str, Any]) -> dict[str, Any]:
@@ -619,7 +654,7 @@ def cmd_fork_start(args: dict[str, Any]) -> dict[str, Any]:
     log_path = _state_dir() / "logs" / f"anvil-{name}.log"
     pid = _spawn(argv, log_path)
     url = f"http://127.0.0.1:{port}"
-    live_block = _wait_for_fork_ready(url, pid, name)
+    live_block = _wait_for_fork_ready(url, pid, name, log_path)
     live_chain_id = _hex_to_int(_rpc(url, "eth_chainId", []))
 
     record: dict[str, Any] = {
@@ -1769,7 +1804,9 @@ def cmd_slither(args: dict[str, Any]) -> dict[str, Any]:
     elif isinstance(args.get("detectors"), str) and str(args["detectors"]).strip():
         argv.extend(["--detect", str(args["detectors"]).strip()])
 
-    proc = _run(argv, 300.0, cwd=target_path)
+    # slither takes a project directory or a single .sol file; run from the directory.
+    workdir = str(Path(target_path).parent) if target_path.endswith(".sol") else target_path
+    proc = _run(argv, 300.0, cwd=workdir)
     parsed = _parse_slither_json(proc.stdout)
     if parsed is None:
         err_msg = (proc.stderr or proc.stdout).strip()[

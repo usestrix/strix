@@ -351,7 +351,7 @@ def _build_fork_start_request(
         start_args["block"] = block
     if chain_id > 0:
         start_args["chain_id"] = chain_id
-    return "fork_start", start_args, 45.0
+    return "fork_start", start_args, 90.0
 
 
 def _build_fork_request(
@@ -442,7 +442,7 @@ def _record_privilege_edges(
             )
 
 
-@function_tool(timeout=60)
+@function_tool(timeout=120)
 async def evm_fork(
     ctx: RunContextWrapper[Any],
     action: Literal["start", "status", "stop", "reset"],

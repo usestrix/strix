@@ -923,3 +923,29 @@ def test_owner_edges_from_logs_and_direct_check_merge() -> None:
     merged = helper._dedupe_edges(edges)
     assert [edge["kind"] for edge in merged] == ["owner", "role"]
     assert merged[0]["detail"] == {"contract": contract, "owner": "0x1", "via": "owner()"}
+
+
+def test_slither_single_file_runs_from_its_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_run(
+        argv: Sequence[str], _timeout: float = 60.0, *, cwd: str | Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        seen["argv"], seen["cwd"] = list(argv), str(cwd)
+        return _completed(argv, stdout=json.dumps({"success": True, "results": {}}))
+
+    monkeypatch.setattr(helper, "_run", fake_run)
+    helper.dispatch("slither", {"path": "/workspace/app/Lab.sol"})
+    assert seen["argv"][:2] == ["slither", "/workspace/app/Lab.sol"]
+    assert seen["cwd"] == "/workspace/app"
+
+
+def test_fork_start_reports_anvil_output_when_it_exits_early(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    log = tmp_path / "anvil.log"
+    log.write_text("Error: failed to get fork block number\n", encoding="utf-8")
+    monkeypatch.setattr(helper, "_probe_fork_block", lambda _url: None)
+    monkeypatch.setattr(helper, "_pid_alive", lambda _pid: False)
+    with pytest.raises(helper.HelperError, match=r"exited before becoming ready.*fork block"):
+        helper._wait_for_fork_ready("http://127.0.0.1:1", 123, "main", log)
