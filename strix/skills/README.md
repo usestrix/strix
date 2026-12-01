@@ -38,6 +38,9 @@ The skills are dynamically injected into the agent's system prompt, allowing it 
 | **`/reconnaissance`** | Advanced information gathering and enumeration techniques for comprehensive attack surface mapping |
 | **`/custom`** | Community-contributed skills for specialized or industry-specific testing scenarios |
 
+Notable evidence-review skills:
+- `internal_network` (custom): evidence-only review of supplied network inventories, scan exports, segmentation policies, and protocol hardening settings. Does not initiate scans.
+
 Notable source-aware skills:
 - `source_aware_whitebox` (coordination): white-box orchestration playbook
 - `source_aware_sast` (custom): opengrep/AST/secrets/supply-chain static triage workflow
