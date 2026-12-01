@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 
 _DEFAULT_PATH: Path = Path.home() / ".strix" / "cli-config.json"
+# Per-invocation overrides that must never be written to the config file.
+_TRANSIENT_ENV_VARS = frozenset({"STRIX_RUNS_DIR"})
 _override: Path | None = None
 _cached: Settings | None = None
 
@@ -68,6 +70,9 @@ def persist_current() -> None:
     run that gets its settings from the file does not erase them. An env
     var set to the empty string clears the field from the file. A change to
     any linked LLM connection var drops the whole stored connection first.
+    STRIX_RUNS_DIR is a per-invocation override: it is neither saved nor
+    used to clear the stored value. Set a persistent runs_dir by hand in
+    the config file.
     """
     s = load_settings()
     target = _override or _DEFAULT_PATH
@@ -80,6 +85,8 @@ def persist_current() -> None:
             continue
         for finfo in type(sub_model).model_fields.values():
             aliases = [alias.upper() for alias in _aliases_for(finfo)]
+            if any(alias in _TRANSIENT_ENV_VARS for alias in aliases):
+                continue
             active = next((alias for alias in aliases if alias in os.environ), None)
             if active is None:
                 continue
