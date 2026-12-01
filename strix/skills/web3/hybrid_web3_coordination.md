@@ -48,7 +48,7 @@ Spawn one agent per promising branch = (web2 step) × (on-chain capability). Exa
 - "service signer key exposed via debug endpoint" × "signer has MINTER_ROLE / proxy admin / Safe owner"
 - "session-key API issues keys without scope" × "smart account allows execute to any target"
 
-Each branch agent: proves the web2 step against staging with two test accounts, then proves the on-chain impact with `evm_simulate(from_address=<the address>, ...)` on the fork, with `watch_tokens`/`watch_accounts` so the before/after balance diff is the evidence; uses `evm_forge_poc` for multi-step chains. Skills: the web side's skill (`custody_kyc_boundary`, `idor`, …) plus `smart_account_wallets` or `foundry_fork`.
+Each branch agent: proves the web2 step against staging with two test accounts, then proves the on-chain impact with `evm_simulate(from_address=<the address>, ...)` on the fork, with `watch_tokens`/`watch_accounts` so the before/after balance diff is the evidence; uses `evm_forge_poc` for multi-step chains. Branch agents use the `evm_*` tools for every step they cover and fall back to raw Foundry commands in the shell only for gaps; a proof built only from shell Foundry commands leaves no privilege edges or balance-diff evidence in the asset map and is incomplete. Skills: the web side's skill (`custody_kyc_boundary`, `idor`, …) plus `smart_account_wallets` or `foundry_fork`.
 
 Example spawn:
 

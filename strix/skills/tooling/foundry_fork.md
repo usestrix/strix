@@ -1,6 +1,6 @@
 ---
 name: foundry-fork
-description: Fork-only EVM tooling playbook (anvil, cast, forge, slither) for reading deployed contracts and proving on-chain effects on a pinned local fork, with the sandbox's no-broadcast guard
+description: Fork-only EVM toolkit for hybrid targets - the Strix evm_* tools first (fork, privileges, simulate with balance diff), raw anvil/cast/forge/slither as fallback, with the sandbox's no-broadcast guard
 ---
 
 # Foundry Fork Toolkit
@@ -17,6 +17,27 @@ The sandbox ships Foundry (`anvil`, `cast`, `forge`) and `slither` for contract 
 - Always refused: `--flashbots`, `forge verify-contract`, any `--verify`.
 - `ETH_RPC_URL` and `foundry.toml` endpoints are not trusted for broadcasting — pass `--rpc-url http://127.0.0.1:8545` explicitly.
 - The guard is defence in depth, not a boundary. Regardless of it: never broadcast to a public chain, never use real or funded private keys (only anvil's public default test accounts or impersonation), never send transactions to a public RPC from Python/JS.
+
+## Use the Strix EVM Tools First
+
+The structured `evm_*` tools are the default for every task they cover. They run the same binaries in this sandbox, return JSON, keep fork state shared between agents, and write privilege edges and evidence into the run's web3 asset map and reports, which hand-written `cast` output does not. Use raw `cast`/`forge` (sections below) only for something no tool covers, and say which gap you are filling.
+
+| Task | Tool |
+|---|---|
+| Start, share, reset, stop a pinned fork | `evm_fork` |
+| Code, proxy slots, owner/admin, Safe owners/modules, role and timelock members of a contract | `evm_inspect_contract` |
+| Allowances held and granted (ERC-20/721, Permit2), roles, ownerships, proxy-admin and Safe rights of an address | `evm_address_privileges` |
+| Typed reads; calldata, transaction and log decoding | `evm_call`, `evm_decode` |
+| Verified source and ABI | `evm_fetch_source` |
+| Impact proof: impersonated transaction with before/after balance diff | `evm_simulate` |
+| Static triage of staged source; multi-step Foundry PoC on the fork | `evm_slither`, `evm_forge_poc` |
+
+Required on hybrid targets:
+
+- Run `evm_address_privileges` for every wallet, signer, relayer or session-key address you record with `record_web3_asset`. This produces the privilege edges the coordinator branches on.
+- Prove on-chain impact with `evm_simulate` (or `evm_forge_poc` for multi-step chains) and cite its balance diff in the report. A `cast send --unlocked` sequence is a fallback, not the evidence of record.
+
+# Raw Foundry (fallback when no evm_* tool covers the step)
 
 ## Start a Pinned Fork
 
@@ -109,18 +130,6 @@ slither . --detect arbitrary-send-erc20,unprotected-upgrade,suicidal,controlled-
 ```
 
 Treat slither output as leads; confirm each on the fork.
-
-## Native Strix EVM Tools
-
-Prefer the structured tools over hand-written `cast` sequences when they fit; they run the same binaries in this sandbox and return JSON:
-
-- `evm_fork` — start/status/stop/reset a pinned anvil fork (named; several agents can share one)
-- `evm_inspect_contract` — code, EIP-1967/1822 proxy slots, owner/admin, Safe owners/modules, AccessControl and timelock role members
-- `evm_call`, `evm_decode` — typed reads; calldata, transaction and log decoding
-- `evm_fetch_source` — verified source and ABI (Sourcify, then Etherscan v2), staged under `/workspace/evm/sources/<chain>/<address>/`
-- `evm_address_privileges` — allowances held and granted (ERC-20/721, Permit2), roles, ownerships, proxy-admin and Safe rights of one address; edges go into the shared web3 asset map
-- `evm_simulate` — impersonated transaction on the fork with before/after balance diff (the standard impact evidence)
-- `evm_slither`, `evm_forge_poc` — static triage of staged source; Foundry PoC tests against the fork
 
 ## Pitfalls
 
