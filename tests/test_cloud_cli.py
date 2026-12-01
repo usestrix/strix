@@ -22,6 +22,79 @@ from strix.interface.cloud import http, render, runner, workspaces
 from strix.interface.cloud.spec import GROUP_HELP, SPEC
 
 
+@pytest.mark.parametrize(
+    ("args", "method", "path"),
+    [
+        (["scans", "start"], "POST", "/scans"),
+        (["schedules", "update", "schedule-1"], "PATCH", "/schedules/schedule-1"),
+    ],
+)
+@pytest.mark.parametrize("value", [True, False, None])
+def test_retest_existing_issues_body(
+    monkeypatch: pytest.MonkeyPatch,
+    args: list[str],
+    method: str,
+    path: str,
+    value: bool | None,
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_request(request_method: str, request_path: str, **kwargs: Any) -> FakeResponse:
+        seen.update(method=request_method, path=request_path, body=kwargs.get("body"))
+        return FakeResponse(payload={"id": "record-1"})
+
+    monkeypatch.setattr(http, "request", fake_request)
+    flags = (
+        []
+        if value is None
+        else ["--retest-existing-issues" if value else "--no-retest-existing-issues"]
+    )
+    assert cloud.run_cloud([*args, *flags, "--json"]) == 0
+    assert seen["method"] == method
+    assert seen["path"] == path
+    if value is None:
+        assert "retest_existing_issues" not in (seen["body"] or {})
+    else:
+        assert seen["body"]["retest_existing_issues"] is value
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["scans", "start"], "whose scope this pentest covers. Defaults to true."),
+        (["schedules", "update"], "each scheduled run skips the retest of open issues"),
+    ],
+)
+def test_retest_existing_issues_help(
+    capsys: pytest.CaptureFixture[str], args: list[str], expected: str
+) -> None:
+    assert cloud.run_cloud([*args, "--help"]) == 0
+    output = " ".join(capsys.readouterr().out.split())
+    assert "--retest-existing-issues" in output
+    assert "--no-retest-existing-issues" in output
+    assert expected in output
+
+
+@pytest.mark.parametrize("resource", ["scans", "schedules"])
+@pytest.mark.parametrize("value", [True, False, None])
+def test_retest_existing_issues_detail(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    resource: str,
+    value: bool | None,
+) -> None:
+    payload = {"id": "record-1", "retest_existing_issues": value}
+    monkeypatch.setattr(http, "request", lambda *_a, **_kw: FakeResponse(payload=payload))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    assert cloud.run_cloud([resource, "get", "record-1"]) == 0
+    output = capsys.readouterr().out
+    if value is None:
+        assert "retest existing issues" not in output
+    else:
+        assert "retest existing issues" in output
+        assert ("yes" if value else "no") in output
+
+
 class FakeResponse:
     def __init__(
         self,
