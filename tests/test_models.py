@@ -225,3 +225,11 @@ def test_image_support_follows_the_catalog(monkeypatch: pytest.MonkeyPatch) -> N
     assert model_supports_images("acme-text") is False
     assert model_supports_images("litellm/openai/acme-vision") is True
     assert model_supports_images("acme-unknown-model") is True
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    ["openrouter/amazon/ergo-1.0", "amazon/ergo-1.0", "Ergo-1.0"],
+)
+def test_text_only_routes_reject_image_tools(model_name: str) -> None:
+    assert not model_supports_images(model_name)
