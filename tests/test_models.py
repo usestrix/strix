@@ -59,6 +59,14 @@ def test_claude_routes_reject_strict_tool_schemas(model_name: str) -> None:
 
 @pytest.mark.parametrize(
     "model_name",
+    ["openrouter/amazon/ergo-1.0", "amazon/ergo-1.0", "Ergo-1.0"],
+)
+def test_bedrock_ergo_routes_reject_strict_tool_schemas(model_name: str) -> None:
+    assert not supports_strict_tool_schemas(model_name)
+
+
+@pytest.mark.parametrize(
+    "model_name",
     ["openai/gpt-5.4", "gpt-5.4", "gemini/gemini-3.1-pro-preview", "deepseek/deepseek-v4"],
 )
 def test_other_routes_keep_strict_tool_schemas(model_name: str) -> None:
