@@ -62,7 +62,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 Outcome = Literal["success", "error"]
-Route = Literal["litellm", "openai"]
+Route = Literal["litellm", "openai", "claude-code"]
 
 ERROR_MESSAGE_MAX_CHARS = 2000
 

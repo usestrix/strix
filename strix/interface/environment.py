@@ -3,12 +3,13 @@
 import logging
 import shutil
 import sys
+from typing import NoReturn
 
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
-from strix.config import IntegrationSettings, codex, load_settings
+from strix.config import IntegrationSettings, Settings, claude_code, codex, load_settings
 from strix.interface.utils import (
     check_docker_connection,
     image_exists,
@@ -31,6 +32,66 @@ def _missing_web_search_vars(integrations: IntegrationSettings) -> list[str]:
     return ["EXA_API_KEY", "PERPLEXITY_API_KEY"]
 
 
+# Provider knobs a claude-code/ run cannot honour (design §10 row 8).
+_CLAUDE_CODE_IGNORED_SETTINGS = (
+    ("api_key", "LLM_API_KEY"),
+    ("api_base", "LLM_API_BASE"),
+    ("extra_headers", "LLM_EXTRA_HEADERS"),
+    ("extra_body", "LLM_EXTRA_BODY"),
+    ("api_type", "STRIX_API_TYPE"),
+    ("force_required_tool_choice", "STRIX_FORCE_REQUIRED_TOOL_CHOICE"),
+)
+
+
+def _claude_code_fail(console: Console, message: str, error_code: str) -> NoReturn:
+    console.print(f"[red]{message}[/]")
+    report_error(error_code)
+    sys.exit(1)
+
+
+def _validate_claude_code(settings: Settings, console: Console) -> None:
+    """``STRIX_LLM=claude-code/…``: the CLI must exist, be new enough and be logged in."""
+    model = settings.llm.model
+    try:
+        binary = claude_code.resolve_binary(settings.claude_code)
+        version = claude_code.cli_version(binary)
+        claude_code.check_cli_version(version)
+        status = claude_code.auth_status(binary, claude_code.worker_env(settings))
+    except claude_code.ClaudeCodeConfigError as exc:
+        _claude_code_fail(console, f"STRIX_LLM={model}: {exc}", "claude_code_cli_unavailable")
+    if not status.logged_in:
+        profile = settings.claude_code.config_dir
+        login = (
+            f"CLAUDE_CONFIG_DIR={profile} {binary} auth login" if profile else "claude auth login"
+        )
+        console.print(
+            f"[red]STRIX_LLM={model} uses your Claude Code login, but you're not "
+            f"signed in.[/] Run [cyan]{login}[/] first."
+        )
+        report_error("claude_code_not_signed_in")
+        sys.exit(1)
+    if not status.first_party:
+        console.print(
+            f"[yellow]Claude Code is using API provider {status.api_provider!r}; only the "
+            "first-party Claude login is tested with Strix.[/]"
+        )
+    ignored = [
+        env_name
+        for field, env_name in _CLAUDE_CODE_IGNORED_SETTINGS
+        if getattr(settings.llm, field, None)
+    ]
+    if ignored:
+        console.print(
+            f"[yellow]Ignored with STRIX_LLM={model}: {', '.join(ignored)} "
+            "(Claude Code uses its own login and request settings).[/]"
+        )
+    logger.info(
+        "Environment OK (Claude Code %s, auth=%s)",
+        ".".join(str(part) for part in version),
+        status.auth_method or "unknown",
+    )
+
+
 def validate_environment() -> None:
     logger.info("Validating environment")
     console = Console()
@@ -38,6 +99,17 @@ def validate_environment() -> None:
     missing_optional_vars = []
 
     settings = load_settings()
+
+    try:
+        claude_code.validate_subagent_llm(
+            settings.llm.model, getattr(settings.llm, "subagent_model", None)
+        )
+    except claude_code.ClaudeCodeConfigError as exc:
+        _claude_code_fail(console, str(exc), "invalid_subagent_llm")
+
+    if claude_code.is_claude_code(settings.llm.model):
+        _validate_claude_code(settings, console)
+        return
 
     if codex.subscription_model(settings.llm.model):
         if not codex.is_authenticated():

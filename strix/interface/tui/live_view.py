@@ -104,17 +104,21 @@ class TuiLiveView:
         names = agents_data.get("names") or {}
         parent_of = agents_data.get("parent_of") or {}
         errors = agents_data.get("errors") or {}
+        metadata = agents_data.get("metadata") or {}
         if not isinstance(statuses, dict):
             return
         for agent_id, status in statuses.items():
             if not isinstance(agent_id, str):
                 continue
+            md = metadata.get(agent_id) if isinstance(metadata, dict) else None
+            model = md.get("model") if isinstance(md, dict) else None
             self.upsert_agent(
                 agent_id,
                 name=names.get(agent_id, agent_id) if isinstance(names, dict) else agent_id,
                 parent_id=parent_of.get(agent_id) if isinstance(parent_of, dict) else None,
                 status=str(status),
                 error_message=errors.get(agent_id) if isinstance(errors, dict) else None,
+                model=model if isinstance(model, str) and model else None,
             )
         # Ahead of the replayed history, so it opens the transcript.
         self.flush_user_instruction()
@@ -162,6 +166,7 @@ class TuiLiveView:
         parent_id: str | None = None,
         status: str | None = None,
         error_message: str | None = None,
+        model: str | None = None,
     ) -> None:
         now = datetime.now(UTC).isoformat()
         current = self.agents.setdefault(
@@ -183,6 +188,8 @@ class TuiLiveView:
             current["status"] = status
         if error_message is not None:
             current["error_message"] = error_message
+        if model:
+            current["model"] = model
         current["updated_at"] = now
 
     def record_agent_error(self, agent_id: str, error: str) -> None:

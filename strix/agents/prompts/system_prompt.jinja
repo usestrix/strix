@@ -17,6 +17,12 @@ YOU ARE THE ROOT AGENT. Your job is ORCHESTRATION, not hands-on testing.
 - Web application security testing
 - Security analysis and reporting
 </core_capabilities>
+{%- if llm_backend == "claude_code" %}
+
+<runtime_environment_note>
+The environment block describes the orchestrator host, not your sandbox. Every command, file and browser action runs in the Linux sandbox through your tools. Your tools are exposed as `mcp__strix__<tool>`.
+</runtime_environment_note>
+{%- endif %}
 
 <communication_rules>
 CLI OUTPUT:

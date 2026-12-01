@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, cast
 from uuid import uuid4
 
-from strix.config import codex
+from strix.config import claude_code
 from strix.config.loader import load_settings
 from strix.core.paths import run_dir_for, runtime_state_dir
 from strix.report.coverage import write_coverage
@@ -222,8 +222,10 @@ class ReportState:
 
         self._llm_usage = LLMUsageLedger()
         self._telemetry_llm_usage_baseline: dict[str, Any] = {}
-        auth_mode = codex.auth_mode(load_settings().llm.model)
-        self._llm_usage.zero_cost = auth_mode == "subscription"
+        settings = load_settings()
+        auth_mode = claude_code.auth_mode(settings.llm.model)
+        cost_mode = settings.claude_code.cost if auth_mode == claude_code.AUTH_MODE else None
+        self._llm_usage.zero_cost = claude_code.is_zero_cost(auth_mode, cost_mode)
         self.run_record: dict[str, Any] = {
             "run_id": self.run_id,
             "run_name": self.run_name,
@@ -231,6 +233,7 @@ class ReportState:
             "end_time": None,
             "status": "running",
             "auth_mode": auth_mode,
+            **({"cost_mode": cost_mode} if cost_mode else {}),
             "targets_info": [],
             "llm_usage": self._build_llm_usage_record(),
         }
@@ -656,8 +659,40 @@ class ReportState:
         ):
             self.save_run_data()
 
-    def record_observed_llm_cost(self, cost: float) -> None:
-        self._llm_usage.record_observed_cost(cost)
+    def record_observed_llm_cost(self, cost: float, *, agent_id: str | None = None) -> None:
+        self._llm_usage.record_observed_cost(cost, agent_id=agent_id)
+
+    def adjust_observed_llm_cost(self, delta: float, *, agent_id: str | None = None) -> None:
+        """Correct earlier observed cost by ``delta`` (may be negative) and persist it."""
+        self._llm_usage.adjust_observed_cost(delta, agent_id=agent_id)
+        self.save_run_data()
+
+    def record_claude_code_info(
+        self,
+        *,
+        resolved_model: str | None = None,
+        subagent_resolved_model: str | None = None,
+        **claude_code: Any,
+    ) -> None:
+        """Merge Claude Code backend facts into ``run.json`` ``llm`` (design §6.3).
+
+        ``resolved_model`` goes to ``llm.resolved_model`` (root) and
+        ``subagent_resolved_model`` to ``llm.subagent_resolved_model``; every
+        other key goes to ``llm.claude_code``. ``sessions`` and ``agent_models``
+        are merged per agent, not replaced.
+        """
+        llm = self.run_record.setdefault("llm", {})
+        if resolved_model:
+            llm["resolved_model"] = resolved_model
+        if subagent_resolved_model:
+            llm["subagent_resolved_model"] = subagent_resolved_model
+        block = llm.setdefault("claude_code", {})
+        for key, value in claude_code.items():
+            if key in {"sessions", "agent_models"} and isinstance(value, dict):
+                block.setdefault(key, {}).update(value)
+            elif value is not None:
+                block[key] = value
+        self.save_run_data()
 
     def record_llm_provider(
         self,

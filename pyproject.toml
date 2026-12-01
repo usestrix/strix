@@ -72,6 +72,9 @@ dev = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+markers = [
+    "claude_code_live: contract tests against the real claude CLI (opt-in: -m claude_code_live)",
+]
 
 [tool.uv]
 # Supply-chain cooldown: resolve only distributions that have been on the index for

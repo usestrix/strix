@@ -90,6 +90,7 @@ def render_system_prompt(
     report_tool: str = "create_vulnerability_report",
     coverage_tools: bool = True,
     proxy_tools: bool = True,
+    llm_backend: str | None = None,
 ) -> str:
     """Render the system prompt. Returns empty string on template failure.
 
@@ -143,6 +144,7 @@ def render_system_prompt(
             report_tool=report_tool,
             coverage_tools=coverage_tools,
             proxy_tools=proxy_tools,
+            llm_backend=llm_backend,
             **skill_content,
         )
     except Exception:

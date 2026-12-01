@@ -39,6 +39,7 @@ class TuiLiveView(BaseLiveView):
         parent_id: str | None = None,
         status: str | None = None,
         error_message: str | None = None,
+        model: str | None = None,
     ) -> bool:
         now = datetime.now(UTC).isoformat()
         current = self.agents.get(agent_id)
@@ -53,6 +54,8 @@ class TuiLiveView(BaseLiveView):
             }
             if error_message:
                 current["error_message"] = error_message
+            if model:
+                current["model"] = model
             self.agents[agent_id] = current
             return True
 
@@ -73,6 +76,9 @@ class TuiLiveView(BaseLiveView):
             changed = True
         elif error_message is None and "error_message" in current:
             current.pop("error_message", None)
+            changed = True
+        if model and current.get("model") != model:
+            current["model"] = model
             changed = True
         if changed:
             current["updated_at"] = now

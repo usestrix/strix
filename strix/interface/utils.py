@@ -279,12 +279,30 @@ def is_subscription_run(report_state: Any) -> bool:
     Prefers the run record so it's correct for hydrated/resumed runs; falls back
     to current settings.
     """
+    from strix.config import claude_code
+
     record = getattr(report_state, "run_record", None)
     if isinstance(record, dict) and record.get("auth_mode"):
-        return record.get("auth_mode") == "subscription"
-    from strix.config import codex
+        return claude_code.is_zero_cost(record.get("auth_mode"), record.get("cost_mode"))
+    settings = load_settings()
+    return claude_code.is_zero_cost(
+        claude_code.auth_mode(settings.llm.model), settings.claude_code.cost
+    )
 
-    return codex.auth_mode(load_settings().llm.model) == "subscription"
+
+def subscription_label(report_state: Any) -> str | None:
+    """The stats-panel label for a subscription-backed run, or None for API-key runs."""
+    from strix.config import claude_code
+
+    record = getattr(report_state, "run_record", None)
+    mode = record.get("auth_mode") if isinstance(record, dict) else None
+    if not mode:
+        mode = claude_code.auth_mode(load_settings().llm.model)
+    if mode == "subscription":
+        return "ChatGPT subscription"
+    if mode == claude_code.AUTH_MODE:
+        return "Claude Code subscription"
+    return None
 
 
 def _int_stat(usage: dict[str, Any], key: str) -> int:
@@ -386,9 +404,10 @@ def build_live_stats_text(report_state: Any) -> Text:
     model = load_settings().llm.model or "unknown"
     stats_text.append("Model ", style="dim")
     stats_text.append(str(model), style="white")
-    if is_subscription_run(report_state):
+    label = subscription_label(report_state)
+    if label:
         stats_text.append("  ·  ", style="dim white")
-        stats_text.append("ChatGPT subscription", style="#22c55e")
+        stats_text.append(label, style="#22c55e")
     stats_text.append("\n")
 
     vuln_count = len(report_state.vulnerability_reports)
@@ -432,9 +451,10 @@ def build_tui_stats_text(report_state: Any) -> Text:
     model = load_settings().llm.model or "unknown"
     stats_text.append(str(model), style="white")
     subscription = is_subscription_run(report_state)
-    if subscription:
+    label = subscription_label(report_state)
+    if label:
         stats_text.append("\n")
-        stats_text.append("ChatGPT subscription", style="#22c55e")
+        stats_text.append(label, style="#22c55e")
 
     usage = _llm_usage(report_state)
     if usage and _int_stat(usage, "total_tokens") > 0:

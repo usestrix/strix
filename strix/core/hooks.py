@@ -53,7 +53,12 @@ __all__ = [
     "BudgetPolicy",
     "ReportUsageHooks",
     "SubagentBudgetReservedError",
+    "budget_stop_error",
+    "budget_warning",
+    "pause_error",
     "recomputed_budget_flags",
+    "soft_turn_limit_notice",
+    "turn_warning",
 ]
 
 _STAGE_LABELS: tuple[str, ...] = ("NOTICE", "URGENT", "CRITICAL")
@@ -164,14 +169,191 @@ def finish_tool_name(context: dict[str, Any]) -> str:
     return coordinator.root_finish_tool if coordinator is not None else "finish_scan"
 
 
-def _wrapup_directive(context: RunContextWrapper[dict[str, Any]], stage: int) -> str:
-    is_root = context.context.get("parent_id") is None
+def _wrapup_directive(context: dict[str, Any], stage: int) -> str:
+    is_root = context.get("parent_id") is None
     directives = _ROOT_DIRECTIVES if is_root else _SUBAGENT_DIRECTIVES
-    return directives[stage].format(finish_tool=finish_tool_name(context.context))
+    return directives[stage].format(finish_tool=finish_tool_name(context))
 
 
 def _urgency(stage: int) -> str:
     return _STAGE_LABELS[stage]
+
+
+# Engine-neutral budget and turn logic. ``ReportUsageHooks`` (SDK runner) and the
+# Claude Code ``UsageMeter`` both call these, so the warning texts, bands and stop
+# rules are identical on every engine.
+
+
+def pause_error(  # noqa: PLR0911 - one return per park reason
+    context: dict[str, Any],
+    *,
+    max_budget_usd: float | None,
+    budget_policy: BudgetPolicy,
+) -> BudgetPausedError | None:
+    """The error that parks an agent before its next LLM call, or None to proceed.
+
+    An operator pause always parks. Under the pause policy the agent also parks
+    while the scan is budget-paused or its spend is at the limit. Only calls that
+    have already returned are counted, so calls in flight on other agents still
+    land and are paid for: ``spent`` may end up above the limit, which is expected
+    and never an error under this policy.
+    """
+    coordinator = coordinator_from_context(context)
+    if coordinator is not None and coordinator.operator_paused:
+        return BudgetPausedError(
+            "scan paused; waiting for the operator to resume",
+            resume_epoch=coordinator.resume_epoch,
+            operator_pause=True,
+        )
+    if budget_policy != "pause":
+        return None
+    epoch = coordinator.resume_epoch if coordinator is not None else 0
+    if coordinator is not None and coordinator.budget_paused:
+        return BudgetPausedError(
+            "scan paused; waiting for the operator to resume", resume_epoch=epoch
+        )
+    if max_budget_usd is None:
+        return None
+    report_state = get_global_report_state()
+    if report_state is None:
+        return None
+    cost = report_state.get_total_llm_cost()
+    if cost >= max_budget_usd:
+        return BudgetPausedError(
+            f"Scan budget of ${max_budget_usd:.2f} reached (spent ${cost:.4f}); "
+            "pausing until the operator raises the limit",
+            resume_epoch=epoch,
+        )
+    return None
+
+
+def turn_warning(context: dict[str, Any], *, turns_used: int, max_turns: int | None) -> str | None:
+    """The turn-budget warning for the call about to be made as turn ``turns_used``."""
+    if not max_turns:
+        return None
+    stage = _crossed_stage(turns_used / max_turns, _TURN_WARN_BANDS)
+    if stage is None:
+        return None
+    remaining = max(max_turns - turns_used, 0)
+    pct = round(100 * turns_used / max_turns)
+    return (
+        f"[{_urgency(stage)}] Turn budget: {turns_used}/{max_turns} used ({pct}%). "
+        f"About {remaining} turn(s) remain before this agent is force-stopped and any "
+        f"in-progress work is discarded. {_wrapup_directive(context, stage)}"
+    )
+
+
+def soft_turn_limit_notice(context: dict[str, Any], *, turns_used: int) -> str | None:
+    """A soft limit, never a stop: warn 10 turns before it, then every few turns past it."""
+    limit = context.get(TURN_LIMIT_KEY)
+    if not isinstance(limit, int):
+        return None
+    finish_tool = subagent_finish_tool(context)
+    if turns_used == limit - _TURN_LIMIT_WARN_BEFORE:
+        content = (
+            f"[NOTICE] You have used {turns_used} of your {limit}-turn limit. Start "
+            "wrapping up: take only the steps you still need to answer your task, then "
+            f"call {finish_tool}. You may go past the limit only while you are still "
+            "making real progress."
+        )
+    elif turns_used >= limit and (turns_used - limit) % _TURN_LIMIT_REPEAT == 0:
+        content = (
+            f"[NOTICE] You have used {turns_used} turns, past your {limit}-turn limit. "
+            f"Call {finish_tool} now with what you have, listing anything unresolved in "
+            "open_items, unless your next steps are clearly making progress on your task."
+        )
+    else:
+        return None
+    logger.info(
+        "Turn-limit notice for agent %s: turn %d, limit %d",
+        context.get("agent_id"),
+        turns_used,
+        limit,
+    )
+    return content
+
+
+def budget_warning(
+    context: dict[str, Any],
+    *,
+    max_budget_usd: float | None,
+    interactive: bool,
+    budget_policy: BudgetPolicy,
+) -> str | None:
+    """The scan cost-budget warning for the next call (stop policy only)."""
+    if max_budget_usd is None or budget_policy == "pause":
+        return None
+    report_state = get_global_report_state()
+    if report_state is None:
+        return None
+    cost = report_state.get_total_llm_cost()
+    is_root = context.get("parent_id") is None
+    if interactive:
+        bands = _ROOT_BUDGET_WARN_BANDS
+    else:
+        bands = _ROOT_BUDGET_WARN_BANDS if is_root else _SUBAGENT_BUDGET_WARN_BANDS
+    stage = _crossed_stage(cost / max_budget_usd, bands)
+    if stage is None:
+        return None
+    pct = round(100 * cost / max_budget_usd)
+    reserve_pct = round(_SUBAGENT_BUDGET_RESERVE * 100)
+    if interactive:
+        return (
+            f"[{_urgency(stage)}] Scan cost budget: ${cost:.2f}/${max_budget_usd:.2f} "
+            f"spent ({pct}%). This budget is shared across every agent in the scan; when it "
+            "is reached all agents are paused until the user chooses to continue. "
+            f"{_wrapup_directive(context, stage)}"
+        )
+    if is_root:
+        return (
+            f"[{_urgency(stage)}] Scan cost budget: ${cost:.2f}/${max_budget_usd:.2f} "
+            f"spent ({pct}%). This budget is shared across every agent in the scan; when it "
+            "is reached the whole scan is stopped immediately, and sub-agents are stopped at "
+            f"{reserve_pct}% to reserve the remainder for your final report. "
+            f"{_wrapup_directive(context, stage)}"
+        )
+    return (
+        f"[{_urgency(stage)}] Scan cost budget: ${cost:.2f}/${max_budget_usd:.2f} "
+        f"spent ({pct}%). This budget is shared across every agent in the scan; "
+        f"sub-agents are stopped at {reserve_pct}% to leave the remainder for the root "
+        f"agent's final report. {_wrapup_directive(context, stage)}"
+    )
+
+
+def budget_stop_error(
+    context: dict[str, Any],
+    *,
+    cost: float,
+    max_budget_usd: float | None,
+    interactive: bool,
+    budget_policy: BudgetPolicy,
+) -> RuntimeError | None:
+    """The error that ends this agent's run after a paid call, or None to continue.
+
+    Stop policy only: the pause policy parks before the next call instead.
+    """
+    if budget_policy == "pause" or max_budget_usd is None:
+        return None
+    if cost >= max_budget_usd:
+        if interactive:
+            return BudgetPausedError(
+                f"Scan budget of ${max_budget_usd:.2f} reached "
+                f"(spent ${cost:.4f}); pausing until the user continues"
+            )
+        return BudgetExceededError(
+            f"Token budget of ${max_budget_usd:.2f} exceeded (spent ${cost:.4f})"
+        )
+    is_root = context.get("parent_id") is None
+    if not interactive and not is_root:
+        reserve_limit = max_budget_usd * _SUBAGENT_BUDGET_RESERVE
+        if cost >= reserve_limit:
+            return SubagentBudgetReservedError(
+                f"Sub-agent budget reserve reached: spent ${cost:.4f} of "
+                f"${max_budget_usd:.2f} "
+                f"(>= {round(_SUBAGENT_BUDGET_RESERVE * 100)}% reserve); stopping this "
+                "sub-agent so the root agent can finish the scan."
+            )
+    return None
 
 
 class ReportUsageHooks(RunHooks[dict[str, Any]]):
@@ -240,61 +422,36 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
     def _pause_if_operator_paused(self, context: RunContextWrapper[dict[str, Any]]) -> None:
         coordinator = coordinator_from_context(context.context)
         if coordinator is not None and coordinator.operator_paused:
-            raise BudgetPausedError(
-                "scan paused; waiting for the operator to resume",
-                resume_epoch=coordinator.resume_epoch,
-                operator_pause=True,
+            error = pause_error(
+                context.context, max_budget_usd=None, budget_policy=self._budget_policy
             )
+            if error is not None:
+                raise error
 
     def _pause_if_limited(self, context: RunContextWrapper[dict[str, Any]]) -> None:
-        """Park the agent before a paid call when the scan is at its limit or paused.
+        """Park the agent before a paid call when the scan is at its limit or paused."""
+        error = pause_error(
+            context.context, max_budget_usd=self._max_budget_usd, budget_policy="pause"
+        )
+        if error is not None:
+            raise error
 
-        Only calls that have already returned are counted, so calls in flight on
-        other agents still land and are paid for: ``spent`` may end up above the
-        limit, which is expected and never an error under this policy.
-        """
-        coordinator = coordinator_from_context(context.context)
-        epoch = coordinator.resume_epoch if coordinator is not None else 0
-        if coordinator is not None and coordinator.budget_paused:
-            raise BudgetPausedError(
-                "scan paused; waiting for the operator to resume", resume_epoch=epoch
-            )
-        if self._max_budget_usd is None:
-            return
-        report_state = get_global_report_state()
-        if report_state is None:
-            return
-        cost = report_state.get_total_llm_cost()
-        if cost >= self._max_budget_usd:
-            raise BudgetPausedError(
-                f"Scan budget of ${self._max_budget_usd:.2f} reached (spent ${cost:.4f}); "
-                "pausing until the operator raises the limit",
-                resume_epoch=epoch,
-            )
+    @staticmethod
+    def _turns_used(context: RunContextWrapper[dict[str, Any]]) -> int | None:
+        requests = getattr(getattr(context, "usage", None), "requests", None)
+        return requests + 1 if isinstance(requests, int) else None
 
     def _maybe_warn_turns(
         self,
         context: RunContextWrapper[dict[str, Any]],
         input_items: list[TResponseInputItem],
     ) -> None:
-        if not self._max_turns:
+        turns_used = self._turns_used(context)
+        if turns_used is None:
             return
-        usage = getattr(context, "usage", None)
-        requests = getattr(usage, "requests", None)
-        if not isinstance(requests, int):
-            return
-        turns_used = requests + 1
-        stage = _crossed_stage(turns_used / self._max_turns, _TURN_WARN_BANDS)
-        if stage is None:
-            return
-        remaining = max(self._max_turns - turns_used, 0)
-        pct = round(100 * turns_used / self._max_turns)
-        content = (
-            f"[{_urgency(stage)}] Turn budget: {turns_used}/{self._max_turns} used ({pct}%). "
-            f"About {remaining} turn(s) remain before this agent is force-stopped and any "
-            f"in-progress work is discarded. {_wrapup_directive(context, stage)}"
-        )
-        input_items.append({"role": "user", "content": content})
+        content = turn_warning(context.context, turns_used=turns_used, max_turns=self._max_turns)
+        if content is not None:
+            input_items.append({"role": "user", "content": content})
 
     def _maybe_warn_soft_turn_limit(
         self,
@@ -302,79 +459,26 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         input_items: list[TResponseInputItem],
     ) -> None:
         """A soft limit, never a stop: warn 10 turns before it, then every few turns past it."""
-        limit = context.context.get(TURN_LIMIT_KEY)
-        requests = getattr(getattr(context, "usage", None), "requests", None)
-        if not isinstance(limit, int) or not isinstance(requests, int):
+        turns_used = self._turns_used(context)
+        if turns_used is None:
             return
-        turns_used = requests + 1
-        finish_tool = subagent_finish_tool(context.context)
-        if turns_used == limit - _TURN_LIMIT_WARN_BEFORE:
-            content = (
-                f"[NOTICE] You have used {turns_used} of your {limit}-turn limit. Start "
-                "wrapping up: take only the steps you still need to answer your task, then "
-                f"call {finish_tool}. You may go past the limit only while you are still "
-                "making real progress."
-            )
-        elif turns_used >= limit and (turns_used - limit) % _TURN_LIMIT_REPEAT == 0:
-            content = (
-                f"[NOTICE] You have used {turns_used} turns, past your {limit}-turn limit. "
-                f"Call {finish_tool} now with what you have, listing anything unresolved in "
-                "open_items, unless your next steps are clearly making progress on your task."
-            )
-        else:
-            return
-        logger.info(
-            "Turn-limit notice for agent %s: turn %d, limit %d",
-            context.context.get("agent_id"),
-            turns_used,
-            limit,
-        )
-        input_items.append({"role": "user", "content": content})
+        content = soft_turn_limit_notice(context.context, turns_used=turns_used)
+        if content is not None:
+            input_items.append({"role": "user", "content": content})
 
     def _maybe_warn_budget(
         self,
         context: RunContextWrapper[dict[str, Any]],
         input_items: list[TResponseInputItem],
     ) -> None:
-        if self._max_budget_usd is None or self._budget_policy == "pause":
-            return
-        report_state = get_global_report_state()
-        if report_state is None:
-            return
-        cost = report_state.get_total_llm_cost()
-        is_root = context.context.get("parent_id") is None
-        if self._interactive:
-            bands = _ROOT_BUDGET_WARN_BANDS
-        else:
-            bands = _ROOT_BUDGET_WARN_BANDS if is_root else _SUBAGENT_BUDGET_WARN_BANDS
-        stage = _crossed_stage(cost / self._max_budget_usd, bands)
-        if stage is None:
-            return
-        pct = round(100 * cost / self._max_budget_usd)
-        reserve_pct = round(_SUBAGENT_BUDGET_RESERVE * 100)
-        if self._interactive:
-            content = (
-                f"[{_urgency(stage)}] Scan cost budget: ${cost:.2f}/${self._max_budget_usd:.2f} "
-                f"spent ({pct}%). This budget is shared across every agent in the scan; when it "
-                "is reached all agents are paused until the user chooses to continue. "
-                f"{_wrapup_directive(context, stage)}"
-            )
-        elif is_root:
-            content = (
-                f"[{_urgency(stage)}] Scan cost budget: ${cost:.2f}/${self._max_budget_usd:.2f} "
-                f"spent ({pct}%). This budget is shared across every agent in the scan; when it "
-                "is reached the whole scan is stopped immediately, and sub-agents are stopped at "
-                f"{reserve_pct}% to reserve the remainder for your final report. "
-                f"{_wrapup_directive(context, stage)}"
-            )
-        else:
-            content = (
-                f"[{_urgency(stage)}] Scan cost budget: ${cost:.2f}/${self._max_budget_usd:.2f} "
-                f"spent ({pct}%). This budget is shared across every agent in the scan; "
-                f"sub-agents are stopped at {reserve_pct}% to leave the remainder for the root "
-                f"agent's final report. {_wrapup_directive(context, stage)}"
-            )
-        input_items.append({"role": "user", "content": content})
+        content = budget_warning(
+            context.context,
+            max_budget_usd=self._max_budget_usd,
+            interactive=self._interactive,
+            budget_policy=self._budget_policy,
+        )
+        if content is not None:
+            input_items.append({"role": "user", "content": content})
 
     async def on_tool_start(
         self,
@@ -440,24 +544,12 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
             # the agent parks before its next call, in ``on_llm_start``.
             return
 
-        if self._max_budget_usd is not None:
-            cost = report_state.get_total_llm_cost()
-            if cost >= self._max_budget_usd:
-                if self._interactive:
-                    raise BudgetPausedError(
-                        f"Scan budget of ${self._max_budget_usd:.2f} reached "
-                        f"(spent ${cost:.4f}); pausing until the user continues"
-                    )
-                raise BudgetExceededError(
-                    f"Token budget of ${self._max_budget_usd:.2f} exceeded (spent ${cost:.4f})"
-                )
-            is_root = ctx.get("parent_id") is None
-            if not self._interactive and not is_root:
-                reserve_limit = self._max_budget_usd * _SUBAGENT_BUDGET_RESERVE
-                if cost >= reserve_limit:
-                    raise SubagentBudgetReservedError(
-                        f"Sub-agent budget reserve reached: spent ${cost:.4f} of "
-                        f"${self._max_budget_usd:.2f} "
-                        f"(>= {round(_SUBAGENT_BUDGET_RESERVE * 100)}% reserve); stopping this "
-                        "sub-agent so the root agent can finish the scan."
-                    )
+        error = budget_stop_error(
+            ctx,
+            cost=report_state.get_total_llm_cost(),
+            max_budget_usd=self._max_budget_usd,
+            interactive=self._interactive,
+            budget_policy=self._budget_policy,
+        )
+        if error is not None:
+            raise error

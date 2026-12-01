@@ -211,3 +211,25 @@ def test_image_support_follows_the_catalog(monkeypatch: pytest.MonkeyPatch) -> N
     assert model_supports_images("acme-text") is False
     assert model_supports_images("litellm/openai/acme-vision") is True
     assert model_supports_images("acme-unknown-model") is True
+
+
+@pytest.mark.parametrize("model_name", ["claude-code/opus", "claude-code/claude-haiku-5-5"])
+def test_claude_code_route_predicates(model_name: str) -> None:
+    assert supports_strict_tool_schemas(model_name) is False
+    assert uses_chat_completions_tool_schema(model_name, Settings()) is True
+    assert model_supports_images(model_name) is True
+    assert routes_through_litellm(model_name) is False
+
+
+def test_configure_sdk_model_defaults_skips_litellm_for_claude_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STRIX_LLM", "claude-code/opus")
+    monkeypatch.setenv("LLM_API_KEY", "sk-should-not-be-used")
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("LiteLLM/SDK routing must be skipped for claude-code/")
+
+    monkeypatch.setattr(models, "_configure_litellm_compatibility", fail)
+    monkeypatch.setattr(models, "configure_sdk_api_route", fail)
+    models.configure_sdk_model_defaults(Settings())

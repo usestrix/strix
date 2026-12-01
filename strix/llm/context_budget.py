@@ -8,7 +8,7 @@ import logging
 from functools import lru_cache
 from typing import Any
 
-from strix.config import load_settings
+from strix.config import claude_code, load_settings
 
 
 logger = logging.getLogger(__name__)
@@ -25,6 +25,16 @@ _STRIPPABLE_PREFIXES = (
 )
 
 _DEFAULT_OUTPUT_TOKENS = 8_192
+
+# Context windows reported by the backend itself. Claude Code reports the real window
+# in ``result.modelUsage[*].contextWindow``; it wins over LiteLLM metadata.
+_observed_context_windows: dict[str, int] = {}
+
+
+def record_context_window(model: str, tokens: int) -> None:
+    """Remember the first context window the backend reported for ``model``."""
+    if tokens > 0:
+        _observed_context_windows.setdefault(model, tokens)
 
 
 def _lookup_key(model: str) -> str:
@@ -47,8 +57,14 @@ def _safe_get_model_info(model: str) -> dict[str, Any] | None:
 def _model_info(model: str) -> dict[str, int]:
     lookup_key = _lookup_key(model)
     # Provider-qualified ChatGPT lookups may start a synchronous device-login
-    # poll. LiteLLM keys the metadata by the underlying model slug.
-    candidates = (lookup_key,) if model.startswith("chatgpt/") else (model, lookup_key)
+    # poll. LiteLLM keys the metadata by the underlying model slug. Claude Code
+    # names are aliases or Anthropic ids that LiteLLM keys bare.
+    if model.startswith("chatgpt/"):
+        candidates: tuple[str, ...] = (lookup_key,)
+    elif claude_code.is_claude_code(model):
+        candidates = tuple(filter(None, (claude_code.cli_model(model),)))
+    else:
+        candidates = (model, lookup_key)
     for candidate in candidates:
         info = _safe_get_model_info(candidate)
         if info is not None:
@@ -64,6 +80,9 @@ def _model_info(model: str) -> dict[str, int]:
 
 def context_window(model: str) -> int:
     """Input token capacity for ``model`` (configured fallback when unmapped)."""
+    observed = _observed_context_windows.get(model)
+    if observed:
+        return observed
     resolved = _model_info(model)["max_input_tokens"]
     return resolved or load_settings().context.fallback_context_tokens
 

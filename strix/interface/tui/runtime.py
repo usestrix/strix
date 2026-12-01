@@ -322,6 +322,8 @@ class GoTuiRuntime:
         changed = False
         for agent_id, status in statuses.items():
             error = errors.get(agent_id)
+            md = self.coordinator.metadata.get(agent_id)
+            model = md.get("model") if isinstance(md, dict) else None
             changed = (
                 self.live_view.upsert_agent(
                     agent_id,
@@ -329,6 +331,7 @@ class GoTuiRuntime:
                     parent_id=parent_of.get(agent_id),
                     status=str(status),
                     error_message=error,
+                    model=model if isinstance(model, str) and model else None,
                 )
                 or changed
             )

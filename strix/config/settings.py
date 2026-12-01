@@ -30,6 +30,7 @@ class LlmSettings(BaseSettings):
     model_config = _BASE_CONFIG
 
     model: str | None = Field(default=None, alias="STRIX_LLM")
+    subagent_model: str | None = Field(default=None, alias="STRIX_SUBAGENT_LLM")
     api_type: ApiType | None = Field(
         default=None,
         validation_alias=AliasChoices("STRIX_API_TYPE", "STRIX_FORCE_API"),
@@ -61,6 +62,9 @@ class LlmSettings(BaseSettings):
         repr=False,
     )
     reasoning_effort: ReasoningEffort = Field(default="high", alias="STRIX_REASONING_EFFORT")
+    subagent_reasoning_effort: ReasoningEffort | None = Field(
+        default=None, alias="STRIX_SUBAGENT_REASONING_EFFORT"
+    )
     input_cost_per_mtok: float | None = Field(
         default=None, ge=0, allow_inf_nan=False, alias="STRIX_LLM_INPUT_COST_PER_MTOK"
     )
@@ -111,6 +115,12 @@ class LlmSettings(BaseSettings):
     @classmethod
     def _normalize_case(cls, value: object) -> object:
         return _lowercase(value)
+
+    @field_validator("subagent_reasoning_effort", mode="before")
+    @classmethod
+    def _normalize_optional_effort(cls, value: object) -> object:
+        value = _lowercase(value)
+        return None if value == "" else value
 
 
 class DedupeSettings(BaseSettings):
@@ -247,6 +257,45 @@ class ViewerSettings(BaseSettings):
     app_url: str = Field(default="https://app.strix.ai", alias="STRIX_APP_URL")
 
 
+class ClaudeCodeSettings(BaseSettings):
+    """``STRIX_LLM=claude-code/<model>``: headless Claude Code workers (design §1.2)."""
+
+    model_config = _BASE_CONFIG
+
+    binary: str | None = Field(default=None, alias="STRIX_CLAUDE_CODE_BIN")
+    # Exported to workers as CLAUDE_CONFIG_DIR (a dedicated login/profile).
+    config_dir: str | None = Field(default=None, alias="STRIX_CLAUDE_CODE_CONFIG_DIR")
+    max_processes: int = Field(default=12, ge=1, alias="STRIX_CLAUDE_CODE_MAX_PROCESSES")
+    # None: wait when interactive, stop when headless.
+    on_rate_limit: Literal["wait", "stop"] | None = Field(
+        default=None, alias="STRIX_CLAUDE_CODE_ON_RATE_LIMIT"
+    )
+    rate_limit_max_wait: int = Field(
+        default=19_800, ge=0, alias="STRIX_CLAUDE_CODE_RATE_LIMIT_MAX_WAIT"
+    )
+    cache_ttl: Literal["5m", "1h"] = Field(default="1h", alias="STRIX_CLAUDE_CODE_CACHE_TTL")
+    # "auto" or a token threshold of at least 100k.
+    autocompact: str = Field(default="auto", alias="STRIX_CLAUDE_CODE_AUTOCOMPACT")
+    cost: Literal["list", "zero"] = Field(default="list", alias="STRIX_CLAUDE_CODE_COST")
+    allow_api_key: bool = Field(default=False, alias="STRIX_CLAUDE_CODE_ALLOW_API_KEY")
+
+    @field_validator("on_rate_limit", "cache_ttl", "cost", mode="before")
+    @classmethod
+    def _normalize_case(cls, value: object) -> object:
+        value = _lowercase(value)
+        return None if value == "" else value
+
+    @field_validator("autocompact", mode="before")
+    @classmethod
+    def _validate_autocompact(cls, value: object) -> str:
+        text = str(value).strip().lower()
+        if text == "auto":
+            return text
+        if not text.isdigit() or int(text) < 100_000:
+            raise ValueError("STRIX_CLAUDE_CODE_AUTOCOMPACT must be 'auto' or >= 100000")
+        return str(int(text))
+
+
 class Settings(BaseSettings):
     model_config = _BASE_CONFIG
 
@@ -258,3 +307,4 @@ class Settings(BaseSettings):
     telemetry: TelemetrySettings = Field(default_factory=TelemetrySettings)
     integrations: IntegrationSettings = Field(default_factory=IntegrationSettings)
     viewer: ViewerSettings = Field(default_factory=ViewerSettings)
+    claude_code: ClaudeCodeSettings = Field(default_factory=ClaudeCodeSettings)

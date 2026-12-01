@@ -15,7 +15,7 @@ import unicodedata
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from strix.config import Settings, codex, load_settings
+from strix.config import Settings, claude_code, codex, load_settings
 from strix.core.paths import run_dir_for
 from strix.interface.utils import (
     assign_workspace_subdirs,
@@ -72,6 +72,9 @@ def _header_candidates(
     prefix: str, model: str | None, api_key: str | None, extra_headers: dict[str, str] | None
 ) -> list[tuple[str, str]]:
     candidates: list[tuple[str, str]] = []
+    if claude_code.is_claude_code(model):
+        # The worker never sends LLM_API_KEY or LLM_EXTRA_HEADERS (design §1.1).
+        return candidates
     if api_key and not codex.subscription_model(model):
         candidates.append((f"{prefix}LLM_API_KEY", api_key))
     for header, value in (extra_headers or {}).items():
@@ -112,11 +115,13 @@ async def preflight_model_connection(
     check_header_safe_credentials(resolved_settings)
     configure_sdk_model_defaults(resolved_settings)
     model = StrixProvider().get_model(model_name)
+    # LLM_EXTRA_HEADERS / LLM_EXTRA_BODY have no effect on Claude Code (design §10).
+    ignore_extras = claude_code.is_claude_code(model_name)
     await preflight_request(
         model,
         model_name=model_name,
-        extra_headers=resolved_settings.llm.extra_headers,
-        extra_body=resolved_settings.llm.extra_body,
+        extra_headers=None if ignore_extras else resolved_settings.llm.extra_headers,
+        extra_body=None if ignore_extras else resolved_settings.llm.extra_body,
         timeout=resolved_settings.llm.preflight_timeout,
         api_base_setting="LLM_API_BASE",
     )
@@ -301,7 +306,7 @@ def telemetry_start(args: argparse.Namespace) -> None:
     model = load_settings().llm.model
     kwargs = {
         "model": model,
-        "auth_mode": codex.auth_mode(model),
+        "auth_mode": claude_code.auth_mode(model),
         "scan_mode": args.scan_mode,
         "is_whitebox": is_whitebox_scan(args.targets_info),
         "interactive": not args.non_interactive,
@@ -316,13 +321,14 @@ def _persist_run_record(args: argparse.Namespace) -> None:
 
     run_dir = run_dir_for(args.run_name)
     run_dir.mkdir(parents=True, exist_ok=True)
+    settings = load_settings()
     run_record = {
         "run_id": args.run_name,
         "run_name": args.run_name,
         "status": "running",
         "start_time": datetime.now(UTC).isoformat(),
         "end_time": None,
-        "auth_mode": codex.auth_mode(load_settings().llm.model),
+        "auth_mode": claude_code.auth_mode(settings.llm.model),
         "targets_info": args.targets_info,
         "scan_mode": args.scan_mode,
         "instruction": args.instruction,
@@ -340,4 +346,6 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "scope_mode": args.scope_mode,
         "diff_base": args.diff_base,
     }
+    if run_record["auth_mode"] == claude_code.AUTH_MODE:
+        run_record["cost_mode"] = settings.claude_code.cost
     write_run_record(run_dir, run_record)

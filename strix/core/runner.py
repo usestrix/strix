@@ -19,7 +19,7 @@ from openai import RateLimitError
 
 from strix.agents.factory import build_strix_agent, make_child_factory
 from strix.agents.prompt import render_scope_prompt, render_system_prompt
-from strix.config import codex, load_settings
+from strix.config import claude_code, codex, load_settings
 from strix.config.models import (
     StrixProvider,
     configure_sdk_api_route,
@@ -35,6 +35,7 @@ from strix.core.action_approvals import (
     build_execution_facts,
 )
 from strix.core.agents import AgentCoordinator, BudgetPolicy
+from strix.core.engine import ENGINE_KEY, SDK_ENGINE, AgentEngine
 from strix.core.execution import (
     respawn_subagents,
     run_agent_loop,
@@ -56,6 +57,7 @@ from strix.core.inputs import (
 )
 from strix.core.paths import run_dir_for, runtime_state_dir
 from strix.core.sessions import open_agent_session
+from strix.llm.claude_code.errors import ClaudeCodeAuthError, ClaudeCodeRateLimitError
 from strix.report.state import get_global_report_state
 from strix.runtime import session_manager
 from strix.telemetry import set_scan_phase
@@ -189,6 +191,7 @@ def _compose_root_instructions_override(
     coverage_tools: bool,
     proxy_tools: bool,
     replace_scan_prompt: bool = False,
+    llm_backend: str | None = None,
 ) -> str | None:
     if root_instructions_override is None:
         return None
@@ -209,6 +212,7 @@ def _compose_root_instructions_override(
         report_tool=report_tool,
         coverage_tools=coverage_tools,
         proxy_tools=proxy_tools,
+        llm_backend=llm_backend,
     )
     return (
         f"{base_instructions}\n\n"
@@ -323,8 +327,12 @@ async def run_strix_scan(
         raise RuntimeError(
             "No LLM model configured. Set STRIX_LLM env or pass model= to run_strix_scan().",
         )
-    if resolved_model != (settings.llm.model or "").strip() and not codex.subscription_model(
-        resolved_model
+    claude_code.validate_subagent_llm(resolved_model, getattr(settings.llm, "subagent_model", None))
+    uses_claude_code = claude_code.is_claude_code(resolved_model)
+    if (
+        resolved_model != (settings.llm.model or "").strip()
+        and not codex.subscription_model(resolved_model)
+        and not uses_claude_code
     ):
         configure_sdk_api_route(resolved_model, settings)
     logger.info("LLM model resolved: %s", resolved_model)
@@ -450,6 +458,7 @@ async def run_strix_scan(
 
     sessions_to_close: list[SQLiteSession] = []
     mcp_registry: McpRegistry | None = None
+    engine: AgentEngine = SDK_ENGINE
 
     try:
         targets = scan_config.get("targets") or []
@@ -479,17 +488,44 @@ async def run_strix_scan(
             # error: hand it back as a tool result so the agent can correct itself.
             tool_not_found_behavior="return_error_to_model",
         )
-        hooks = ReportUsageHooks(
-            model=resolved_model,
-            max_budget_usd=max_budget_usd,
-            max_turns=max_turns,
-            interactive=interactive,
-            budget_policy=budget_policy,
-            record_tool_timings=settings.telemetry.run_record_timings,
-        )
-        coordinator.set_budget_limit_setter(hooks.set_max_budget_usd)
-        if interactive and budget_policy != "pause":
-            coordinator.set_budget_extender(hooks.extend_budget)
+        hooks: ReportUsageHooks | None
+        if uses_claude_code:
+            # Every agent runs on its own Claude Code worker; the UsageMeter takes the
+            # place of the SDK run hooks (design §4.4, §8.2).
+            from strix.llm.claude_code.engine import ClaudeCodeEngine
+            from strix.llm.claude_code.usage import UsageMeter
+
+            meter = UsageMeter(
+                model=resolved_model,
+                max_budget_usd=max_budget_usd,
+                max_turns=max_turns,
+                interactive=interactive,
+                budget_policy=budget_policy,
+                record_tool_timings=settings.telemetry.run_record_timings,
+            )
+            engine = ClaudeCodeEngine(
+                model=resolved_model,
+                meter=meter,
+                state_dir=state_dir,
+                settings=settings,
+                status_sink=status_sink,
+            )
+            hooks = None
+            coordinator.set_budget_limit_setter(meter.set_max_budget_usd)
+            if interactive and budget_policy != "pause":
+                coordinator.set_budget_extender(meter.extend_budget)
+        else:
+            hooks = ReportUsageHooks(
+                model=resolved_model,
+                max_budget_usd=max_budget_usd,
+                max_turns=max_turns,
+                interactive=interactive,
+                budget_policy=budget_policy,
+                record_tool_timings=settings.telemetry.run_record_timings,
+            )
+            coordinator.set_budget_limit_setter(hooks.set_max_budget_usd)
+            if interactive and budget_policy != "pause":
+                coordinator.set_budget_extender(hooks.extend_budget)
 
         scope_context = build_scope_context(scan_config)
 
@@ -551,6 +587,7 @@ async def run_strix_scan(
         except Exception:
             logger.exception("Failed to configure user MCP servers; continuing without them")
 
+        llm_backend = "claude_code" if uses_claude_code else None
         root_context = _merge_root_prompt_context(scope_context, extra_system_prompt_context)
         root_instructions = _compose_root_instructions_override(
             root_instructions_override,
@@ -566,6 +603,7 @@ async def run_strix_scan(
             coverage_tools=coverage_tools,
             proxy_tools=proxy,
             replace_scan_prompt=replace_root_scan_prompt,
+            llm_backend=llm_backend,
         )
 
         root_agent = build_strix_agent(
@@ -587,6 +625,7 @@ async def run_strix_scan(
             coverage_tools=coverage_tools,
             proxy_tools=proxy,
             select_tools=select_tools,
+            llm_backend=llm_backend,
         )
 
         if not is_resume:
@@ -612,6 +651,7 @@ async def run_strix_scan(
             coverage_tools=coverage_tools,
             proxy_tools=proxy,
             select_tools=select_tools,
+            llm_backend=llm_backend,
         )
 
         async def spawn_child_agent(**kwargs: Any) -> dict[str, Any]:
@@ -644,9 +684,15 @@ async def run_strix_scan(
             "supports_images": supports_images,
             "coverage_tools": coverage_tools,
             SUBAGENT_TURN_LIMITS_KEY: dict(subagent_turn_limits or {}),
+            # Children copy this dict, so every agent of the scan runs on this engine.
+            ENGINE_KEY: engine,
         }
 
-        root_session = open_agent_session(root_id, agents_db)
+        root_session = (
+            engine.open_session(root_id, agents_db)
+            if uses_claude_code
+            else open_agent_session(root_id, agents_db)
+        )
         sessions_to_close.append(root_session)
         await coordinator.attach_runtime(root_id, session=root_session)
 
@@ -683,6 +729,8 @@ async def run_strix_scan(
                     "content": resume_instruction,
                 },
             )
+            if not interactive:
+                await coordinator.consume_pending(root_id)
             logger.info(
                 "Resume: injected new instruction into root SDK session (len=%d)",
                 len(resume_instruction),
@@ -728,7 +776,7 @@ async def run_strix_scan(
             with contextlib.suppress(Exception):
                 await coordinator.set_status(root_id, "stopped")
         return None
-    except RateLimitError as exc:
+    except (RateLimitError, ClaudeCodeRateLimitError) as exc:
         logger.warning(
             "Scan %s stopped: persistent rate limit from the LLM provider (%s). "
             "Resume with 'strix --resume %s' once the limit clears.",
@@ -737,6 +785,19 @@ async def run_strix_scan(
             scan_id,
         )
         _note_exit_reason("rate_limited")
+        if root_id is not None:
+            with contextlib.suppress(Exception):
+                await coordinator.set_status(root_id, "stopped")
+        return None
+    except ClaudeCodeAuthError as exc:
+        logger.warning(
+            "Scan %s stopped: Claude Code authentication expired (%s). "
+            "Run 'claude auth login' and resume with 'strix --resume %s'.",
+            scan_id,
+            exc,
+            scan_id,
+        )
+        _note_exit_reason("auth_expired")
         if root_id is not None:
             with contextlib.suppress(Exception):
                 await coordinator.set_status(root_id, "stopped")
@@ -761,6 +822,10 @@ async def run_strix_scan(
         if root_id is not None:
             with contextlib.suppress(Exception):
                 await coordinator.cancel_descendants(root_id)
+        # Close every backend worker before the sessions it mirrors into and before the
+        # sandbox its tools run in.
+        with contextlib.suppress(Exception):
+            await engine.aclose()
         for s in sessions_to_close:
             with contextlib.suppress(Exception):
                 s.close()

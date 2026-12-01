@@ -280,6 +280,12 @@ class AgentCoordinator:
         logger.info("agent.register %s (%s) parent=%s", agent_id, name, parent_id or "-")
         await self._maybe_snapshot()
 
+    def set_agent_model(self, agent_id: str, model: str) -> None:
+        """Record the resolved model for ``agent_id`` in agent metadata."""
+        if not model:
+            return
+        self.metadata.setdefault(agent_id, {})["model"] = model
+
     async def attach_runtime(
         self,
         agent_id: str,

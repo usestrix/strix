@@ -18,6 +18,7 @@ from strix.config.loader import (
 )
 from strix.config.settings import (
     ActionApprovalSettings,
+    ClaudeCodeSettings,
     ContextSettings,
     DedupeSettings,
     IntegrationSettings,
@@ -30,6 +31,7 @@ from strix.config.settings import (
 
 __all__ = [
     "ActionApprovalSettings",
+    "ClaudeCodeSettings",
     "ContextSettings",
     "DedupeSettings",
     "IntegrationSettings",

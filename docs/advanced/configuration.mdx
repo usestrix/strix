@@ -8,7 +8,11 @@ Configure Strix using environment variables or a config file.
 ## LLM Configuration
 
 <ParamField path="STRIX_LLM" type="string" required>
-  Model name in LiteLLM format (e.g., `openrouter/z-ai/glm-5.3`, `openai/gpt-6.1-sol`).
+  Model name in LiteLLM format (e.g., `openrouter/z-ai/glm-5.3`, `openai/gpt-6.1-sol`) or `claude-code/<model>` for the Claude Code backend. Used for the root agent (and subagents unless `STRIX_SUBAGENT_LLM` is set).
+</ParamField>
+
+<ParamField path="STRIX_SUBAGENT_LLM" type="string">
+  Optional model override for non-root subagents (e.g., `STRIX_LLM=claude-code/opus` and `STRIX_SUBAGENT_LLM=claude-code/sonnet`). Falls back to `STRIX_LLM` when unset. Currently supported only with the Claude Code backend (`claude-code/<model>`); mixing engines in one scan is not supported.
 </ParamField>
 
 <ParamField path="LLM_API_KEY" type="string">
@@ -79,6 +83,10 @@ Configure Strix using environment variables or a config file.
 
 <ParamField path="STRIX_REASONING_EFFORT" default="high" type="string">
   Control thinking effort for reasoning models. Valid values: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Defaults to `medium` for quick scan mode.
+</ParamField>
+
+<ParamField path="STRIX_SUBAGENT_REASONING_EFFORT" type="string">
+  Optional reasoning effort override for non-root subagents. Accepts the same values as `STRIX_REASONING_EFFORT` and falls back to `STRIX_REASONING_EFFORT` when unset.
 </ParamField>
 
 <ParamField path="STRIX_MEMORY_COMPRESSOR_TIMEOUT" default="30" type="integer">

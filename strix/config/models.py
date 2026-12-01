@@ -39,7 +39,7 @@ from openai.types.responses.response_usage import ResponseUsage
 from openai.types.shared import Reasoning
 
 from strix.agents.prompt import CACHE_POINT
-from strix.config import codex
+from strix.config import claude_code, codex
 from strix.config.loader import load_settings
 from strix.config.tool_call_arguments import repair_input
 from strix.config.tool_call_ids import TurnCallIdRewriter, dedupe_input
@@ -611,7 +611,14 @@ class StrixProvider(MultiProvider):
         return self._get_fallback_provider("litellm"), original_model_name
 
     def get_model(self, model_name: str | None) -> Model:
-        llm = load_settings().llm
+        settings = load_settings()
+        llm = settings.llm
+        if claude_code.is_claude_code(model_name):
+            from strix.llm.claude_code.oneshot import ClaudeCodeOneShotModel
+
+            return ClaudeCodeOneShotModel.from_settings(
+                settings, str(model_name), llm.reasoning_effort
+            )
         slug = codex.subscription_model(model_name)
         # The settings use 0 for no bound.
         idle_timeout = float(llm.stream_idle_timeout) or None
@@ -710,7 +717,7 @@ def configure_sdk_model_defaults(settings: Settings) -> None:
     request_log.install()
     if settings.telemetry.run_record_timings:
         request_log.register_sink(record_llm_request)
-    if codex.subscription_model(llm.model):
+    if codex.subscription_model(llm.model) or claude_code.is_claude_code(llm.model):
         return
     _configure_litellm_compatibility()
     _configure_attribution(llm.model)
@@ -984,6 +991,9 @@ def _configure_litellm_default(name: str, value: str) -> None:
 
 def uses_chat_completions_tool_schema(model_name: str, settings: Settings) -> bool:
     """Return whether the resolved SDK route can only receive JSON function tools."""
+    if claude_code.is_claude_code(model_name):
+        # Claude Code exposes tools over MCP: JSON function schemas only.
+        return True
     if codex.subscription_model(model_name):
         return False
     model = model_name.strip().lower()
@@ -1011,6 +1021,8 @@ def model_supports_reasoning(model_name: str) -> bool:
 
 def model_supports_images(model_name: str) -> bool:
     """Return whether the model accepts image input. Assume yes until proven otherwise."""
+    if claude_code.is_claude_code(model_name):
+        return True
     entry = _catalog_entry(model_name)
     return entry is None or bool(entry.get("supports_vision"))
 
@@ -1061,7 +1073,7 @@ def routes_through_litellm(model_name: str | None) -> bool:
     OpenAI-compatible gateway in front of Claude.
     """
     name = (model_name or "").strip()
-    if not name or codex.subscription_model(name):
+    if not name or codex.subscription_model(name) or claude_code.is_claude_code(name):
         return False
     prefix, _, rest = name.partition("/")
     return bool(rest) and prefix.lower() not in {"openai", "any-llm"}

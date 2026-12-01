@@ -1,4 +1,4 @@
-"""Execution loop for addressable SDK-backed Strix agents."""
+"""Execution loop for addressable Strix agents (SDK runner or another engine)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ from dataclasses import replace
 from functools import cache
 from typing import TYPE_CHECKING, Any, cast
 
-from agents import ItemHelpers, MessageOutputItem, RunConfig, Runner
+from agents import ItemHelpers, MessageOutputItem, RunConfig
+from agents import Runner as Runner  # noqa: PLC0414 - SdkEngine's runner, kept patchable here
 from agents.exceptions import AgentsException, MaxTurnsExceeded, UserError
 from agents.sandbox.errors import ExecTransportError
 from openai import (
@@ -23,6 +24,7 @@ from openai import (
 )
 
 from strix.config import codex
+from strix.core.engine import engine_from_context
 from strix.core.hooks import (
     SUBAGENT_TURN_LIMITS_KEY,
     TURN_LIMIT_KEY,
@@ -35,13 +37,19 @@ from strix.core.hooks import (
 from strix.core.inputs import child_initial_input
 from strix.core.sessions import (
     enforce_image_budget,
-    open_agent_session,
     replace_session_items,
     scrub_images_from_items,
     seed_initial_input,
     strip_all_images_from_session,
 )
 from strix.llm import request_log
+from strix.llm.claude_code.errors import (
+    ClaudeCodeAuthError,
+    ClaudeCodeProcessError,
+    ClaudeCodeProtocolError,
+    ClaudeCodeRateLimitError,
+    ClaudeCodeTimeoutError,
+)
 from strix.llm.compaction import is_context_overflow, maybe_compact
 from strix.skills import skill_turn_limit
 
@@ -183,8 +191,17 @@ def _is_image_rejection(exc: BaseException) -> bool:
 def _is_transient_model_error(exc: BaseException) -> bool:
     if codex.is_content_guardrail_error(exc):
         return False
+    if isinstance(exc, ClaudeCodeAuthError | ClaudeCodeRateLimitError):
+        return False
     if isinstance(
-        exc, APITimeoutError | APIConnectionError | TimeoutError | ConnectionError | OSError
+        exc,
+        APITimeoutError
+        | APIConnectionError
+        | TimeoutError
+        | ConnectionError
+        | OSError
+        | ClaudeCodeProcessError
+        | ClaudeCodeTimeoutError,
     ):
         return True
     code = _model_error_status_code(exc)
@@ -268,6 +285,10 @@ async def run_agent_loop(
         )
     finally:
         request_log.reset_call_context(token)
+        try:
+            await engine_from_context(context).release(agent_id)
+        except Exception:
+            logger.exception("engine release failed for %s", agent_id)
 
 
 async def _run_agent_loop(
@@ -751,7 +772,13 @@ async def _run_cycle_parked(
             event_sink=event_sink,
             hooks=hooks,
         )
-    except (BudgetExceededError, BudgetPausedError, SubagentBudgetReservedError):
+    except (
+        BudgetExceededError,
+        BudgetPausedError,
+        SubagentBudgetReservedError,
+        ClaudeCodeRateLimitError,
+        ClaudeCodeAuthError,
+    ):
         raise
     except Exception as exc:
         logger.exception("error escaped the run cycle for %s; parking as failed", agent_id)
@@ -778,12 +805,17 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
     compactions = 0
     model_retries = 0
     request_log.set_retry_attempt(0)
+    engine = engine_from_context(context)
+    # The Strix session is the model's replay source only on engines that say so;
+    # otherwise rewriting it (compaction, image budget, image strip, salvage) would
+    # change the durable transcript without changing what the model sees.
+    strix_owns_context = engine.supports_strix_compaction
     while True:
         stream: Any = None
         pre_run_items: list[Any] = []
         try:
             await coordinator.mark_running(agent_id)
-            if session is not None:
+            if session is not None and strix_owns_context:
                 max_images = context.get("max_context_images")
                 if isinstance(max_images, int):
                     try:
@@ -796,10 +828,12 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                     logger.exception("proactive compaction failed for %s", agent_id)
                 with contextlib.suppress(Exception):
                     pre_run_items = list(await session.get_items())
-            stream = Runner.run_streamed(
+            stream = engine.run_streamed(
                 agent,
                 input=input_data,
-                run_config=_with_image_scrub(run_config, context),
+                run_config=(
+                    _with_image_scrub(run_config, context) if strix_owns_context else run_config
+                ),
                 context=context,
                 max_turns=max_turns,
                 session=session,
@@ -857,7 +891,12 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
             await coordinator.trigger_budget_stop()
             raise
         except Exception as exc:
-            if image_strips < 3 and session is not None and _is_image_rejection(exc):
+            if (
+                image_strips < 3
+                and session is not None
+                and strix_owns_context
+                and _is_image_rejection(exc)
+            ):
                 try:
                     stripped = await strip_all_images_from_session(session)
                 except Exception:
@@ -875,6 +914,7 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
             if (
                 compactions < _MAX_COMPACTIONS_PER_CYCLE
                 and session is not None
+                and strix_owns_context
                 and is_context_overflow(exc)
             ):
                 try:
@@ -908,7 +948,7 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                 if session is not None:
                     input_data = []
                 continue
-            if session is not None:
+            if session is not None and strix_owns_context:
                 await _salvage_stream_to_session(session, pre_run_items, stream, agent_id)
             if isinstance(exc, ProviderRefusalError):
                 logger.warning("agent %s refused by the model provider: %s", agent_id, exc)
@@ -917,9 +957,13 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                 )
                 await notify_parent_on_terminal(coordinator, agent_id, "failed")
                 return None
+            if isinstance(exc, ClaudeCodeRateLimitError | ClaudeCodeAuthError):
+                await coordinator.set_status(agent_id, "stopped")
+                await notify_parent_on_terminal(coordinator, agent_id, "stopped")
+                raise
             if isinstance(exc, MaxTurnsExceeded):
                 status: Status = "stopped"
-            elif isinstance(exc, UserError | AgentsException | APIError):
+            elif isinstance(exc, UserError | AgentsException | APIError | ClaudeCodeProtocolError):
                 status = "failed"
             else:
                 status = "crashed"
@@ -1173,7 +1217,7 @@ async def _start_child_runner(
     event_sink: StreamEventSink | None = None,
     hooks: RunHooks[dict[str, Any]] | None = None,
 ) -> None:
-    session = open_agent_session(child_id, agents_db_path)
+    session = engine_from_context(parent_ctx).open_session(child_id, agents_db_path)
     sessions_to_close.append(session)
     await coordinator.attach_runtime(child_id, session=session, resumable=interactive)
 
@@ -1210,6 +1254,8 @@ async def _start_child_runner(
             logger.info("child %s stopped after reaching the scan budget limit", child_id)
         except SubagentBudgetReservedError:
             logger.info("child %s stopped at the sub-agent budget reserve", child_id)
+        except (ClaudeCodeRateLimitError, ClaudeCodeAuthError) as exc:
+            logger.warning("child %s stopped: %s", child_id, exc)
         finally:
             if not coordinator.is_shutting_down:
                 await _notify_parent_on_exit(coordinator, child_id)

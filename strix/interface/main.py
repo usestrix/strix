@@ -15,7 +15,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
-from strix.config import codex, load_settings, persist_current
+from strix.config import claude_code, codex, load_settings, persist_current
 from strix.core.paths import RUNS_DIR_NAME, run_dir_for
 from strix.interface.cli_args import (
     FAIL_ON_SEVERITIES,
@@ -123,8 +123,13 @@ async def warm_up_llm() -> None:
         configure_sdk_model_defaults(settings)
         llm = settings.llm
         raw_model = (llm.model or "").strip()
+        subagent_model = (getattr(llm, "subagent_model", None) or "").strip()
+        claude_code.validate_subagent_llm(raw_model, subagent_model)
+        # configure_sdk_model_defaults skipped LiteLLM for claude-code/; the preflight
+        # below goes through StrixProvider.get_model like every other route.
         if (
             raw_model
+            and not claude_code.is_claude_code(raw_model)
             and "/" not in raw_model
             and not is_known_openai_bare_model(raw_model)
             and not llm.api_base
@@ -156,6 +161,11 @@ async def warm_up_llm() -> None:
 
         await preflight_model_connection(raw_model, settings=settings)
         logger.info("LLM warm-up succeeded for model %s", (llm.model or "").strip())
+
+        if subagent_model and subagent_model != raw_model:
+            raw_model = subagent_model
+            await preflight_model_connection(subagent_model, settings=settings)
+            logger.info("LLM warm-up succeeded for subagent model %s", subagent_model)
 
         if settings.dedupe.model:
             from strix.report.dedupe import resolve_dedupe_model

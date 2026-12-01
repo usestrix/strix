@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from strix.core import execution
+from strix.core import engine, execution
 from strix.core.agents import AgentCoordinator, WaitKind
 from strix.core.execution import _start_child_runner, run_agent_loop
 from strix.core.hooks import BudgetExceededError, ReportUsageHooks
@@ -119,7 +119,7 @@ async def test_full_budget_lifecycle_reserve_then_cap(  # noqa: PLR0915
     ledger = _FakeLedger()
     hooks = ReportUsageHooks(model="test-model", max_budget_usd=MAX_BUDGET)
     coordinator = AgentCoordinator()
-    monkeypatch.setattr(execution, "Runner", _fake_runner(ledger, coordinator))
+    monkeypatch.setattr(engine, "Runner", _fake_runner(ledger, coordinator))
     monkeypatch.setattr(execution, "_compact_session", _noop_compact)
 
     db_path = tmp_path / "agents.sqlite"
@@ -244,7 +244,7 @@ async def test_respawned_children_after_reserve_never_spend(
     restored = AgentCoordinator()
     await restored.restore(snap)
     assert restored.reserve_stopped is True
-    monkeypatch.setattr(execution, "Runner", _fake_runner(ledger, restored))
+    monkeypatch.setattr(engine, "Runner", _fake_runner(ledger, restored))
 
     sessions: list[Any] = []
     with patch("strix.core.hooks.get_global_report_state", return_value=ledger):
@@ -290,7 +290,7 @@ async def test_resumed_parked_root_after_reserve_is_renotified_and_finalizes(
     restored = AgentCoordinator()
     await restored.restore(snap)
     assert restored.reserve_stopped is True
-    monkeypatch.setattr(execution, "Runner", _fake_runner(ledger, restored))
+    monkeypatch.setattr(engine, "Runner", _fake_runner(ledger, restored))
 
     root_session = open_agent_session("root", tmp_path / "agents.sqlite")
     with patch("strix.core.hooks.get_global_report_state", return_value=ledger):
@@ -328,7 +328,7 @@ async def test_interactive_budget_pause_then_user_message_extends_and_resumes(
     ledger.cost = 9.0
     hooks = ReportUsageHooks(model="test-model", max_budget_usd=MAX_BUDGET, interactive=True)
     coordinator = AgentCoordinator()
-    monkeypatch.setattr(execution, "Runner", _fake_runner(ledger, coordinator))
+    monkeypatch.setattr(engine, "Runner", _fake_runner(ledger, coordinator))
     monkeypatch.setattr(execution, "_compact_session", _noop_compact)
 
     coordinator.set_budget_extender(hooks.extend_budget)

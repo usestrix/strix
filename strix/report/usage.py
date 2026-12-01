@@ -65,6 +65,8 @@ class LLMUsageLedger:
         self._agent_usage: dict[str, Usage] = {}
         self._agent_metadata: dict[str, dict[str, str]] = {}
         self._agent_estimated_cost: dict[str, float] = {}
+        self._agent_observed_cost: dict[str, float] = {}
+        self._hydrated_agent_cost: dict[str, float] = {}
         self._observed_cost = 0.0
         self._estimated_cost = 0.0
         self._has_observed_cost = False
@@ -107,12 +109,34 @@ class LLMUsageLedger:
 
         return True
 
-    def record_observed_cost(self, cost: float) -> None:
+    def record_observed_cost(self, cost: float, *, agent_id: str | None = None) -> None:
         if self.zero_cost:
             return
         if isinstance(cost, int | float) and cost > 0:
             self._observed_cost += float(cost)
             self._has_observed_cost = True
+            if agent_id:
+                base = self._agent_observed_cost.get(
+                    agent_id, self._hydrated_agent_cost.get(agent_id, 0.0)
+                )
+                self._agent_observed_cost[agent_id] = base + float(cost)
+
+    def adjust_observed_cost(self, delta: float, *, agent_id: str | None = None) -> None:
+        """Correct the observed cost by ``delta``, which may be negative.
+
+        A backend that reports an exact cumulative cost after a run of per-call
+        estimates (Claude Code's ``total_cost_usd``) reconciles through this; the
+        total never drops below zero.
+        """
+        if self.zero_cost or not isinstance(delta, int | float) or not delta:
+            return
+        self._observed_cost = max(0.0, self._observed_cost + float(delta))
+        self._has_observed_cost = True
+        if agent_id:
+            base = self._agent_observed_cost.get(
+                agent_id, self._hydrated_agent_cost.get(agent_id, 0.0)
+            )
+            self._agent_observed_cost[agent_id] = max(0.0, base + float(delta))
 
     def record_provider(
         self,
@@ -170,13 +194,16 @@ class LLMUsageLedger:
         for agent_id in sorted(self._agent_usage):
             usage = self._agent_usage[agent_id]
             metadata = self._agent_metadata.get(agent_id, {})
-            agent_cost = (
-                self._configured_agent_cost(agent_id, model, prices)
-                if prices is not None and not self.zero_cost
-                else total_cost * (agent_tokens[agent_id] / total_tokens)
-                if total_tokens
-                else 0.0
-            )
+            if prices is not None and not self.zero_cost:
+                agent_cost = self._configured_agent_cost(agent_id, model, prices)
+            elif not self.zero_cost and self._agent_observed_cost:
+                agent_cost = self._agent_observed_cost.get(
+                    agent_id, self._hydrated_agent_cost.get(agent_id, 0.0)
+                )
+            elif total_tokens:
+                agent_cost = total_cost * (agent_tokens[agent_id] / total_tokens)
+            else:
+                agent_cost = 0.0
 
             agent_record = serialize_usage(usage)
             agent_record.update(
@@ -196,6 +223,8 @@ class LLMUsageLedger:
         self._agent_usage.clear()
         self._agent_metadata.clear()
         self._agent_estimated_cost.clear()
+        self._agent_observed_cost.clear()
+        self._hydrated_agent_cost.clear()
         self._observed_cost = 0.0
         self._estimated_cost = 0.0
         self._has_observed_cost = False
@@ -231,7 +260,9 @@ class LLMUsageLedger:
                 logger.exception("Failed to hydrate llm_usage for agent %s", agent_id)
                 self._agent_usage[agent_id] = Usage()
 
-            self._agent_estimated_cost[agent_id] = _float_or_zero(raw_agent.get("cost"))
+            hydrated_cost = _float_or_zero(raw_agent.get("cost"))
+            self._agent_estimated_cost[agent_id] = hydrated_cost
+            self._hydrated_agent_cost[agent_id] = hydrated_cost
             metadata: dict[str, str] = {}
             agent_name = raw_agent.get("agent_name")
             model = raw_agent.get("model")
@@ -252,13 +283,24 @@ def _resolve_total_tokens(usage: Usage) -> int:
 
 
 def _usage_has_activity(usage: Usage) -> bool:
+    output_details = getattr(usage, "output_tokens_details", None)
+    reasoning = _int_or_zero(getattr(output_details, "reasoning_tokens", 0))
     return bool(
         usage.requests
         or usage.input_tokens
         or usage.output_tokens
         or usage.total_tokens
+        or reasoning
         or usage.request_usage_entries
     )
+
+
+def estimate_usage_cost(usage: Usage, model: str | None) -> float | None:
+    """Best-effort cost of ``usage`` on ``model``: configured prices, else LiteLLM."""
+    _, prices = _configured_prices()
+    if prices is not None:
+        return _configured_usage_cost(usage, prices)
+    return _estimate_litellm_cost(usage, model)
 
 
 def _estimate_litellm_cost(usage: Usage, model: str | None) -> float | None:

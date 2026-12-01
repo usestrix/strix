@@ -9,11 +9,17 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any, cast
 
+from agents import RunContextWrapper
 from agents.agent import ToolsToFinalOutputResult
 from agents.sandbox import SandboxAgent
 from agents.sandbox.capabilities import Filesystem, Shell
 from agents.sandbox.errors import InvalidManifestPathError
+from agents.sandbox.runtime_agent_preparation import (
+    clone_capabilities,
+    prepare_sandbox_agent,
+)
 from agents.sandbox.session.pty_types import PTY_YIELD_TIME_MS_MAX
+from agents.sandbox.types import User
 from agents.tool import CustomTool, FunctionTool, Tool
 from pydantic import ValidationError
 
@@ -86,7 +92,7 @@ from strix.tools.web_search.tool import web_get_contents, web_search
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
 
-    from agents import RunContextWrapper
+    from agents.sandbox.session.base_sandbox_session import BaseSandboxSession
     from agents.tool import FunctionToolResult
 
 
@@ -618,7 +624,8 @@ _LIFECYCLE_TOOLS: dict[str, str] = {
 }
 
 
-def _lifecycle_tool_completed(tool_name: str, output: Any) -> bool:
+def lifecycle_tool_completed(tool_name: str, output: Any) -> bool:
+    """Whether ``output`` is a lifecycle tool's successful completion of its agent's run."""
     completion_key = _LIFECYCLE_TOOLS.get(tool_name)
     if completion_key is None:
         return False
@@ -631,7 +638,8 @@ def _lifecycle_tool_completed(tool_name: str, output: Any) -> bool:
     return bool(isinstance(parsed, dict) and parsed.get("success") and parsed.get(completion_key))
 
 
-def _wait_tool_parked(tool_name: str, output: Any) -> bool:
+def wait_tool_parked(tool_name: str, output: Any) -> bool:
+    """Whether ``output`` is a ``wait_*`` tool reporting that its agent parked."""
     if tool_name not in _PARKING_TOOLS or not isinstance(output, str):
         return False
     try:
@@ -645,6 +653,11 @@ def _wait_tool_parked(tool_name: str, output: Any) -> bool:
     )
 
 
+# Private names kept for existing callers.
+_lifecycle_tool_completed = lifecycle_tool_completed
+_wait_tool_parked = wait_tool_parked
+
+
 def _finish_tool_use_behavior(
     ctx: RunContextWrapper[Any],
     tool_results: list[FunctionToolResult],
@@ -654,12 +667,12 @@ def _finish_tool_use_behavior(
         bool(ctx.context.get("interactive", False)) if isinstance(ctx.context, dict) else False
     )
     for tool_result in tool_results:
-        if _lifecycle_tool_completed(tool_result.tool.name, tool_result.output):
+        if lifecycle_tool_completed(tool_result.tool.name, tool_result.output):
             return ToolsToFinalOutputResult(
                 is_final_output=True,
                 final_output=tool_result.output,
             )
-        if interactive and _wait_tool_parked(tool_result.tool.name, tool_result.output):
+        if interactive and wait_tool_parked(tool_result.tool.name, tool_result.output):
             return ToolsToFinalOutputResult(
                 is_final_output=True,
                 final_output=tool_result.output,
@@ -797,6 +810,7 @@ def build_strix_agent(
     coverage_tools: bool = True,
     proxy_tools: bool = True,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
+    llm_backend: str | None = None,
 ) -> SandboxAgent[Any]:
     """Build a SandboxAgent for either root or child use.
 
@@ -835,6 +849,7 @@ def build_strix_agent(
             report_tool=report_tool.name,
             coverage_tools=coverage_tools,
             proxy_tools=proxy_tools,
+            llm_backend=llm_backend,
         )
 
     agent_tools = [*_EXTRA_TOOLS, *(extra_tools or [])]
@@ -896,6 +911,72 @@ def build_strix_agent(
     )
 
 
+def materialize_agent_tools(
+    agent: SandboxAgent[Any], sandbox_session: BaseSandboxSession
+) -> list[FunctionTool]:
+    """Return every tool ``agent`` exposes on a run bound to ``sandbox_session``.
+
+    This is the tool list the SDK runner prepares for a sandbox run: the agent's
+    own (already wrapped) tools followed by the tools of fresh per-run clones of
+    its capabilities, bound to the session and configured by Strix's wrappers.
+    The agent itself is not modified. The session should already be started, as
+    a deferred session reports no PTY support (and so no ``write_stdin``) before.
+
+    Raises:
+        TypeError: a tool is not a ``FunctionTool``; build the agent with
+            ``chat_completions_tools=True`` for a function-tools-only consumer.
+        ValueError: two tools share a name.
+    """
+    run_as = agent.run_as
+    user = User(name=run_as) if isinstance(run_as, str) else run_as
+    capability_tools: list[Tool] = []
+    for capability in agent.capabilities:
+        bound = capability.clone()
+        bound.bind(sandbox_session)
+        bound.bind_run_as(user)
+        capability_tools.extend(bound.tools())
+    tools = [*agent.tools, *capability_tools]
+    _ensure_unique_tool_names(tools)
+    function_tools: list[FunctionTool] = []
+    for tool in tools:
+        if not isinstance(tool, FunctionTool):
+            msg = (
+                f"Tool {tool.name!r} is a {type(tool).__name__}, not a FunctionTool; "
+                "build the agent with chat_completions_tools=True"
+            )
+            raise TypeError(msg)
+        function_tools.append(tool)
+    return function_tools
+
+
+async def render_sdk_instructions(
+    agent: SandboxAgent[Any],
+    sandbox_session: BaseSandboxSession,
+    *,
+    context: dict[str, Any] | None = None,
+) -> str:
+    """Render the exact system prompt the SDK runner builds for ``agent`` (design §2.4).
+
+    Clones and binds the agent's capabilities to ``sandbox_session`` and runs the SDK's
+    own ``prepare_sandbox_agent`` so the default sandbox instructions, ``# Agent
+    instructions``, Shell/Filesystem capability text and filesystem manifest tree match
+    the SDK path byte-for-byte. The agent itself is not modified.
+    """
+    run_as = agent.run_as
+    user = User(name=run_as) if isinstance(run_as, str) else run_as
+    capabilities = clone_capabilities(agent.capabilities)
+    for capability in capabilities:
+        capability.bind(sandbox_session)
+        capability.bind_run_as(user)
+    prepared = prepare_sandbox_agent(
+        agent=agent,
+        session=sandbox_session,
+        capabilities=capabilities,
+    )
+    rendered = await prepared.get_system_prompt(RunContextWrapper(context=context or {}))
+    return rendered or ""
+
+
 def make_child_factory(
     *,
     scan_mode: str = "deep",
@@ -911,6 +992,7 @@ def make_child_factory(
     coverage_tools: bool = True,
     proxy_tools: bool = True,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
+    llm_backend: str | None = None,
 ) -> Any:
     """Return the runner-owned builder used by ``spawn_child_agent``.
 
@@ -937,6 +1019,7 @@ def make_child_factory(
             coverage_tools=coverage_tools,
             proxy_tools=proxy_tools,
             select_tools=select_tools,
+            llm_backend=llm_backend,
         )
 
     return _factory
