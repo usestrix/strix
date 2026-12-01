@@ -9,7 +9,7 @@ from agents.usage import Usage, deserialize_usage, serialize_usage
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from strix.config.loader import load_settings
-from strix.report.pricing import resolve_litellm_model
+from strix.report.pricing import litellm_provider_for, resolve_litellm_model
 
 
 logger = logging.getLogger(__name__)
@@ -359,6 +359,7 @@ def _estimate_litellm_entry_cost(entry: Any, model: str) -> float | None:
             cost = completion_cost(
                 completion_response={"model": resolved, "usage": usage_payload},
                 model=resolved,
+                custom_llm_provider=litellm_provider_for(resolved),
             )
         except Exception:  # nosec B112  # noqa: BLE001, S112
             continue

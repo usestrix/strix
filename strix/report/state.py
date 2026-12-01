@@ -15,7 +15,7 @@ from strix.config.loader import load_settings
 from strix.core.paths import run_dir_for, runtime_state_dir
 from strix.credentials.redactor import redact_text, redact_value
 from strix.report.coverage import write_coverage
-from strix.report.pricing import resolve_litellm_model
+from strix.report.pricing import litellm_provider_for, resolve_litellm_model
 from strix.report.sarif import write_sarif
 from strix.report.writer import (
     read_run_record,
@@ -1252,6 +1252,7 @@ def _estimate_response_cost(kwargs: Any, completion_response: Any) -> float | No
             value = completion_cost(
                 completion_response={"model": resolved, "usage": usage_payload},
                 model=resolved,
+                custom_llm_provider=litellm_provider_for(resolved),
             )
         except Exception:  # nosec B112  # noqa: BLE001, S112
             continue

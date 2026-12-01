@@ -7,6 +7,7 @@ from unittest.mock import patch
 import litellm
 import pytest
 from agents.usage import Usage
+from litellm.llms.github_copilot.authenticator import Authenticator
 from pydantic import ValidationError
 
 from strix.config import loader
@@ -45,21 +46,56 @@ def _usage(input_tokens: int, output_tokens: int = 0, cached_tokens: int = 0) ->
     return usage
 
 
-def test_resolves_common_bare_model_names() -> None:
+def test_resolves_common_bare_model_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    catalog = {
+        "deepseek-v4-flash": {
+            "litellm_provider": "deepseek",
+            "input_cost_per_token": 3e-07,
+            "output_cost_per_token": 1.2e-06,
+        },
+        "xai/grok-4.5": {
+            "litellm_provider": "xai",
+            "input_cost_per_token": 2e-06,
+            "output_cost_per_token": 6e-06,
+        },
+        "perplexity/xai/grok-4.5": {
+            "litellm_provider": "perplexity",
+            "input_cost_per_token": 2e-06,
+            "output_cost_per_token": 6e-06,
+        },
+        "openrouter/x-ai/grok-4.5": {
+            "litellm_provider": "openrouter",
+            "input_cost_per_token": 2e-06,
+            "output_cost_per_token": 6e-06,
+        },
+        "minimax/MiniMax-M3": {
+            "litellm_provider": "minimax",
+            "input_cost_per_token": 3e-07,
+            "output_cost_per_token": 1.2e-06,
+        },
+        "together_ai/MiniMaxAI/MiniMax-M3": {
+            "litellm_provider": "together_ai",
+            "input_cost_per_token": 5e-07,
+            "output_cost_per_token": 1.5e-06,
+        },
+    }
+    monkeypatch.setattr(litellm, "model_cost", catalog)
     resolve_litellm_model.cache_clear()
-    assert resolve_litellm_model("deepseek-v4-flash") == "deepseek/deepseek-v4-flash"
-    assert resolve_litellm_model("openai/deepseek-v4-flash") == "deepseek/deepseek-v4-flash"
-    # LiteLLM prices grok-4.5 identically under xai/, perplexity/xai/ and
-    # openrouter/x-ai/, so the resolver may return any of them; the contract
-    # is a provider-qualified name LiteLLM can price.
-    grok = resolve_litellm_model("grok-4.5")
-    assert grok is not None
-    assert grok.endswith("/grok-4.5")
-    assert grok in litellm.model_cost
-    # MiniMax-M3 is sold by several LiteLLM providers at different prices, so
-    # the resolver must not guess from its bare name. A provider-qualified
-    # model remains deterministic.
-    assert resolve_litellm_model("minimax/MiniMax-M3") == "minimax/MiniMax-M3"
+    try:
+        assert resolve_litellm_model("deepseek-v4-flash") == "deepseek/deepseek-v4-flash"
+        assert resolve_litellm_model("openai/deepseek-v4-flash") == "deepseek/deepseek-v4-flash"
+        # Identically priced providers may resolve to any of them; the contract
+        # is a provider-qualified name LiteLLM can price.
+        grok = resolve_litellm_model("grok-4.5")
+        assert grok is not None
+        assert grok.endswith("/grok-4.5")
+        assert grok in litellm.model_cost
+        # Differently priced providers must not be guessed from a bare name,
+        # while a provider-qualified name remains deterministic.
+        assert resolve_litellm_model("MiniMax-M3") is None
+        assert resolve_litellm_model("minimax/MiniMax-M3") == "minimax/MiniMax-M3"
+    finally:
+        resolve_litellm_model.cache_clear()
 
 
 def test_resolver_returns_none_for_unresolvable_model() -> None:
@@ -269,3 +305,56 @@ def test_resolver_does_not_guess_between_differently_priced_providers() -> None:
     finally:
         litellm.model_cost = original
         resolve_litellm_model.cache_clear()
+
+
+def test_resolver_avoids_authenticating_providers_on_price_ties(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog = {
+        "github_copilot/claude-sonnet-4.6": {
+            "litellm_provider": "github_copilot",
+            "input_cost_per_token": 3e-06,
+            "output_cost_per_token": 1.5e-05,
+        },
+        "replicate/anthropic/claude-sonnet-4.6": {
+            "litellm_provider": "replicate",
+            "input_cost_per_token": 3e-06,
+            "output_cost_per_token": 1.5e-05,
+        },
+    }
+    monkeypatch.setattr(litellm, "model_cost", catalog)
+    resolve_litellm_model.cache_clear()
+    try:
+        assert (
+            resolve_litellm_model("openrouter/anthropic/claude-sonnet-4.6")
+            == "replicate/anthropic/claude-sonnet-4.6"
+        )
+    finally:
+        resolve_litellm_model.cache_clear()
+
+
+def test_cost_estimation_for_github_copilot_never_triggers_oauth(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog = {
+        "github_copilot/claude-sonnet-4.6": {
+            "litellm_provider": "github_copilot",
+            "input_cost_per_token": 3e-06,
+            "output_cost_per_token": 1.5e-05,
+        },
+    }
+    monkeypatch.setattr(litellm, "model_cost", catalog)
+    resolve_litellm_model.cache_clear()
+    ledger = LLMUsageLedger()
+    try:
+        with patch.object(
+            Authenticator, "get_api_key", side_effect=AssertionError("OAuth poller called")
+        ):
+            ledger.record(
+                agent_id="a",
+                usage=_usage(1000, 200),
+                model="github_copilot/claude-sonnet-4.6",
+            )
+    finally:
+        resolve_litellm_model.cache_clear()
+    assert ledger.total_cost == pytest.approx(0.006)

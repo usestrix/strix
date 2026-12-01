@@ -234,16 +234,18 @@ def _serve(scenario: _Scenario) -> tuple[HTTPServer, type[_Gateway]]:
         {"scenario": scenario, "requests": [], "lock": threading.Lock()},
     )
     server = HTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    ).start()
     return server, handler
 
 
 @pytest.fixture(autouse=True)
-def _reset_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+def _reset_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
     for key in ("STRIX_LLM", "LLM_DISABLE_STREAMING", "LLM_MAX_TOOL_CALLS_PER_TURN"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(loader, "_cached", None)
-    monkeypatch.setattr(loader, "_override", None)
+    monkeypatch.setattr(loader, "_override", tmp_path / "missing.json")
     # As ``configure_sdk_model_defaults`` sets it, so routes like ``zai/`` that
     # reject ``parallel_tool_calls`` still get a request out.
     monkeypatch.setattr(litellm, "drop_params", True)

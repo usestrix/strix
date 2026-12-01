@@ -683,6 +683,11 @@ def _routes_via_litellm(model: Model) -> bool:
 
 def _litellm_provider(model_name: str) -> str | None:
     """The provider LiteLLM will route ``model_name`` to, if it can tell."""
+    from strix.report.pricing import AUTHENTICATING_LITELLM_PROVIDERS
+
+    prefix, sep, _ = model_name.partition("/")
+    if sep and prefix in AUTHENTICATING_LITELLM_PROVIDERS:
+        return prefix
     try:
         import litellm
 

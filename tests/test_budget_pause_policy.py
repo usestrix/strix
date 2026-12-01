@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from strix.core import execution
+from strix.core import engine, execution
 from strix.core.agents import AgentCoordinator
 from strix.core.execution import _start_child_runner, run_agent_loop
 from strix.core.hooks import (
@@ -164,7 +164,7 @@ class _Scan:
         self.coordinator = AgentCoordinator()
         self.coordinator.set_budget_policy(budget_policy)  # type: ignore[arg-type]
         self.coordinator.set_budget_limit_setter(self.hooks.set_max_budget_usd)
-        monkeypatch.setattr(execution, "Runner", _fake_runner(self.ledger, self.coordinator))
+        monkeypatch.setattr(engine, "Runner", _fake_runner(self.ledger, self.coordinator))
         monkeypatch.setattr(execution, "_compact_session", _noop_compact)
         self.db_path = tmp_path / "agents.sqlite"
         self.sessions: list[Any] = []
@@ -212,6 +212,7 @@ class _Scan:
             name=f"recon-{child_id}",
             parent_id="root",
             task="probe things",
+            skills=[],
             initial_input=[],
             hooks=self.hooks,
         )
