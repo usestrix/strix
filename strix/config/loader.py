@@ -32,6 +32,8 @@ _cached: Settings | None = None
 # changes any of them, the stored values of the others no longer belong together
 # and are dropped rather than mixed with the new value.
 _LINKED_LLM_FIELDS = ("model", "api_key", "api_base")
+# Secrets that stay in the host process env only and are never persisted to cli-config.json.
+_NON_PERSISTED_ENV = frozenset({"OP_SERVICE_ACCOUNT_TOKEN"})
 
 
 def load_settings() -> Settings:
@@ -81,7 +83,7 @@ def persist_current() -> None:
         for finfo in type(sub_model).model_fields.values():
             aliases = [alias.upper() for alias in _aliases_for(finfo)]
             active = next((alias for alias in aliases if alias in os.environ), None)
-            if active is None:
+            if active is None or active in _NON_PERSISTED_ENV:
                 continue
             for alias in aliases:
                 env_block.pop(alias, None)

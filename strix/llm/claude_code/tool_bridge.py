@@ -35,6 +35,7 @@ from agents.tool_context import ToolContext
 from strix.agents.factory import lifecycle_tool_completed, wait_tool_parked
 from strix.config import load_settings
 from strix.core.agents import coordinator_from_context
+from strix.credentials.redactor import redact_text, redact_tool_output
 from strix.report.state import get_global_report_state, record_tool_call
 
 
@@ -489,7 +490,7 @@ class StrixMcpBridge:
             logger.debug(
                 "Tool %s raised; returning the error as its result", tool.name, exc_info=True
             )
-            return default_tool_error_function(tool_ctx, exc)
+            return redact_text(str(default_tool_error_function(tool_ctx, exc)))
 
     async def _finish(
         self,
@@ -504,6 +505,7 @@ class StrixMcpBridge:
         executed: bool = True,
         session_items: list[Any] | None = None,
     ) -> dict[str, Any]:
+        output = redact_tool_output(output)
         content = tool_output_to_mcp_content(output)
 
         inline_items: list[Any] = []
@@ -514,7 +516,7 @@ class StrixMcpBridge:
                 if text is None or text in already_returned:
                     continue
                 inline_items.append(item)
-                content.append(_text(text))
+                content.append(_text(redact_text(text)))
 
         images = sum(1 for block in content if block.get("type") == "image")
         if images:

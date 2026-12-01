@@ -30,14 +30,18 @@ def _isolate_mcp_config(
 
 @pytest.fixture(autouse=True)
 def _isolate_cli_config(
-    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     """Keep the suite from reading the developer's saved ``~/.strix/cli-config.json``.
 
     Running ``strix`` persists the LLM settings it was started with, so a developer
     who scanned with ``STRIX_SUBAGENT_LLM=claude-code/sonnet`` would otherwise leak
     that model into every test that loads settings. Tests that exercise the loader
-    set their own path after this runs and so override it.
+    set their own path after this runs and so override it. Opt-in live tests
+    (``claude_code_live``, ``onepassword_live``) keep the developer's environment,
+    since it is exactly what they exercise.
     """
     from strix.config import loader as config_loader  # noqa: PLC0415
 
@@ -45,11 +49,18 @@ def _isolate_cli_config(
     monkeypatch.setattr(config_loader, "_DEFAULT_PATH", missing)
     monkeypatch.setattr(config_loader, "_override", None)
     monkeypatch.setattr(config_loader, "_cached", None)
+    if any(request.node.get_closest_marker(m) for m in ("claude_code_live", "onepassword_live")):
+        return
     for name in (
         "STRIX_SUBAGENT_LLM",
         "STRIX_SUBAGENT_REASONING_EFFORT",
         "STRIX_CLAUDE_CODE_CONFIG_DIR",
         "STRIX_CLAUDE_CODE_BIN",
+        "OP_SERVICE_ACCOUNT_TOKEN",
+        "STRIX_OP_ENABLED",
+        "STRIX_OP_VAULTS",
+        "STRIX_OP_BIN",
+        "STRIX_OP_TIMEOUT",
     ):
         monkeypatch.delenv(name, raising=False)
 

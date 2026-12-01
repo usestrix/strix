@@ -164,6 +164,30 @@ affecting the agents that do the actual testing.
   Postman API key (`PMAK-…`). Enables fetching Postman collections by id as a target (`postman://<collection-uid>`), and Postman environments (`postman://<collection-uid>?env=<environment-uid>`) to resolve collection variables. Not needed when passing a local collection export file.
 </ParamField>
 
+### 1Password Authenticated Testing
+
+Provide test credentials to Strix without exposing secret values to the model, sandbox environment, Claude Code workers, logs, transcripts, or reports. See the [1Password integration guide](/integrations/1password) for setup, scope rules, and passkey limitations.
+
+<ParamField path="OP_SERVICE_ACCOUNT_TOKEN" type="string">
+  1Password Service Account token (`ops_...`). Kept strictly in the Strix host process (stripped from the sandbox container, Claude Code worker environments, and never persisted to `~/.strix/cli-config.json`). Setting this automatically enables the integration unless `STRIX_OP_ENABLED=false`.
+</ParamField>
+
+<ParamField path="STRIX_OP_ENABLED" type="boolean">
+  Explicitly enable (`true`) or disable (`false`) the 1Password integration. When unset, enabled automatically whenever `OP_SERVICE_ACCOUNT_TOKEN` is set.
+</ParamField>
+
+<ParamField path="STRIX_OP_VAULTS" type="string">
+  Comma-separated allow-list of 1Password vault names or vault IDs that Strix is permitted to read. **Required whenever the 1Password integration is enabled** — Strix refuses to access any vault outside this list.
+</ParamField>
+
+<ParamField path="STRIX_OP_BIN" type="string">
+  Explicit path to the 1Password CLI (`op`) executable. When unset, Strix searches `PATH` followed by `/opt/homebrew/bin/op`, `/usr/local/bin/op`, and `~/.local/bin/op`.
+</ParamField>
+
+<ParamField path="STRIX_OP_TIMEOUT" default="30" type="number">
+  Timeout in seconds for each host-side `op` CLI call.
+</ParamField>
+
 <ParamField path="STRIX_TELEMETRY" default="1" type="string">
   Telemetry toggle. Set to `0`, `false`, `no`, or `off` to disable telemetry (PostHog, Scarf, OTEL).
 </ParamField>

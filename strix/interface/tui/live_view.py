@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 from agents.tool import ToolOutputImage
 
 from strix.core.paths import runtime_state_dir
+from strix.credentials.redactor import redact_text, redact_value
 from strix.interface.tui.history import load_session_history
 from strix.tools.mcp import resolve_mcp_call
 
@@ -302,6 +303,7 @@ class TuiLiveView:
     def _record_assistant_message(self, agent_id: str, content: str, *, final: bool) -> None:
         if not content:
             return
+        content = redact_text(content)
         existing = self._open_assistant_event_by_agent.get(agent_id)
         if existing is None:
             event = self._append_event(
@@ -323,7 +325,7 @@ class TuiLiveView:
             data["metadata"]["streaming"] = False
             self._open_assistant_event_by_agent.pop(agent_id, None)
         else:
-            data["content"] = f"{data.get('content', '')}{content}"
+            data["content"] = redact_text(f"{data.get('content', '')}{content}")
         self._bump_event(existing)
 
     def _record_tool_call(self, agent_id: str, item: Any) -> None:
@@ -387,6 +389,8 @@ class TuiLiveView:
             self._tool_event_by_agent_and_call_id[event_key] = event
 
         result = _normalize_image_result(_parse_json_value(output["output"]))
+        if not (isinstance(result, dict) and result.get("type") == "image"):
+            result = redact_value(result)
         event["data"]["result"] = result
         event["data"]["status"] = _tool_status_from_result(result)
         self._bump_event(event, timestamp=timestamp)
@@ -399,13 +403,14 @@ class TuiLiveView:
         *,
         timestamp: str | None = None,
     ) -> dict[str, Any]:
+        safe_data = redact_value(data)
         event = {
             "id": f"{event_type}_{self._next_event_id}",
             "type": event_type,
             "agent_id": agent_id,
             "timestamp": timestamp or datetime.now(UTC).isoformat(),
             "version": 0,
-            "data": data,
+            "data": safe_data,
         }
         self._next_event_id += 1
         self.events.append(event)

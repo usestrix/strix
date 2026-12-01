@@ -12,6 +12,8 @@ import logging
 import uuid
 from typing import TYPE_CHECKING
 
+from strix.credentials.redactor import redact_text
+
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -133,6 +135,7 @@ def bound_text(text: str, *, max_lines: int, max_bytes: int) -> str:
 
     Nothing is persisted; use :func:`bound_and_store` to keep the full output.
     """
+    text = redact_text(text)
     parts = _head_tail(text, max_lines, max_bytes)
     if parts is None:
         return text
@@ -144,6 +147,7 @@ async def bound_and_store(text: str, *, max_lines: int, max_bytes: int) -> str:
     """Like :func:`bound_text`, but spill the full output into the sandbox and
     point the agent at its path. Degrades to a plain preview if the spill fails.
     """
+    text = redact_text(text)
     parts = _head_tail(
         text,
         max_lines,

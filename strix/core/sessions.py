@@ -12,6 +12,8 @@ from weakref import WeakKeyDictionary
 from agents.items import ItemHelpers
 from agents.memory import SQLiteSession
 
+from strix.credentials.redactor import redact_value
+
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -38,6 +40,10 @@ class _PooledConnectionSession(SQLiteSession):
                 yield connection
             finally:
                 connection.close()
+
+    def _insert_items(self, conn: sqlite3.Connection, items: list[TResponseInputItem]) -> None:
+        safe_items = [cast("TResponseInputItem", redact_value(item)) for item in items]
+        super()._insert_items(conn, safe_items)
 
 
 def open_agent_session(agent_id: str, path: Path) -> SQLiteSession:

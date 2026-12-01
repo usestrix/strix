@@ -28,6 +28,7 @@ def _resolve_skills(
     is_whitebox: bool = False,
     is_root: bool = False,
     is_diff_scoped: bool = False,
+    credentials_tools: bool = False,
 ) -> list[str]:
     """Build the deduped, ordered skills list for the prompt render.
 
@@ -56,6 +57,8 @@ def _resolve_skills(
         ordered.append("scan_modes/diff")
     ordered.append("tooling/agent_browser")
     ordered.append("tooling/python")
+    if credentials_tools:
+        ordered.append("tooling/onepassword_credentials")
     ordered.append("analysis/counterevidence")
     ordered.append("analysis/severity_calibration")
     if is_root:
@@ -90,6 +93,7 @@ def render_system_prompt(
     report_tool: str = "create_vulnerability_report",
     coverage_tools: bool = True,
     proxy_tools: bool = True,
+    credentials_tools: bool = False,
     llm_backend: str | None = None,
 ) -> str:
     """Render the system prompt. Returns empty string on template failure.
@@ -116,6 +120,7 @@ def render_system_prompt(
                 is_whitebox=is_whitebox,
                 is_root=is_root,
                 is_diff_scoped=is_diff_scoped,
+                credentials_tools=credentials_tools,
             )
         }
         skills_to_load = _resolve_skills(
@@ -124,6 +129,7 @@ def render_system_prompt(
             is_whitebox=is_whitebox,
             is_root=is_root,
             is_diff_scoped=is_diff_scoped,
+            credentials_tools=credentials_tools,
         )
         skill_content = load_skills(
             skills_to_load, supports_images=supports_images, coverage_tools=coverage_tools

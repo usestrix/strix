@@ -296,6 +296,51 @@ class ClaudeCodeSettings(BaseSettings):
         return str(int(text))
 
 
+class OnePasswordSettings(BaseSettings):
+    """Host-side 1Password service-account integration for authenticated testing."""
+
+    model_config = _BASE_CONFIG
+
+    enabled: bool | None = Field(default=None, alias="STRIX_OP_ENABLED")
+    service_account_token: str | None = Field(
+        default=None,
+        alias="OP_SERVICE_ACCOUNT_TOKEN",
+        repr=False,
+    )
+    vaults: str | None = Field(default=None, alias="STRIX_OP_VAULTS")
+    binary: str | None = Field(default=None, alias="STRIX_OP_BIN")
+    timeout: float = Field(default=30.0, gt=0, allow_inf_nan=False, alias="STRIX_OP_TIMEOUT")
+
+    @field_validator("enabled", mode="before")
+    @classmethod
+    def _normalize_optional_bool(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @property
+    def is_enabled(self) -> bool:
+        """Enabled when ``STRIX_OP_ENABLED`` is true, or unset while a token is set."""
+        if self.enabled is not None:
+            return self.enabled
+        return bool((self.service_account_token or "").strip())
+
+    @property
+    def allowed_vaults(self) -> tuple[str, ...]:
+        """Deduplicated allow-list of vault names or IDs from ``STRIX_OP_VAULTS``."""
+        raw = (self.vaults or "").strip()
+        if not raw:
+            return ()
+        seen: set[str] = set()
+        result: list[str] = []
+        for entry in raw.split(","):
+            item = entry.strip()
+            if item and item not in seen:
+                seen.add(item)
+                result.append(item)
+        return tuple(result)
+
+
 class Settings(BaseSettings):
     model_config = _BASE_CONFIG
 
@@ -308,3 +353,4 @@ class Settings(BaseSettings):
     integrations: IntegrationSettings = Field(default_factory=IntegrationSettings)
     viewer: ViewerSettings = Field(default_factory=ViewerSettings)
     claude_code: ClaudeCodeSettings = Field(default_factory=ClaudeCodeSettings)
+    onepassword: OnePasswordSettings = Field(default_factory=OnePasswordSettings)

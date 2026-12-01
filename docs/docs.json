@@ -51,7 +51,8 @@
               "integrations/github-actions",
               "integrations/ci-cd",
               "integrations/coding-agents",
-              "integrations/mcp"
+              "integrations/mcp",
+              "integrations/1password"
             ]
           },
           {

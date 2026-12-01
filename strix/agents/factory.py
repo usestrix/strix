@@ -27,6 +27,11 @@ from strix.agents.prompt import render_system_prompt
 from strix.config import load_settings
 from strix.config.tool_call_arguments import describe_malformed_arguments
 from strix.core.action_approvals import check_action, separate_tool_timeout
+from strix.credentials.config import OnePasswordConfigError
+from strix.credentials.op_client import OnePasswordClient, OnePasswordError
+from strix.credentials.placeholders import has_secret_placeholders, resolve_command_placeholders
+from strix.credentials.redactor import redact_text, redact_tool_output
+from strix.credentials.scope import ScopeViolationError
 from strix.tools.agents_graph.tools import (
     agent_finish,
     create_agent,
@@ -36,6 +41,7 @@ from strix.tools.agents_graph.tools import (
     wait_for_agents,
 )
 from strix.tools.coverage.tools import list_coverage, record_coverage, update_coverage
+from strix.tools.credentials import CREDENTIAL_TOOLS
 from strix.tools.evm import EVM_TOOLS
 from strix.tools.finish.tool import finish_scan
 from strix.tools.load_skill.tool import load_skill
@@ -146,6 +152,7 @@ def _tool_output_limits() -> tuple[int, int]:
 
 
 async def _bound_result(result: Any) -> Any:
+    result = redact_tool_output(result)
     if not isinstance(result, str):
         return result
     max_lines, max_bytes = _tool_output_limits()
@@ -153,9 +160,23 @@ async def _bound_result(result: Any) -> Any:
 
 
 def _format_tool_error(exc: Exception) -> str:
-    message = str(exc) or exc.__class__.__name__
+    message = redact_text(str(exc) or exc.__class__.__name__)
     max_lines, max_bytes = _tool_output_limits()
     return bound_text(message, max_lines=max_lines, max_bytes=max_bytes)
+
+
+def _with_redacted_result(tool: FunctionTool) -> FunctionTool:
+    """Scrub registered secrets from a tool's return value (idempotent)."""
+    if getattr(tool, "_strix_redacted", False):
+        return tool
+    invoke_tool = tool.on_invoke_tool
+
+    async def invoke(ctx: Any, raw_input: str) -> Any:
+        return redact_tool_output(await invoke_tool(ctx, raw_input))
+
+    tool.on_invoke_tool = invoke
+    tool._strix_redacted = True  # type: ignore[attr-defined]
+    return tool
 
 
 def _with_bounded_result(tool: FunctionTool) -> FunctionTool:
@@ -515,6 +536,67 @@ def _annotate_running_non_tty(parsed: dict[str, Any], result: Any) -> Any:
 _WORKDIR_MAX_CHARS = 4096
 
 
+async def _resolve_exec_placeholders(ctx: Any, cmd: str) -> tuple[str | None, str | None]:
+    """Resolve ``{{op://...}}`` placeholders host-side right before sandbox exec."""
+    raw_ctx = getattr(ctx, "context", None)
+    ctx_dict: dict[str, Any] = raw_ctx if isinstance(raw_ctx, dict) else {}
+    client = ctx_dict.get("op_client")
+    if not isinstance(client, OnePasswordClient):
+        settings = getattr(load_settings(), "onepassword", None)
+        if settings is None or not settings.is_enabled:
+            return None, (
+                "exec_command: command contains 1Password secret reference(s) "
+                "({{op://...}}), but 1Password integration is not enabled."
+            )
+        try:
+            client = OnePasswordClient(settings)
+        except (OnePasswordConfigError, OnePasswordError) as exc:
+            return None, f"exec_command: {redact_text(str(exc))}"
+        if isinstance(raw_ctx, dict):
+            raw_ctx["op_client"] = client
+
+    raw_targets = ctx_dict.get("scan_targets")
+    scan_targets = (
+        [str(t) for t in raw_targets if isinstance(t, str) and t.strip()]
+        if isinstance(raw_targets, list)
+        else []
+    )
+    try:
+        resolved = await resolve_command_placeholders(cmd, client=client, scan_targets=scan_targets)
+    except (
+        OnePasswordConfigError,
+        OnePasswordError,
+        ScopeViolationError,
+        ValueError,
+    ) as exc:
+        return None, f"exec_command: {redact_text(str(exc))}"
+    return resolved, None
+
+
+async def _prepare_exec_input(ctx: Any, parsed: dict[str, Any]) -> tuple[str | None, str | None]:
+    if "shell" not in parsed:
+        parsed["shell"] = "bash"
+    _apply_shell_output_cap(parsed)
+    workdir = parsed.get("workdir")
+    if isinstance(workdir, str) and len(workdir) > _WORKDIR_MAX_CHARS:
+        return None, (
+            "exec_command: the call was not executed because workdir is "
+            f"{len(workdir)} characters long, so the arguments were malformed. "
+            "Re-issue the call with workdir set to a directory path only."
+        )
+    raw_input = json.dumps(parsed)
+    blocked = await check_action(ctx, "exec_command", parsed)
+    if blocked is not None:
+        return None, blocked
+    cmd_text = parsed.get("cmd")
+    if isinstance(cmd_text, str) and has_secret_placeholders(cmd_text):
+        resolved_cmd, err = await _resolve_exec_placeholders(ctx, cmd_text)
+        if err is not None:
+            return None, err
+        return json.dumps({**parsed, "cmd": resolved_cmd}), None
+    return raw_input, None
+
+
 def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
     invoke_tool = separate_tool_timeout(tool)
     tool.description = f"{tool.description.rstrip()} {_EXEC_COMMAND_DESCRIPTION_NOTE}"
@@ -524,36 +606,26 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
             parsed = json.loads(raw_input)
         except (json.JSONDecodeError, TypeError):
             parsed = None
+        exec_raw_input = raw_input
         if isinstance(parsed, dict):
-            if "shell" not in parsed:
-                parsed["shell"] = "bash"
-            _apply_shell_output_cap(parsed)
-            workdir = parsed.get("workdir")
-            if isinstance(workdir, str) and len(workdir) > _WORKDIR_MAX_CHARS:
-                return (
-                    "exec_command: the call was not executed because workdir is "
-                    f"{len(workdir)} characters long, so the arguments were malformed. "
-                    "Re-issue the call with workdir set to a directory path only."
-                )
-            raw_input = json.dumps(parsed)
-            blocked = await check_action(ctx, "exec_command", cast("dict[str, Any]", parsed))
-            if blocked is not None:
-                return blocked
+            prepared, early_result = await _prepare_exec_input(ctx, parsed)
+            if early_result is not None:
+                return early_result
+            assert prepared is not None
+            exec_raw_input = prepared
         try:
-            result = await invoke_tool(ctx, raw_input)
+            result = await invoke_tool(ctx, exec_raw_input)
         except ValidationError as exc:
-            return _format_validation_error(tool.name, exc)
+            return redact_text(_format_validation_error(tool.name, exc))
         except InvalidManifestPathError as exc:
             rel = exc.context.get("rel", "?")
-            return (
+            return redact_text(
                 "exec_command: workdir must be a path inside /workspace "
                 "(or omitted to use the turn's cwd). "
                 f"Got: {rel!r}."
             )
-        result = with_registration_reminder(result)
-        if isinstance(parsed, dict):
-            return _annotate_running_non_tty(parsed, result)
-        return result
+        result = with_registration_reminder(redact_tool_output(result))
+        return _annotate_running_non_tty(parsed, result) if isinstance(parsed, dict) else result
 
     tool.on_invoke_tool = invoke
     return tool
@@ -570,6 +642,13 @@ def _wrap_write_stdin(tool: FunctionTool) -> FunctionTool:
         if isinstance(parsed, dict):
             if isinstance(parsed.get("chars"), str):
                 parsed["chars"] = _decode_chars_escape(parsed["chars"])
+                if has_secret_placeholders(parsed["chars"]):
+                    return (
+                        "write_stdin: 1Password secret placeholders ({{op://...}}) are not "
+                        "supported in write_stdin because target host scope cannot be verified. "
+                        "Use exec_command with an explicit in-scope target URL, or use "
+                        "credentials_fill_browser / credentials_totp."
+                    )
             _apply_shell_output_cap(parsed)
             raw_input = json.dumps(parsed)
             if cast("dict[str, Any]", parsed).get("chars"):
@@ -577,9 +656,9 @@ def _wrap_write_stdin(tool: FunctionTool) -> FunctionTool:
                 if blocked is not None:
                     return blocked
         try:
-            return with_registration_reminder(await invoke_tool(ctx, raw_input))
+            return with_registration_reminder(redact_tool_output(await invoke_tool(ctx, raw_input)))
         except ValidationError as exc:
-            return _format_validation_error(tool.name, exc)
+            return redact_text(_format_validation_error(tool.name, exc))
 
     tool.on_invoke_tool = invoke
     return tool
@@ -598,6 +677,7 @@ def _configure_shell_tools(
             wrapped = _wrap_write_stdin(wrapped)
         if chat_completions:
             wrapped = _function_tool_with_error_result(wrapped)
+        wrapped = _with_redacted_result(wrapped)
         setattr(toolset, name, wrapped)
 
 
@@ -835,6 +915,7 @@ def build_strix_agent(
     report_tool: Tool = create_vulnerability_report,
     coverage_tools: bool = True,
     proxy_tools: bool = True,
+    credentials_tools: bool | None = None,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
     llm_backend: str | None = None,
 ) -> SandboxAgent[Any]:
@@ -859,6 +940,12 @@ def build_strix_agent(
         select_tools: Called with ``is_root``, the agent's ``skills`` and its
             default ``tools``; returns the tools to build it with instead.
     """
+    op_settings = getattr(load_settings(), "onepassword", None)
+    use_credentials_tools = (
+        bool(op_settings is not None and op_settings.is_enabled)
+        if credentials_tools is None
+        else credentials_tools
+    )
     if instructions_override is not None:
         instructions = instructions_override
     else:
@@ -875,6 +962,7 @@ def build_strix_agent(
             report_tool=report_tool.name,
             coverage_tools=coverage_tools,
             proxy_tools=proxy_tools,
+            credentials_tools=use_credentials_tools,
             llm_backend=llm_backend,
         )
 
@@ -885,6 +973,8 @@ def build_strix_agent(
         # Yielding to the user is only meaningful when one is attached.
         agent_tools.append(wait_for_user)
     base_tools = [report_tool if t is create_vulnerability_report else t for t in _BASE_TOOLS]
+    if use_credentials_tools:
+        base_tools.extend(tool for tool in CREDENTIAL_TOOLS if tool not in base_tools)
     if not coverage_tools:
         base_tools = [t for t in base_tools if t not in _COVERAGE_TOOLS]
         if finish_tool is finish_scan:
@@ -1019,6 +1109,7 @@ def make_child_factory(
     report_tool: Tool = create_vulnerability_report,
     coverage_tools: bool = True,
     proxy_tools: bool = True,
+    credentials_tools: bool | None = None,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
     llm_backend: str | None = None,
 ) -> Any:
@@ -1046,6 +1137,7 @@ def make_child_factory(
             report_tool=report_tool,
             coverage_tools=coverage_tools,
             proxy_tools=proxy_tools,
+            credentials_tools=credentials_tools,
             select_tools=select_tools,
             llm_backend=llm_backend,
         )

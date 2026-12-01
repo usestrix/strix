@@ -13,6 +13,7 @@ from uuid import uuid4
 from strix.config import claude_code
 from strix.config.loader import load_settings
 from strix.core.paths import run_dir_for, runtime_state_dir
+from strix.credentials.redactor import redact_text, redact_value
 from strix.report.coverage import write_coverage
 from strix.report.pricing import resolve_litellm_model
 from strix.report.sarif import write_sarif
@@ -430,11 +431,13 @@ class ReportState:
         if agent_name:
             report["agent_name"] = agent_name
 
+        report = cast("dict[str, Any]", redact_value(report))
+
         if self.vulnerability_found_callback:
             self.vulnerability_found_callback(report)
 
         self.vulnerability_reports.append(report)
-        logger.info(f"Added vulnerability report: {report_id} - {title}")
+        logger.info(f"Added vulnerability report: {report_id} - {report['title']}")
         posthog.finding(severity, cwe=cwe, is_cve=bool(cve))
         scarf.finding(severity, cwe=cwe, is_cve=bool(cve))
 
@@ -531,10 +534,10 @@ class ReportState:
         )
         history.append(entry)
 
-        revised = {**report, **changed}
+        revised = cast("dict[str, Any]", redact_value({**report, **changed}))
         for dependent in superseded:
             revised.pop(dependent, None)
-        revised["update_history"] = history
+        revised["update_history"] = cast("list[dict[str, Any]]", redact_value(history))
         revised["updated_at"] = entry["timestamp"]
 
         # Persistence must accept the revision before local state changes. A
@@ -758,10 +761,10 @@ class ReportState:
     ) -> None:
         self.scan_results = {
             "scan_completed": True,
-            "executive_summary": executive_summary.strip(),
-            "methodology": methodology.strip(),
-            "technical_analysis": technical_analysis.strip(),
-            "recommendations": recommendations.strip(),
+            "executive_summary": redact_text(executive_summary.strip()),
+            "methodology": redact_text(methodology.strip()),
+            "technical_analysis": redact_text(technical_analysis.strip()),
+            "recommendations": redact_text(recommendations.strip()),
             "success": True,
         }
 

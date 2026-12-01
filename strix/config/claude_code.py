@@ -94,11 +94,15 @@ _STRIPPED_ENV_PREFIXES: Final = (
     "LITELLM_",
     "DEDUPE_LLM_",
     "ACTION_APPROVAL_",
+    "OP_",
 )
 _STRIPPED_ENV_SUFFIXES: Final = ("_API_KEY",)
 # Always stripped: in -p mode it re-enables moving long MCP calls to background tasks,
 # which would hand the model a synthetic "moved to the background" result (P6, R3).
-_ALWAYS_STRIPPED_ENV: Final = frozenset({"CLAUDE_AUTO_BACKGROUND_TASKS"})
+# OP_SERVICE_ACCOUNT_TOKEN is also stripped explicitly (in addition to repr=False and OP_).
+_ALWAYS_STRIPPED_ENV: Final = frozenset(
+    {"CLAUDE_AUTO_BACKGROUND_TASKS", "OP_SERVICE_ACCOUNT_TOKEN", "OP_CONNECT_TOKEN"}
+)
 
 _lossy_effort_logged: set[str] = set()
 

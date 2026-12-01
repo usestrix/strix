@@ -210,7 +210,14 @@ class StrixDockerSandboxClient(DockerSandboxClient):
         assert self.image_exists(image)
         environment: dict[str, str] | None = None
         if manifest:
-            environment = await manifest.environment.resolve()
+            resolved_env = await manifest.environment.resolve()
+            # Never leak host-only 1Password service-account credentials into the sandbox.
+            environment = {
+                k: v
+                for k, v in resolved_env.items()
+                if k.upper() != "OP_SERVICE_ACCOUNT_TOKEN"
+                and not k.upper().startswith(("OP_", "STRIX_OP_"))
+            }
         # Strix delta from the SDK body: drop ``entrypoint`` override and
         # supply ``tail -f /dev/null`` as ``command`` so the image's
         # ENTRYPOINT (``docker-entrypoint.sh``) runs setup, then ``exec

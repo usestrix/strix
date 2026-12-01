@@ -74,6 +74,7 @@ dev = [
 asyncio_mode = "auto"
 markers = [
     "claude_code_live: contract tests against the real claude CLI (opt-in: -m claude_code_live)",
+    "onepassword_live: metadata-only tests against the real op CLI and OP_SERVICE_ACCOUNT_TOKEN (opt-in: -m onepassword_live)",
 ]
 
 [tool.uv]
@@ -289,6 +290,7 @@ ignore = [
 "strix/tools/thinking/tool.py" = ["TC002"]
 "strix/tools/web_search/tool.py" = ["TC002"]
 "strix/tools/proxy/tools.py" = ["TC002", "PLR0911"]
+"strix/tools/credentials/tools.py" = ["TC002"]
 # The generated Caido GraphQL schema is slow to import, so the SDK is imported
 # on first proxy call instead of at module scope (keeps it off the launch path).
 "strix/tools/proxy/caido_api.py" = ["PLC0415"]

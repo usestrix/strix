@@ -57,6 +57,8 @@ from strix.core.inputs import (
 )
 from strix.core.paths import run_dir_for, runtime_state_dir
 from strix.core.sessions import open_agent_session
+from strix.credentials.op_client import OnePasswordClient
+from strix.credentials.redactor import reset_global_redactor
 from strix.llm.claude_code.errors import ClaudeCodeAuthError, ClaudeCodeRateLimitError
 from strix.report.state import get_global_report_state
 from strix.runtime import session_manager
@@ -190,6 +192,7 @@ def _compose_root_instructions_override(
     report_tool: str,
     coverage_tools: bool,
     proxy_tools: bool,
+    credentials_tools: bool = False,
     replace_scan_prompt: bool = False,
     llm_backend: str | None = None,
 ) -> str | None:
@@ -212,6 +215,7 @@ def _compose_root_instructions_override(
         report_tool=report_tool,
         coverage_tools=coverage_tools,
         proxy_tools=proxy_tools,
+        credentials_tools=credentials_tools,
         llm_backend=llm_backend,
     )
     return (
@@ -589,6 +593,14 @@ async def run_strix_scan(
         except Exception:
             logger.exception("Failed to configure user MCP servers; continuing without them")
 
+        op_settings = getattr(settings, "onepassword", None)
+        op_client = (
+            OnePasswordClient(op_settings)
+            if op_settings is not None and op_settings.is_enabled
+            else None
+        )
+        credentials_tools_enabled = op_client is not None
+
         llm_backend = "claude_code" if uses_claude_code else None
         root_context = _merge_root_prompt_context(scope_context, extra_system_prompt_context)
         root_instructions = _compose_root_instructions_override(
@@ -604,6 +616,7 @@ async def run_strix_scan(
             report_tool=report_tool.name,
             coverage_tools=coverage_tools,
             proxy_tools=proxy,
+            credentials_tools=credentials_tools_enabled,
             replace_scan_prompt=replace_root_scan_prompt,
             llm_backend=llm_backend,
         )
@@ -626,6 +639,7 @@ async def run_strix_scan(
             report_tool=report_tool,
             coverage_tools=coverage_tools,
             proxy_tools=proxy,
+            credentials_tools=credentials_tools_enabled,
             select_tools=select_tools,
             llm_backend=llm_backend,
         )
@@ -652,6 +666,7 @@ async def run_strix_scan(
             report_tool=report_tool,
             coverage_tools=coverage_tools,
             proxy_tools=proxy,
+            credentials_tools=credentials_tools_enabled,
             select_tools=select_tools,
             llm_backend=llm_backend,
         )
@@ -675,6 +690,7 @@ async def run_strix_scan(
             "sandbox_session": bundle["session"],
             "caido_client": bundle["caido_client"],
             "mcp_registry": mcp_registry,
+            "op_client": op_client,
             "agent_id": root_id,
             "parent_id": None,
             "started_at": time.monotonic(),
@@ -841,3 +857,4 @@ async def run_strix_scan(
             await session_manager.cleanup(scan_id)
         logger.info("Strix scan %s done", scan_id)
         teardown_logging()
+        reset_global_redactor()

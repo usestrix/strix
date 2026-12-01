@@ -56,6 +56,8 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
+from strix.credentials.redactor import redact_value
+
 
 logger = logging.getLogger(__name__)
 
@@ -295,11 +297,16 @@ def build_sarif_report(
     if repository_context:
         _apply_repository_context(run, repository_context)
 
-    return {
-        "version": SARIF_VERSION,
-        "$schema": SARIF_SCHEMA,
-        "runs": [run],
-    }
+    return cast(
+        "dict[str, Any]",
+        redact_value(
+            {
+                "version": SARIF_VERSION,
+                "$schema": SARIF_SCHEMA,
+                "runs": [run],
+            }
+        ),
+    )
 
 
 def write_sarif_report(

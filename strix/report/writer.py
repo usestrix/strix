@@ -17,6 +17,7 @@ from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
 from strix.core.paths import run_record_path
+from strix.credentials.redactor import redact_text, redact_value
 
 
 if TYPE_CHECKING:
@@ -132,7 +133,7 @@ def read_run_record(run_dir: Path) -> dict[str, Any]:
 def write_run_record(run_dir: Path, run_record: dict[str, Any]) -> None:
     atomic_write_text(
         run_record_path(run_dir),
-        json.dumps(run_record, ensure_ascii=False, indent=2, default=str),
+        redact_text(json.dumps(run_record, ensure_ascii=False, indent=2, default=str)),
     )
 
 
@@ -141,7 +142,7 @@ def write_executive_report(run_dir: Path, final_scan_result: str) -> None:
     with path.open("w", encoding="utf-8") as f:
         f.write("# Security Penetration Test Report\n\n")
         f.write(f"**Generated:** {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}\n\n")
-        f.write(f"{final_scan_result}\n")
+        f.write(f"{redact_text(final_scan_result)}\n")
     logger.info("Saved final penetration test report to: %s", path)
 
 
@@ -153,7 +154,8 @@ def write_vulnerabilities(
     vuln_dir = run_dir / "vulnerabilities"
     vuln_dir.mkdir(exist_ok=True)
 
-    new_reports = [r for r in vulnerability_reports if r["id"] not in saved_vuln_ids]
+    safe_reports = cast("list[dict[str, Any]]", redact_value(vulnerability_reports))
+    new_reports = [r for r in safe_reports if r["id"] not in saved_vuln_ids]
 
     for report in new_reports:
         atomic_write_text(
@@ -163,7 +165,7 @@ def write_vulnerabilities(
         saved_vuln_ids.add(report["id"])
 
     sorted_reports = sorted(
-        vulnerability_reports,
+        safe_reports,
         key=lambda r: (_SEVERITY_ORDER.get(r["severity"], 5), r["timestamp"]),
     )
     csv_path = run_dir / "vulnerabilities.csv"
@@ -181,11 +183,11 @@ def write_vulnerabilities(
                 "file": csv_safe(f"vulnerabilities/{report['id']}.md"),
             },
         )
-    atomic_write_text(csv_path, csv_buf.getvalue())
+    atomic_write_text(csv_path, redact_text(csv_buf.getvalue()))
 
     atomic_write_text(
         run_dir / "vulnerabilities.json",
-        json.dumps(vulnerability_reports, ensure_ascii=False, indent=2, default=str),
+        redact_text(json.dumps(safe_reports, ensure_ascii=False, indent=2, default=str)),
     )
 
     if new_reports:
@@ -358,7 +360,7 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
 
     lines.extend(render_update_history(report.get("update_history")))
 
-    return "\n".join(lines)
+    return redact_text("\n".join(lines))
 
 
 def render_update_history(history: Any) -> list[str]:

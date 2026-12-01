@@ -18,6 +18,7 @@ from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, cast
 
 from strix.core.sessions import _PooledConnectionSession
+from strix.credentials.redactor import redact_value
 from strix.llm.claude_code.tool_bridge import note_session_items
 
 
@@ -101,14 +102,15 @@ class MirrorSession(_PooledConnectionSession):
     async def add_items(self, items: list[TResponseInputItem]) -> None:
         if not items:
             return
+        safe_items = [cast("TResponseInputItem", redact_value(item)) for item in items]
         inline = _active_mirror.get() is self
-        await asyncio.to_thread(self._insert_returning_ids, items, delivered_inline=inline)
+        await asyncio.to_thread(self._insert_returning_ids, safe_items, delivered_inline=inline)
         if inline:
             # Written during this agent's own tool call (``wait_for_user`` or
             # ``consume_pending`` draining the mailbox): the bridge delivers it in the
             # tool result, and the persisted inline table ensures even a resumed run
             # never duplicates or drops it.
-            note_session_items(items)
+            note_session_items(safe_items)
 
     async def record(self, items: list[TResponseInputItem]) -> None:
         """Append what the engine itself observed (model output, tool calls and results,

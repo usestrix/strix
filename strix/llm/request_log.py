@@ -46,6 +46,8 @@ from openai import APIError, APIStatusError
 from openai.types.responses import ResponseCompletedEvent
 from pydantic import BaseModel
 
+from strix.credentials.redactor import get_global_redactor
+
 
 if TYPE_CHECKING:
     from agents.agent_output import AgentOutputSchemaBase
@@ -225,10 +227,35 @@ def unregister_sink(sink: LlmRequestSink) -> None:
         _sinks.remove(sink)
 
 
+def _redact_event(event: LlmRequestEvent) -> LlmRequestEvent:
+    redactor = get_global_redactor()
+    if not redactor.has_secrets:
+        return event
+    return replace(
+        event,
+        error_message=(
+            redactor.redact_text(event.error_message)
+            if isinstance(event.error_message, str)
+            else event.error_message
+        ),
+        response_headers=(
+            cast("dict[str, str]", redactor.redact_value(event.response_headers))
+            if event.response_headers is not None
+            else None
+        ),
+        details=(
+            cast("dict[str, Any]", redactor.redact_value(event.details))
+            if event.details is not None
+            else None
+        ),
+    )
+
+
 def emit(event: LlmRequestEvent) -> None:
+    safe_event = _redact_event(event)
     for sink in tuple(_sinks):
         try:
-            sink(event)
+            sink(safe_event)
         except Exception:
             logger.exception("LLM request log sink %r failed", sink)
 
