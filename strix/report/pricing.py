@@ -36,7 +36,13 @@ def resolve_litellm_model(model: str) -> str | None:
         if "/" in normalized:
             names.append(normalized.rsplit("/", 1)[-1])
         for name in names:
-            matches = sorted(key for key in model_cost if key.endswith(f"/{name}"))
+            # Never guess a github_copilot/ name: pricing one makes LiteLLM start
+            # a Copilot device login and wait on it for minutes.
+            matches = sorted(
+                key
+                for key in model_cost
+                if key.endswith(f"/{name}") and not key.startswith("github_copilot/")
+            )
             if not matches:
                 continue
             prices = {

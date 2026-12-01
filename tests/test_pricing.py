@@ -45,6 +45,20 @@ def _usage(input_tokens: int, output_tokens: int = 0, cached_tokens: int = 0) ->
     return usage
 
 
+def test_never_guesses_a_github_copilot_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pricing a github_copilot/ name starts a Copilot device login that blocks for minutes."""
+    prices = {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}
+    catalog = {"github_copilot/some-model": prices, "replicate/vendor/some-model": prices}
+    monkeypatch.setattr(litellm, "model_cost", catalog)
+    resolve_litellm_model.cache_clear()
+
+    assert resolve_litellm_model("openrouter/vendor/some-model") == "replicate/vendor/some-model"
+    del catalog["replicate/vendor/some-model"]
+    resolve_litellm_model.cache_clear()
+    assert resolve_litellm_model("openrouter/vendor/some-model") is None
+    resolve_litellm_model.cache_clear()
+
+
 def test_resolves_common_bare_model_names() -> None:
     resolve_litellm_model.cache_clear()
     assert resolve_litellm_model("deepseek-v4-flash") == "deepseek/deepseek-v4-flash"
