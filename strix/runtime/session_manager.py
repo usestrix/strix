@@ -18,6 +18,7 @@ from agents.sandbox.entries import BaseEntry, LocalDir
 from agents.sandbox.manifest import Environment, Manifest
 
 from strix.config import load_settings
+from strix.core.paths import runs_base_dir
 from strix.runtime.backends import backend_supports_bind_mounts, get_backend
 from strix.runtime.caido_bootstrap import bootstrap_caido, start_proxy_fallback
 from strix.runtime.caido_handle import CaidoBootstrapHandle
@@ -46,7 +47,6 @@ _SESSION_CACHE: dict[str, dict[str, Any]] = {}
 _WORKSPACE_ROOT = "/workspace"
 
 _PROTECTED_METADATA_NAMES = (".git", ".agents", ".codex")
-
 # Extra files travel as one tar archive: a single upload plus one extraction
 # inside the sandbox, instead of several round trips per file.
 _EXTRA_FILE_ARCHIVE_REL = ".strix-extra-files.tar"
@@ -241,6 +241,13 @@ async def stage_extra_files(session: BaseSandboxSession, archive: bytes) -> None
 
 def _metadata_mounts(tree: Path, target: str) -> list[dict[str, Any]]:
     mounts: list[dict[str, Any]] = []
+    # Run records decide what --resume mounts, so the sandbox must not edit them.
+    runs_dir = runs_base_dir().resolve()
+    if runs_dir.is_dir() and runs_dir.is_relative_to(tree):
+        relative = runs_dir.relative_to(tree).as_posix()
+        mounts.append(
+            {"source": str(runs_dir), "target": f"{target}/{relative}", "read_only": True}
+        )
     for name in _PROTECTED_METADATA_NAMES:
         metadata = tree / name
         if not metadata.is_dir() and not metadata.is_file():

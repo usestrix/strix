@@ -1349,6 +1349,7 @@ _FORBIDDEN_MOUNT_TREES = frozenset(
         "/lib",
         "/lib64",
         "/nix/store",
+        "/run",
         "/run/current-system/sw",
         "/Applications",
         "/Library",
@@ -1552,6 +1553,11 @@ def stage_api_specs(targets_info: list[dict[str, Any]], run_name: str) -> list[d
     ]
 
 
+def repo_clone_root(run_name: str) -> Path:
+    """The only directory a run clones repositories into."""
+    return (Path(tempfile.gettempdir()) / "strix_repos" / run_name).resolve()
+
+
 def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None) -> str:
     console = Console()
 
@@ -1559,7 +1565,7 @@ def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None)
     if git_executable is None:
         raise FileNotFoundError("Git executable not found in PATH")
 
-    temp_dir = Path(tempfile.gettempdir()) / "strix_repos" / run_name
+    temp_dir = repo_clone_root(run_name)
     temp_dir.mkdir(parents=True, exist_ok=True)
 
     if dest_name:
