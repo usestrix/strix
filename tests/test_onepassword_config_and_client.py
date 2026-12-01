@@ -149,6 +149,10 @@ def test_settings_disabled_by_default() -> None:
 
 def test_settings_enabled_by_token_or_flag_and_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OP_SERVICE_ACCOUNT_TOKEN", "ops_abc123456")
+    # A token alone (exported for other tools) does not turn the integration on.
+    assert not OnePasswordSettings().is_enabled
+    assert validate_onepassword_settings(OnePasswordSettings()) is None
+    monkeypatch.setenv("STRIX_OP_VAULTS", "Research")
     cfg = OnePasswordSettings()
     assert cfg.is_enabled
     assert "ops_abc123456" not in repr(cfg)
@@ -168,7 +172,8 @@ def test_settings_vault_allowlist_parsing_and_requirement(
     monkeypatch.setenv("OP_SERVICE_ACCOUNT_TOKEN", "ops_abc123456")
     monkeypatch.setenv("STRIX_OP_BIN", str(fake_bin))
 
-    # Missing STRIX_OP_VAULTS must fail validation.
+    # Explicitly enabled without STRIX_OP_VAULTS must fail validation.
+    monkeypatch.setenv("STRIX_OP_ENABLED", "true")
     with pytest.raises(OnePasswordConfigError, match="STRIX_OP_VAULTS"):
         validate_onepassword_settings(OnePasswordSettings())
 

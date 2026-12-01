@@ -169,7 +169,7 @@ affecting the agents that do the actual testing.
 Provide test credentials to Strix without exposing secret values to the model, sandbox environment, Claude Code workers, logs, transcripts, or reports. See the [1Password integration guide](/integrations/1password) for setup, scope rules, and passkey limitations.
 
 <ParamField path="OP_SERVICE_ACCOUNT_TOKEN" type="string">
-  1Password Service Account token (`ops_...`). Kept strictly in the Strix host process (stripped from the sandbox container, Claude Code worker environments, and never persisted to `~/.strix/cli-config.json`). Setting this automatically enables the integration unless `STRIX_OP_ENABLED=false`.
+  1Password Service Account token (`ops_...`). Kept strictly in the Strix host process (stripped from the sandbox container, Claude Code worker environments, and never persisted to `~/.strix/cli-config.json`). Together with `STRIX_OP_VAULTS` it enables the integration unless `STRIX_OP_ENABLED=false`; a token alone (for example one exported for other tools) leaves it off.
 </ParamField>
 
 <ParamField path="STRIX_OP_ENABLED" type="boolean">

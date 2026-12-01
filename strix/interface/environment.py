@@ -10,6 +10,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from strix.config import IntegrationSettings, Settings, claude_code, codex, load_settings
+from strix.credentials.config import OnePasswordConfigError, validate_onepassword_settings
 from strix.interface.utils import (
     check_docker_connection,
     image_exists,
@@ -106,6 +107,13 @@ def validate_environment() -> None:
         )
     except claude_code.ClaudeCodeConfigError as exc:
         _claude_code_fail(console, str(exc), "invalid_subagent_llm")
+
+    try:
+        validate_onepassword_settings(settings.onepassword)
+    except OnePasswordConfigError as exc:
+        console.print(f"[red]1Password integration is misconfigured:[/] {exc}")
+        report_error("invalid_onepassword_config")
+        sys.exit(1)
 
     if claude_code.is_claude_code(settings.llm.model):
         _validate_claude_code(settings, console)

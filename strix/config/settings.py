@@ -320,10 +320,12 @@ class OnePasswordSettings(BaseSettings):
 
     @property
     def is_enabled(self) -> bool:
-        """Enabled when ``STRIX_OP_ENABLED`` is true, or unset while a token is set."""
+        """Enabled when ``STRIX_OP_ENABLED`` is true, or, while it is unset, when both a
+        token and a ``STRIX_OP_VAULTS`` allow-list are set. A token alone (exported for
+        other tools) never turns the integration on, so it cannot fail a scan."""
         if self.enabled is not None:
             return self.enabled
-        return bool((self.service_account_token or "").strip())
+        return bool((self.service_account_token or "").strip()) and bool(self.allowed_vaults)
 
     @property
     def allowed_vaults(self) -> tuple[str, ...]:
