@@ -295,7 +295,7 @@ RUN set -eux; \
 USER pentester
 ARG SLITHER_VERSION=0.11.6
 RUN pipx install "slither-analyzer==${SLITHER_VERSION}" && \
-    slither --version
+    /home/pentester/.local/bin/slither --version
 
 USER root
 

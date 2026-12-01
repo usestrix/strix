@@ -19,6 +19,7 @@ Safety invariants enforced here:
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import ipaddress
 import json
 import os
@@ -38,7 +39,7 @@ from urllib.parse import urlsplit
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
 
 STATE_DIR_ENV = "STRIX_EVM_STATE_DIR"
@@ -47,7 +48,7 @@ POC_DIR_ENV = "STRIX_EVM_POC_DIR"
 DEFAULT_POC_DIR = Path("/workspace/evm/poc")
 
 FORK_PORT_BASE = 8545
-FORK_PORT_COUNT = 20
+FORK_PORT_COUNT = 50
 FORK_READY_TIMEOUT = 60.0
 MAX_LOG_CHUNKS = 2000
 MAX_ROLE_MEMBERS = 50
@@ -144,10 +145,54 @@ def _run(
     )
 
 
+_PROXY_ENV_VARS: tuple[str, ...] = (
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+)
+_NO_PROXY_HOSTS: tuple[str, ...] = (
+    "localhost",
+    "127.0.0.1",
+    "::1",
+    "host.docker.internal",
+    "gateway.docker.internal",
+)
+
+
+def _anvil_env() -> dict[str, str]:
+    """Build a subprocess environment for ``anvil`` that bypasses the sandbox MITM proxy.
+
+    The sandbox entrypoint exports ``HTTP_PROXY``/``HTTPS_PROXY``/``ALL_PROXY`` pointing at
+    the local Caido proxy (``127.0.0.1:48080``). Routing ``anvil --fork-url`` JSON-RPC
+    traffic through Caido fails whenever Caido has no active project (HTTP 500 HTML) and
+    breaks/slows fork initialization. Strip loopback proxies and ensure local/Docker-host
+    endpoints are listed in ``NO_PROXY``.
+    """
+    env = dict(os.environ)
+    for var in _PROXY_ENV_VARS:
+        val = env.get(var, "").strip()
+        if val and _is_loopback_url(val):
+            env.pop(var, None)
+    existing_raw = env.get("NO_PROXY") or env.get("no_proxy") or ""
+    entries = [item.strip() for item in existing_raw.split(",") if item.strip()]
+    lowered = {item.lower() for item in entries}
+    for host in _NO_PROXY_HOSTS:
+        if host not in lowered:
+            entries.append(host)
+            lowered.add(host)
+    merged = ",".join(entries)
+    env["NO_PROXY"] = merged
+    env["no_proxy"] = merged
+    return env
+
+
 def _spawn(argv: Sequence[str], log_path: Path) -> int:
     """Launch a detached background process (used only for ``anvil``)."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.open("ab") as log_file:
+    with log_path.open("wb") as log_file:
         proc = subprocess.Popen(  # noqa: S603
             list(argv),
             stdin=subprocess.DEVNULL,
@@ -155,6 +200,7 @@ def _spawn(argv: Sequence[str], log_path: Path) -> int:
             stderr=subprocess.STDOUT,
             start_new_session=True,
             close_fds=True,
+            env=_anvil_env(),
         )
     return proc.pid
 
@@ -173,6 +219,17 @@ def _is_loopback_url(url: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+def _is_local_or_host_url(url: str) -> bool:
+    if _is_loopback_url(url):
+        return True
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    return host in {"host.docker.internal", "gateway.docker.internal"}
 
 
 def _rpc(
@@ -202,7 +259,7 @@ def _rpc(
     )
     opener = (
         urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        if _is_loopback_url(url)
+        if _is_local_or_host_url(url)
         else urllib.request.build_opener()
     )
     try:
@@ -483,6 +540,20 @@ def _port_is_free(port: int) -> bool:
     return True
 
 
+@contextlib.contextmanager
+def _fork_lock() -> Iterator[None]:
+    """Serialize fork port reservation and record updates across concurrent helper processes."""
+    forks_dir = _forks_dir()
+    forks_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = forks_dir / ".lock"
+    with lock_path.open("a+b") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 def _choose_free_port() -> int:
     used_ports: set[int] = set()
     forks_dir = _forks_dir()
@@ -491,7 +562,10 @@ def _choose_free_port() -> int:
             rec = _load_fork_record(rec_file.stem)
             if rec and isinstance(rec.get("port"), int):
                 port = rec["port"]
-                if _probe_fork_block(f"http://127.0.0.1:{port}") is not None:
+                pid = rec.get("pid")
+                if (isinstance(pid, int) and _pid_alive(pid)) or (
+                    _probe_fork_block(f"http://127.0.0.1:{port}") is not None
+                ):
                     used_ports.add(port)
     for offset in range(FORK_PORT_COUNT):
         candidate = FORK_PORT_BASE + offset
@@ -580,14 +654,19 @@ def _log_tail(log_path: Path | None, limit: int = 600) -> str:
     return text[-limit:]
 
 
-def _pid_alive(pid: int) -> bool:
-    # anvil is this helper's child: reap it first, or an exited anvil stays a zombie
-    # that still answers kill(pid, 0).
+def _child_exited(pid: int) -> bool:
+    """Return True if ``pid`` is a direct child that has already exited (reaping it)."""
     try:
         reaped, _status = os.waitpid(pid, os.WNOHANG)
     except ChildProcessError:
-        reaped = 0
-    if reaped == pid:
+        return False
+    return reaped == pid
+
+
+def _pid_alive(pid: int) -> bool:
+    # anvil is this helper's child: reap it first, or an exited anvil stays a zombie
+    # that still answers kill(pid, 0).
+    if _child_exited(pid):
         return False
     try:
         os.kill(pid, 0)
@@ -601,8 +680,14 @@ def _pid_alive(pid: int) -> bool:
 def _wait_for_fork_ready(url: str, pid: int, name: str, log_path: Path | None = None) -> int:
     deadline = time.monotonic() + FORK_READY_TIMEOUT
     while time.monotonic() < deadline:
+        if _child_exited(pid):
+            tail = _log_tail(log_path)
+            raise HelperError(
+                f"anvil fork '{name}' exited before becoming ready"
+                + (f"; anvil output: {tail}" if tail else "")
+            )
         live_block = _probe_fork_block(url)
-        if live_block is not None:
+        if live_block is not None and not _child_exited(pid):
             return live_block
         if not _pid_alive(pid):
             tail = _log_tail(log_path)
@@ -619,6 +704,81 @@ def _wait_for_fork_ready(url: str, pid: int, name: str, log_path: Path | None = 
     )
 
 
+def _cleanup_failed_fork_record(name: str, pid: int) -> None:
+    with _fork_lock():
+        rec = _load_fork_record(name)
+        if rec is not None and rec.get("pid") == pid:
+            rec_path = _fork_record_path(name)
+            if rec_path.exists():
+                rec_path.unlink()
+
+
+def _select_fork_port(port_arg: Any) -> int:
+    if port_arg is not None and port_arg != 0:
+        port = int(port_arg)
+        if not (1 <= port <= 65535):
+            raise HelperError(f"invalid port: {port}")
+        return port
+    return _choose_free_port()
+
+
+def _probe_existing_fork(
+    name: str,
+) -> tuple[dict[str, Any] | None, tuple[int, int, str] | None]:
+    """Return ``(ready_response, None)`` or ``(None, (port, pid, url))`` if starting."""
+    existing = _load_fork_record(name)
+    if existing is None or not isinstance(existing.get("port"), int):
+        return None, None
+    port = existing["port"]
+    url = f"http://127.0.0.1:{port}"
+    live_block = _probe_fork_block(url)
+    if live_block is not None:
+        live_chain_id = _hex_to_int(_rpc(url, "eth_chainId", []))
+        return (
+            {
+                "name": name,
+                "url": url,
+                "port": port,
+                "block_number": live_block,
+                "chain_id": live_chain_id,
+            },
+            None,
+        )
+    pid = existing.get("pid")
+    if isinstance(pid, int) and _pid_alive(pid):
+        return None, (port, pid, url)
+    return None, None
+
+
+def _finalize_fork_record(
+    name: str,
+    *,
+    port: int,
+    pid: int,
+    rpc_url: str,
+    block_num: int | None,
+    live_block: int,
+    live_chain_id: int,
+) -> None:
+    with _fork_lock():
+        record: dict[str, Any] = {
+            "name": name,
+            "port": port,
+            "pid": pid,
+            "rpc_url_redacted": redact_url(rpc_url),
+            "block": block_num if block_num is not None else live_block,
+            "chain_id": live_chain_id,
+            "started_at": datetime.now(UTC).isoformat(),
+        }
+        _save_fork_record(name, record)
+        upstream_file = _fork_upstream_path(name)
+        if rpc_url:
+            upstream_file.write_text(rpc_url, encoding="utf-8")
+            upstream_file.chmod(0o600)
+        elif upstream_file.exists():
+            upstream_file.unlink()
+
+
 def cmd_fork_start(args: dict[str, Any]) -> dict[str, Any]:
     name = _validate_fork_name(args.get("name", "default"))
     rpc_url_raw = args.get("rpc_url")
@@ -628,51 +788,54 @@ def cmd_fork_start(args: dict[str, Any]) -> dict[str, Any]:
     chain_id_arg = args.get("chain_id")
     chain_id_req = _hex_to_int(chain_id_arg) if chain_id_arg not in (None, "", 0) else None
 
-    existing = _load_fork_record(name)
-    if existing is not None and isinstance(existing.get("port"), int):
-        existing_url = f"http://127.0.0.1:{existing['port']}"
-        live_block = _probe_fork_block(existing_url)
-        if live_block is not None:
-            live_chain_id = _hex_to_int(_rpc(existing_url, "eth_chainId", []))
-            return {
-                "name": name,
-                "url": existing_url,
-                "port": existing["port"],
-                "block_number": live_block,
-                "chain_id": live_chain_id,
-            }
-
-    port_arg = args.get("port")
-    if port_arg is not None and port_arg != 0:
-        port = int(port_arg)
-        if not (1 <= port <= 65535):
-            raise HelperError(f"invalid port: {port}")
-    else:
-        port = _choose_free_port()
-
-    argv = _build_anvil_argv(port, rpc_url, block_num, chain_id_req)
     log_path = _state_dir() / "logs" / f"anvil-{name}.log"
-    pid = _spawn(argv, log_path)
-    url = f"http://127.0.0.1:{port}"
-    live_block = _wait_for_fork_ready(url, pid, name, log_path)
-    live_chain_id = _hex_to_int(_rpc(url, "eth_chainId", []))
+    spawned = False
 
-    record: dict[str, Any] = {
-        "name": name,
-        "port": port,
-        "pid": pid,
-        "rpc_url_redacted": redact_url(rpc_url),
-        "block": block_num if block_num is not None else live_block,
-        "chain_id": live_chain_id,
-        "started_at": datetime.now(UTC).isoformat(),
-    }
-    _save_fork_record(name, record)
-    upstream_file = _fork_upstream_path(name)
-    if rpc_url:
-        upstream_file.write_text(rpc_url, encoding="utf-8")
-        upstream_file.chmod(0o600)
-    elif upstream_file.exists():
-        upstream_file.unlink()
+    with _fork_lock():
+        ready_resp, starting = _probe_existing_fork(name)
+        if ready_resp is not None:
+            return ready_resp
+        if starting is not None:
+            port, pid, url = starting
+        else:
+            port = _select_fork_port(args.get("port"))
+            argv = _build_anvil_argv(port, rpc_url, block_num, chain_id_req)
+            pid = _spawn(argv, log_path)
+            spawned = True
+            url = f"http://127.0.0.1:{port}"
+            # Claim the port in the fork record before releasing the lock so concurrent
+            # fork_start calls never select the same port while anvil is still booting.
+            _save_fork_record(
+                name,
+                {
+                    "name": name,
+                    "port": port,
+                    "pid": pid,
+                    "rpc_url_redacted": redact_url(rpc_url),
+                    "block": block_num,
+                    "chain_id": chain_id_req,
+                    "started_at": datetime.now(UTC).isoformat(),
+                },
+            )
+
+    try:
+        live_block = _wait_for_fork_ready(url, pid, name, log_path)
+        live_chain_id = _hex_to_int(_rpc(url, "eth_chainId", []))
+    except Exception:
+        if spawned:
+            _cleanup_failed_fork_record(name, pid)
+        raise
+
+    if spawned:
+        _finalize_fork_record(
+            name,
+            port=port,
+            pid=pid,
+            rpc_url=rpc_url,
+            block_num=block_num,
+            live_block=live_block,
+            live_chain_id=live_chain_id,
+        )
 
     return {
         "name": name,
@@ -693,9 +856,7 @@ def _terminate_pid(pid: int) -> None:
     except PermissionError:
         return
     for _ in range(20):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if not _pid_alive(pid):
             return
         time.sleep(0.05)
     try:

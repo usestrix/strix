@@ -949,3 +949,56 @@ def test_fork_start_reports_anvil_output_when_it_exits_early(
     monkeypatch.setattr(helper, "_pid_alive", lambda _pid: False)
     with pytest.raises(helper.HelperError, match=r"exited before becoming ready.*fork block"):
         helper._wait_for_fork_ready("http://127.0.0.1:1", 123, "main", log)
+
+
+def test_anvil_env_strips_loopback_proxy_and_sets_no_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:48080")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:48080")
+    monkeypatch.setenv("HTTPS_PROXY", "http://corp-proxy.internal:8080")
+    monkeypatch.setenv("ALL_PROXY", "http://localhost:48080")
+    monkeypatch.setenv("NO_PROXY", "example.local")
+
+    env = helper._anvil_env()
+    assert "HTTP_PROXY" not in env
+    assert "http_proxy" not in env
+    assert "ALL_PROXY" not in env
+    assert env["HTTPS_PROXY"] == "http://corp-proxy.internal:8080"
+    no_proxy_hosts = {h.strip().lower() for h in env["NO_PROXY"].split(",")}
+    assert {"example.local", "localhost", "127.0.0.1", "host.docker.internal"} <= no_proxy_hosts
+    assert env["no_proxy"] == env["NO_PROXY"]
+
+
+def test_choose_free_port_skips_port_reserved_by_live_pid(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_fork_record(tmp_path / "state", name="booting", port=helper.FORK_PORT_BASE)
+    monkeypatch.setattr(helper, "_probe_fork_block", lambda _url: None)
+    monkeypatch.setattr(helper, "_pid_alive", lambda pid: pid == 999999)
+    monkeypatch.setattr(helper, "_port_is_free", lambda _port: True)
+
+    assert helper._choose_free_port() == helper.FORK_PORT_BASE + 1
+
+
+def test_wait_for_fork_ready_rejects_exited_child_even_if_port_responds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    log = tmp_path / "anvil.log"
+    log.write_text("Error: Address already in use (os error 98)\n", encoding="utf-8")
+    monkeypatch.setattr(helper, "_probe_fork_block", lambda _url: 0)
+    monkeypatch.setattr(helper, "_child_exited", lambda _pid: True)
+    with pytest.raises(helper.HelperError, match=r"exited before becoming ready.*Address already"):
+        helper._wait_for_fork_ready("http://127.0.0.1:8545", 123, "dup", log)
+
+
+def test_fork_start_cleans_up_provisional_record_on_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(helper, "_spawn", lambda _argv, _log: 42424)
+    monkeypatch.setattr(helper, "_probe_fork_block", lambda _url: None)
+    monkeypatch.setattr(helper, "_pid_alive", lambda _pid: False)
+
+    res = helper.dispatch("fork_start", {"name": "broken", "port": 8560})
+    assert res["ok"] is False
+    assert not (tmp_path / "state" / "forks" / "broken.json").exists()
