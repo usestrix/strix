@@ -83,7 +83,11 @@ def test_retest_existing_issues_detail(
     resource: str,
     value: bool | None,
 ) -> None:
-    payload = {"id": "record-1", "retest_existing_issues": value}
+    payload = {
+        "id": "record-1",
+        **{f"extra_field_{index}": f"value-{index}" for index in range(40)},
+        "retest_existing_issues": value,
+    }
     monkeypatch.setattr(http, "request", lambda *_a, **_kw: FakeResponse(payload=payload))
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     assert cloud.run_cloud([resource, "get", "record-1"]) == 0
@@ -92,6 +96,7 @@ def test_retest_existing_issues_detail(
         assert "retest existing issues" not in output
     else:
         assert "retest existing issues" in output
+        assert output.index("retest existing issues") < output.index("extra field 0")
         assert ("yes" if value else "no") in output
 
 
