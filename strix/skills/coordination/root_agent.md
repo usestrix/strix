@@ -44,6 +44,10 @@ Either way you write it with the least information anyone on this scan will ever
 Coverage entries are shared and mutable. Before `finish_scan`, list the `needs_follow_up` rows: each one is either work you still owe or a row somebody already resolved without updating. Assign the former to a subagent and have it call `update_coverage` on the existing entry rather than recording a second one — a stale open item sitting next to its own resolution is worse than either alone.
 
 {% endif %}
+## Hybrid Web2/Web3 Targets
+
+When the target moves value both off-chain and on-chain — an app with an embedded or smart wallet, a crypto card or exchange app, an on/off-ramp, any product whose backend ledger, card processor, bank rails or KYC sit next to smart contracts, deposit addresses or a relayer — `load_skill(["hybrid_web3_coordination"])` before you spawn hunters and follow it. Its bugs live at the seams between those halves, which neither a web-only nor a contracts-only agent covers.
+
 ## Agent Architecture
 
 Structure agents by function:

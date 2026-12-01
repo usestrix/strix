@@ -26,6 +26,7 @@
               "usage/cli",
               "usage/scan-modes",
               "usage/instructions",
+              "usage/hybrid-web3",
               "usage/viewer"
             ]
           },

@@ -364,6 +364,7 @@ async def run_strix_scan(
     )
     from strix.tools.threat_model.tools import hydrate_threat_models_from_disk
     from strix.tools.todo.tools import hydrate_todos_from_disk
+    from strix.tools.web3_assets.tools import hydrate_web3_assets_from_disk
 
     hydrate_todos_from_disk(state_dir)
     hydrate_notes_from_disk(state_dir)
@@ -371,6 +372,7 @@ async def run_strix_scan(
     seed_provisioned_accounts(str(scan_config.get("user_instructions") or ""))
     hydrate_coverage_from_disk(state_dir)
     hydrate_threat_models_from_disk(state_dir)
+    hydrate_web3_assets_from_disk(state_dir)
 
     root_id: str | None = None
     if is_resume:

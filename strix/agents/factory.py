@@ -30,6 +30,7 @@ from strix.tools.agents_graph.tools import (
     wait_for_agents,
 )
 from strix.tools.coverage.tools import list_coverage, record_coverage, update_coverage
+from strix.tools.evm import EVM_TOOLS
 from strix.tools.finish.tool import finish_scan
 from strix.tools.load_skill.tool import load_skill
 from strix.tools.mcp import (
@@ -80,6 +81,7 @@ from strix.tools.todo.tools import (
     update_todo,
 )
 from strix.tools.wait_for_user.tool import wait_for_user
+from strix.tools.web3_assets.tools import list_web3_assets, record_web3_asset
 from strix.tools.web_search.tool import web_get_contents, web_search
 
 
@@ -686,6 +688,28 @@ _PROXY_TOOLS: tuple[Tool, ...] = (
     view_sitemap_entry,
     scope_rules,
 )
+# Skills whose agents get the native EVM tools (contract reads, privilege
+# expansion, fork simulation). Other agents keep a smaller toolset; they still
+# record wallet artifacts in the shared web3 asset map.
+EVM_SKILLS: frozenset[str] = frozenset(
+    {
+        "hybrid_web3_coordination",
+        "ledger_reconciliation",
+        "deposit_crediting",
+        "card_onchain_race",
+        "rewards_refunds_fx",
+        "smart_account_wallets",
+        "custody_kyc_boundary",
+        "signing_ux_trust",
+        "foundry_fork",
+    }
+)
+
+
+def _wants_evm_tools(skills: Sequence[str] | None) -> bool:
+    return any(skill.rsplit("/", 1)[-1] in EVM_SKILLS for skill in skills or ())
+
+
 _BASE_TOOLS: tuple[Tool, ...] = (
     think,
     load_skill,
@@ -707,6 +731,8 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     get_threat_model,
     save_threat_model,
     amend_threat_model,
+    record_web3_asset,
+    list_web3_assets,
     web_search,
     web_get_contents,
     create_vulnerability_report,
@@ -838,6 +864,8 @@ def build_strix_agent(
         )
 
     agent_tools = [*_EXTRA_TOOLS, *(extra_tools or [])]
+    if not is_root and _wants_evm_tools(skills):
+        agent_tools.extend(tool for tool in EVM_TOOLS if tool not in agent_tools)
     if interactive:
         # Yielding to the user is only meaningful when one is attached.
         agent_tools.append(wait_for_user)

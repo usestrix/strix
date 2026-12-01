@@ -34,6 +34,7 @@ The skills are dynamically injected into the agent's system prompt, allowing it 
 | **`/technologies`** | Specialized techniques for third-party services such as Supabase, Firebase, Auth0, and payment gateways |
 | **`/protocols`** | Protocol-specific testing patterns for GraphQL, WebSocket, OAuth, and other communication standards |
 | **`/tooling`** | Command-line playbooks for core sandbox tools (nmap, nuclei, httpx, ffuf, subfinder, naabu, katana, sqlmap) |
+| **`/web3`** | Hybrid fintech/crypto products: ledger vs chain reconciliation, deposit crediting, card holds vs on-chain spend, smart-account wallets, custody/KYC, signing trust, plus the `hybrid_web3_coordination` seam playbook |
 | **`/cloud`** | Cloud provider security testing for AWS, Azure, GCP, and Kubernetes environments |
 | **`/reconnaissance`** | Advanced information gathering and enumeration techniques for comprehensive attack surface mapping |
 | **`/custom`** | Community-contributed skills for specialized or industry-specific testing scenarios |
