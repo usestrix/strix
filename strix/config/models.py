@@ -1048,7 +1048,7 @@ def is_known_openai_bare_model(model_name: str) -> bool:
 
 
 # Anthropic/Claude routes and Amazon Bedrock's Ergo route cap strict tools at 20.
-_STRICT_TOOL_CAP_MARKERS = ("anthropic", "claude", "sonnet", "opus", "haiku", "ergo")
+_STRICT_TOOL_CAP_MARKERS = ("anthropic", "claude", "sonnet", "opus", "haiku", "ergo-")
 
 
 def is_claude_model(model_name: str) -> bool:
