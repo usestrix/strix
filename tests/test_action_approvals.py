@@ -571,13 +571,17 @@ async def test_auto_decision_and_request_payload(risky: bool, blocked: bool) -> 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("approved", [True, False])
-async def test_ask_human_resolution(approved: bool) -> None:
+@pytest.mark.parametrize("risky", [True, False])
+async def test_ask_human_resolution(approved: bool, risky: bool) -> None:
     events: list[dict[str, Any]] = []
-    with patch.object(LlmJudge, "evaluate", return_value=_verdict()):
+    with patch.object(LlmJudge, "evaluate", return_value=_verdict(risky)):
         guard = ActionApprovalGuard(_settings(mode="ask"), event_sink=events.append)
         task = asyncio.create_task(guard.check(_ctx(guard), "exec_command", {"cmd": "test"}))
         request = (await _pending(guard))[0]
         approval_id = request["approval_id"]
+        assert request["risky"] is True
+        if not risky:
+            assert request["reason"] == "Human approval required for this test."
         assert request["expires_at"].endswith("+00:00")
         assert not guard.resolve("unknown", approved=True)
         assert guard.resolve(approval_id, approved, "reviewer")
@@ -649,7 +653,10 @@ async def test_concurrent_agents_have_independent_judge_calls_and_approvals() ->
         guard = ActionApprovalGuard(_settings(mode="ask"))
         first = asyncio.create_task(guard.check(_ctx(guard, "a"), "exec_command", {"cmd": "a"}))
         await _pending(guard)
-        assert await guard.check(_ctx(guard, "b"), "exec_command", {"cmd": "safe"}) is None
+        safe = asyncio.create_task(guard.check(_ctx(guard, "b"), "exec_command", {"cmd": "safe"}))
+        pending = await _pending(guard, 2)
+        assert guard.resolve(pending[1]["approval_id"], approved=True)
+        assert await safe is None
         assert not first.done()
         second = asyncio.create_task(guard.check(_ctx(guard, "b"), "exec_command", {"cmd": "b"}))
         pending = await _pending(guard, 2)
