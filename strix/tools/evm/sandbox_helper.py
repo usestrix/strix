@@ -2,7 +2,7 @@
 """Stdlib-only EVM sandbox helper for Strix.
 
 Uploaded into the sandbox container and invoked as:
-    python3 /tmp/strix_evm_helper.py <command> '<json-args>'
+    python3 /workspace/evm/.helper/strix_evm_helper.py <command> '<json-args>'
 
 Prints exactly one JSON object to stdout (``{"ok": true, ...}`` or
 ``{"ok": false, "error": "..."}``) and exits 0 for both handled outcomes.

@@ -28,7 +28,9 @@ logger = logging.getLogger(__name__)
 
 _HELPER_LOCAL_PATH = Path(__file__).parent / "sandbox_helper.py"
 # Path inside the sandbox container, not on the host.
-_HELPER_REMOTE_PATH = Path("/tmp/strix_evm_helper.py")  # noqa: S108  # nosec B108
+# Sandbox writes are confined to the workspace (paths outside it are rejected by the
+# session), so the helper lives next to the staged EVM sources under /workspace/evm.
+_HELPER_REMOTE_PATH = Path("/workspace/evm/.helper/strix_evm_helper.py")
 
 _ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 _TX_HASH_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")

@@ -90,7 +90,7 @@ class FakeSandboxSession:
         argv, _, shell = self.execs[-1]
         assert shell is False
         assert argv[0] == "python3"
-        assert argv[1] == "/tmp/strix_evm_helper.py"  # noqa: S108
+        assert argv[1] == "/workspace/evm/.helper/strix_evm_helper.py"
         return str(argv[2]), cast("dict[str, Any]", json.loads(str(argv[3])))
 
 
@@ -184,7 +184,7 @@ async def test_helper_uploaded_once_per_session() -> None:
     assert res2["ok"] is True
     assert res3["ok"] is True
     assert len(session_a.writes) == 1
-    assert session_a.writes[0][0] == Path("/tmp/strix_evm_helper.py")  # noqa: S108
+    assert session_a.writes[0][0] == Path("/workspace/evm/.helper/strix_evm_helper.py")
     assert session_a.writes[0][1] == b"# fake sandbox helper\n"
     assert len(session_b.writes) == 1
     assert len(session_a.execs) == 2
@@ -650,3 +650,16 @@ async def test_helper_crash_returns_error_json_with_stderr_tail() -> None:
     assert result["ok"] is False
     assert "exit" in result["error"].lower()
     assert "Traceback: boom" in result["stderr"]
+
+
+def test_helper_path_is_inside_the_sandbox_workspace() -> None:
+    # Sandbox sessions reject writes outside the workspace root ("manifest path must
+    # be relative"); a /tmp helper path made every evm_* tool fail in a real scan.
+    from agents.sandbox.manifest import Manifest  # noqa: PLC0415
+
+    from strix.runtime import session_manager  # noqa: PLC0415
+    from strix.tools.evm import tools as evm_tools  # noqa: PLC0415
+
+    root = Path(session_manager._WORKSPACE_ROOT)
+    helper = evm_tools._HELPER_REMOTE_PATH
+    assert Manifest._normalize_in_workspace_path(root, helper) == helper
