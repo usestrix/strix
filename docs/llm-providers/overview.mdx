@@ -35,6 +35,12 @@ export LLM_API_KEY="your-api-key"
 export STRIX_LLM="openrouter/z-ai/glm-5.3"
 export LLM_API_KEY="your-api-key"
 ```
+
+```bash Claude Code (no API key)
+claude auth login
+export STRIX_LLM="claude-code/opus"
+export STRIX_SUBAGENT_LLM="claude-code/sonnet"
+```
 </CodeGroup>
 
 ## Local Models
@@ -56,6 +62,9 @@ See the [Local Models guide](/llm-providers/local) for setup instructions and re
   </Card>
   <Card title="Anthropic" href="/llm-providers/anthropic">
     Claude Opus, Sonnet, and Haiku.
+  </Card>
+  <Card title="Claude Code" href="/llm-providers/claude-code">
+    Run agents on your local Claude Code login without an API key.
   </Card>
   <Card title="OpenRouter" href="/llm-providers/openrouter">
     Access 100+ models through a single API.

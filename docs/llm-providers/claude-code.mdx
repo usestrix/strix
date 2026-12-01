@@ -1,0 +1,130 @@
+---
+title: "Claude Code"
+description: "Run Strix agents on your local Claude Code login without an API key"
+---
+
+The `claude-code/` provider runs every Strix agent (root and sub-agents) on a dedicated headless `claude -p` worker process using your local Claude Code login.
+
+Claude Code is stripped down to a model loop (`--tools ""`, `--setting-sources ""`, `--disable-slash-commands`, `--strict-mcp-config`, `--permission-prompts none`, `--allowedTools mcp__strix`): only Strix's system prompt and Strix's tools (served over an in-process SDK-hosted MCP bridge) reach the model. Auxiliary single-shot calls (startup preflight, finding deduplication, action-approval judging, and resume-fallback summarisation) also run through `claude -p` with no tools and no persisted session.
+
+## Requirements
+
+1. **Claude Code CLI ≥ 2.1.331** installed on the Strix host:
+   ```bash
+   curl -fsSL https://claude.ai/install.sh | bash
+   ```
+   Strix locates `claude` in this order: `STRIX_CLAUDE_CODE_BIN`, `PATH`, `~/.local/bin/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude`, and (on macOS) the newest semver build inside `~/Library/Application Support/Claude/claude-code/`.
+2. **Signed in to Claude Code**:
+   ```bash
+   claude auth login
+   ```
+   No `LLM_API_KEY` or `strix auth login` step is required. Strix checks `claude auth status --json` at startup and warns if the active provider is not Anthropic first-party (`firstParty`).
+
+<Note>
+Anthropic's usage policies and cyber-safety classifiers apply to `claude-code/` runs. Security testing with Claude requires the [Cyber Verification Program](https://support.claude.com/en/articles/14604842-cyber-verification-program) (CVP) — without it, safety classifiers block most offensive tasks.
+</Note>
+
+## Setup
+
+Use `claude-code/<model>` with a model alias (`opus`, `sonnet`, `haiku`, `fable`) or a full model ID (such as `claude-opus-5-5`):
+
+```bash
+export STRIX_LLM="claude-code/opus"
+export STRIX_REASONING_EFFORT="high"
+```
+
+### Per-role models (root vs sub-agents)
+
+Set `STRIX_SUBAGENT_LLM` and `STRIX_SUBAGENT_REASONING_EFFORT` to run a stronger model on the root coordinator and a faster model on sub-agents:
+
+```bash
+export STRIX_LLM="claude-code/opus"
+export STRIX_REASONING_EFFORT="high"
+export STRIX_SUBAGENT_LLM="claude-code/sonnet"
+export STRIX_SUBAGENT_REASONING_EFFORT="medium"
+```
+
+Both `STRIX_LLM` and `STRIX_SUBAGENT_LLM` must use the `claude-code/` prefix — mixing engines in the same scan is not supported. When unset, sub-agents inherit `STRIX_LLM` and `STRIX_REASONING_EFFORT`.
+
+### Reasoning effort mapping
+
+`STRIX_REASONING_EFFORT` (and `STRIX_SUBAGENT_REASONING_EFFORT`) maps onto `claude --effort`:
+
+| Strix effort | Claude Code `--effort` |
+|---|---|
+| `none`, `minimal`, `low` | `low` |
+| `medium` | `medium` |
+| `high` *(default)* | `high` |
+| `xhigh` | `xhigh` |
+| `max` | `max` |
+
+## Configuration reference
+
+<ParamField path="STRIX_CLAUDE_CODE_BIN" type="string">
+  Explicit path to the `claude` CLI executable. Overrides the default binary search order.
+</ParamField>
+
+<ParamField path="STRIX_CLAUDE_CODE_CONFIG_DIR" type="string">
+  Exported as `CLAUDE_CONFIG_DIR` for worker processes to select a dedicated login/profile. When unset, workers inherit your default Claude Code login.
+</ParamField>
+
+<ParamField path="STRIX_CLAUDE_CODE_MAX_PROCESSES" default="12" type="integer">
+  Maximum number of live `claude` worker processes (`>= 1`). Idle parked agents beyond this cap are hibernated and later respawned with `--resume`.
+</ParamField>
+
+<ParamField path="STRIX_CLAUDE_CODE_ON_RATE_LIMIT" type="string">
+  Action when a rate-limit window rejects a request: `wait` or `stop`. Defaults to `wait` in interactive TUI runs and `stop` in headless (`-n`) runs.
+</ParamField>
+
+<ParamField path="STRIX_CLAUDE_CODE_RATE_LIMIT_MAX_WAIT" default="19800" type="integer">
+  Maximum seconds `wait` will sleep before stopping instead (default `19800`, 5 hours 30 minutes).
+</ParamField>
+
+<ParamField path="STRIX_CLAUDE_CODE_CACHE_TTL" default="1h" type="string">
+  Prompt cache TTL exported to workers as `CLAUDE_CODE_PROMPT_CACHE_TTL` (`5m` or `1h`).
+</ParamField>
+
+<ParamField path="STRIX_CLAUDE_CODE_AUTOCOMPACT" default="auto" type="string">
+  Passed to `claude --autocompact`: either `auto` or an integer token threshold of at least `100000`. Setting `STRIX_CONTEXT_AUTO_COMPACT=false` disables autocompact (`DISABLE_AUTO_COMPACT=1`) instead.
+</ParamField>
+
+<ParamField path="STRIX_CLAUDE_CODE_COST" default="list" type="string">
+  Cost accounting mode: `list` records Claude Code's notional list `total_cost_usd` and enforces `--max-budget`; `zero` records `$0` cost and disables budget limits.
+</ParamField>
+
+<ParamField path="STRIX_CLAUDE_CODE_ALLOW_API_KEY" default="false" type="boolean">
+  When `false`, `ANTHROPIC_*` and `CLAUDE_CODE_USE_*` environment variables are stripped from worker processes so a stray API key or Bedrock/Vertex flag cannot move billing off your subscription.
+</ParamField>
+
+Strix also forwards `LLM_STREAM_IDLE_TIMEOUT` to workers as `CLAUDE_STREAM_IDLE_TIMEOUT_MS` (when `> 0`) and strips Strix secrets (`STRIX_*`, `OP_SERVICE_ACCOUNT_TOKEN`, `LLM_API_KEY`, `*_API_KEY`) and `CLAUDE_AUTO_BACKGROUND_TASKS` from worker environments.
+
+## Cost and budget semantics
+
+- **`STRIX_CLAUDE_CODE_COST=list` (default):** Records Claude Code's notional list `total_cost_usd` (`cost_basis: "list"` in `run.json`) and enforces `--max-budget` against it. Under the `stop` budget policy in non-interactive runs, `--max-budget-usd` is also passed to each worker as a backstop. Mid-turn cost is estimated from `STRIX_LLM_*_COST_PER_MTOK`, LiteLLM pricing, or calibrated rates from `result.modelUsage`, then reconciled to the CLI's cumulative `total_cost_usd` at each turn `result`.
+- **`STRIX_CLAUDE_CODE_COST=zero`:** Records `$0` cost and disables `--max-budget` enforcement (matching subscription-backed `chatgpt/` behaviour), leaving your Claude Code rate-limit windows as the only ceiling.
+
+## Rate limits
+
+- **Warnings:** When Claude Code emits a `allowed_warning` rate-limit event (or utilization `>= 0.9`), Strix logs a warning, surfaces a status notice, and stores the latest snapshot in `run.json` under `llm.claude_code.rate_limits`.
+- **Rejections (`rejected` / HTTP `429`):**
+  - Under **`stop`** (default in headless `-n` runs): Strix stops the scan cleanly (`exit_reason: "rate_limited"`, status `"stopped"`) and prints `strix --resume <run>` so you can continue after the limit resets.
+  - Under **`wait`** (default in interactive TUI runs): if the reset time is within `STRIX_CLAUDE_CODE_RATE_LIMIT_MAX_WAIT` and the rejected window is not a weekly window (such as `seven_day`, which always stops immediately), Strix parks all agents, shows a countdown, auto-resumes `30` seconds after `resetsAt`, and replays the failed turn.
+
+## Resume and hibernation
+
+- Each agent's `session_id` and metadata are saved in `<run_dir>/.state/claude_code.json` alongside Strix's durable SQLite mirror in `agents.db`, with a stable worker working directory at `<run_dir>/.state/claude-code/`.
+- When an agent is parked (`waiting` or `budget_paused`) and either live workers exceed `STRIX_CLAUDE_CODE_MAX_PROCESSES` or it stays idle for more than 10 minutes, Strix hibernates the worker process cleanly and later respawns it with `--resume <session_id>`.
+- `strix --resume <run>` restores each agent with `--resume <session_id>`. Because Claude Code transcripts are stored locally per machine, working directory, and `CLAUDE_CONFIG_DIR`, if `--resume` is unavailable (missing transcript, different host, changed `STRIX_CLAUDE_CODE_CONFIG_DIR`, or changed model), Strix falls back to starting a new session seeded with a lossy `<conversation-checkpoint>` summary plus the newest `STRIX_CONTEXT_KEEP_TOKENS` of history reconstructed from `agents.db`.
+
+## Limitations
+
+- **Unremovable CLI context:** Claude Code 2.1.331 always injects a short SDK identity line, an account `<system-reminder>` containing the signed-in email, and a host `# Environment` block (reporting the orchestrator host OS/platform rather than the Linux sandbox). Strix adds a system prompt note clarifying that tools run in the Linux sandbox and uses an empty neutral working directory; set `STRIX_CLAUDE_CODE_CONFIG_DIR` if you want an isolated profile.
+- **Tool naming:** The model sees Strix tools prefixed as `mcp__strix__<name>`. Strix strips the prefix in all logs, transcripts, and reports.
+- **Serial tool dispatch:** Claude Code dispatches MCP tool calls from one assistant response serially, so `STRIX_PARALLEL_TOOL_CALLS=true` cannot be guaranteed.
+- **Image history (`STRIX_MAX_CONTEXT_IMAGES`):** Strix cannot remove earlier images from a worker's Claude Code transcript; images remain until compaction (Strix appends a reminder to prefer `snapshot -i` once seen images exceed the limit).
+- **Compaction:** Strix's token-buffer compaction (`STRIX_CONTEXT_BUFFER_TOKENS`, `STRIX_CONTEXT_KEEP_TOKENS`) is replaced by Claude Code `--autocompact`, with Strix's security-focused summary instructions injected through the `PreCompact` hook (`systemMessage`).
+- **Per-skill prompt caching:** CLI 2.1.331 concatenates `--append-system-prompt-file` into the same system block as `--system-prompt-file`, so sibling agents that load different skills cache their system prompts separately.
+- **Resumed prompt freezing:** Claude Code snapshots an agent's system prompt until compaction; when a resumed agent's rendered system prompt hash changes (for example after a Strix upgrade), Strix passes `--system-prompt-snapshot off` for that respawn.
+- **Mid-turn budget overshoot:** Because exact `total_cost_usd` arrives at turn `result`, a `list`-mode budget check can overshoot by roughly one model call.
+- **Ignored LiteLLM/OpenAI knobs:** `LLM_API_KEY`, `LLM_API_BASE`, `LLM_EXTRA_HEADERS`, `LLM_EXTRA_BODY`, `STRIX_API_TYPE`, and `STRIX_FORCE_REQUIRED_TOOL_CHOICE` have no effect and emit a startup warning if set. `STRIX_REASONING_EFFORT=none` and `minimal` map to `low`.
+- **Per-agent processes and local transcripts:** Each live agent runs an OS `claude` process (managed by `STRIX_CLAUDE_CODE_MAX_PROCESSES`), and native `--resume` requires the same host and `CLAUDE_CONFIG_DIR` (cross-host resume uses the lossy mirror reconstruction).

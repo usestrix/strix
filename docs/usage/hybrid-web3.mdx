@@ -25,7 +25,20 @@ Scan only systems you are authorized to test. Every state-changing on-chain acti
 | `signing_ux_trust` | What the app shows vs what it signs; backend-built calldata, UserOps and EIP-712 payloads |
 | `foundry_fork` (tooling) | `anvil` / `cast` / `forge` / `slither` on a pinned fork |
 
-The sandbox image includes Foundry and Slither. `cast` and `forge` are wrapped by a guard that refuses to broadcast a transaction to anything but a loopback host (or a host you list in `STRIX_EVM_FORK_HOSTS`), refuses `--flashbots`, and refuses contract verification. The guard is defence in depth; the skills instruct agents to stay on the fork regardless.
+The locally built sandbox image includes Foundry and Slither (see [Sandbox image](#sandbox-image) below until the released `ghcr.io` image includes them). `cast` and `forge` are wrapped by a guard that refuses to broadcast a transaction to anything but a loopback host (or a host you list in `STRIX_EVM_FORK_HOSTS`), refuses `--flashbots`, and refuses contract verification. The guard is defence in depth; the skills instruct agents to stay on the fork regardless.
+
+## Sandbox image
+
+The released `ghcr.io/usestrix/strix-sandbox:1.4.2` image does not include Foundry (`anvil`, `cast`, `forge`) or `slither` yet. Until it does, build the sandbox image locally from `containers/Dockerfile` at the repository root and point `STRIX_IMAGE` at it:
+
+```bash
+docker build -f containers/Dockerfile -t strix-sandbox:web3-local .
+export STRIX_IMAGE="strix-sandbox:web3-local"
+```
+
+<Note>
+A TLS-intercepting proxy on the host (such as Proxyman) breaks image builds because build steps inside the container do not trust the proxy's root CA. Disable TLS interception before running `docker build`.
+</Note>
 
 ## Running a scan
 

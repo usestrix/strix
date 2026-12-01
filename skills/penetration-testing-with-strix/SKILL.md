@@ -45,12 +45,15 @@ If unsure and the user has (or will create) an app.strix.ai account, prefer **Cl
    ```bash
    curl -sSL https://strix.ai/install | bash   # or: pipx install strix-agent
    ```
-3. **LLM configured** — two environment variables:
+3. **LLM configured** — either a LiteLLM provider + API key, or a logged-in Claude Code CLI (`claude auth login`, no `LLM_API_KEY` needed):
    ```bash
    export STRIX_LLM="openrouter/z-ai/glm-5.3"      # any LiteLLM model id (openai/..., anthropic/..., openrouter/...)
    export LLM_API_KEY="<provider api key>"
+
+   # Or use your Claude Code login (no API key):
+   # export STRIX_LLM="claude-code/opus"           # optional: STRIX_SUBAGENT_LLM="claude-code/sonnet"
    ```
-   Ask the user for these if unset. Never hardcode or commit keys.
+   Ask the user for these if unset (or confirm `claude auth status`). Never hardcode or commit keys.
 
 ## Running a scan
 

@@ -8,7 +8,7 @@ Configure Strix using environment variables or a config file.
 ## LLM Configuration
 
 <ParamField path="STRIX_LLM" type="string" required>
-  Model name in LiteLLM format (e.g., `openrouter/z-ai/glm-5.3`, `openai/gpt-6.1-sol`) or `claude-code/<model>` for the Claude Code backend. Used for the root agent (and subagents unless `STRIX_SUBAGENT_LLM` is set).
+  Model name in LiteLLM format (e.g., `openrouter/z-ai/glm-5.3`, `openai/gpt-6.1-sol`) or `claude-code/<model>` for the [Claude Code backend](/llm-providers/claude-code). Used for the root agent (and subagents unless `STRIX_SUBAGENT_LLM` is set).
 </ParamField>
 
 <ParamField path="STRIX_SUBAGENT_LLM" type="string">
@@ -173,7 +173,7 @@ Provide test credentials to Strix without exposing secret values to the model, s
 </ParamField>
 
 <ParamField path="STRIX_OP_ENABLED" type="boolean">
-  Explicitly enable (`true`) or disable (`false`) the 1Password integration. When unset, enabled automatically whenever `OP_SERVICE_ACCOUNT_TOKEN` is set.
+  Explicitly enable (`true`) or disable (`false`) the 1Password integration. When unset, enabled automatically when both `OP_SERVICE_ACCOUNT_TOKEN` and `STRIX_OP_VAULTS` are set.
 </ParamField>
 
 <ParamField path="STRIX_OP_VAULTS" type="string">

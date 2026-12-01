@@ -33,6 +33,9 @@ Target-specific workflows built on the same engine:
   strix -n -t ./ --scan-mode quick --max-budget 10  # headless scan; always use -n
   ```
   - Requires Docker running. Scans take minutes (`quick`) to hours (`deep`) — run in the background.
+  - **Claude Code login:** set `STRIX_LLM="claude-code/opus"` (and optional `STRIX_SUBAGENT_LLM="claude-code/sonnet"`) to run on a logged-in `claude` CLI without `LLM_API_KEY` — see [Claude Code docs](https://docs.strix.ai/llm-providers/claude-code).
+  - **1Password credentials:** set `OP_SERVICE_ACCOUNT_TOKEN` and `STRIX_OP_VAULTS` for host-side authenticated testing without exposing secrets to the model or artifacts — see [1Password docs](https://docs.strix.ai/integrations/1password).
+  - **Hybrid Web2/Web3:** automatically enables seam analysis and Foundry/Slither fork tooling when targeting apps with off-chain ledgers and smart contracts (build `containers/Dockerfile` locally via `STRIX_IMAGE` until published) — see [Hybrid Web2/Web3 docs](https://docs.strix.ai/usage/hybrid-web3).
   - Exit codes (headless): `0` clean, `1` fatal error, `2` vulnerabilities found. A `0` only covers what was analyzed — check `run.json` (`status`, `llm_usage.cost` vs the budget) before calling a run clean.
   - Artifacts in `strix_runs/<run-name>/`: `penetration_test_report.md`, `vulnerabilities/*.md`, `vulnerabilities.json`, `findings.sarif` (SARIF 2.1.0), `run.json`.
 

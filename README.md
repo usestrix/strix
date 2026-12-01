@@ -163,6 +163,7 @@ Strix agents come equipped with a comprehensive offensive security toolkit - the
 - **Custom Exploit Runtime** - Python sandbox for writing and validating proof-of-concept exploits
 - **Reconnaissance & OSINT** - Automated attack surface mapping, subdomain enumeration, and fingerprinting
 - **Static & Dynamic Code Analysis** - SAST + DAST capabilities for comprehensive application security testing
+- **Hybrid Web2/Web3 Testing** - Seam analysis and Foundry/Slither fork tooling for apps bridging off-chain ledgers and smart contracts ([Hybrid Web2/Web3 guide](https://docs.strix.ai/usage/hybrid-web3))
 - **Vulnerability Knowledge Base** - Structured findings with CVSS scoring and OWASP classification
 
 ### Comprehensive Vulnerability Scanner
@@ -318,6 +319,21 @@ strix auth login chatgpt             # sign in with your ChatGPT account
 export STRIX_LLM="chatgpt/gpt-5.4"   # chatgpt/<model> runs on the subscription
 strix auth status                    # show the active sign-in, or logout to forget it
 ```
+
+#### Use your Claude Code login
+
+You can also run every Strix agent on a logged-in Claude Code CLI (`claude auth login`, no `LLM_API_KEY` needed):
+
+```bash
+export STRIX_LLM="claude-code/opus"
+export STRIX_SUBAGENT_LLM="claude-code/sonnet"
+```
+
+See the [Claude Code provider guide](https://docs.strix.ai/llm-providers/claude-code) for requirements, effort mapping, rate-limit handling, and settings.
+
+#### Authenticated testing with 1Password
+
+Set `OP_SERVICE_ACCOUNT_TOKEN` and `STRIX_OP_VAULTS` to let Strix inject test credentials into the browser or scoped sandbox commands host-side without exposing secrets to the model or artifacts. See the [1Password integration guide](https://docs.strix.ai/integrations/1password).
 
 #### Use the managed platform: `strix cloud`
 
