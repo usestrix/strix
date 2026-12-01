@@ -29,6 +29,32 @@ def _isolate_mcp_config(
 
 
 @pytest.fixture(autouse=True)
+def _isolate_cli_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Keep the suite from reading the developer's saved ``~/.strix/cli-config.json``.
+
+    Running ``strix`` persists the LLM settings it was started with, so a developer
+    who scanned with ``STRIX_SUBAGENT_LLM=claude-code/sonnet`` would otherwise leak
+    that model into every test that loads settings. Tests that exercise the loader
+    set their own path after this runs and so override it.
+    """
+    from strix.config import loader as config_loader  # noqa: PLC0415
+
+    missing = tmp_path_factory.mktemp("cli-config-isolation") / "no-cli-config.json"
+    monkeypatch.setattr(config_loader, "_DEFAULT_PATH", missing)
+    monkeypatch.setattr(config_loader, "_override", None)
+    monkeypatch.setattr(config_loader, "_cached", None)
+    for name in (
+        "STRIX_SUBAGENT_LLM",
+        "STRIX_SUBAGENT_REASONING_EFFORT",
+        "STRIX_CLAUDE_CODE_CONFIG_DIR",
+        "STRIX_CLAUDE_CODE_BIN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _plain_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make Rich output identical on every developer's machine.
 
