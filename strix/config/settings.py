@@ -250,6 +250,7 @@ class ViewerSettings(BaseSettings):
 class Settings(BaseSettings):
     model_config = _BASE_CONFIG
 
+    language: str = Field(default="en", alias="STRIX_LANGUAGE")
     llm: LlmSettings = Field(default_factory=LlmSettings)
     dedupe: DedupeSettings = Field(default_factory=DedupeSettings)
     action_approvals: ActionApprovalSettings = Field(default_factory=ActionApprovalSettings)
