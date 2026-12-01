@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from agents.sandbox.session.manager import Instrumentation
 from agents.sandbox.session.sandbox_session import SandboxSession
@@ -28,6 +28,23 @@ logger = logging.getLogger(__name__)
 
 class _PendingSessionState(SandboxSessionState):
     type: str = "pending"
+
+
+class BoundedReadUnavailableError(Exception):
+    pass
+
+
+async def read_sandbox_file_bounded(
+    session: BaseSandboxSession, path: Path, *, max_bytes: int
+) -> bytes:
+    if isinstance(session, DeferredSandboxSession):
+        session = await session.resolve()
+    while isinstance(session, SandboxSession):
+        session = session._inner  # pyright: ignore[reportPrivateUsage]
+    reader = getattr(session, "read_bounded", None)
+    if reader is None:
+        raise BoundedReadUnavailableError
+    return cast("bytes", await reader(path, max_bytes=max_bytes))
 
 
 class DeferredSandboxSession(SandboxSession):

@@ -14,7 +14,11 @@ from agents.sandbox.runtime_session_manager import SandboxRuntimeSessionManager
 
 from strix.runtime import session_manager
 from strix.runtime.backends import _BACKENDS, _BIND_MOUNT_BACKENDS, register_backend
-from strix.runtime.deferred_session import DeferredSandboxClient, DeferredSandboxSession
+from strix.runtime.deferred_session import (
+    DeferredSandboxClient,
+    DeferredSandboxSession,
+    read_sandbox_file_bounded,
+)
 
 
 if TYPE_CHECKING:
@@ -86,6 +90,9 @@ class _Session:
     async def write(self, path: Path, data: io.IOBase, **_kw: Any) -> None:
         self.writes.append((path, data.read()))
 
+    async def read_bounded(self, path: Path, *, max_bytes: int) -> bytes:
+        return str(path).encode()[: max_bytes + 1]
+
 
 class _Client:
     def __init__(self) -> None:
@@ -140,6 +147,22 @@ async def _create(scan_id: str, **kwargs: Any) -> dict[str, Any]:
     return await session_manager.create_or_reuse(
         scan_id, image="img", local_sources=[], defer=True, **kwargs
     )
+
+
+@pytest.mark.asyncio
+async def test_bounded_read_waits_for_deferred_sandbox(backend: _Backend) -> None:
+    scan_id = "deferred-bounded-read"
+    try:
+        bundle = await _create(scan_id, proxy=False)
+        read = asyncio.create_task(
+            read_sandbox_file_bounded(bundle["session"], Path("abcdef.txt"), max_bytes=3)
+        )
+        await _settle()
+        assert not read.done()
+        backend.gate.set()
+        assert await asyncio.wait_for(read, timeout=1) == b"abcd"
+    finally:
+        await session_manager.cleanup(scan_id)
 
 
 @pytest.mark.asyncio

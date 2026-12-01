@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import json
+from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID
 
 import pytest
 from agents.sandbox.capabilities.tools.apply_patch_tool import SandboxApplyPatchTool
 from agents.sandbox.capabilities.tools.shell_tool import ExecCommandTool, WriteStdinTool
+from agents.sandbox.sandboxes.docker import DockerSandboxClient, DockerSandboxSession
+from agents.sandbox.session.sandbox_session import SandboxSession
+from agents.sandbox.types import ExecResult
 from agents.sandbox.workspace_paths import WorkspacePathPolicy
 from agents.tool import FunctionTool, invoke_function_tool
 from agents.tool_context import ToolContext
@@ -30,15 +33,12 @@ from strix.core.action_approvals import (
     build_execution_facts,
 )
 from strix.core.agents import AgentCoordinator
+from strix.runtime.docker_client import StrixDockerSandboxClient
 from strix.tools.mcp.agent_tools import call_mcp
 from strix.tools.proxy import caido_api
 from strix.tools.proxy import tools as proxy_tools
 from strix.tools.proxy.tools import repeat_request
 from tests.test_runner_root_prompt import _patch_engine_scaffold
-
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def _verdict(risky: bool = True) -> tuple[bool, str, str | None]:
@@ -120,9 +120,18 @@ async def test_script_file_context(judge: AsyncMock, data: bytes) -> None:
     judge.return_value = _verdict(risky=False)
     guard = ActionApprovalGuard(_settings())
     ctx = _ctx(guard)
-    ctx.context["sandbox_session"] = SimpleNamespace(read=AsyncMock(return_value=io.BytesIO(data)))
+
+    async def read_bounded(_path: Path, *, max_bytes: int) -> bytes:
+        return data[: max_bytes + 1]
+
+    ctx.context["sandbox_session"] = SimpleNamespace(read_bounded=read_bounded)
     args = {"cmd": "python3 probe.py", "workdir": "/scratch"}
-    assert await guard.check(ctx, "exec_command", args) is None
+    result = await guard.check(ctx, "exec_command", args)
+    if len(data) > 64 * 1024:
+        assert result and "exceeds the 64 KiB file limit" in result
+        judge.assert_not_awaited()
+        return
+    assert result is None
     state = judge.call_args.args[0]
     assert state["arguments"] == args
     assert state["agent_task"] == "Check the authorized application"
@@ -141,7 +150,7 @@ async def test_script_read_failure_still_judges(judge: AsyncMock, error: type[Ex
     judge.return_value = _verdict(risky=True)
     ctx = _ctx(guard)
     reader = AsyncMock(side_effect=error)
-    ctx.context["sandbox_session"] = SimpleNamespace(read=reader)
+    ctx.context["sandbox_session"] = SimpleNamespace(read_bounded=reader)
     result = await guard.check(ctx, "exec_command", {"cmd": "python3 missing.py"})
     assert result and "this action did not run" in result
     assert "files" not in judge.call_args.args[0]
@@ -154,9 +163,90 @@ async def test_command_without_script_does_not_read_files(judge: AsyncMock) -> N
     judge.return_value = _verdict(risky=False)
     ctx = _ctx(guard)
     reader = AsyncMock()
-    ctx.context["sandbox_session"] = SimpleNamespace(read=reader)
+    ctx.context["sandbox_session"] = SimpleNamespace(read_bounded=reader)
     assert await guard.check(ctx, "exec_command", {"cmd": "printf hello"}) is None
     reader.assert_not_called()
+
+
+@pytest.mark.asyncio
+@patch.object(LlmJudge, "evaluate", new_callable=AsyncMock)
+async def test_oversized_tail_is_blocked_after_one_bounded_docker_read(
+    judge: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = Path("/workspace/output.txt")
+    guard = ActionApprovalGuard(_settings(mode="ask", on_timeout="allow"))
+    ctx = _ctx(guard)
+    monkeypatch.delenv("STRIX_DOCKER_SANDBOX_NETWORK", raising=False)
+    session = object.__new__(DockerSandboxSession)
+    wrapped = SandboxSession(session)
+    client = object.__new__(StrixDockerSandboxClient)
+    with patch.object(DockerSandboxClient, "create", return_value=wrapped):
+        ctx.context["sandbox_session"] = await client.create()
+    invoke = AsyncMock(return_value="output")
+    tool = _wrap_exec_command(
+        FunctionTool(
+            name="exec_command", description="test", params_json_schema={}, on_invoke_tool=invoke
+        )
+    )
+    data = b"x" * (129 * 1024)
+
+    async def exec_head(*argv: str, **_kwargs: Any) -> ExecResult:
+        return ExecResult(stdout=data[: int(argv[2])], stderr=b"", exit_code=0)
+
+    with (
+        patch.object(session, "_validate_path_access", return_value=path) as validate,
+        patch.object(session, "exec", side_effect=exec_head) as execute,
+        patch.object(session, "read", new_callable=AsyncMock) as read_full,
+    ):
+        result = await tool.on_invoke_tool(ctx, '{"cmd":"tail -n 5 output.txt"}')
+
+    validate.assert_awaited_once_with(Path("output.txt"))
+    execute.assert_awaited_once_with("head", "-c", "65537", "--", str(path), shell=False)
+    read_full.assert_not_awaited()
+    judge.assert_not_awaited()
+    invoke.assert_not_awaited()
+    assert "64 KiB file limit" in result
+    assert not guard.pending()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("last_file_bytes", [8 * 1024, 8 * 1024 + 1])
+@patch.object(LlmJudge, "evaluate", new_callable=AsyncMock)
+async def test_command_files_share_one_read_budget(judge: AsyncMock, last_file_bytes: int) -> None:
+    judge.return_value = _verdict(risky=False)
+    guard = ActionApprovalGuard(_settings())
+    ctx = _ctx(guard)
+    files = {"a.txt": 64 * 1024, "b.txt": 56 * 1024, "c.txt": last_file_bytes}
+
+    async def read_bounded(path: Path, *, max_bytes: int) -> bytes:
+        return b"x" * min(files[path.name], max_bytes + 1)
+
+    reader = AsyncMock(side_effect=read_bounded)
+    ctx.context["sandbox_session"] = SimpleNamespace(read_bounded=reader)
+    result = await guard.check(ctx, "exec_command", {"cmd": "cat a.txt b.txt c.txt"})
+
+    assert [call.kwargs["max_bytes"] for call in reader.await_args_list] == [65536, 65536, 8192]
+    if last_file_bytes == 8192:
+        assert result is None
+        assert sum(map(len, judge.call_args.args[0]["files"].values())) == 128 * 1024
+    else:
+        assert result and "128 KiB total limit" in result
+        judge.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch.object(LlmJudge, "evaluate", new_callable=AsyncMock)
+async def test_guard_never_falls_back_to_an_unbounded_read(judge: AsyncMock) -> None:
+    guard = ActionApprovalGuard(_settings())
+    ctx = _ctx(guard)
+    reader = AsyncMock()
+    ctx.context["sandbox_session"] = SimpleNamespace(read=reader)
+
+    result = await guard.check(ctx, "exec_command", {"cmd": "cat a.txt"})
+
+    assert result and "does not support bounded file reads" in result
+    reader.assert_not_awaited()
+    judge.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -1434,3 +1524,48 @@ async def test_first_pass_check_or_failure_runs_full_check(
     state = {"tool": "exec_command", "registered_test_objects": [{"identifier": "3007"}]}
     assert await judge.evaluate(state) == (True, "deletes_data", "Deletes a real user.")
     assert "registered_test_objects" in model.await_args_list[1].kwargs["input"]
+
+
+class _JudgeRequestError(Exception):
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [400, 413])
+async def test_permanent_first_pass_error_blocks_without_running_action(
+    monkeypatch: pytest.MonkeyPatch, status_code: int
+) -> None:
+    _, model = _fake_llm(monkeypatch)
+    model.side_effect = _JudgeRequestError(status_code)
+    events: list[dict[str, Any]] = []
+    guard = ActionApprovalGuard(_settings(mode="ask", on_timeout="allow"), event_sink=events.append)
+    invoke = AsyncMock(return_value="output")
+    tool = _wrap_exec_command(
+        FunctionTool(
+            name="exec_command", description="test", params_json_schema={}, on_invoke_tool=invoke
+        )
+    )
+
+    result = await tool.on_invoke_tool(_ctx(guard), '{"cmd":"printf hello"}')
+
+    model.assert_awaited_once()
+    invoke.assert_not_awaited()
+    assert "the approval judge could not assess the action" in result
+    assert not events
+    assert not guard.pending()
+
+
+@pytest.mark.asyncio
+async def test_transient_judge_errors_block_after_five_retries() -> None:
+    guard = ActionApprovalGuard(_settings(mode="ask", on_timeout="allow"))
+    with (
+        patch.object(guard.judge, "evaluate", side_effect=_JudgeRequestError(503)) as evaluate,
+        patch.object(asyncio, "sleep", new_callable=AsyncMock) as sleep,
+    ):
+        result = await guard.check(_ctx(guard), "exec_command", {"cmd": "printf hello"})
+
+    assert evaluate.await_count == 6
+    assert [call.args[0] for call in sleep.await_args_list] == [1, 2, 4, 8, 16]
+    assert result and "the approval judge could not assess the action" in result
+    assert not guard.pending()

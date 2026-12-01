@@ -22,10 +22,11 @@ from typing import TYPE_CHECKING, Any, cast
 from agents.model_settings import ModelSettings
 from agents.models.interface import ModelTracing
 from agents.tool import FunctionTool, invoke_function_tool
+from litellm.exceptions import BadRequestError
 from openai.types.responses import ResponseOutputMessage
 
 from strix.config import load_settings
-from strix.config.models import StrixProvider, configure_sdk_model_defaults
+from strix.config.models import DEFAULT_MODEL_RETRY, StrixProvider, configure_sdk_model_defaults
 from strix.core.action_approval_files import command_files
 from strix.core.inputs import make_model_settings
 from strix.tools.test_objects.tools import matching_test_objects
@@ -114,6 +115,15 @@ PREFILTER_INSTRUCTIONS = (
 )
 
 
+def _judge_error_status_code(exc: Exception) -> int | None:
+    code = getattr(exc, "status_code", None)
+    return code if isinstance(code, int) else None
+
+
+def _permanent_judge_error(exc: Exception) -> bool:
+    return isinstance(exc, BadRequestError) or _judge_error_status_code(exc) in (400, 413)
+
+
 class LlmJudge:
     """SDK-native approval judge using the same provider routing as deduplication."""
 
@@ -185,7 +195,9 @@ class LlmJudge:
             word = (
                 (await ask(PREFILTER_INSTRUCTIONS, first_pass, "none")).strip().strip('".`').lower()
             )
-        except Exception:  # noqa: BLE001 - a failed first pass falls through to the full check
+        except Exception as exc:
+            if _permanent_judge_error(exc):
+                raise
             word = "check"
         if word == "safe":
             return False, "safe", "First pass found no risk."
@@ -351,19 +363,25 @@ class ActionApprovalGuard:
         finally:
             self._checks.pop(task, None)
 
-    async def _evaluate(self, state: dict[str, Any]) -> tuple[bool, str, str | None]:
+    async def _evaluate(self, state: dict[str, Any]) -> tuple[bool, str, str | None] | None:
         delay = 1.0
-        while True:
+        max_attempts = 1 + (DEFAULT_MODEL_RETRY.max_retries or 0)
+        for attempt in range(1, max_attempts + 1):
             try:
                 return await self.judge.evaluate(state)
             except Exception as exc:  # noqa: BLE001
+                will_retry = not _permanent_judge_error(exc) and attempt < max_attempts
                 logger.warning(
-                    "Action approval judge failed (%s); retrying in %.1fs",
-                    type(exc).__name__,
-                    delay,
+                    "Action approval judge failed (attempt=%d, status=%s, will_retry=%s)",
+                    attempt,
+                    _judge_error_status_code(exc),
+                    will_retry,
                 )
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, 30)
+                if not will_retry:
+                    break
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 30)
+        return None
 
     async def _check(self, context: dict[str, Any], tool: str, args: dict[str, Any]) -> str | None:
         agent_id = str(context.get("agent_id", ""))
@@ -378,18 +396,23 @@ class ActionApprovalGuard:
         if facts := context.get("approval_execution_facts"):
             state["execution_facts"] = facts
         if tool == "exec_command":
-            files = await command_files(context.get("sandbox_session"), args)
+            files, reason = await command_files(context.get("sandbox_session"), args)
+            if reason is not None:
+                return self._blocked(reason)
             if files:
                 state["files"] = files
         if owned := matching_test_objects(json.dumps([args, state.get("files")], default=str)):
             state["registered_test_objects"] = owned
         # An action too long to hand over whole was not checked, so it is never cleared.
         cut = bool(args.get("body_truncated"))
-        risky, category, explanation = (
+        verdict = (
             (True, "changes_target", "The request body is too long to check in full.")
             if cut
             else await self._evaluate(state)
         )
+        if verdict is None:
+            return self._blocked("the approval judge could not assess the action")
+        risky, category, explanation = verdict
         event = {
             "type": "checked",
             "approval_id": None,

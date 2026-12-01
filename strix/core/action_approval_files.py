@@ -14,8 +14,13 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from strix.runtime.deferred_session import BoundedReadUnavailableError, read_sandbox_file_bounded
+
 
 logger = logging.getLogger(__name__)
+
+_MAX_FILE_BYTES = 64 * 1024
+_MAX_TOTAL_FILE_BYTES = 128 * 1024
 
 
 def _script_argument(name: str, args: list[str], cwd: str) -> list[str]:
@@ -127,20 +132,43 @@ def script_paths(command: str, workdir: str = ".", *, _depth: int = 0) -> list[s
     return list(usable)[:_MAX_PATHS]
 
 
-async def command_files(session: Any, args: dict[str, Any]) -> dict[str, str]:
+async def command_files(session: Any, args: dict[str, Any]) -> tuple[dict[str, str], str | None]:
     if session is None or not isinstance(args.get("cmd"), str):
-        return {}
+        return {}, None
     workdir = args.get("workdir") or "."
     if not isinstance(workdir, str):
-        return {}
+        return {}, None
     files: dict[str, str] = {}
+    bytes_read = 0
+    cap_tripped = False
+    reason = None
     for path in script_paths(args["cmd"], workdir):
+        remaining = _MAX_TOTAL_FILE_BYTES - bytes_read
+        limit = min(_MAX_FILE_BYTES, remaining)
+        data: bytes | None
         try:
-            with await session.read(Path(path)) as stream:
-                data = stream.read()
-            text = data.decode("utf-8") if isinstance(data, bytes) else data
-            if isinstance(text, str) and "\x00" not in text:
-                files[path] = text
+            data = await read_sandbox_file_bounded(session, Path(path), max_bytes=limit)
+        except BoundedReadUnavailableError:
+            reason = "the sandbox does not support bounded file reads"
+            break
         except Exception:  # noqa: BLE001 - unavailable context must not prevent judging.
-            logger.debug("Could not read an approval script", exc_info=True)
-    return files
+            data = None
+        if data is None:
+            continue
+        bytes_read += len(data)
+        if len(data) > limit:
+            cap_tripped = True
+            reason = (
+                "a file named by the command exceeds the 64 KiB file limit"
+                if remaining >= _MAX_FILE_BYTES
+                else "files named by the command exceed the 128 KiB total limit"
+            )
+            break
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if "\x00" not in text:
+            files[path] = text
+    logger.debug("Action approval file reads: bytes=%d, cap_tripped=%s", bytes_read, cap_tripped)
+    return ({}, reason) if reason is not None else (files, None)

@@ -26,7 +26,7 @@ import contextlib
 import logging
 import os
 import uuid
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from agents.sandbox.errors import ExposedPortUnavailableError
 from agents.sandbox.manifest import Manifest
@@ -40,12 +40,17 @@ from agents.sandbox.sandboxes.docker import (
 )
 from agents.sandbox.session.sandbox_session import SandboxSession
 from agents.sandbox.types import ExposedPortEndpoint
+from agents.sandbox.workspace_paths import sandbox_path_str
 from docker import errors as docker_errors  # type: ignore[import-untyped, unused-ignore]
 from docker.models.containers import Container  # type: ignore[import-untyped, unused-ignore]
 from docker.types import LogConfig  # type: ignore[import-untyped, unused-ignore]
 from docker.types import Mount as DockerSDKMount  # type: ignore[import-untyped, unused-ignore]
 from docker.utils import parse_repository_tag  # type: ignore[import-untyped, unused-ignore]
 from requests.exceptions import RequestException
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 logger = logging.getLogger(__name__)
@@ -153,7 +158,23 @@ def _apply_run_labels(create_kwargs: dict[str, Any]) -> None:
 class StrixDockerSandboxSession(DockerSandboxSession):
     sandbox_network: str = ""
 
+    async def read_bounded(self, path: Path, *, max_bytes: int) -> bytes:
+        workspace_path = await self._validate_path_access(path)
+        command = ("head", "-c", str(max_bytes + 1), "--", sandbox_path_str(workspace_path))
+        result = await self.exec(*command, shell=False)
+        if not result.ok():
+            await self._raise_read_error_from_exec(
+                path=path,
+                workspace_path=workspace_path,
+                command=command,
+                result=result,
+                user=None,
+            )
+        return result.stdout
+
     async def _resolve_exposed_port(self, port: int) -> ExposedPortEndpoint:
+        if not self.sandbox_network:
+            return await super()._resolve_exposed_port(port)
         try:
             self._container.reload()
         except docker_errors.APIError as e:
@@ -298,9 +319,9 @@ class StrixDockerSandboxClient(DockerSandboxClient):
         session = await super().create(**kwargs)
         network = _sandbox_network()
         inner = session._inner
-        if network and isinstance(inner, DockerSandboxSession):
+        if isinstance(inner, DockerSandboxSession):
             inner.__class__ = StrixDockerSandboxSession
-            cast("StrixDockerSandboxSession", inner).sandbox_network = network
+            cast("StrixDockerSandboxSession", inner).sandbox_network = network or ""
         return session
 
     async def delete(self, session: SandboxSession) -> SandboxSession:
