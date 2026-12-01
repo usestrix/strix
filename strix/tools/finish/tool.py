@@ -135,6 +135,47 @@ def _coverage_summary(agent_graph: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
+_COVERAGE_GATE_WARNED_KEY = "coverage_gate_warned"
+
+
+def _coverage_gate_error(agent_graph: dict[str, Any]) -> dict[str, Any] | None:
+    """Block ``finish_scan`` when assigned risk classes or the whole scan lack coverage."""
+    from strix.report.coverage import agents_from_graph, skill_coverage_gaps
+    from strix.tools.coverage.tools import get_coverage_entries
+
+    entries = get_coverage_entries()
+    gaps = skill_coverage_gaps(entries, agents_from_graph(agent_graph))
+    if gaps:
+        missing = [str(gap["risk_area"]) for gap in gaps]
+        return {
+            "success": False,
+            "scan_completed": False,
+            "error": (
+                f"Cannot finish scan: {len(gaps)} risk class(es) assigned to agents have no "
+                f"matching coverage entry ({', '.join(missing)}) and would be published as "
+                "unexamined. Call record_coverage (or update_coverage) naming each risk_area "
+                "for work already reported by your agents, record needs_follow_up / "
+                "not_applicable with evidence, or dispatch an agent to test it before "
+                "calling finish_scan again."
+            ),
+            "coverage_gaps": [gap["detail"] for gap in gaps],
+            "missing_risk_areas": missing,
+        }
+    if not entries:
+        return {
+            "success": False,
+            "scan_completed": False,
+            "error": (
+                "Cannot finish scan: no coverage entries have been recorded. Call "
+                "record_coverage for the surfaces examined during this scan (or record "
+                "needs_follow_up / not_applicable with evidence) before calling finish_scan "
+                "again."
+            ),
+            "coverage_recorded": 0,
+        }
+    return None
+
+
 @function_tool(timeout=60)
 async def finish_scan(
     ctx: RunContextWrapper,
@@ -347,6 +388,20 @@ async def finish_scan(
             default=str,
         )
 
+    agent_graph = await coordinator.snapshot() if coordinator is not None else {}
+    reserve_stopped = coordinator is not None and coordinator.reserve_stopped
+    # Refuse once, then publish with the gaps listed, so the root cannot loop on it.
+    if (
+        parent_id is None
+        and bool(inner.get("coverage_tools", False))
+        and not reserve_stopped
+        and not inner.get(_COVERAGE_GATE_WARNED_KEY)
+    ):
+        coverage_block = await asyncio.to_thread(_coverage_gate_error, agent_graph)
+        if coverage_block is not None:
+            inner[_COVERAGE_GATE_WARNED_KEY] = True
+            return json.dumps(coverage_block, ensure_ascii=False, default=str)
+
     result = await asyncio.to_thread(
         _do_finish,
         parent_id=parent_id,
@@ -354,7 +409,7 @@ async def finish_scan(
         methodology=methodology,
         technical_analysis=technical_analysis,
         recommendations=recommendations,
-        agent_graph=await coordinator.snapshot() if coordinator is not None else {},
+        agent_graph=agent_graph,
     )
     if (
         result.get("success")

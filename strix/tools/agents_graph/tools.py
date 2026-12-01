@@ -15,11 +15,16 @@ from agents import RunContextWrapper, function_tool
 from strix.core.agents import ACTIVE_STATUSES, Status, coordinator_from_context
 from strix.core.execution import notify_parent_on_terminal
 from strix.core.hooks import LLM_TURN_KEY
+from strix.report.coverage import agents_from_graph, skill_coverage_gaps
 from strix.report.state import get_global_report_state
 from strix.skills import validate_requested_skills
+from strix.tools.coverage.tools import get_coverage_entries
 
 
 logger = logging.getLogger(__name__)
+
+# Per-agent context flag: the coverage gate already refused this agent's finish once.
+COVERAGE_GATE_WARNED_KEY = "coverage_gate_warned"
 
 
 def _ctx(ctx: RunContextWrapper) -> dict[str, Any]:
@@ -606,6 +611,52 @@ async def create_agent(
     )
 
 
+def _coverage_gate_error(*, agent_id: str, agent_graph: dict[str, Any]) -> dict[str, Any] | None:
+    """Return an actionable refusal payload when a subagent has not recorded its coverage."""
+    entries = get_coverage_entries()
+    has_own_entry = any(entry.get("agent_id") == agent_id for entry in entries)
+    me_records = [
+        agent for agent in agents_from_graph(agent_graph) if agent["agent_id"] == agent_id
+    ]
+    gaps = skill_coverage_gaps(entries, me_records)
+    if has_own_entry and not gaps:
+        return None
+
+    missing = [str(gap["risk_area"]) for gap in gaps]
+    if not has_own_entry and missing:
+        error = (
+            "Cannot finish yet: you have not recorded any coverage entries and your assigned "
+            f"risk area(s) ({', '.join(missing)}) have no matching coverage entry. Call "
+            "record_coverage (or update_coverage) for the surfaces and risk areas you tested — "
+            "or record not_applicable / needs_follow_up with evidence — before calling "
+            "agent_finish."
+        )
+    elif not has_own_entry:
+        error = (
+            "Cannot finish yet: you have not recorded any coverage entries. Call record_coverage "
+            "(or update_coverage) for the surfaces you examined — or record not_applicable / "
+            "needs_follow_up with evidence — before calling agent_finish."
+        )
+    else:
+        error = (
+            f"Cannot finish yet: your assigned risk area(s) ({', '.join(missing)}) have no "
+            "matching coverage entry and would be reported as unexamined. Call record_coverage "
+            "(or update_coverage) naming each risk_area with its real outcome (no_issue_found, "
+            "ruled_out, reported, not_applicable, or needs_follow_up with evidence) before "
+            "calling agent_finish."
+        )
+
+    payload: dict[str, Any] = {
+        "success": False,
+        "agent_completed": False,
+        "error": error,
+    }
+    if missing:
+        payload["missing_risk_areas"] = missing
+        payload["coverage_gaps"] = [gap["detail"] for gap in gaps]
+    return payload
+
+
 @function_tool(timeout=30)
 async def agent_finish(
     ctx: RunContextWrapper,
@@ -688,6 +739,21 @@ async def agent_finish(
             ensure_ascii=False,
             default=str,
         )
+
+    # Refuse once: the agent gets one chance to record its coverage, and a second
+    # call finishes anyway so an agent that cannot record never loops to its turn limit.
+    if (
+        bool(inner.get("coverage_tools", False))
+        and not coordinator.reserve_stopped
+        and not inner.get(COVERAGE_GATE_WARNED_KEY)
+    ):
+        agent_graph = await coordinator.snapshot()
+        coverage_block = await asyncio.to_thread(
+            _coverage_gate_error, agent_id=me, agent_graph=agent_graph
+        )
+        if coverage_block is not None:
+            inner[COVERAGE_GATE_WARNED_KEY] = True
+            return json.dumps(coverage_block, ensure_ascii=False, default=str)
 
     filed_reports = _filed_reports_by(me)
     filed_report_ids = [str(r.get("id")) for r in filed_reports]
