@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+import itertools
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
@@ -238,57 +240,70 @@ class _FakeTool:
 
 
 def _fake_tools() -> list[Tool]:
-    """``_FakeTool`` as the SDK's Tool union; build_content only duck-types it."""
+    """``_FakeTool`` as the SDK's Tool union; the bridge only duck-types it."""
     return [cast("Tool", _FakeTool())]
 
 
-def _prompt_text(
-    system: str | None,
-    items: Any,
-    tools: list[Tool],
-    *,
-    parallel_tool_calls: bool = True,
-) -> str:
-    """Only the prose of a built turn, for assertions about wording."""
-    return "".join(
-        block["text"]
-        for block in claude_bridge.build_content(
-            system,
-            cast("list[TResponseInputItem]", items),
-            tools,
-            parallel_tool_calls=parallel_tool_calls,
-        )
-        if block["type"] == "text"
+def _history(items: Any) -> list[dict[str, Any]]:
+    return claude_bridge.build_history(cast("list[TResponseInputItem]", items))
+
+
+def _history_text(items: Any) -> str:
+    """Only the prose of a built history, for assertions about wording."""
+    return "".join(block["text"] for block in _history(items) if block["type"] == "text")
+
+
+def _image_blocks(items: Any) -> list[dict[str, Any]]:
+    """Only the image blocks of a built history, in order."""
+    return [block for block in _history(items) if block["type"] == "image"]
+
+
+def _texts(items: Any) -> list[str]:
+    """The text of each block of a built history, images shown as ``<image>``."""
+    return [block["text"] if block["type"] == "text" else "<image>" for block in _history(items)]
+
+
+_SCAN_HISTORY: list[dict[str, Any]] = [
+    {"role": "user", "content": "scan the target"},
+    {"type": "function_call", "name": "shell", "arguments": '{"command": "nmap x"}'},
+    {"type": "function_call_output", "call_id": "c1", "output": "22/tcp open"},
+]
+
+
+def test_system_prompt_holds_instructions_tools_and_task() -> None:
+    system = claude_bridge.build_system_prompt("You are a pentester.", _fake_tools())
+    assert system.startswith("You are a pentester.")
+    assert "# Available tools" in system
+    assert "## shell" in system
+    assert "Run a shell command in the sandbox" in system
+    assert "# Your task" in system
+    assert "tool_calls" in system  # the task instruction naming the reply shape
+    # In that order: the task refers to the tools "listed above".
+    assert system.index("You are a pentester.") < system.index("# Available tools")
+    assert system.index("# Available tools") < system.index("# Your task")
+    assert "argument shapes listed above" in system
+
+
+def test_message_holds_the_history_and_nothing_fixed() -> None:
+    # Fixed text after the history would sit in front of every later turn's new
+    # history, so no request could be a prefix of the next one.
+    message = claude_bridge.build_message(cast("list[TResponseInputItem]", _SCAN_HISTORY))
+    text = "".join(
+        block["text"] for block in message["message"]["content"] if block["type"] == "text"
     )
+    assert "scan the target" in text
+    assert "nmap x" in text
+    assert "22/tcp open" in text
+    assert "# Available tools" not in text
+    assert "Run a shell command in the sandbox" not in text
+    assert "# Your task" not in text
+    assert "tool_calls" not in text
+    assert "# System instructions" not in text
 
 
-def _image_blocks(system: str | None, items: Any, tools: list[Tool]) -> list[dict[str, Any]]:
-    """Only the image blocks of a built turn, in order."""
-    return [
-        block
-        for block in claude_bridge.build_content(
-            system, cast("list[TResponseInputItem]", items), tools
-        )
-        if block["type"] == "image"
-    ]
-
-
-def test_build_prompt_includes_history_tools_and_task() -> None:
-    prompt = _prompt_text(
-        "You are a pentester.",
-        [
-            {"role": "user", "content": "scan the target"},
-            {"type": "function_call", "name": "shell", "arguments": '{"command": "nmap x"}'},
-            {"type": "function_call_output", "call_id": "c1", "output": "22/tcp open"},
-        ],
-        _fake_tools(),
-    )
-    assert "You are a pentester." in prompt
-    assert "shell" in prompt
-    assert "scan the target" in prompt
-    assert "nmap x" in prompt
-    assert "22/tcp open" in prompt
-    assert "tool_calls" in prompt  # the task instruction naming the reply shape
+def test_system_prompt_without_instructions_is_tools_and_task() -> None:
+    assert claude_bridge.build_system_prompt(None, _fake_tools()).startswith("# Available tools")
+    assert claude_bridge.build_system_prompt("  ", []).startswith("# Your task")
 
 
 def test_toolless_prompt_asks_for_the_answer_not_an_agent_step() -> None:
@@ -297,12 +312,14 @@ def test_toolless_prompt_asks_for_the_answer_not_an_agent_step() -> None:
     # one-shot completion (dedupe, preflight) whose caller parses the reply. Give
     # the second kind the agent framing and the model narrates a step instead of
     # answering -- which is why dedupe never found the JSON object it asked for.
-    agent_turn = _prompt_text("sys", "do the thing", _fake_tools())
+    agent_turn = claude_bridge.build_system_prompt("sys", _fake_tools())
     assert "tool_calls" in agent_turn
 
-    completion = _prompt_text("Reply with JSON.", "compare these", [])
+    completion = claude_bridge.build_system_prompt("Reply with JSON.", [])
     assert "tool_calls" not in completion
-    assert "Answer the request above directly" in completion
+    assert "Answer the request in the user message directly" in completion
+    # The request is no longer "above" the task: it is in the user message.
+    assert "above" not in completion
 
 
 def test_toolless_reply_keeps_the_callers_own_json() -> None:
@@ -320,23 +337,259 @@ def test_toolless_reply_keeps_the_callers_own_json() -> None:
     assert _assistant_text(enveloped) == "hello"
 
 
-def test_build_prompt_string_input() -> None:
-    assert "just a string" in _prompt_text(None, "just a string", [])
+def test_string_input_becomes_the_conversation() -> None:
+    assert claude_bridge.build_history("just a string") == [
+        {"type": "text", "text": "# Conversation\n\njust a string"}
+    ]
 
 
-def test_message_wraps_the_content_as_a_stream_json_user_turn() -> None:
-    message = claude_bridge.build_message(None, "hello", [])
+def test_message_wraps_the_history_as_a_stream_json_user_turn() -> None:
+    message = claude_bridge.build_message("hello")
     assert message["type"] == "user"
     assert message["message"]["role"] == "user"
-    assert message["message"]["content"][0]["type"] == "text"
+    assert message["message"]["content"] == claude_bridge.build_history("hello")
 
 
 def test_non_parallel_turn_asks_for_a_single_tool_call() -> None:
     # parallel_tool_calls=False is what every other Strix route sends its provider.
-    assert "Request at most one tool" in _prompt_text(
-        "sys", "go", _fake_tools(), parallel_tool_calls=False
+    assert "Request at most one tool" in claude_bridge.build_system_prompt(
+        "sys", _fake_tools(), parallel_tool_calls=False
     )
-    assert "Request only tools you need" in _prompt_text("sys", "go", _fake_tools())
+    assert "Request only tools you need" in claude_bridge.build_system_prompt("sys", _fake_tools())
+
+
+# --- history layout: one block per step, so a longer history only appends ------
+
+
+def _call(name: str = "shell", arguments: str = "{}", call_id: str = "c1") -> dict[str, Any]:
+    return {"type": "function_call", "name": name, "arguments": arguments, "call_id": call_id}
+
+
+def _output(text: str, call_id: str = "c1") -> dict[str, Any]:
+    return {"type": "function_call_output", "call_id": call_id, "output": text}
+
+
+def _said(role: str, text: str) -> dict[str, Any]:
+    return {"role": role, "content": text}
+
+
+def test_each_message_is_its_own_block() -> None:
+    assert _texts([_said("user", "one"), _said("assistant", "two"), _said("user", "three")]) == [
+        "# Conversation\n\nUser: one",
+        "\n\nAssistant: two",
+        "\n\nUser: three",
+    ]
+
+
+def test_an_assistant_step_is_one_block_with_its_calls_and_results() -> None:
+    assert _texts(
+        [
+            _said("user", "scan"),
+            _said("assistant", "running two"),
+            _call("shell", '{"command": "id"}', "c1"),
+            _call("shell", '{"command": "ls"}', "c2"),
+            _output("uid=0", "c1"),
+            _output("bin", "c2"),
+            _said("assistant", "done"),
+        ]
+    ) == [
+        "# Conversation\n\nUser: scan",
+        "\n\nAssistant: running two"
+        '\n\n[assistant tool call] shell({"command": "id"})'
+        '\n\n[assistant tool call] shell({"command": "ls"})'
+        "\n\n[tool result] uid=0"
+        "\n\n[tool result] bin",
+        "\n\nAssistant: done",
+    ]
+
+
+def test_a_call_with_no_assistant_message_starts_its_own_step() -> None:
+    # A model often acts without narrating: the call follows a tool result or a
+    # user message, not an assistant message, and opens the step itself.
+    assert _texts(
+        [
+            _said("user", "scan"),
+            _call(call_id="c1"),
+            _output("first", "c1"),
+            _call(call_id="c2"),
+            _output("second", "c2"),
+        ]
+    ) == [
+        "# Conversation\n\nUser: scan",
+        "\n\n[assistant tool call] shell({})\n\n[tool result] first",
+        "\n\n[assistant tool call] shell({})\n\n[tool result] second",
+    ]
+
+
+def test_a_call_after_a_non_assistant_message_starts_a_step() -> None:
+    blocks = _texts([_said("system", "note"), _call(), _output("ok")])
+    assert blocks == [
+        "# Conversation\n\nSystem: note",
+        "\n\n[assistant tool call] shell({})\n\n[tool result] ok",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("item", "kind"),
+    [
+        (_said("user", "hi"), "message:user"),
+        (_said("assistant", "hi"), "message:assistant"),
+        ({"type": "message", "content": "hi"}, "message:message"),
+        (_call(), "call"),
+        ({"name": "shell", "arguments": "{}"}, "call"),
+        (_output("ok"), "output"),
+        ({"call_id": "c1", "output": "ok"}, "output"),
+        ({"type": "reasoning", "summary": []}, "reasoning"),
+        ({"type": "something_new"}, "other"),
+    ],
+)
+def test_item_kind(item: dict[str, Any], kind: str) -> None:
+    assert claude_bridge._item_kind(item) == kind
+
+
+@pytest.mark.parametrize(
+    ("item", "previous", "starts"),
+    [
+        # An output never starts a step, whatever precedes it.
+        (_output("ok"), _call(), False),
+        (_output("ok"), _output("earlier"), False),
+        (_output("ok"), _said("user", "hi"), False),
+        (_output("ok"), None, False),
+        # A call joins the assistant message that made it, and its sibling calls.
+        (_call(), _said("assistant", "running"), False),
+        (_call(), _call(), False),
+        # Otherwise it starts one.
+        (_call(), _output("ok"), True),
+        (_call(), _said("user", "go"), True),
+        (_call(), {"type": "reasoning"}, True),
+        (_call(), None, True),
+        # Anything else starts one.
+        (_said("assistant", "hi"), _output("ok"), True),
+        (_said("assistant", "hi"), _said("assistant", "earlier"), True),
+        (_said("user", "hi"), _said("assistant", "hi"), True),
+        ({"type": "reasoning"}, _output("ok"), True),
+    ],
+)
+def test_starts_turn(item: dict[str, Any], previous: dict[str, Any] | None, starts: bool) -> None:
+    assert claude_bridge._starts_turn(item, previous) is starts
+
+
+def test_a_history_opening_on_a_tool_result_still_renders() -> None:
+    # Compaction can leave a result with no call before it. It never starts a
+    # step, but there is none to join either, so it gets the first one.
+    assert _texts([_output("orphan"), _said("user", "go")]) == [
+        "# Conversation\n\n[tool result] orphan",
+        "\n\nUser: go",
+    ]
+
+
+def test_steps_that_render_to_nothing_leave_no_block() -> None:
+    # Reasoning items are opaque and replay as nothing. An empty text block is
+    # rejected by the API, and a stray separator would shift every later block.
+    with_reasoning = [
+        {"type": "reasoning", "summary": []},
+        _said("user", "scan"),
+        {"type": "reasoning", "summary": []},
+        _call(),
+        _output("ok"),
+        {"type": "reasoning", "summary": []},
+    ]
+    without = [_said("user", "scan"), _call(), _output("ok")]
+    assert _history(with_reasoning) == _history(without)
+    assert all(block["text"].strip() for block in _history(with_reasoning))
+
+
+def test_an_empty_history_is_still_a_valid_message() -> None:
+    expected = [{"type": "text", "text": "# Conversation\n\n(no prior messages)"}]
+    assert _history([]) == expected
+    assert _history([{"type": "reasoning", "summary": []}]) == expected
+
+
+def test_coalesce_merges_text_and_keeps_images_separate() -> None:
+    image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "A"}}
+    assert claude_bridge._coalesce(["a", "b", image, image, "c", "d"]) == [
+        {"type": "text", "text": "ab"},
+        image,
+        image,
+        {"type": "text", "text": "cd"},
+    ]
+
+
+def test_coalesce_of_nothing_is_a_placeholder_unless_empty_is_allowed() -> None:
+    assert claude_bridge._coalesce([]) == [{"type": "text", "text": "(no content)"}]
+    assert claude_bridge._coalesce(["  ", "\n\n"]) == [{"type": "text", "text": "(no content)"}]
+    assert claude_bridge._coalesce([], allow_empty=True) == []
+    assert claude_bridge._coalesce(["  ", "\n\n"], allow_empty=True) == []
+
+
+def _growing_history() -> list[list[dict[str, Any]]]:
+    """A run's history as it stands at each successive request."""
+    shot = {"type": "input_image", "image_url": "data:image/png;base64,AAAA"}
+    steps: list[list[dict[str, Any]]] = [
+        [_said("user", "scan the target")],
+        # narrated step, one call
+        [
+            _said("assistant", "starting"),
+            _call("shell", '{"command": "id"}', "c1"),
+            _output("uid=0", "c1"),
+        ],
+        # silent step, parallel calls
+        [
+            _call("shell", '{"command": "ls"}', "c2"),
+            _call("shell", '{"command": "ps"}', "c3"),
+            _output("bin", "c2"),
+            _output("init", "c3"),
+        ],
+        # reasoning before the message, and a tool that returns an image
+        [
+            {"type": "reasoning", "summary": []},
+            _said("assistant", "looking"),
+            _call("browser", "{}", "c4"),
+            {
+                "type": "function_call_output",
+                "call_id": "c4",
+                "output": [{"type": "output_text", "text": "page loaded"}, shot],
+            },
+        ],
+        # a notice the harness injects as a user message, then a silent step
+        [
+            _said("user", "[budget notice]"),
+            _call("shell", '{"command": "w"}', "c5"),
+            _output("up", "c5"),
+        ],
+        # a step with prose and no calls
+        [_said("assistant", "all done")],
+    ]
+    requests: list[list[dict[str, Any]]] = []
+    history: list[dict[str, Any]] = []
+    for step in steps:
+        history = [*history, *step]
+        requests.append(history)
+    return requests
+
+
+def test_each_request_is_a_block_prefix_of_the_next() -> None:
+    # The property the cache depends on. Anthropic matches byte-identical
+    # prefixes and only at block boundaries, so request N must reappear, block
+    # for block, at the head of request N+1. Then turn N+1 reads everything turn
+    # N wrote and writes only the new step.
+    requests = [_history(items) for items in _growing_history()]
+    for current, following in itertools.pairwise(requests):
+        assert len(following) > len(current)
+        assert following[: len(current)] == current
+    # Serialized the way it goes on the wire, too.
+    wire = [json.dumps(blocks)[:-1] for blocks in requests]
+    for current, following in itertools.pairwise(wire):
+        assert following.startswith(current)
+
+
+def test_the_system_prompt_does_not_change_as_the_history_grows() -> None:
+    # It is built from the instructions and tools alone, so it is the same bytes
+    # on every turn of an agent.
+    assert claude_bridge.build_system_prompt("sys", _fake_tools()) == (
+        claude_bridge.build_system_prompt("sys", _fake_tools())
+    )
+    assert "input" not in inspect.signature(claude_bridge.build_system_prompt).parameters
 
 
 def test_image_tool_result_is_carried_as_an_image_block() -> None:
@@ -350,12 +603,12 @@ def test_image_tool_result_is_carried_as_an_image_block() -> None:
             ]
         ),
     ]
-    assert "page loaded" in _prompt_text(None, items, [])
-    assert _image_blocks(None, items, []) == [
+    assert "page loaded" in _history_text(items)
+    assert _image_blocks(items) == [
         {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}
     ]
     # The base64 payload rides in the image block, never dumped into the prose.
-    assert "AAAA" not in _prompt_text(None, items, [])
+    assert "AAAA" not in _history_text(items)
 
 
 def test_anthropic_shaped_image_block_is_carried_verbatim() -> None:
@@ -369,7 +622,7 @@ def test_anthropic_shaped_image_block_is_carried_verbatim() -> None:
             ]
         )
     ]
-    assert _image_blocks(None, items, []) == [
+    assert _image_blocks(items) == [
         {"type": "image", "source": {"type": "base64", "media_type": "image/webp", "data": "BBBB"}}
     ]
 
@@ -380,12 +633,13 @@ def test_images_keep_their_place_in_the_conversation() -> None:
         _tool_output([{"type": "input_image", "image_url": "data:image/png;base64,AAAA"}]),
         {"role": "assistant", "content": "done"},
     ]
-    kinds = [
-        block["type"]
-        for block in claude_bridge.build_content(None, cast("list[TResponseInputItem]", items), [])
+    # The image sits between the label of the result that returned it and the
+    # next step, not hoisted to the front or the back of the message.
+    assert _texts(items) == [
+        "# Conversation\n\nUser: look\n\n[tool result] [image returned by tool]",
+        "<image>",
+        "\n\nAssistant: done",
     ]
-    # text (history up to the image), image, then text (the rest and the task).
-    assert kinds == ["text", "image", "text"]
 
 
 @pytest.mark.parametrize(
@@ -408,25 +662,23 @@ def test_uncarriable_image_is_marked_not_dropped(block: dict[str, Any]) -> None:
     # Whatever cannot travel must still be announced, so the model does not
     # narrate having inspected a screenshot it never received.
     items = [_tool_output([block])]
-    assert _image_blocks(None, items, []) == []
-    assert "not readable by this backend" in _prompt_text(None, items, [])
+    assert _image_blocks(items) == []
+    assert "not readable by this backend" in _history_text(items)
 
 
 def test_oversized_image_is_marked_not_carried() -> None:
     huge = "A" * (5 * 1024 * 1024 + 1)
     items = [_tool_output([{"type": "input_image", "image_url": f"data:image/png;base64,{huge}"}])]
-    assert _image_blocks(None, items, []) == []
-    assert "not readable by this backend" in _prompt_text(None, items, [])
+    assert _image_blocks(items) == []
+    assert "not readable by this backend" in _history_text(items)
 
 
 def test_non_image_block_with_a_source_key_keeps_its_text() -> None:
     # The marker *replaces* the block it fires on, so a detector keyed on the mere
     # presence of `source` or `image_url` silently deletes real tool output. Match
     # the block type, the way compaction.py / sessions.py / live_view.py already do.
-    prompt = _prompt_text(
-        None,
-        [_tool_output([{"type": "output_text", "text": "see app.py:5", "source": "app.py"}])],
-        [],
+    prompt = _history_text(
+        [_tool_output([{"type": "output_text", "text": "see app.py:5", "source": "app.py"}])]
     )
     assert "see app.py:5" in prompt
     assert "image returned by tool" not in prompt

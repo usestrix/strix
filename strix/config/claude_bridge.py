@@ -4,10 +4,12 @@ No subprocess, no network, this module is a function of bytes to objects, so it
 tests against recorded ``claude -p`` transcripts with no live calls.
 
 The contract with Claude Code (driven via ``--input-format stream-json``,
-``--json-schema`` and ``--tools ""``): Strix renders one turn's worth of history
-and tool descriptions into a single ``user`` message whose ``content`` is an
-ordered list of blocks, prose interleaved with the images tools returned. Claude
-Code replies with exactly
+``--system-prompt-file``, ``--json-schema`` and ``--tools ""``): everything that
+is fixed for an agent (its instructions, the tool descriptions, the task
+instruction) goes in the system prompt, and the conversation history goes in a
+single ``user`` message whose ``content`` is an ordered list of blocks, one text
+run per step with the images tools returned in place. The split is what makes
+prompt caching work, see :func:`build_history`. Claude Code replies with exactly
 
     {"text": "<assistant prose>", "tool_calls": [{"name": ..., "arguments": {...}}, ...]}
 
@@ -98,47 +100,135 @@ class ClaudeStreamError(RuntimeError):
 
 
 # --------------------------------------------------------------------------- #
-# Request encoding: Strix history + tools -> one stream-json user message
+# Request encoding: Strix instructions + tools -> system prompt,
+#                   Strix history -> one stream-json user message
 # --------------------------------------------------------------------------- #
+#
+# Anthropic's prompt cache matches byte-identical prefixes, and it only looks
+# for one at content-block boundaries (roughly the last 20 blocks before a
+# breakpoint). So the request for turn N has to be a block-for-block prefix of
+# the request for turn N+1, or every turn rewrites the cache from the first byte
+# that moved. Two rules follow:
+#
+# * Nothing fixed may come after the history. The tool list and the task
+#   instruction used to close the user message, in the same text block as the
+#   history, which put new history in front of them every turn. They live in the
+#   system prompt now, ahead of everything that grows.
+# * History that has been sent must keep its block boundaries. Each step is its
+#   own text block, so a later turn only appends blocks and never rewrites one.
+
+
+def build_system_prompt(
+    system_instructions: str | None,
+    tools: list[Tool],
+    *,
+    parallel_tool_calls: bool = True,
+) -> str:
+    """Everything fixed for an agent: its instructions, its tools and the task.
+
+    Travels via ``--system-prompt-file``, so it is a stable cached prefix that
+    the growing history in :func:`build_message` never displaces.
+    """
+    sections: list[str] = []
+    if system_instructions and system_instructions.strip():
+        sections.append(system_instructions.strip())
+    tool_block = _render_tools(tools)
+    if tool_block:
+        sections.append(tool_block)
+    sections.append(_task_section(tools=bool(tool_block), parallel=parallel_tool_calls))
+    return "\n\n".join(sections)
 
 
 def build_message(
-    system_instructions: str | None,
     input: str | list[TResponseInputItem],  # noqa: A002
-    tools: list[Tool],
-    *,
-    parallel_tool_calls: bool = True,
 ) -> dict[str, Any]:
-    """The ``stream-json`` user message carrying one turn to ``claude -p`` on stdin."""
-    content = build_content(
-        system_instructions, input, tools, parallel_tool_calls=parallel_tool_calls
-    )
-    return {"type": "user", "message": {"role": "user", "content": content}}
+    """The ``stream-json`` user message carrying the history to ``claude -p`` on stdin."""
+    return {"type": "user", "message": {"role": "user", "content": build_history(input)}}
 
 
-def build_content(
-    system_instructions: str | None,
+_HISTORY_HEADER = "# Conversation\n\n"
+
+
+def build_history(
     input: str | list[TResponseInputItem],  # noqa: A002
-    tools: list[Tool],
-    *,
-    parallel_tool_calls: bool = True,
 ) -> list[dict[str, Any]]:
-    """Render one turn as ordered content blocks: prose, with tool images in place."""
-    sections: list[list[Any]] = []
-    if system_instructions:
-        sections.append(["# System instructions\n\n" + system_instructions.strip()])
-    tool_block = _render_tools(tools)
-    if tool_block:
-        sections.append([tool_block])
-    sections.append(["# Conversation\n\n", *_render_input(input)])
-    sections.append([_task_section(tools=bool(tool_block), parallel=parallel_tool_calls)])
+    """The history as content blocks: one text run per step, images in place.
 
-    segments: list[Any] = []
-    for index, section in enumerate(sections):
-        if index:
-            segments.append("\n\n")
-        segments.extend(section)
-    return _coalesce(segments)
+    A step is a message, or an assistant message followed by the tool calls it
+    made, plus those calls' results. Every step gets its own text block (more
+    when a tool returned images, which stay where they occurred), and the
+    separator between two steps opens the later one. A history that grows by a
+    step therefore only appends blocks: the blocks of request N are a prefix of
+    those of request N+1, which is what lets the cache read everything already
+    sent instead of rewriting it.
+    """
+    if isinstance(input, str):
+        return _coalesce([_HISTORY_HEADER + input])
+    content: list[dict[str, Any]] = []
+    for step in _steps([_as_dict(item) for item in input]):
+        segments: list[Any] = []
+        for item in step:
+            rendered = _render_item(item)
+            if not rendered:
+                continue
+            if segments:
+                segments.append("\n\n")
+            segments.extend(rendered)
+        # A step can render to nothing (reasoning items are opaque). It gets no
+        # block and no separator, so it leaves no trace in the layout.
+        if not _coalesce(segments, allow_empty=True):
+            continue
+        lead = "\n\n" if content else _HISTORY_HEADER
+        content.extend(_coalesce([lead, *segments]))
+    return content or _coalesce([_HISTORY_HEADER + "(no prior messages)"])
+
+
+def _steps(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """``items`` grouped into steps, in order."""
+    steps: list[list[dict[str, Any]]] = []
+    previous: dict[str, Any] | None = None
+    for item in items:
+        if not steps or _starts_turn(item, previous):
+            steps.append([])
+        steps[-1].append(item)
+        previous = item
+    return steps
+
+
+def _item_kind(item: dict[str, Any]) -> str:
+    """What a history item is: ``message:<role>``, ``call``, ``output``, ``reasoning``, ``other``.
+
+    The same classification :func:`_render_item` renders by.
+    """
+    itype = item.get("type")
+    if itype in {"function_call", None} and item.get("name") and "arguments" in item:
+        return "call"
+    if itype == "function_call_output" or ("call_id" in item and "output" in item):
+        return "output"
+    if itype == "reasoning":
+        return "reasoning"
+    role = item.get("role")
+    if role or itype == "message":
+        return f"message:{role or 'message'}"
+    return "other"
+
+
+def _starts_turn(item: dict[str, Any], previous: dict[str, Any] | None) -> bool:
+    """Whether ``item`` opens a new step rather than joining ``previous``'s.
+
+    A tool result never does: it belongs with the call it answers. A tool call
+    joins the assistant message that made it and the calls made alongside it,
+    and opens a step otherwise. Anything else opens one.
+
+    The boundaries only depend on an item and the one before it, never on what
+    comes later, so appending to the history cannot move a boundary already sent.
+    """
+    kind = _item_kind(item)
+    if kind == "output":
+        return False
+    if kind == "call":
+        return previous is None or _item_kind(previous) not in {"call", "message:assistant"}
+    return True
 
 
 def _task_section(*, tools: bool, parallel: bool = True) -> str:
@@ -154,8 +244,8 @@ def _task_section(*, tools: bool, parallel: bool = True) -> str:
     if not tools:
         return (
             "# Your task\n\n"
-            "Answer the request above directly. Reply with the answer itself and "
-            "nothing else, in exactly the format the instructions ask for."
+            "Answer the request in the user message directly. Reply with the answer "
+            "itself and nothing else, in exactly the format the instructions ask for."
         )
     # parallel_tool_calls=False is what every other Strix route sends its
     # provider, so say the same thing here rather than diverging by omission.
@@ -168,7 +258,7 @@ def _task_section(*, tools: bool, parallel: bool = True) -> str:
         "# Your task\n\n"
         "Produce the next single assistant step. Put your narration in `text`. "
         "To act, list the tools to run in `tool_calls` using the exact names and "
-        f"argument shapes above. {how_many}; leave "
+        f"argument shapes listed above. {how_many}; leave "
         "`tool_calls` empty when no action is needed or the task is done."
     )
 
@@ -190,12 +280,14 @@ def _render_tools(tools: list[Tool]) -> str:
     return "# Available tools\n\n" + "\n\n".join(lines)
 
 
-def _coalesce(segments: list[Any]) -> list[dict[str, Any]]:
+def _coalesce(segments: list[Any], *, allow_empty: bool = False) -> list[dict[str, Any]]:
     """Fold a segment stream (text runs and image blocks) into API content blocks.
 
-    Consecutive text merges, so a turn sends a handful of blocks rather than one
-    per history item, and a whitespace-only run is dropped: the API rejects an
-    empty text block.
+    Consecutive text merges into one block and images stay separate, so a step
+    is a single text block unless a tool returned an image inside it. A
+    whitespace-only run is dropped: the API rejects an empty text block. When
+    nothing is left the result is a placeholder block, since the API rejects an
+    empty message too, or an empty list with ``allow_empty``.
     """
     content: list[dict[str, Any]] = []
     buffer: list[str] = []
@@ -213,21 +305,9 @@ def _coalesce(segments: list[Any]) -> list[dict[str, Any]]:
         flush()
         content.append(cast("dict[str, Any]", segment))
     flush()
-    return content or [{"type": "text", "text": "(no content)"}]
-
-
-def _render_input(input: str | list[TResponseInputItem]) -> list[Any]:  # noqa: A002
-    if isinstance(input, str):
-        return [input]
-    segments: list[Any] = []
-    for item in input:
-        rendered = _render_item(_as_dict(item))
-        if not rendered:
-            continue
-        if segments:
-            segments.append("\n\n")
-        segments.extend(rendered)
-    return segments or ["(no prior messages)"]
+    if content or allow_empty:
+        return content
+    return [{"type": "text", "text": "(no content)"}]
 
 
 def _as_dict(item: Any) -> dict[str, Any]:

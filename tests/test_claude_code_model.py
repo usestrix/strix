@@ -554,8 +554,8 @@ def test_turn_relays_parallel_tool_calls(monkeypatch: pytest.MonkeyPatch) -> Non
     event = _result_event("simple_text.jsonl")
     prompts: list[str] = []
 
-    async def _fake_run_turn(_slug: str, message: dict[str, Any], **_: Any) -> dict[str, Any]:
-        prompts.append(_message_text(message))
+    async def _fake_run_turn(_slug: str, _message: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        prompts.append(kwargs["system_prompt"])
         return event
 
     monkeypatch.setattr(claude_process, "run_turn", _fake_run_turn)
@@ -618,7 +618,7 @@ def test_argv_asks_for_stream_json_input(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_stdin_carries_one_json_line() -> None:
-    message = claude_bridge.build_message(None, "hello", [])
+    message = claude_bridge.build_message("hello")
     encoded = claude_process._encode_message(message)
     assert encoded.endswith("\n")
     assert encoded.count("\n") == 1
@@ -678,7 +678,7 @@ def test_stdin_payload_is_one_line_whatever_the_prompt_contains() -> None:
     # as literals would split one message into four unparseable fragments, the
     # same hazard the transcript decoder guards on the way back.
     text = "one\u2028two\u2029three\u0085four \u00e9"
-    encoded = claude_process._encode_message(claude_bridge.build_message(None, text, []))
+    encoded = claude_process._encode_message(claude_bridge.build_message(text))
     assert len(encoded.splitlines()) == 1
     assert encoded.endswith("\n")
     assert encoded.isascii()
@@ -713,7 +713,8 @@ def test_deduplication_runs_on_this_backend_and_gets_its_json_back(
     seen: dict[str, Any] = {}
 
     async def _fake_run_turn(_slug: str, message: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
-        seen["prompt"] = _message_text(message)
+        seen["message"] = _message_text(message)
+        seen["system_prompt"] = kwargs.get("system_prompt")
         seen["structured"] = kwargs.get("structured")
         return {"type": "result", "is_error": False, "result": answer}
 
@@ -733,8 +734,11 @@ def test_deduplication_runs_on_this_backend_and_gets_its_json_back(
     assert result["confidence"] == pytest.approx(0.93)
     # A tool-less turn must not be forced into the agent envelope, on the argv or in the prompt.
     assert seen["structured"] is False
-    assert "Answer the request above directly" in seen["prompt"]
-    assert "tool_calls" not in seen["prompt"]
+    assert "Answer the request in the user message directly" in seen["system_prompt"]
+    assert "tool_calls" not in seen["system_prompt"]
+    # The fixed task text lives in the system prompt; the message is history only.
+    assert "# Your task" not in seen["message"]
+    assert "tool_calls" not in seen["message"]
 
 
 def test_turns_run_on_their_own_thread_pool(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -802,8 +806,52 @@ def test_system_prompt_goes_via_file_not_the_message(monkeypatch: pytest.MonkeyP
             prompt=None,
         )
     )
-    assert captured["system_prompt"] == "STRIX-PREAMBLE-MARKER"
+    assert captured["system_prompt"].startswith("STRIX-PREAMBLE-MARKER")
     assert "STRIX-PREAMBLE-MARKER" not in _message_text(captured["message"])
+
+
+def test_tools_and_task_go_via_the_system_prompt_not_the_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fixed text after the history would make every turn rewrite the cache, so
+    the tool list and the task instruction ride in the system prompt with the
+    instructions, and the stdin message is the history alone."""
+    captured: dict[str, Any] = {}
+
+    async def _fake_run_turn(_slug: str, message: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        captured["message"] = message
+        captured["system_prompt"] = kwargs.get("system_prompt")
+        return _result_event("simple_text.jsonl")
+
+    class _Tool:
+        name = "shell"
+        description = "Run a shell command in the sandbox"
+        params_json_schema: ClassVar[dict[str, Any]] = {"type": "object"}
+
+    monkeypatch.setattr(claude_process, "run_turn", _fake_run_turn)
+    model = _ClaudeCodeModel("claude-opus-4-8")
+    asyncio.run(
+        model.get_response(
+            "STRIX-PREAMBLE-MARKER",
+            [{"role": "user", "content": "go"}],
+            ModelSettings(parallel_tool_calls=False),
+            [cast("Tool", _Tool())],
+            None,
+            [],
+            ModelTracing.DISABLED,
+            previous_response_id=None,
+            conversation_id=None,
+            prompt=None,
+        )
+    )
+    system_prompt = captured["system_prompt"]
+    assert "# Available tools" in system_prompt
+    assert "Run a shell command in the sandbox" in system_prompt
+    assert "# Your task" in system_prompt
+    assert "Request at most one tool" in system_prompt
+
+    message = _message_text(captured["message"])
+    assert message == "# Conversation\n\nUser: go"
 
 
 def test_build_argv_adds_system_prompt_file(monkeypatch: pytest.MonkeyPatch) -> None:

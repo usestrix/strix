@@ -324,20 +324,20 @@ class _ClaudeCodeModel(Model):
         # system prompt we send (this transport has no cache-point wire).
         if system_instructions:
             system_instructions = system_instructions.replace(CACHE_POINT, "")
-        # The system prompt travels via --system-prompt-file (run_turn), not in
-        # the stdin user message, so the CLI keeps it as a stable cache-controlled
-        # prefix — a repeated preamble is a cache hit across turns, not a full
-        # re-prefill. Only the conversation goes in the message.
-        message = claude_bridge.build_message(
-            None,
-            input,
+        # Everything fixed for this agent (instructions, tool list, task) travels
+        # via --system-prompt-file (run_turn), and the stdin user message carries
+        # the history alone. Each request is then a prefix of the next one, so
+        # the cache reads what was already sent instead of rewriting it.
+        message = claude_bridge.build_message(input)
+        system_prompt = claude_bridge.build_system_prompt(
+            system_instructions,
             tools,
             parallel_tool_calls=model_settings.parallel_tool_calls is not False,
         )
         result = await claude_process.run_turn(
             self._slug,
             message,
-            system_prompt=system_instructions,
+            system_prompt=system_prompt,
             extra_args=self._extra_args(),
             structured=bool(tools),
             timeout=_request_timeout(model_settings),
