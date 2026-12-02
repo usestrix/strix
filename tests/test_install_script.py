@@ -61,6 +61,10 @@ while [ "$#" -gt 0 ]; do
   printf '%s\\n' "$1" >> "$STRIX_TEST_CURL_LOG"
   shift
 done
+if [ -z "$output" ]; then
+  printf '%s\\n' "${STRIX_TEST_RELEASE_RESPONSE:-}"
+  exit "${STRIX_TEST_RELEASE_EXIT:-0}"
+fi
 cp "$STRIX_TEST_ARCHIVE" "$output"
 """,
     )
@@ -110,7 +114,8 @@ def _run_installer(
     )
 
 
-def test_installer_downloads_and_runs_linux_arm64_release(tmp_path: Path) -> None:
+@pytest.mark.parametrize("use_latest", [False, True], ids=["pinned", "latest"])
+def test_installer_downloads_and_runs_linux_arm64_release(tmp_path: Path, use_latest: bool) -> None:
     repository_root = Path(__file__).resolve().parents[1]
     archive_path = _create_release_archive(tmp_path)
     mock_bin = _create_mock_commands(tmp_path, machine="aarch64")
@@ -119,12 +124,17 @@ def test_installer_downloads_and_runs_linux_arm64_release(tmp_path: Path) -> Non
         archive_path,
         mock_bin,
     )
+    if use_latest:
+        del environment["VERSION"]
+        environment["STRIX_TEST_RELEASE_RESPONSE"] = f'{{"tag_name": "v{RELEASE_VERSION}"}}'
 
     result = _run_installer(repository_root, environment)
 
     assert result.returncode == 0, result.stderr
     expected_filename = f"strix-{RELEASE_VERSION}-{RELEASE_TARGET}.tar.gz"
-    assert expected_filename in curl_log_path.read_text(encoding="utf-8")
+    requests = curl_log_path.read_text(encoding="utf-8")
+    assert ("/releases/latest" in requests) == use_latest
+    assert expected_filename in requests
 
     installed_binary = home_path / ".strix/bin/strix"
     installed_result = subprocess.run(  # noqa: S603
@@ -134,6 +144,32 @@ def test_installer_downloads_and_runs_linux_arm64_release(tmp_path: Path) -> Non
         check=True,
     )
     assert installed_result.stdout.strip() == f"strix {RELEASE_VERSION}"
+
+
+@pytest.mark.parametrize(("curl_exit", "expected_exit"), [(6, 6), (0, 1)])
+def test_installer_reports_release_lookup_failure(
+    tmp_path: Path, curl_exit: int, expected_exit: int
+) -> None:
+    repository_root = Path(__file__).resolve().parents[1]
+    archive_path = _create_release_archive(tmp_path)
+    mock_bin = _create_mock_commands(tmp_path, machine="aarch64")
+    environment, home_path, curl_log_path = _create_installer_environment(
+        tmp_path,
+        archive_path,
+        mock_bin,
+    )
+    del environment["VERSION"]
+    environment["STRIX_TEST_RELEASE_EXIT"] = str(curl_exit)
+    environment["STRIX_TEST_RELEASE_RESPONSE"] = "{}"
+
+    result = _run_installer(repository_root, environment)
+
+    assert result.returncode == expected_exit
+    assert "Failed to fetch version information" in result.stderr
+    requests = curl_log_path.read_text(encoding="utf-8")
+    assert "/releases/latest" in requests
+    assert "/releases/download/" not in requests
+    assert not (home_path / ".strix/bin/strix").exists()
 
 
 def test_installer_rejects_unsupported_architecture(tmp_path: Path) -> None:
