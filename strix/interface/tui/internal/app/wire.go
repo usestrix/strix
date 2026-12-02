@@ -266,9 +266,7 @@ func (m *Model) handleCollectionBootstrap(payload json.RawMessage) tea.Cmd {
 		return nil
 	}
 	if chunk.Collection == "agents" {
-		selectedAgentID := m.selectedAgentID()
-		m.snapshot.Agents = assembly.agents
-		m.selectAgent(selectedAgentIndex(m.snapshot.Agents, selectedAgentID))
+		m.replaceAgents(assembly.agents)
 	} else if chunk.Collection == "events" {
 		m.snapshot.Events = assembly.events
 	} else {
@@ -323,7 +321,6 @@ func (m *Model) handleCollectionDelta(payload json.RawMessage) tea.Cmd {
 func (m *Model) applyCollectionOperations(name string, operations []protocol.CollectionOperation) bool {
 	seen := make(map[string]bool, len(operations))
 	if name == "agents" {
-		selectedAgentID := m.selectedAgentID()
 		values := append([]protocol.Agent(nil), m.snapshot.Agents...)
 		positions := make(map[string]int, len(values))
 		for index, agent := range values {
@@ -361,8 +358,7 @@ func (m *Model) applyCollectionOperations(name string, operations []protocol.Col
 				values = append(values, agent)
 			}
 		}
-		m.snapshot.Agents = values
-		m.selectAgent(selectedAgentIndex(values, selectedAgentID))
+		m.replaceAgents(values)
 		return true
 	}
 	if name == "events" {

@@ -156,17 +156,16 @@ func (m Model) selectedAgentID() string {
 }
 
 func (m *Model) selectAgent(index int) {
+	previousID := m.selectedAgentID()
 	m.selectedAgent = index
-	if m.historyOffset == 0 || m.historyAgent == m.selectedAgentID() {
-		return
-	}
-	history := m.promptHistory[m.historyAgent]
-	if m.input.Value() == history[len(history)-m.historyOffset] {
-		m.input.SetValue(m.historyDraft)
-		m.selection.active = false
-		m.resizeViewport()
-	}
-	m.resetPromptHistoryNavigation()
+	m.switchAgentPrompt(previousID, m.selectedAgentID())
+}
+
+func (m *Model) replaceAgents(agents []protocol.Agent) {
+	previousID := m.selectedAgentID()
+	m.snapshot.Agents = agents
+	m.selectedAgent = selectedAgentIndex(agents, previousID)
+	m.switchAgentPrompt(previousID, m.selectedAgentID())
 }
 
 func (m Model) selectedAgentCanStop() bool {

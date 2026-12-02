@@ -92,7 +92,12 @@ func (m Model) updateMain(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if key.String() == "enter" && m.focus == focusInput {
 			value := strings.TrimSpace(m.input.Value())
-			m.resetPromptHistoryNavigation()
+			m.historyOffset = 0
+			if agentID := m.selectedAgentID(); !m.snapshot.SetupMode && agentID != "" {
+				prompt := m.agentPrompts[agentID]
+				prompt.draft = ""
+				m.setAgentPrompt(agentID, prompt)
+			}
 			m.input.SetValue("")
 			m.resizeViewport()
 			if value != "" {

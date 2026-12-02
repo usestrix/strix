@@ -173,6 +173,7 @@ func TestPromptHistoryExitsWhenSelectedAgentChanges(t *testing.T) {
 			model.selectAgent(1)
 			model.input.SetValue("second history")
 			press(tea.KeyEnter)
+			model.input.SetValue("draft for second")
 			model.selectAgent(0)
 			model.input.SetValue("first history")
 			press(tea.KeyEnter)
@@ -199,8 +200,8 @@ func TestPromptHistoryExitsWhenSelectedAgentChanges(t *testing.T) {
 			model.focus = focusInput
 			model.input.Focus()
 			press(tea.KeyDown)
-			if got := model.input.Value(); got != want {
-				t.Fatalf("switch or Down replaced the shared composer: got %q, want %q", got, want)
+			if got := model.input.Value(); got != "draft for second" {
+				t.Fatalf("switch or Down replaced the second agent's draft: got %q", got)
 			}
 			model.input.SetValue("new draft for second")
 			press(tea.KeyUp)
@@ -210,6 +211,18 @@ func TestPromptHistoryExitsWhenSelectedAgentChanges(t *testing.T) {
 			press(tea.KeyDown)
 			if model.input.Value() != "new draft for second" {
 				t.Fatal("did not restore the new draft")
+			}
+			model.replaceAgents([]protocol.Agent{first, second})
+			model.selectAgent(0)
+			if got := model.input.Value(); got != want {
+				t.Fatalf("first agent's draft after returning = %q, want %q", got, want)
+			}
+			press(tea.KeyUp)
+			press(tea.KeyEnter)
+			model.selectAgent(1)
+			model.selectAgent(0)
+			if got := model.input.Value(); got != "" {
+				t.Fatalf("submitted draft reappeared: %q", got)
 			}
 		})
 	}

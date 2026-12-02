@@ -24,13 +24,11 @@ func (m Model) submit(value string) (tea.Model, tea.Cmd) {
 		m.selectAgent(0)
 	}
 	agentID := m.snapshot.Agents[m.selectedAgent].ID
-	history := m.promptHistory[agentID]
-	if len(history) == 0 || history[len(history)-1] != value {
-		if m.promptHistory == nil {
-			m.promptHistory = make(map[string][]string)
-		}
-		m.promptHistory[agentID] = append(history, value)
+	prompt := m.agentPrompts[agentID]
+	if n := len(prompt.history); n == 0 || prompt.history[n-1] != value {
+		prompt.history = append(prompt.history, value)
 	}
+	m.setAgentPrompt(agentID, prompt)
 	return m, send(m.client, "agent.send_message", map[string]any{"agent_id": agentID, "message": value})
 }
 
