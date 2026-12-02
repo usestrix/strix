@@ -266,27 +266,22 @@ class LLMUsageLedger:
             metadata: dict[str, str] = {}
             agent_name = raw_agent.get("agent_name")
             model = raw_agent.get("model")
-            if estimated := self._saved_estimate(agent_id, raw_agent):
-                self._agent_estimated_cost[agent_id] = estimated
+            # An unpriced model's cost is its share of the observed cost, which is
+            # worked out again as that grows rather than kept at the saved amount.
+            if not self._has_observed_cost or _estimate_litellm_cost(
+                self._agent_usage[agent_id], model if isinstance(model, str) else None
+            ):
+                self._agent_estimated_cost[agent_id] = _float_or_zero(raw_agent.get("cost"))
+            # A record saved since the estimate was kept has it, and it replaces the
+            # amount worked out above from the agent's cost.
+            self._agent_estimated_cost[agent_id] = _float_or_zero(
+                raw_agent.get("estimated_cost", self._agent_estimated_cost.get(agent_id))
+            )
             if isinstance(agent_name, str) and agent_name:
                 metadata["agent_name"] = agent_name
             if isinstance(model, str) and model:
                 metadata["model"] = model
             self._agent_metadata[agent_id] = metadata
-
-    def _saved_estimate(self, agent_id: str, raw_agent: dict[str, Any]) -> float:
-        """The LiteLLM estimate saved for an agent, or ``0.0`` when it has none."""
-        if "estimated_cost" in raw_agent:
-            return _float_or_zero(raw_agent["estimated_cost"])
-        # A record saved before the estimate was kept has only the agent's cost.
-        # An unpriced model's cost is its share of the observed cost, which is
-        # worked out again as that grows rather than kept at the saved amount.
-        model = raw_agent.get("model")
-        if not self._has_observed_cost or _estimate_litellm_cost(
-            self._agent_usage[agent_id], model if isinstance(model, str) else None
-        ):
-            return _float_or_zero(raw_agent.get("cost"))
-        return 0.0
 
 
 def _resolve_total_tokens(usage: Usage) -> int:
