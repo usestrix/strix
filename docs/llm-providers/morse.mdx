@@ -1,0 +1,43 @@
+---
+title: "Morse"
+description: "Configure Strix with Morse models"
+---
+
+[Morse](https://trymorse.ai/inference?src=gh-strix) is a private, OpenAI-compatible inference API whose catalog leads with uncensored open-weight models, built for cybersecurity work: test, monitor, and defend your systems without safety filters blocking real security work.
+
+## Setup
+
+```bash
+export STRIX_LLM="openai/z-ai/glm-5.3-flash-uncensored"
+export LLM_API_KEY="your-morse-api-key"
+export LLM_API_BASE="https://inference.trymorse.ai/v1"
+```
+
+## Available Models
+
+| Model | Configuration |
+|-------|---------------|
+| GLM-5.3 Flash Uncensored | `openai/z-ai/glm-5.3-flash-uncensored` |
+| GLM-5.3 Uncensored | `openai/z-ai/glm-5.3-uncensored` |
+| DeepSeek V4.1 Flash Uncensored | `openai/deepseek-ai/deepseek-v4.1-flash-uncensored` |
+| Kimi K3.1 Pro Uncensored | `openai/moonshotai/kimi-k3.1-pro-uncensored` |
+
+The full list is at the [Morse docs](https://trymorse.ai/inference/docs) or the models endpoint:
+
+```text
+https://inference.trymorse.ai/v1/models
+```
+
+## Get API Key
+
+1. Sign up at [console.trymorse.ai](https://console.trymorse.ai)
+2. Add credits to your account
+3. Create a new API key and copy it
+
+## Benefits
+
+- **Uncensored models** — Uncensored variants of GLM, DeepSeek and Kimi
+- **Private** — Morse stores no prompt and no reply, on any model; some models run in a TEE
+- **OpenAI-compatible** — Drop-in replacement using `LLM_API_BASE`
+- **Large context** — Models support up to 1M token context windows
+- **Function calling** — All listed models support tool/function calling
