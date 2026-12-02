@@ -68,7 +68,8 @@ _SUBAGENT_BUDGET_WARN_BANDS: tuple[float, ...] = (0.75, 0.80, 0.85)
 _SUBAGENT_BUDGET_RESERVE = 0.90
 
 # Per-agent notice state kept in ``context.context``: the event keys already announced,
-# and each announced notice with the input position it was first shown at.
+# and each announced notice with the input position it was first shown at and the item
+# that preceded it there (None at position 0).
 _SHOWN_NOTICES_KEY = "_strix_shown_notices"
 _PINNED_NOTICES_KEY = "_strix_pinned_notices"
 # The agent the two entries above belong to. A sub-agent's context starts as a shallow
@@ -190,9 +191,13 @@ def _urgency(stage: int) -> str:
     return _STAGE_LABELS[min(stage, len(_STAGE_LABELS) - 1)]
 
 
+# (position, notice, the item before it when it was pinned)
+type _PinnedNotice = tuple[int, "TResponseInputItem", "TResponseInputItem | None"]
+
+
 def _notice_state(
     context: RunContextWrapper[dict[str, Any]],
-) -> tuple[dict[str, Any], set[str], list[tuple[int, TResponseInputItem]]] | None:
+) -> tuple[dict[str, Any], set[str], list[_PinnedNotice]] | None:
     """This agent's notice state: (context dict, shown keys, pinned notices).
 
     Returns ``None`` when the run context is not a dict, in which case there is nowhere
@@ -211,14 +216,14 @@ def _notice_state(
         or not isinstance(pinned, list)
     ):
         shown = set[str]()
-        pinned = list[tuple[int, "TResponseInputItem"]]()
+        pinned = list["_PinnedNotice"]()
         ctx[_SHOWN_NOTICES_KEY] = shown
         ctx[_PINNED_NOTICES_KEY] = pinned
     ctx[_NOTICE_OWNER_KEY] = owner
     return (
         ctx,
         cast("set[str]", shown),
-        cast("list[tuple[int, TResponseInputItem]]", pinned),
+        cast("list[_PinnedNotice]", pinned),
     )
 
 
@@ -248,7 +253,7 @@ def _pin_notice(
     if key in shown:
         return False
     shown.add(key)
-    pinned.append((len(input_items), item))
+    pinned.append((len(input_items), item, input_items[-1] if input_items else None))
     input_items.append(item)
     return True
 
@@ -260,22 +265,30 @@ def _replay_pinned_notices(
     """Reinsert every notice shown so far at the position it was first shown at.
 
     This keeps each request a byte-identical prefix of the next, which is what prompt
-    caching needs (see ``_pin_notice``). If the history is now shorter than a recorded
-    position allows, it was compacted: the old positions mean nothing, so the pins and
-    the shown keys are dropped and the current band is announced again, once.
+    caching needs (see ``_pin_notice``).
+
+    A recorded position only means something while the history before it is the one the
+    notice was pinned into. Compaction rewrites that history, and a compacted history can
+    still be longer than every recorded position, so length alone does not show it. Each
+    pin therefore also remembers the item it followed: if the position is out of range,
+    or the item before it is no longer that one, the history was rewritten. The pins and
+    the shown keys are then dropped and the current band is announced again, once, at the
+    end, rather than an old notice landing in the middle of unrelated history.
     """
     state = _notice_state(context)
     if state is None:
         return
     _, shown, pinned = state
-    # ``position`` counts the ``index`` notices pinned before it, which are not in the
-    # rebuilt input yet.
-    if any(position - index > len(input_items) for index, (position, _) in enumerate(pinned)):
-        shown.clear()
-        pinned.clear()
-        return
-    for position, item in pinned:
-        input_items.insert(position, item)
+    replayed = list(input_items)
+    for position, item, anchor in pinned:
+        # Earlier pins are already back in ``replayed``, so positions line up.
+        in_place = position <= len(replayed) and (position == 0 or replayed[position - 1] == anchor)
+        if not in_place:
+            shown.clear()
+            pinned.clear()
+            return
+        replayed.insert(position, item)
+    input_items[:] = replayed
 
 
 class ReportUsageHooks(RunHooks[dict[str, Any]]):
@@ -399,7 +412,8 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
             f"About {remaining} turn(s) remain before this agent is force-stopped and any "
             f"in-progress work is discarded. {_wrapup_directive(context, stage)}"
         )
-        _pin_notice(context, input_items, f"turns:{stage}", content)
+        # Keyed by the limit as well: a raised limit has bands of its own to announce.
+        _pin_notice(context, input_items, f"turns:{self._max_turns}:{stage}", content)
 
     def _maybe_warn_soft_turn_limit(
         self,
@@ -482,7 +496,10 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
                 f"sub-agents are stopped at {reserve_pct}% to leave the remainder for the root "
                 f"agent's final report. {_wrapup_directive(context, stage)}"
             )
-        _pin_notice(context, input_items, f"budget:{stage}", content)
+        # Keyed by the limit as well. When the user extends the budget of an interactive
+        # run, spend approaches a new limit and its bands have not been announced, though
+        # the stage numbers have all been seen. Earlier notices stay where they are.
+        _pin_notice(context, input_items, f"budget:{self._max_budget_usd:.2f}:{stage}", content)
 
     async def on_tool_start(
         self,

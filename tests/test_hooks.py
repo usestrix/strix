@@ -697,6 +697,69 @@ async def test_compaction_drops_pins_and_reannounces_the_current_band() -> None:
 
 
 @pytest.mark.asyncio
+async def test_compaction_is_detected_when_the_history_stays_long() -> None:
+    # A compacted history can still be longer than every pinned position. The old notice
+    # must not land at its old index in the middle of unrelated retained history.
+    hooks = ReportUsageHooks(model="test-model", max_turns=100)
+    ctx = _make_warn_context(requests=0)
+    before = await _request(hooks, ctx, requests=69, history=10)
+    assert before[10]["content"].startswith("[NOTICE] Turn budget: 70/100")
+
+    ctx.usage.requests = 75
+    compacted: list[Any] = [
+        {"role": "assistant", "content": f"after compaction {i}"} for i in range(40)
+    ]
+    await hooks.on_llm_start(ctx, MagicMock(), None, compacted)
+
+    assert len(compacted) == 41
+    assert compacted[10]["content"] == "after compaction 10"
+    assert _notices(compacted) == [compacted[40]["content"]]
+    assert compacted[40]["content"].startswith("[NOTICE] Turn budget: 76/100")
+
+
+@pytest.mark.asyncio
+async def test_two_notices_pinned_on_the_same_call_replay_in_order() -> None:
+    hooks = ReportUsageHooks(model="test-model", max_turns=100, max_budget_usd=10.0)
+    ctx = _make_warn_context(requests=0)
+    report_state = MagicMock()
+    report_state.get_total_llm_cost.return_value = 7.5
+    with patch("strix.core.hooks.get_global_report_state", return_value=report_state):
+        first = await _request(hooks, ctx, requests=69, history=4)
+        later = await _request(hooks, ctx, requests=70, history=8)
+    assert len(_notices(first)) == 2
+    assert later[: len(first)] == first
+    assert len(_notices(later)) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_extended_budget_announces_its_own_bands() -> None:
+    # An interactive run that showed every band for $10 is continued with $20. Spend
+    # approaching $20 must be warned about again; the stage numbers alone look "shown".
+    hooks = ReportUsageHooks(model="test-model", max_budget_usd=10.0, interactive=True)
+    ctx = _make_warn_context(requests=0)
+    report_state = MagicMock()
+    with patch("strix.core.hooks.get_global_report_state", return_value=report_state):
+        history = 2
+        for cost in (7.0, 8.5, 9.5, 9.7, 9.9):
+            report_state.get_total_llm_cost.return_value = cost
+            items = await _request(hooks, ctx, requests=1, history=history)
+            history += 2
+        assert len(_notices(items)) == 5
+
+        hooks.set_max_budget_usd(20.0)
+        report_state.get_total_llm_cost.return_value = 12.0  # 60% of the new limit
+        quiet = await _request(hooks, ctx, requests=1, history=history)
+        assert len(_notices(quiet)) == 5
+
+        report_state.get_total_llm_cost.return_value = 14.5  # 72%: a band of the new limit
+        extended = await _request(hooks, ctx, requests=1, history=history + 2)
+
+    assert extended[: len(quiet)] == quiet
+    assert len(_notices(extended)) == 6
+    assert _notices(extended)[-1].startswith("[NOTICE] Scan cost budget: $14.50/$20.00")
+
+
+@pytest.mark.asyncio
 async def test_budget_and_turn_notices_pin_independently() -> None:
     hooks = ReportUsageHooks(model="test-model", max_budget_usd=10.0, max_turns=100)
     ctx = _make_warn_context(requests=0)
@@ -765,8 +828,8 @@ async def test_root_budget_has_late_bands_and_subagent_budget_does_not() -> None
     assert "$9.80/$10.00" in root_notice
     assert "STOP" in root_notice
     # 98% is the root's fourth band; the sub-agent's bands end at 85%.
-    assert "budget:3" in root_ctx.context["_strix_shown_notices"]
-    assert sub_ctx.context["_strix_shown_notices"] == {"budget:2"}
+    assert "budget:10.00:3" in root_ctx.context["_strix_shown_notices"]
+    assert sub_ctx.context["_strix_shown_notices"] == {"budget:10.00:2"}
 
 
 @pytest.mark.asyncio
