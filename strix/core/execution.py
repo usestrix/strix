@@ -875,11 +875,8 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                     )
                     input_data = []
                     continue
-            if (
-                compactions < _MAX_COMPACTIONS_PER_CYCLE
-                and session is not None
-                and is_context_overflow(exc)
-            ):
+            overflow = is_context_overflow(exc)
+            if compactions < _MAX_COMPACTIONS_PER_CYCLE and session is not None and overflow:
                 try:
                     compacted = await _compact_session(agent, session, run_config, force=True)
                 except Exception:
@@ -905,7 +902,16 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                     resume_epoch=epoch,
                     operator_pause=True,
                 ) from exc
-            if model_retries < _MAX_TRANSIENT_MODEL_RETRIES and _is_transient_model_error(exc):
+            if overflow:
+                # The provider rejected the request for its size. Replaying it unchanged
+                # cannot succeed, so skip the transient backoff and fail the agent now.
+                logger.warning(
+                    "context overflow for %s could not be recovered by compaction "
+                    "(%d compaction(s) this cycle); not replaying the oversized request",
+                    agent_id,
+                    compactions,
+                )
+            elif model_retries < _MAX_TRANSIENT_MODEL_RETRIES and _is_transient_model_error(exc):
                 model_retries += 1
                 delay = _transient_model_retry_delay(model_retries)
                 logger.warning(
