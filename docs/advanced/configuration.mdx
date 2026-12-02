@@ -89,6 +89,10 @@ Configure Strix using environment variables or a config file.
   Send a per-agent `session_id` on OpenRouter requests, so each agent's calls stay on one upstream provider and its prompt cache carries over between turns. When unset, OpenRouter routes every request freely.
 </ParamField>
 
+<ParamField path="STRIX_PAUSE_ON_PROVIDER_QUOTA" default="false" type="boolean">
+  Pause the scan when the LLM provider reports that the account has no quota or credits left, instead of letting the scan fail. All agents wait, and findings and agent progress are kept. After you restore the quota, send a message in the TUI to continue. For a headless run (`-n`), stop it and continue it with `strix -n --resume <run-name>`. A paused headless run waits until you stop it, so set a job timeout in CI. Rate limits are retried as usual, and an invalid API key still fails the scan.
+</ParamField>
+
 <ParamField path="STRIX_CACHE_BLOCK_TOKENS" default="128" type="integer">
   Token block size that providers cache prompts in. A turn counts as a cache miss in the run report only when the cached tokens fall at least this many tokens short of the previous prompt and the prompt did not shrink. Lower it for providers with smaller blocks (DeepSeek and GLM use 64; vLLM defaults to 16).
 </ParamField>

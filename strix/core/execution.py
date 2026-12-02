@@ -23,6 +23,7 @@ from openai import (
 )
 
 from strix.config import codex
+from strix.config.models import provider_quota_pause
 from strix.core.hooks import (
     SUBAGENT_TURN_LIMITS_KEY,
     TURN_LIMIT_KEY,
@@ -43,7 +44,6 @@ from strix.core.sessions import (
 )
 from strix.llm import request_log
 from strix.llm.compaction import is_context_overflow, maybe_compact
-from strix.llm.provider_errors import classify_provider_failure
 from strix.skills import skill_turn_limit
 
 
@@ -894,9 +894,9 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                     )
                     input_data = []
                     continue
-            if (failure := classify_provider_failure(exc)) is not None:
-                # The provider account is out of quota or credits: nothing is
-                # lost, the scan waits and this same call goes out again later.
+            if (failure := provider_quota_pause(exc)) is not None:
+                # The provider account is out of quota or credits: the scan
+                # waits and this same call goes out again later.
                 epoch = await coordinator.pause_for_provider(
                     agent_id, failure, request_log.failure_text(exc)
                 )

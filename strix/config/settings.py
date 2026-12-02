@@ -90,6 +90,12 @@ class LlmSettings(BaseSettings):
         default=False,
         alias="STRIX_OPENROUTER_STICKY_SESSIONS",
     )
+    # Opt-in: park the scan instead of failing it when the provider account
+    # runs out of quota or credits.
+    pause_on_provider_quota: bool = Field(
+        default=False,
+        alias="STRIX_PAUSE_ON_PROVIDER_QUOTA",
+    )
     disable_streaming: bool = Field(
         default=False,
         alias="LLM_DISABLE_STREAMING",

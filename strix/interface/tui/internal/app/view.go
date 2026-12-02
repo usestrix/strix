@@ -899,6 +899,9 @@ func (m Model) statusView(width int) string {
 		case "budget_paused":
 			left = lipgloss.NewStyle().Foreground(amber).Render("Budget limit reached") +
 				lipgloss.NewStyle().Foreground(dim).Render(" · Send a message to continue")
+			if msg := agent.ErrorMessage; msg != "" {
+				left = statusMessage(msg, amber, " · Restore it, then send a message", width)
+			}
 			right = quitHint
 		case "completed":
 			left = lipgloss.NewStyle().Foreground(mid).Render("Agent completed")

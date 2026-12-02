@@ -175,8 +175,10 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         + (f" --max-budget {max_budget!r}" if max_budget else "")
     )
     pause_notice = (
-        "Nothing is lost. Restore the quota, then stop this run (Ctrl+C) and continue "
-        f"it with: {resume_command} (plus any MCP or skills options this run started with)"
+        "Findings and agent progress are saved. Restore the quota, then stop this run "
+        f"(Ctrl+C) and continue it with: {resume_command} (plus any MCP or skills options "
+        "this run started with). The sandbox is recreated, so files that only exist "
+        "inside it are not kept."
     )
 
     def create_live_status() -> Panel:
