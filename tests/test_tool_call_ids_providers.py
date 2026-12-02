@@ -235,7 +235,6 @@ def _serve(scenario: _Scenario) -> tuple[HTTPServer, type[_Gateway]]:
     )
     server = HTTPServer(("127.0.0.1", 0), handler)
     # shutdown() waits out one poll interval, half a second by default, per test.
-    # shutdown() waits out one poll interval, half a second by default, per test.
     threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     return server, handler
 
