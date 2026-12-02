@@ -11,6 +11,19 @@ Configure Strix using environment variables or a config file.
   Model name in LiteLLM format (e.g., `openrouter/z-ai/glm-5.3`, `openai/gpt-6.1-sol`).
 </ParamField>
 
+<ParamField path="STRIX_ROOT_LLM" type="string">
+  Optional model for the root agent, which plans the scan and coordinates the
+  others. When set, sub-agents still run on `STRIX_LLM`.
+
+  The root model uses the same connection as `STRIX_LLM`: `LLM_API_KEY`,
+  `LLM_API_BASE`, `LLM_EXTRA_HEADERS` and `LLM_EXTRA_BODY`. It must be on the
+  same provider as `STRIX_LLM` (for example two `openrouter/` models), or behind
+  the same `LLM_API_BASE`; the scan stops otherwise.
+
+  The `STRIX_LLM_*_COST_PER_MTOK` overrides do not apply to it; it has its own
+  `STRIX_ROOT_LLM_*_COST_PER_MTOK` prices.
+</ParamField>
+
 <ParamField path="LLM_API_KEY" type="string">
   API key for your LLM provider. Not required for local models or cloud provider auth (Vertex AI, AWS Bedrock).
 </ParamField>
@@ -31,8 +44,20 @@ Configure Strix using environment variables or a config file.
   Price per 1M cached input tokens in USD for `STRIX_LLM`. If unset, cached tokens use the input price.
 </ParamField>
 
+<ParamField path="STRIX_ROOT_LLM_INPUT_COST_PER_MTOK" type="number">
+  Price per 1M input tokens in USD for `STRIX_ROOT_LLM`. Set the root's prices when LiteLLM can't price its model, or its usage can count as `$0` against `--max-budget`.
+</ParamField>
+
+<ParamField path="STRIX_ROOT_LLM_OUTPUT_COST_PER_MTOK" type="number">
+  Price per 1M output tokens in USD for `STRIX_ROOT_LLM`.
+</ParamField>
+
+<ParamField path="STRIX_ROOT_LLM_CACHED_INPUT_COST_PER_MTOK" type="number">
+  Price per 1M cached input tokens in USD for `STRIX_ROOT_LLM`. If unset, cached tokens use the input price.
+</ParamField>
+
 <Note>
-  Setting any of these prices replaces the provider-reported and LiteLLM cost for `STRIX_LLM` in reports and `--max-budget`. An unset input or output price counts as `0`, so set both. A separate `STRIX_DEDUPE_MODEL` keeps its LiteLLM price.
+  Setting any of these prices replaces the provider-reported and LiteLLM cost for that model in reports and `--max-budget`. An unset input or output price counts as `0`, so set both. A separate `STRIX_DEDUPE_MODEL` keeps its LiteLLM price.
 </Note>
 
 <ParamField path="STRIX_API_TYPE" type="string">
