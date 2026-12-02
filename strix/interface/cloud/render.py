@@ -612,6 +612,18 @@ def emit(  # noqa: PLR0911, PLR0912, PLR0915
     if view == "GET /chat/{chatId}/credentials" and _is_record(data):
         _print_chat_credentials(console, data)
         return
+    if view == "GET /vulnerabilities/{vulnerabilityId}/fix-pr" and _is_record(data):
+        _print_detail(console, {key: value for key, value in data.items() if key != "files"})
+        files = data.get("files") or []
+        console.print()
+        if files:
+            _print_table(
+                console,
+                [{"path": file.get("path"), "status": file.get("status")} for file in files],
+            )
+        else:
+            console.print("[dim]No files.[/]")
+        return
     detail_key = _DETAIL_ENVELOPE_KEYS.get(view or "")
     if detail_key and _is_record(data):
         detail = data.get(detail_key)

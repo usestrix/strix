@@ -56,6 +56,24 @@ cat request.json | strix cloud scans start --data -                  # read stan
 
 `--token` and `STRIX_API_TOKEN` are stateless overrides for a single command, and they never replace the stored sign-in. Pair a CLI-session override with `--workspace-id` or `STRIX_WORKSPACE_ID`.
 
+## Fix Pull Requests
+
+`vulns fix-pr FINDING_ID` creates a fix PR. Run `vulns fix-pr-get` before you prepare follow-up edits.
+Inspection requires `vulnerabilities:read`. Use `--json` for full file contents and patches.
+Use `--no-include-content` to omit contents or `--paths src/api.py,tests/test_api.py` to select files for contents.
+
+```bash
+strix cloud vulns fix-pr-get FINDING_ID --json
+strix cloud vulns fix-pr-commit FINDING_ID --data @edits.json --expected-head-sha HEAD_SHA
+```
+
+The JSON object needs `message` and a non-empty `edits` array.
+Each edit needs `path` and either `old_text` plus `new_text`, or full file `content`.
+Committing requires `vulnerabilities:write`. Only open Strix-created PRs or merge requests accept commits.
+Pass the inspected `head_sha` as `--expected-head-sha`.
+The API returns 409 for closed or merged PRs, missing or ambiguous `old_text`, or a head that differs from `expected_head_sha`.
+Both operations support GitHub, GitLab, Bitbucket, and Azure Repos.
+
 ## Workspaces And Account Setup
 
 ```bash

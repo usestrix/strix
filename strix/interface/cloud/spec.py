@@ -336,6 +336,48 @@ SPEC: dict[str, dict[str, Cmd]] = {
             "/vulnerabilities/{vulnerabilityId}/create-fix-pr",
             "Create a fix pull request for a vulnerability.",
         ),
+        "fix-pr-get": Cmd(
+            "GET",
+            "/vulnerabilities/{vulnerabilityId}/fix-pr",
+            "Inspect the linked fix pull request. Requires vulnerabilities:read. "
+            "Supports GitHub, GitLab, Bitbucket, and Azure Repos. "
+            "Before follow-up edits, run vulns fix-pr-get for current files and head_sha. "
+            "Use --json to read full file contents and patches.",
+            query=(
+                P(
+                    "include_content",
+                    "bool",
+                    help="Include current file contents from the PR head branch. Defaults to true.",
+                ),
+                P("paths", help="Comma-separated subset of PR diff files to include contents for."),
+            ),
+        ),
+        "fix-pr-commit": Cmd(
+            "POST",
+            "/vulnerabilities/{vulnerabilityId}/fix-pr/commits",
+            "Push one follow-up commit. Requires vulnerabilities:write. "
+            "You can update only open Strix-created pull requests or merge requests. "
+            "Supports GitHub, GitLab, Bitbucket, and Azure Repos. "
+            "First run vulns fix-pr-get. Pass its head_sha as --expected-head-sha. "
+            "Returns 409 if the PR is closed or merged, old_text is missing or ambiguous, "
+            "or the head moved past expected_head_sha. "
+            "For large edits, use --data @file with a JSON object containing message and edits.",
+            body=(
+                P("message", required=True, help="Commit message."),
+                P(
+                    "edits",
+                    "json-list",
+                    required=True,
+                    help="JSON array with at least one edit. Each edit has path and either "
+                    "old_text plus new_text for one exact match, or content for the full file. "
+                    "Use --data @file for large edits.",
+                ),
+                P(
+                    "expected_head_sha",
+                    help="Head SHA from vulns fix-pr-get. Newer commits cause 409.",
+                ),
+            ),
+        ),
         "push": Cmd(
             "POST",
             "/vulnerabilities/{vulnerabilityId}/push",

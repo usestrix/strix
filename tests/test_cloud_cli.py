@@ -55,6 +55,202 @@ def _token_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STRIX_API_TOKEN", "test-token")
 
 
+@pytest.mark.parametrize("include", [None, True, False])
+def test_fix_pr_get_query(monkeypatch: pytest.MonkeyPatch, include: bool | None) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_request(method: str, path: str, **kwargs: Any) -> FakeResponse:
+        seen.update(method=method, path=path, query=kwargs.get("query"))
+        return FakeResponse(payload={"files": []})
+
+    monkeypatch.setattr(http, "request", fake_request)
+    args = ["vulns", "fix-pr-get", "finding-1", "--paths", "src/a.py,src/b.py", "--json"]
+    expected: dict[str, Any] = {"paths": "src/a.py,src/b.py"}
+    if include is not None:
+        args.append("--include-content" if include else "--no-include-content")
+        expected["include_content"] = include
+    assert cloud.run_cloud(args) == 0
+    assert seen == {
+        "method": "GET",
+        "path": "/vulnerabilities/finding-1/fix-pr",
+        "query": expected,
+    }
+
+
+@pytest.mark.parametrize("from_file", [False, True])
+def test_fix_pr_commit_body(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, from_file: bool
+) -> None:
+    body = {
+        "message": "Fix validation",
+        "expected_head_sha": "head-123",
+        "edits": [
+            {"path": "src/a.py", "old_text": "old", "new_text": "new"},
+            {"path": "src/b.py", "content": "full file\n"},
+        ],
+    }
+    seen: dict[str, Any] = {}
+
+    def fake_request(method: str, path: str, **kwargs: Any) -> FakeResponse:
+        seen.update(method=method, path=path, body=kwargs.get("body"))
+        return FakeResponse(payload={"commit_sha": "commit-123"})
+
+    monkeypatch.setattr(http, "request", fake_request)
+    args = ["vulns", "fix-pr-commit", "finding-1", "--json"]
+    if from_file:
+        file = tmp_path / "edits.json"
+        file.write_text(json.dumps(body))
+        args.extend(["--data", f"@{file}"])
+    else:
+        args.extend(
+            [
+                "--message",
+                str(body["message"]),
+                "--edits",
+                json.dumps(body["edits"]),
+                "--expected-head-sha",
+                str(body["expected_head_sha"]),
+            ]
+        )
+    assert cloud.run_cloud(args) == 0
+    assert seen == {
+        "method": "POST",
+        "path": "/vulnerabilities/finding-1/fix-pr/commits",
+        "body": body,
+    }
+
+
+@pytest.mark.parametrize("edits", ["not-json", "{}"])
+def test_fix_pr_commit_invalid_edits(monkeypatch: pytest.MonkeyPatch, edits: str) -> None:
+    monkeypatch.setattr(http, "request", lambda *_a, **_kw: pytest.fail("unexpected request"))
+    assert (
+        cloud.run_cloud(
+            [
+                "vulns",
+                "fix-pr-commit",
+                "finding-1",
+                "--message",
+                "Fix",
+                "--edits",
+                edits,
+            ]
+        )
+        == 2
+    )
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        [],
+        [
+            {
+                "path": "src/a.py",
+                "status": "modified",
+                "patch": "PRIVATE PATCH",
+                "content": "PRIVATE CONTENT",
+            }
+        ],
+    ],
+)
+@pytest.mark.parametrize("as_json", [False, True])
+def test_fix_pr_get_output(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    files: list[dict[str, str]],
+    as_json: bool,
+) -> None:
+    payload = {
+        "pr_url": "https://github.com/acme/api/pull/42",
+        "pr_number": 42,
+        "provider": "github",
+        "repository": "acme/api",
+        "state": "open",
+        "can_commit": True,
+        "title": "Fix validation",
+        "head_branch": "fix",
+        "base_branch": "main",
+        "head_sha": "head-123",
+        "files": files,
+    }
+    monkeypatch.setattr(http, "request", lambda *_a, **_kw: FakeResponse(payload=payload))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    args = ["vulns", "fix-pr-get", "finding-1"]
+    assert cloud.run_cloud([*args, *(["--json"] if as_json else [])]) == 0
+    output = capsys.readouterr().out
+    if as_json:
+        assert json.loads(output) == payload
+    else:
+        for value in ("head-123", "Fix validation", "acme/api", "open"):
+            assert value in output
+        assert "PRIVATE CONTENT" not in output
+        assert "PRIVATE PATCH" not in output
+        assert ("src/a.py" if files else "No files.") in output
+
+
+def test_fix_pr_help(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COLUMNS", "200")
+    assert cloud.run_cloud(["vulns", "fix-pr-get", "--help"]) == 0
+    output = " ".join(capsys.readouterr().out.split())
+    assert "vulnerabilities:read" in output
+    assert "--no-include-content" in output
+    assert "Defaults to true" in output
+    assert cloud.run_cloud(["vulns", "fix-pr-commit", "--help"]) == 0
+    output = " ".join(capsys.readouterr().out.split())
+    for text in (
+        "vulnerabilities:write",
+        "only open Strix-created",
+        "409",
+        "old_text is missing or ambiguous",
+        "head moved past expected_head_sha",
+        "run vulns fix-pr-get",
+        "--expected-head-sha",
+        "--data @file",
+    ):
+        assert text in output
+
+
+def test_fix_pr_get_without_query(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_request(_method: str, _path: str, **kwargs: Any) -> FakeResponse:
+        assert not kwargs.get("query")
+        return FakeResponse(payload={"files": []})
+
+    monkeypatch.setattr(http, "request", fake_request)
+    assert cloud.run_cloud(["vulns", "fix-pr-get", "finding-1", "--json"]) == 0
+
+
+@pytest.mark.parametrize("flags", [[], ["--message", "Fix"], ["--edits", "[]"]])
+def test_fix_pr_commit_missing_fields(monkeypatch: pytest.MonkeyPatch, flags: list[str]) -> None:
+    monkeypatch.setattr(http, "request", lambda *_a, **_kw: pytest.fail("unexpected request"))
+    assert cloud.run_cloud(["vulns", "fix-pr-commit", "finding-1", *flags]) == 2
+
+
+def test_fix_pr_commit_conflict(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        http,
+        "request",
+        lambda *_a, **_kw: FakeResponse(409, payload={"detail": "Head moved"}),
+    )
+    assert (
+        cloud.run_cloud(
+            [
+                "vulns",
+                "fix-pr-commit",
+                "finding-1",
+                "--message",
+                "Fix",
+                "--edits",
+                '[{"path":"a.py","content":"new"}]',
+                "--json",
+            ]
+        )
+        == 1
+    )
+    assert "Head moved" in capsys.readouterr().out
+
+
 def test_help_returns_zero() -> None:
     assert cloud.run_cloud([]) == 0
     assert cloud.run_cloud(["--help"]) == 0
