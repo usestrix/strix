@@ -82,6 +82,21 @@ async def test_wrap_exec_command_defaults_shell_to_bash() -> None:
 
 
 @pytest.mark.asyncio
+async def test_wrap_exec_command_rejects_a_runaway_workdir() -> None:
+    captured: dict[str, str] = {}
+    wrapped = factory._wrap_exec_command(_capturing_exec_tool(captured))
+
+    result = await wrapped.on_invoke_tool(
+        cast("Any", None),
+        json.dumps({"cmd": "ls", "workdir": "/workspace/repo</workdir>" + "x" * 5000}),
+    )
+
+    assert "workdir" in result
+    assert "not executed" in result
+    assert captured == {}
+
+
+@pytest.mark.asyncio
 async def test_wrap_exec_command_preserves_smaller_explicit_output_cap() -> None:
     captured: dict[str, str] = {}
     wrapped = factory._wrap_exec_command(_capturing_exec_tool(captured))
