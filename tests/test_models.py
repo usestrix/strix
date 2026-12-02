@@ -233,3 +233,12 @@ def test_image_support_follows_the_catalog(monkeypatch: pytest.MonkeyPatch) -> N
 )
 def test_text_only_routes_reject_image_tools(model_name: str) -> None:
     assert not model_supports_images(model_name)
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    ["openai/valar/deepseek-v4.1-flash-cyber", "valar/deepseek-v4.1-flash-cyber"],
+)
+def test_valar_cyber_route_is_text_only_but_keeps_strict_schemas(model_name: str) -> None:
+    assert not model_supports_images(model_name)
+    assert supports_strict_tool_schemas(model_name)

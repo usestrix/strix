@@ -1054,7 +1054,7 @@ def is_known_openai_bare_model(model_name: str) -> bool:
 _STRICT_TOOL_CAP_MARKERS = ("anthropic", "claude", "sonnet", "opus", "haiku", "ergo-")
 
 # Routes with no image input (text-only); Strix must not send image tools/content.
-_TEXT_ONLY_MODEL_MARKERS = ("ergo-",)
+_TEXT_ONLY_MODEL_MARKERS = ("ergo-", "deepseek-v4.1-flash-cyber")
 
 
 def is_claude_model(model_name: str) -> bool:
