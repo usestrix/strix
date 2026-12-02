@@ -45,27 +45,13 @@ def _usage(input_tokens: int, output_tokens: int = 0, cached_tokens: int = 0) ->
     return usage
 
 
-def test_resolves_common_bare_model_names(monkeypatch: pytest.MonkeyPatch) -> None:
-    # A fixed price map: LiteLLM's live one changes without notice.
-    cheap, dear = {"input_cost_per_token": 1e-07}, {"input_cost_per_token": 3e-07}
-    monkeypatch.setattr(
-        litellm,
-        "model_cost",
-        {
-            "deepseek-v4-flash": {"litellm_provider": "deepseek"},
-            "xai/grok-4.5": cheap,
-            "perplexity/xai/grok-4.5": cheap,
-            "github_copilot/grok-4.5": dear,
-            "minimax/MiniMax-M3": cheap,
-            "together_ai/MiniMaxAI/MiniMax-M3": dear,
-        },
-    )
+def test_resolves_common_bare_model_names() -> None:
     resolve_litellm_model.cache_clear()
     assert resolve_litellm_model("deepseek-v4-flash") == "deepseek/deepseek-v4-flash"
     assert resolve_litellm_model("openai/deepseek-v4-flash") == "deepseek/deepseek-v4-flash"
-    # grok-4.5 is priced identically under xai/ and perplexity/xai/, so the
-    # resolver may return either; the contract is a provider-qualified name
-    # LiteLLM can price. The github_copilot/ entry is never a candidate.
+    # LiteLLM prices grok-4.5 identically under xai/, perplexity/xai/ and
+    # openrouter/x-ai/, so the resolver may return any of them; the contract
+    # is a provider-qualified name LiteLLM can price.
     grok = resolve_litellm_model("grok-4.5")
     assert grok is not None
     assert grok.endswith("/grok-4.5")
@@ -74,7 +60,6 @@ def test_resolves_common_bare_model_names(monkeypatch: pytest.MonkeyPatch) -> No
     # the resolver must not guess from its bare name. A provider-qualified
     # model remains deterministic.
     assert resolve_litellm_model("minimax/MiniMax-M3") == "minimax/MiniMax-M3"
-    resolve_litellm_model.cache_clear()
 
 
 def test_resolver_returns_none_for_unresolvable_model() -> None:
