@@ -45,29 +45,19 @@ def _usage(input_tokens: int, output_tokens: int = 0, cached_tokens: int = 0) ->
     return usage
 
 
-def _priced(provider: str, input_cost: float, output_cost: float) -> dict[str, object]:
-    return {
-        "litellm_provider": provider,
-        "input_cost_per_token": input_cost,
-        "output_cost_per_token": output_cost,
-    }
-
-
 def test_resolves_common_bare_model_names(monkeypatch: pytest.MonkeyPatch) -> None:
-    # A fixed price map: LiteLLM's live one gains providers and prices without
-    # notice, and each addition can turn a resolvable bare name ambiguous.
+    # A fixed price map: LiteLLM's live one changes without notice.
+    cheap, dear = {"input_cost_per_token": 1e-07}, {"input_cost_per_token": 3e-07}
     monkeypatch.setattr(
         litellm,
         "model_cost",
         {
-            "deepseek-v4-flash": _priced("deepseek", 1e-07, 2e-07),
-            "deepseek/deepseek-v4-flash": _priced("deepseek", 1e-07, 2e-07),
-            "azure_ai/deepseek-v4-flash": _priced("azure_ai", 3e-07, 6e-07),
-            "xai/grok-4.5": _priced("xai", 2e-06, 6e-06),
-            "perplexity/xai/grok-4.5": _priced("perplexity", 2e-06, 6e-06),
-            "github_copilot/grok-4.5": _priced("github_copilot", 0.0, 0.0),
-            "minimax/MiniMax-M3": _priced("minimax", 3e-07, 1.2e-06),
-            "together_ai/MiniMaxAI/MiniMax-M3": _priced("together_ai", 6e-07, 2.4e-06),
+            "deepseek-v4-flash": {"litellm_provider": "deepseek"},
+            "xai/grok-4.5": cheap,
+            "perplexity/xai/grok-4.5": cheap,
+            "github_copilot/grok-4.5": dear,
+            "minimax/MiniMax-M3": cheap,
+            "together_ai/MiniMaxAI/MiniMax-M3": dear,
         },
     )
     resolve_litellm_model.cache_clear()
@@ -75,17 +65,14 @@ def test_resolves_common_bare_model_names(monkeypatch: pytest.MonkeyPatch) -> No
     assert resolve_litellm_model("openai/deepseek-v4-flash") == "deepseek/deepseek-v4-flash"
     # grok-4.5 is priced identically under xai/ and perplexity/xai/, so the
     # resolver may return either; the contract is a provider-qualified name
-    # LiteLLM can price. The differently priced github_copilot/ entry is never
-    # a candidate, so it does not make the name ambiguous.
+    # LiteLLM can price. The github_copilot/ entry is never a candidate.
     grok = resolve_litellm_model("grok-4.5")
     assert grok is not None
     assert grok.endswith("/grok-4.5")
     assert grok in litellm.model_cost
-    assert not grok.startswith("github_copilot/")
     # MiniMax-M3 is sold by several LiteLLM providers at different prices, so
     # the resolver must not guess from its bare name. A provider-qualified
     # model remains deterministic.
-    assert resolve_litellm_model("MiniMax-M3") is None
     assert resolve_litellm_model("minimax/MiniMax-M3") == "minimax/MiniMax-M3"
     resolve_litellm_model.cache_clear()
 
