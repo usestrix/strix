@@ -93,6 +93,24 @@ def claude_code_model(model_name: str | None) -> str | None:
     return name[len(SUBSCRIPTION_PREFIX) :] or None
 
 
+# The short names ``claude --model`` accepts, as the full model ID each stands
+# for. Claude Code resolves the alias itself; this is only for looking up facts
+# about the model (context window, output limit, tokenizer) in metadata that is
+# keyed by full ID. An alias LiteLLM cannot look up otherwise gets the
+# unmapped-model fallbacks, a fraction of the model's real budget. The IDs are
+# ones LiteLLM's bundled cost map carries, so the lookup also works offline; a
+# newer model behind the same alias has had the same limits so far.
+_MODEL_ALIASES = {
+    "opus": "claude-opus-5",
+    "sonnet": "claude-sonnet-5",
+}
+
+
+def resolve_alias(slug: str) -> str:
+    """The full model ID for a ``claude --model`` alias; any other slug unchanged."""
+    return _MODEL_ALIASES.get(slug.strip().lower(), slug)
+
+
 def auth_mode(model_name: str | None) -> str:
     """``"subscription"`` for a ``claude-code/...`` model, else ``"api_key"``."""
     return "subscription" if claude_code_model(model_name) else "api_key"

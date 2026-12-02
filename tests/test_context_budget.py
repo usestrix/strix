@@ -59,6 +59,49 @@ def test_context_window_claude_code_prefix_uses_slug(
         context_budget._model_info.cache_clear()
 
 
+def test_claude_code_alias_gets_the_full_models_budget() -> None:
+    # `claude-code/opus` and `claude-code/sonnet` name the model by a CLI alias
+    # LiteLLM has no entry for. They used to fall through to the unmapped-model
+    # fallbacks, a fifth of the context and a sixteenth of the output the same
+    # model gets under its full ID.
+    context_budget._model_info.cache_clear()
+    try:
+        for alias, full in (("opus", "claude-opus-5"), ("sonnet", "claude-sonnet-5")):
+            assert context_budget.context_window(f"claude-code/{alias}") == 1_000_000
+            assert context_budget.output_limit(f"claude-code/{alias}") == 128_000
+            assert context_budget.context_window(
+                f"claude-code/{alias}"
+            ) == context_budget.context_window(f"claude-code/{full}")
+    finally:
+        context_budget._model_info.cache_clear()
+
+
+def test_claude_code_alias_is_resolved_before_the_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    context_budget._model_info.cache_clear()
+    calls: list[str] = []
+
+    def _model_info(model: str) -> dict[str, int]:
+        calls.append(model)
+        return {"max_input_tokens": 1_000_000, "max_output_tokens": 128_000}
+
+    monkeypatch.setattr("litellm.get_model_info", _model_info)
+    try:
+        context_budget.context_window("claude-code/opus")
+        context_budget.context_window("claude-code/Sonnet")
+        assert calls == ["claude-opus-5", "claude-sonnet-5"]
+    finally:
+        context_budget._model_info.cache_clear()
+
+
+def test_alias_is_only_resolved_under_the_claude_code_prefix() -> None:
+    # A bare "opus" on another route is that route's model name, not ours.
+    assert context_budget._lookup_key("ollama/opus") == "opus"
+    assert context_budget._lookup_key("opus") == "opus"
+    assert context_budget._lookup_key("claude-code/claude-opus-4-8") == "claude-opus-4-8"
+
+
 def test_context_window_unmapped_uses_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     context_budget._model_info.cache_clear()
 

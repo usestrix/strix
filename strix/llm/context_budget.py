@@ -8,7 +8,7 @@ import logging
 from functools import lru_cache
 from typing import Any
 
-from strix.config import load_settings
+from strix.config import claude_code, load_settings
 
 
 logger = logging.getLogger(__name__)
@@ -33,6 +33,11 @@ _DEFAULT_OUTPUT_TOKENS = 8_192
 
 
 def _lookup_key(model: str) -> str:
+    if model.startswith(claude_code.SUBSCRIPTION_PREFIX):
+        # ``claude-code/opus`` names the model by a CLI alias LiteLLM has no
+        # entry for. Unresolved, it would get the unmapped-model fallbacks
+        # (200k context, 8k output) where the full ID gets 1M and 128k.
+        return claude_code.resolve_alias(model[len(claude_code.SUBSCRIPTION_PREFIX) :])
     for prefix in _STRIPPABLE_PREFIXES:
         if model.startswith(prefix):
             return model[len(prefix) :]
