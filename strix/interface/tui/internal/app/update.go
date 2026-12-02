@@ -37,6 +37,9 @@ func (m Model) updateMain(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "up", "down":
+		if m.focus == focusInput && !m.snapshot.SetupMode && m.navigatePromptHistory(key.String() == "up") {
+			return m, nil
+		}
 		if m.focus == focusAgents && len(m.snapshot.Agents) > 0 {
 			delta := 1
 			if key.String() == "up" {
@@ -89,6 +92,7 @@ func (m Model) updateMain(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if key.String() == "enter" && m.focus == focusInput {
 			value := strings.TrimSpace(m.input.Value())
+			m.resetPromptHistoryNavigation()
 			m.input.SetValue("")
 			m.resizeViewport()
 			if value != "" {

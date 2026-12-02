@@ -93,6 +93,10 @@ type Model struct {
 	snapshot               protocol.Snapshot
 	windowTitle            string
 	input                  textarea.Model
+	promptHistory          map[string][]string
+	historyAgent           string
+	historyOffset          int
+	historyDraft           string
 	viewport               viewport.Model
 	viewportContent        string
 	vulnViewport           viewport.Model

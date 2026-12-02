@@ -20,6 +20,109 @@ func inputModel(t *testing.T) Model {
 	return model
 }
 
+func TestPromptHistoryRecallsNewestFirstAndRestoresDraft(t *testing.T) {
+	model := inputModel(t)
+	model.snapshot.Agents = []protocol.Agent{{ID: "agent"}}
+	press := func(key tea.KeyType, want string) {
+		t.Helper()
+		updated, _ := model.Update(tea.KeyMsg{Type: key})
+		model = updated.(Model)
+		if got := model.input.Value(); got != want {
+			t.Fatalf("after %s, input = %q, want %q", key, got, want)
+		}
+	}
+	for _, message := range []string{"first", "second", " second ", "third"} {
+		model.input.SetValue(message)
+		press(tea.KeyEnter, "")
+	}
+	const draft = "  unfinished draft  "
+	model.input.SetValue(draft)
+	press(tea.KeyDown, draft)
+	press(tea.KeyUp, "third")
+	press(tea.KeyUp, "second")
+	press(tea.KeyUp, "first")
+	press(tea.KeyUp, "first")
+	press(tea.KeyDown, "second")
+	press(tea.KeyDown, "third")
+	press(tea.KeyDown, draft)
+	press(tea.KeyDown, draft)
+	press(tea.KeyUp, "third")
+	press(tea.KeyEnter, "")
+	press(tea.KeyDown, "")
+	press(tea.KeyUp, "third")
+	press(tea.KeyUp, "second")
+}
+
+func TestPromptHistoryPreservesVerticalEditing(t *testing.T) {
+	for _, wrapped := range []bool{false, true} {
+		model := inputModel(t)
+		model.snapshot.Agents = []protocol.Agent{{ID: "agent"}}
+		model.input.SetValue("prior\nmessage")
+		press := func(key tea.KeyType) {
+			updated, _ := model.Update(tea.KeyMsg{Type: key})
+			model = updated.(Model)
+		}
+		press(tea.KeyEnter)
+
+		draft := "unfinished\ndraft"
+		if wrapped {
+			draft = strings.Repeat("draft ", model.input.Width()/6+3)
+		}
+		model.input.SetValue(draft)
+		press(tea.KeyUp)
+		if model.input.Value() != draft {
+			t.Fatalf("wrapped=%v: Up within the draft recalled history", wrapped)
+		}
+		press(tea.KeyDown)
+		if model.input.Value() != draft {
+			t.Fatalf("wrapped=%v: Down within the draft changed the text", wrapped)
+		}
+		press(tea.KeyUp)
+		press(tea.KeyUp)
+		if model.input.Value() != "prior\nmessage" || model.input.Height() != 2 {
+			t.Fatalf("wrapped=%v: Up at the top did not recall and resize for multiline history", wrapped)
+		}
+		press(tea.KeyUp)
+		press(tea.KeyDown)
+		if model.input.Value() != "prior\nmessage" {
+			t.Fatalf("wrapped=%v: Down within recalled message did not move the cursor normally", wrapped)
+		}
+		press(tea.KeyDown)
+		if model.input.Value() != draft {
+			t.Fatalf("wrapped=%v: Down at the bottom did not restore the draft", wrapped)
+		}
+	}
+}
+
+func TestPromptHistoryUsesSelectedLiveAgentOnly(t *testing.T) {
+	model := inputModel(t)
+	model.snapshot.Agents = []protocol.Agent{{ID: "first"}, {ID: "second"}}
+	press := func(key tea.KeyType) {
+		updated, _ := model.Update(tea.KeyMsg{Type: key})
+		model = updated.(Model)
+	}
+	model.input.SetValue("message to first")
+	press(tea.KeyEnter)
+	model.selectedAgent = 1
+	press(tea.KeyUp)
+	if model.input.Value() != "" {
+		t.Fatal("recalled message sent to a different agent")
+	}
+	model.input.SetValue("message to second")
+	press(tea.KeyEnter)
+	model.selectedAgent = 0
+	model.snapshot.SetupMode = true
+	press(tea.KeyUp)
+	if model.input.Value() != "" {
+		t.Fatal("recalled live history in setup")
+	}
+	model.snapshot.SetupMode = false
+	press(tea.KeyUp)
+	if model.input.Value() != "message to first" {
+		t.Fatal("did not recall the selected agent's last message")
+	}
+}
+
 func TestInputGrowsWithContentUpToCap(t *testing.T) {
 	model := inputModel(t)
 	// The live composer opens at a single row, out of the trace's way.
