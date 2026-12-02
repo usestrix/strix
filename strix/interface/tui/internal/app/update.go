@@ -48,7 +48,7 @@ func (m Model) updateMain(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			entries := agentTreeEntries(m.snapshot.Agents, m.collapsedAgents)
 			row := selectedAgentRow(entries, m.selectedAgent)
 			row = max(0, min(len(entries)-1, row+delta))
-			m.selectedAgent = entries[row].index
+			m.selectAgent(entries[row].index)
 			m.ensureAgentVisible()
 			m.refreshViewport()
 			return m, nil
@@ -280,7 +280,7 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		entries := m.agentDisplayEntries()
 		start := windowStart(m.agentOffset, len(entries), m.agentPageSize())
 		if row := start + localY - 2; localY >= 2 && localY < rect.height-1 && row < len(entries) {
-			m.selectedAgent = entries[row].index
+			m.selectAgent(entries[row].index)
 			agentID := m.snapshot.Agents[m.selectedAgent].ID
 			if !entries[row].approvalStatus && hasAgentChildren(agentID, m.snapshot.Agents) {
 				m.collapsedAgents[agentID] = !m.collapsedAgents[agentID]

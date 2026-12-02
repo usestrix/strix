@@ -47,7 +47,7 @@ func (m *Model) handleEnvelope(envelope protocol.Envelope) tea.Cmd {
 		} else {
 			m.input.Placeholder = chatPlaceholder
 		}
-		m.selectedAgent = selectedAgentIndex(m.snapshot.Agents, selectedAgentID)
+		m.selectAgent(selectedAgentIndex(m.snapshot.Agents, selectedAgentID))
 		m.selectedVuln = min(m.selectedVuln, max(0, len(m.snapshot.Vulnerabilities)-1))
 		if m.modal == modalStop && !m.selectedAgentCanStop() {
 			m.closeModal()
@@ -268,7 +268,7 @@ func (m *Model) handleCollectionBootstrap(payload json.RawMessage) tea.Cmd {
 	if chunk.Collection == "agents" {
 		selectedAgentID := m.selectedAgentID()
 		m.snapshot.Agents = assembly.agents
-		m.selectedAgent = selectedAgentIndex(m.snapshot.Agents, selectedAgentID)
+		m.selectAgent(selectedAgentIndex(m.snapshot.Agents, selectedAgentID))
 	} else if chunk.Collection == "events" {
 		m.snapshot.Events = assembly.events
 	} else {
@@ -362,7 +362,7 @@ func (m *Model) applyCollectionOperations(name string, operations []protocol.Col
 			}
 		}
 		m.snapshot.Agents = values
-		m.selectedAgent = selectedAgentIndex(values, selectedAgentID)
+		m.selectAgent(selectedAgentIndex(values, selectedAgentID))
 		return true
 	}
 	if name == "events" {

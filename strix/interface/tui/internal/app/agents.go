@@ -155,6 +155,20 @@ func (m Model) selectedAgentID() string {
 	return ""
 }
 
+func (m *Model) selectAgent(index int) {
+	m.selectedAgent = index
+	if m.historyOffset == 0 || m.historyAgent == m.selectedAgentID() {
+		return
+	}
+	history := m.promptHistory[m.historyAgent]
+	if m.input.Value() == history[len(history)-m.historyOffset] {
+		m.input.SetValue(m.historyDraft)
+		m.selection.active = false
+		m.resizeViewport()
+	}
+	m.resetPromptHistoryNavigation()
+}
+
 func (m Model) selectedAgentCanStop() bool {
 	if m.selectedAgent < 0 || m.selectedAgent >= len(m.snapshot.Agents) {
 		return false
@@ -254,9 +268,9 @@ func (m *Model) keepAgentSelectionInWindow() {
 	rows := m.agentPageSize()
 	row := selectedAgentRow(entries, m.selectedAgent)
 	if row < m.agentOffset {
-		m.selectedAgent = entries[m.agentOffset].index
+		m.selectAgent(entries[m.agentOffset].index)
 	} else if row >= m.agentOffset+rows {
-		m.selectedAgent = entries[min(len(entries)-1, m.agentOffset+rows-1)].index
+		m.selectAgent(entries[min(len(entries)-1, m.agentOffset+rows-1)].index)
 	}
 }
 

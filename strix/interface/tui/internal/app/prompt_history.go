@@ -10,10 +10,7 @@ func (m *Model) navigatePromptHistory(older bool) bool {
 		}
 		if m.historyOffset == 0 {
 			m.historyDraft = m.input.Value()
-		}
-		if m.historyAgent != agentID {
 			m.historyAgent = agentID
-			m.historyOffset = 0
 		}
 		if m.historyOffset == len(history) {
 			return true
@@ -22,9 +19,6 @@ func (m *Model) navigatePromptHistory(older bool) bool {
 	} else {
 		if m.historyOffset == 0 || m.input.Line() != m.input.LineCount()-1 || line.RowOffset != line.Height-1 {
 			return false
-		}
-		if m.historyAgent != agentID {
-			m.historyOffset = 1
 		}
 		m.historyOffset--
 	}

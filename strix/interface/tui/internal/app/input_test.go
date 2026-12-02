@@ -123,6 +123,98 @@ func TestPromptHistoryUsesSelectedLiveAgentOnly(t *testing.T) {
 	}
 }
 
+func TestPromptHistoryExitsWhenSelectedAgentChanges(t *testing.T) {
+	first := protocol.Agent{ID: "first", Name: "First"}
+	second := protocol.Agent{ID: "second", Name: "Second"}
+	for _, tc := range []struct {
+		name   string
+		edited bool
+		change func(*testing.T, Model) Model
+	}{
+		{"keyboard", true, func(_ *testing.T, model Model) Model {
+			model.focus = focusAgents
+			updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyDown})
+			return updated.(Model)
+		}},
+		{"mouse", false, func(_ *testing.T, model Model) Model {
+			_, _, width, _ := model.layout()
+			updated, _ := model.Update(tea.MouseMsg{
+				X: width + 1, Y: model.viewerHeight() + 3,
+				Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
+			})
+			return updated.(Model)
+		}},
+		{"scroll selection", false, func(_ *testing.T, model Model) Model {
+			model.agentOffset = 1
+			model.keepAgentSelectionInWindow()
+			return model
+		}},
+		{"bootstrap", false, func(t *testing.T, model Model) Model {
+			model.handleEnvelope(bootstrapEnvelope(t, "agents", 1, second))
+			return model
+		}},
+		{"delta", false, func(t *testing.T, model Model) Model {
+			model.handleEnvelope(bootstrapEnvelope(t, "agents", 1, first, second))
+			delta := protocol.CollectionDelta{
+				Collection: "agents", BaseRevision: 1, Revision: 2, NextCursor: 1, Done: true,
+				Operations: []protocol.CollectionOperation{{Op: "delete", ID: first.ID}},
+			}
+			model.handleEnvelope(protocol.Envelope{Type: "collection_delta", Payload: rawJSON(t, delta)})
+			return model
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := inputModel(t)
+			model.snapshot.Agents = []protocol.Agent{first, second}
+			press := func(key tea.KeyType) {
+				updated, _ := model.Update(tea.KeyMsg{Type: key})
+				model = updated.(Model)
+			}
+			model.selectAgent(1)
+			model.input.SetValue("second history")
+			press(tea.KeyEnter)
+			model.selectAgent(0)
+			model.input.SetValue("first history")
+			press(tea.KeyEnter)
+			model.input.SetValue("original draft")
+			press(tea.KeyUp)
+			if model.input.Value() != "first history" {
+				t.Fatal("expected to be browsing first agent history")
+			}
+
+			// Refreshes that keep the same selected agent must not end browsing.
+			model.handleEnvelope(stateEnvelope(t, 1, protocol.Snapshot{ScanState: "running"}))
+			if model.input.Value() != "first history" {
+				t.Fatal("refresh without a selection change ended browsing")
+			}
+			want := "original draft"
+			if tc.edited {
+				want = "edited recall"
+				model.input.SetValue(want)
+			}
+			model = tc.change(t, model)
+			if agent := model.selectedAgentID(); agent != second.ID {
+				t.Fatalf("selection = %q, want %q", agent, second.ID)
+			}
+			model.focus = focusInput
+			model.input.Focus()
+			press(tea.KeyDown)
+			if got := model.input.Value(); got != want {
+				t.Fatalf("switch or Down replaced the shared composer: got %q, want %q", got, want)
+			}
+			model.input.SetValue("new draft for second")
+			press(tea.KeyUp)
+			if model.input.Value() != "second history" {
+				t.Fatal("did not recall second agent history")
+			}
+			press(tea.KeyDown)
+			if model.input.Value() != "new draft for second" {
+				t.Fatal("did not restore the new draft")
+			}
+		})
+	}
+}
+
 func TestInputGrowsWithContentUpToCap(t *testing.T) {
 	model := inputModel(t)
 	// The live composer opens at a single row, out of the trace's way.

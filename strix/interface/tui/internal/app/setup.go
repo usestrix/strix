@@ -21,7 +21,7 @@ func (m Model) submit(value string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.selectedAgent >= len(m.snapshot.Agents) {
-		m.selectedAgent = 0
+		m.selectAgent(0)
 	}
 	agentID := m.snapshot.Agents[m.selectedAgent].ID
 	history := m.promptHistory[agentID]
