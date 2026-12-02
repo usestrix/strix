@@ -27,6 +27,7 @@ from strix.llm.context_budget import context_window, count_tokens, output_limit
 if TYPE_CHECKING:
     from agents.items import ModelResponse
     from agents.memory import Session
+    from agents.models.interface import ModelProvider
 
 
 logger = logging.getLogger(__name__)
@@ -299,7 +300,9 @@ def _extract_text(response: ModelResponse) -> str:
     return "".join(parts)
 
 
-async def _summarize(model: str, prompt: str, max_tokens: int) -> str | None:
+async def _summarize(
+    model: str, prompt: str, max_tokens: int, provider: ModelProvider | None = None
+) -> str | None:
     llm = load_settings().llm
     model_settings = make_model_settings(
         None,
@@ -312,7 +315,7 @@ async def _summarize(model: str, prompt: str, max_tokens: int) -> str | None:
     ).resolve(ModelSettings(max_tokens=max_tokens))
     try:
         response = (
-            await StrixProvider()
+            await (provider or StrixProvider())
             .get_model(model)
             .get_response(
                 system_instructions=None,
@@ -344,11 +347,13 @@ async def maybe_compact(
     instructions: str = "",
     tools_text: str = "",
     force: bool = False,
+    provider: ModelProvider | None = None,
 ) -> bool:
     """Compact ``session`` if it is near the model's context window.
 
     Returns ``True`` when the session was rewritten. ``force`` skips the size
-    check (used after a provider context-overflow error).
+    check (used after a provider context-overflow error). ``provider`` serves the
+    summary request when ``model`` is not on the main model's credentials.
     """
     context = load_settings().context
     if not context.auto_compact and not force:
@@ -383,6 +388,7 @@ async def maybe_compact(
         model,
         _build_summary_prompt(serialized_head, previous),
         _summary_output_tokens(model),
+        provider,
     )
     if summary is None:
         return False

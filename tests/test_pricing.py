@@ -45,21 +45,43 @@ def _usage(input_tokens: int, output_tokens: int = 0, cached_tokens: int = 0) ->
     return usage
 
 
-def test_resolves_common_bare_model_names() -> None:
+def _priced(provider: str, input_cost: float = 2e-06) -> dict[str, object]:
+    return {
+        "litellm_provider": provider,
+        "input_cost_per_token": input_cost,
+        "output_cost_per_token": 6e-06,
+    }
+
+
+def test_resolves_common_bare_model_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    # LiteLLM loads its price map from the network at import, and providers are
+    # added to it all the time, so the resolver is checked against a fixed map.
+    monkeypatch.setattr(
+        litellm,
+        "model_cost",
+        {
+            "deepseek/deepseek-v4-flash": _priced("deepseek"),
+            # Sold by several providers at one price: any of them prices it.
+            "xai/grok-4.5": _priced("xai"),
+            "perplexity/xai/grok-4.5": _priced("perplexity"),
+            "openrouter/x-ai/grok-4.5": _priced("openrouter"),
+            # Sold at different prices: the bare name must not be guessed.
+            "minimax/MiniMax-M3": _priced("minimax"),
+            "reseller/MiniMax-M3": _priced("reseller", 3e-06),
+        },
+    )
     resolve_litellm_model.cache_clear()
-    assert resolve_litellm_model("deepseek-v4-flash") == "deepseek/deepseek-v4-flash"
-    assert resolve_litellm_model("openai/deepseek-v4-flash") == "deepseek/deepseek-v4-flash"
-    # LiteLLM prices grok-4.5 identically under xai/, perplexity/xai/ and
-    # openrouter/x-ai/, so the resolver may return any of them; the contract
-    # is a provider-qualified name LiteLLM can price.
-    grok = resolve_litellm_model("grok-4.5")
-    assert grok is not None
-    assert grok.endswith("/grok-4.5")
-    assert grok in litellm.model_cost
-    # MiniMax-M3 is sold by several LiteLLM providers at different prices, so
-    # the resolver must not guess from its bare name. A provider-qualified
-    # model remains deterministic.
-    assert resolve_litellm_model("minimax/MiniMax-M3") == "minimax/MiniMax-M3"
+    try:
+        assert resolve_litellm_model("deepseek-v4-flash") == "deepseek/deepseek-v4-flash"
+        assert resolve_litellm_model("openai/deepseek-v4-flash") == "deepseek/deepseek-v4-flash"
+        grok = resolve_litellm_model("grok-4.5")
+        assert grok is not None
+        assert grok.endswith("/grok-4.5")
+        assert grok in litellm.model_cost
+        assert resolve_litellm_model("MiniMax-M3") is None
+        assert resolve_litellm_model("minimax/MiniMax-M3") == "minimax/MiniMax-M3"
+    finally:
+        resolve_litellm_model.cache_clear()
 
 
 def test_resolver_returns_none_for_unresolvable_model() -> None:

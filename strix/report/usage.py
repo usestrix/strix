@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from agents.usage import Usage, deserialize_usage, serialize_usage
@@ -17,12 +18,34 @@ logger = logging.getLogger(__name__)
 Prices = tuple[float | None, float | None, float | None]
 
 
-def _configured_prices() -> tuple[str | None, Prices | None]:
-    llm = load_settings().llm
-    prices = (llm.input_cost_per_mtok, llm.output_cost_per_mtok, llm.cached_input_cost_per_mtok)
-    if all(price is None for price in prices):
-        return None, None
-    return (llm.model or "").strip() or None, prices
+@dataclass(frozen=True)
+class _PriceOverrides:
+    """The ``*_COST_PER_MTOK`` settings: ``main`` prices ``model``, ``root`` the root agent."""
+
+    model: str | None = None
+    main: Prices | None = None
+    root: Prices | None = None
+
+    def __bool__(self) -> bool:
+        return self.main is not None or self.root is not None
+
+
+def _prices(source: Any) -> Prices | None:
+    prices = (
+        source.input_cost_per_mtok,
+        source.output_cost_per_mtok,
+        source.cached_input_cost_per_mtok,
+    )
+    return None if all(price is None for price in prices) else prices
+
+
+def _configured_prices() -> _PriceOverrides:
+    settings = load_settings()
+    return _PriceOverrides(
+        model=(settings.llm.model or "").strip() or None,
+        main=_prices(settings.llm),
+        root=_prices(settings.root),
+    )
 
 
 def _configured_usage_cost(usage: Usage, prices: Prices) -> float:
@@ -65,6 +88,8 @@ class LLMUsageLedger:
         self._agent_usage: dict[str, Usage] = {}
         self._agent_metadata: dict[str, dict[str, str]] = {}
         self._agent_estimated_cost: dict[str, float] = {}
+        # The root agent has its own price overrides (STRIX_ROOT_LLM_*_COST_PER_MTOK).
+        self._root_agent_id: str | None = None
         self._observed_cost = 0.0
         self._estimated_cost = 0.0
         self._has_observed_cost = False
@@ -83,11 +108,14 @@ class LLMUsageLedger:
         usage: Usage | None,
         agent_name: str | None = None,
         model: str | None = None,
+        is_root: bool = False,
     ) -> bool:
         if usage is None or not _usage_has_activity(usage):
             return False
 
         normalized_agent_id = str(agent_id or "unknown")
+        if is_root:
+            self._root_agent_id = normalized_agent_id
         self._total_usage.add(usage)
         self._agent_usage.setdefault(normalized_agent_id, Usage()).add(usage)
 
@@ -145,21 +173,27 @@ class LLMUsageLedger:
     def total_cost(self) -> float:
         if self.zero_cost:
             return 0.0
-        model, prices = _configured_prices()
-        if prices is not None:
+        overrides = _configured_prices()
+        if overrides:
             return _round_cost(
-                sum(self._configured_agent_cost(aid, model, prices) for aid in self._agent_usage)
+                sum(self._configured_agent_cost(aid, overrides) for aid in self._agent_usage)
             )
         return _round_cost(self._observed_cost if self._has_observed_cost else self._estimated_cost)
 
-    def _configured_agent_cost(self, agent_id: str, model: str | None, prices: Prices) -> float:
-        if self._agent_metadata.get(agent_id, {}).get("model") == model:
+    def _configured_agent_cost(self, agent_id: str, overrides: _PriceOverrides) -> float:
+        """Root prices for the root agent, main prices for agents on the main model."""
+        prices = overrides.root if agent_id == self._root_agent_id else None
+        if prices is None and (
+            self._agent_metadata.get(agent_id, {}).get("model") == overrides.model
+        ):
+            prices = overrides.main
+        if prices is not None:
             return _configured_usage_cost(self._agent_usage[agent_id], prices)
         return self._agent_estimated_cost.get(agent_id, 0.0)
 
     def to_record(self) -> dict[str, Any]:
         record = serialize_usage(self._total_usage)
-        model, prices = _configured_prices()
+        overrides = _configured_prices()
         total_cost = self.total_cost
         record["cost"] = total_cost
         record["providers"] = {name: tally.model_dump() for name, tally in self._providers.items()}
@@ -171,8 +205,8 @@ class LLMUsageLedger:
             usage = self._agent_usage[agent_id]
             metadata = self._agent_metadata.get(agent_id, {})
             agent_cost = (
-                self._configured_agent_cost(agent_id, model, prices)
-                if prices is not None and not self.zero_cost
+                self._configured_agent_cost(agent_id, overrides)
+                if overrides and not self.zero_cost
                 else total_cost * (agent_tokens[agent_id] / total_tokens)
                 if total_tokens
                 else 0.0
@@ -187,6 +221,8 @@ class LLMUsageLedger:
                     "cost": _round_cost(agent_cost),
                 }
             )
+            if agent_id == self._root_agent_id:
+                agent_record["is_root"] = True
             record["agents"].append(agent_record)
 
         return record
@@ -196,6 +232,7 @@ class LLMUsageLedger:
         self._agent_usage.clear()
         self._agent_metadata.clear()
         self._agent_estimated_cost.clear()
+        self._root_agent_id = None
         self._observed_cost = 0.0
         self._estimated_cost = 0.0
         self._has_observed_cost = False
@@ -232,6 +269,8 @@ class LLMUsageLedger:
                 self._agent_usage[agent_id] = Usage()
 
             self._agent_estimated_cost[agent_id] = _float_or_zero(raw_agent.get("cost"))
+            if raw_agent.get("is_root") is True:
+                self._root_agent_id = agent_id
             metadata: dict[str, str] = {}
             agent_name = raw_agent.get("agent_name")
             model = raw_agent.get("model")

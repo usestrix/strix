@@ -140,6 +140,7 @@ async def _compact_session(
         instructions=_agent_instructions(agent),
         tools_text=_agent_tools_text(agent),
         force=force,
+        provider=run_config.model_provider,
     )
 
 

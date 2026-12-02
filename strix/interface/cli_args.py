@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import cast
 
-from strix.config import apply_config_override
+from strix.config import apply_config_override, apply_run_override
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
 from strix.interface.scan_setup import attach_workspace_mount, build_targets_info
@@ -271,6 +271,19 @@ Strix Cloud:
     )
 
     parser.add_argument(
+        "--root-model",
+        dest="root_model",
+        type=str,
+        metavar="MODEL",
+        help=(
+            "Run the root agent on this model for this run, in the same format as STRIX_LLM "
+            "(e.g. 'openrouter/anthropic/claude-opus-4.7'). Sub-agents stay on STRIX_LLM. "
+            "Overrides STRIX_ROOT_LLM and is not saved to the config file. The root uses "
+            "ROOT_LLM_API_KEY when set, else LLM_API_KEY."
+        ),
+    )
+
+    parser.add_argument(
         "--mcp-config",
         type=str,
         metavar="PATH",
@@ -346,6 +359,11 @@ Strix Cloud:
 
     if args.config:
         apply_config_override(validate_config_file(args.config))
+
+    if args.root_model is not None:
+        if not args.root_model.strip():
+            parser.error("--root-model needs a model name")
+        apply_run_override("root", "model", args.root_model.strip())
 
     if args.mcp_config:
         mcp_config_path = Path(args.mcp_config).expanduser()

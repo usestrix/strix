@@ -84,6 +84,9 @@ def check_header_safe_credentials(settings: Settings) -> None:
     llm = settings.llm
     dedupe = settings.dedupe
     candidates = _header_candidates("", llm.model, llm.api_key, llm.extra_headers)
+    root_key = (settings.root.api_key or "").strip()
+    if root_key and not codex.subscription_model(settings.root.model or llm.model):
+        candidates.append(("ROOT_LLM_API_KEY", root_key))
     if dedupe.model:
         candidates += _header_candidates(
             "DEDUPE_", dedupe.model, (dedupe.api_key or "").strip(), dedupe.extra_headers
@@ -105,8 +108,18 @@ async def preflight_model_connection(
     *,
     settings: Settings | None = None,
 ) -> None:
-    """Verify the configured model route before starting a scan."""
-    from strix.config.models import StrixProvider, configure_sdk_model_defaults
+    """Verify the configured model route before starting a scan.
+
+    A root agent with its own model or key is verified too, so a bad
+    ``STRIX_ROOT_LLM`` or ``ROOT_LLM_API_KEY`` fails here and not after the
+    sandbox is up.
+    """
+    from strix.config.models import (
+        StrixProvider,
+        configure_sdk_model_defaults,
+        resolve_root_model,
+        root_provider,
+    )
 
     resolved_settings = load_settings() if settings is None else settings
     check_header_safe_credentials(resolved_settings)
@@ -120,6 +133,21 @@ async def preflight_model_connection(
         timeout=resolved_settings.llm.preflight_timeout,
         api_base_setting="LLM_API_BASE",
     )
+    root = resolve_root_model(model_name, resolved_settings)
+    if root is None:
+        return
+    try:
+        await preflight_request(
+            root_provider(root, resolved_settings).get_model(root.name),
+            model_name=root.name,
+            extra_headers=resolved_settings.llm.extra_headers,
+            extra_body=resolved_settings.llm.extra_body,
+            timeout=resolved_settings.llm.preflight_timeout,
+            api_base_setting="LLM_API_BASE",
+        )
+    except Exception as exc:
+        raise ModelConnectionError(root.name, exc) from exc
+    logger.info("LLM warm-up succeeded for root model %s", root.name)
 
 
 async def preflight_request(

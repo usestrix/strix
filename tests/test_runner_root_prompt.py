@@ -69,6 +69,7 @@ def _patch_engine_scaffold(
             extra_headers=None,
             extra_body=None,
         ),
+        root=types.SimpleNamespace(model=None, api_key=None, reasoning_effort=None),
         runtime=types.SimpleNamespace(max_context_images=3),
         telemetry=types.SimpleNamespace(run_record_timings=False),
     )
@@ -317,6 +318,73 @@ async def test_unknown_tool_calls_are_returned_to_the_model(
     )
 
     assert captured["run_config"].tool_not_found_behavior == "return_error_to_model"
+
+
+@pytest.mark.asyncio
+async def test_root_model_runs_the_root_agent_only(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    """The root gets its own run config; sub-agents keep the main model's."""
+    captured = _patch_engine_scaffold(monkeypatch, tmp_path, {})
+    settings = runner.load_settings()
+    settings.llm.api_key = "main-key"
+    settings.llm.api_base = None
+    settings.llm.api_type = None
+    settings.root.api_key = "root-key"
+    settings.root.reasoning_effort = "low"
+    monkeypatch.setattr(runner, "model_supports_images", lambda name: name != "openai/text-only")
+    efforts: list[tuple[str, str]] = []
+
+    def _model_settings(effort: str, *, model_name: str, **_kwargs: Any) -> ModelSettings:
+        efforts.append((model_name, effort))
+        return ModelSettings()
+
+    monkeypatch.setattr(runner, "make_model_settings", _model_settings)
+    hook_kwargs: dict[str, Any] = {}
+    real_hooks = runner.ReportUsageHooks
+
+    def _hooks(**kwargs: Any) -> Any:
+        hook_kwargs.update(kwargs)
+        return real_hooks(**kwargs)
+
+    monkeypatch.setattr(runner, "ReportUsageHooks", _hooks)
+    child: dict[str, Any] = {}
+
+    async def _start_child_agent(**kwargs: Any) -> dict[str, Any]:
+        child.update(kwargs)
+        return {"success": True}
+
+    monkeypatch.setattr(runner, "start_child_agent", _start_child_agent)
+
+    async def _run_agent_loop(*_args: Any, **kwargs: Any) -> None:
+        captured["run_config"] = kwargs["run_config"]
+        captured["context"] = kwargs["context"]
+        await kwargs["context"]["spawn_child_agent"](parent_ctx=kwargs["context"])
+        raise _make_rate_limit_error()
+
+    monkeypatch.setattr(runner, "run_agent_loop", _run_agent_loop)
+
+    await runner.run_strix_scan(
+        scan_config={"targets": [], "scan_mode": "deep"},
+        scan_id="scan-root-model",
+        image="img",
+        coordinator=AgentCoordinator(),
+        root_model="openai/text-only",
+    )
+
+    root_config = captured["run_config"]
+    assert root_config.model == "openai/text-only"
+    assert root_config.model_provider._override_api_key == "root-key"
+    assert child["run_config"].model == "openai/gpt-4o"
+    assert child["run_config"].model_provider._override_api_key is None
+    assert efforts == [("openai/gpt-4o", "high"), ("openai/text-only", "low")]
+    assert hook_kwargs["model"] == "openai/gpt-4o"
+    assert hook_kwargs["root_model"] == "openai/text-only"
+    # Image support follows each agent's own model.
+    assert captured["kwargs"]["supports_images"] is False
+    assert captured["context"]["supports_images"] is False
+    assert child["parent_ctx"]["supports_images"] is True
 
 
 @pytest.mark.parametrize("interactive", [False, True])

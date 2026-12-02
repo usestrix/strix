@@ -35,6 +35,51 @@ Configure Strix using environment variables or a config file.
   Setting any of these prices replaces the provider-reported and LiteLLM cost for `STRIX_LLM` in reports and `--max-budget`. An unset input or output price counts as `0`, so set both. A separate `STRIX_DEDUPE_MODEL` keeps its LiteLLM price.
 </Note>
 
+<ParamField path="STRIX_ROOT_LLM" type="string">
+  Optional model for the root agent only, in the same format as `STRIX_LLM`.
+  The root agent plans the scan, delegates to sub-agents and writes the final
+  report; every sub-agent stays on `STRIX_LLM`. Unset, the root agent runs on
+  `STRIX_LLM` too. The `--root-model` flag sets it for a single run.
+</ParamField>
+
+<ParamField path="ROOT_LLM_API_KEY" type="string">
+  API key for the root agent. Defaults to `LLM_API_KEY`. Set it without
+  `STRIX_ROOT_LLM` to run the root agent on `STRIX_LLM` under a second key, for
+  example a separate OpenRouter key with its own limits.
+</ParamField>
+
+<ParamField path="STRIX_ROOT_REASONING_EFFORT" type="string">
+  Reasoning effort for the root agent. Takes the same values as
+  `STRIX_REASONING_EFFORT` and defaults to it.
+</ParamField>
+
+<ParamField path="STRIX_ROOT_LLM_INPUT_COST_PER_MTOK" type="number">
+  Price per 1M input tokens in USD for the root agent. Use it when LiteLLM
+  can't price the root model.
+</ParamField>
+
+<ParamField path="STRIX_ROOT_LLM_OUTPUT_COST_PER_MTOK" type="number">
+  Price per 1M output tokens in USD for the root agent.
+</ParamField>
+
+<ParamField path="STRIX_ROOT_LLM_CACHED_INPUT_COST_PER_MTOK" type="number">
+  Price per 1M cached input tokens in USD for the root agent. If unset, cached
+  tokens use the root input price.
+</ParamField>
+
+<Note>
+  The root model shares `LLM_API_BASE`, `LLM_EXTRA_HEADERS` and `LLM_EXTRA_BODY`
+  with `STRIX_LLM`, so both must be reachable at the same endpoint: the same
+  provider, a gateway such as OpenRouter, or two hosted providers with no
+  `LLM_API_BASE` set. A `chatgpt/` subscription model cannot be paired with an
+  API-key model. Root spend counts toward `--max-budget`. Once any
+  `*_COST_PER_MTOK` price is set, the root agent is priced from the
+  `STRIX_ROOT_LLM_*` prices when they are set, agents on `STRIX_LLM` from the
+  `STRIX_LLM_*` prices when they are set, and every other agent from LiteLLM's
+  price map in place of the provider-reported cost. If the root agent runs on a
+  different model, set its prices as well.
+</Note>
+
 <ParamField path="STRIX_API_TYPE" type="string">
   Select the OpenAI API path for the model: `responses` or `chat_completions`.
   By default the model decides: Responses when LiteLLM's model catalog lists
