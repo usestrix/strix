@@ -106,7 +106,12 @@ async def preflight_model_connection(
     settings: Settings | None = None,
 ) -> None:
     """Verify the configured model route before starting a scan."""
-    from strix.config.models import StrixProvider, configure_sdk_model_defaults
+    from strix.config.models import (
+        StrixProvider,
+        configure_sdk_model_defaults,
+        provider_for_model,
+        resolve_root_model,
+    )
 
     resolved_settings = load_settings() if settings is None else settings
     check_header_safe_credentials(resolved_settings)
@@ -120,6 +125,23 @@ async def preflight_model_connection(
         timeout=resolved_settings.llm.preflight_timeout,
         api_base_setting="LLM_API_BASE",
     )
+
+    llm = resolved_settings.llm
+    root_model = ""
+    try:
+        root_model = resolve_root_model(model_name, resolved_settings)
+        if not root_model:
+            return
+        await preflight_request(
+            provider_for_model(root_model, resolved_settings).get_model(root_model),
+            model_name=root_model,
+            extra_headers=llm.extra_headers,
+            extra_body=llm.extra_body,
+            timeout=llm.preflight_timeout,
+            api_base_setting="LLM_API_BASE",
+        )
+    except Exception as exc:
+        raise ModelConnectionError(root_model or model_name, exc) from exc
 
 
 async def preflight_request(

@@ -30,6 +30,9 @@ class LlmSettings(BaseSettings):
     model_config = _BASE_CONFIG
 
     model: str | None = Field(default=None, alias="STRIX_LLM")
+    # The root agent's own model, on the same provider and connection as
+    # ``STRIX_LLM``; sub-agents stay on ``STRIX_LLM``.
+    root_model: str | None = Field(default=None, alias="STRIX_ROOT_LLM")
     api_type: ApiType | None = Field(
         default=None,
         validation_alias=AliasChoices("STRIX_API_TYPE", "STRIX_FORCE_API"),
@@ -69,6 +72,19 @@ class LlmSettings(BaseSettings):
     )
     cached_input_cost_per_mtok: float | None = Field(
         default=None, ge=0, allow_inf_nan=False, alias="STRIX_LLM_CACHED_INPUT_COST_PER_MTOK"
+    )
+    # The same three prices for ``STRIX_ROOT_LLM``.
+    root_input_cost_per_mtok: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False, alias="STRIX_ROOT_LLM_INPUT_COST_PER_MTOK"
+    )
+    root_output_cost_per_mtok: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False, alias="STRIX_ROOT_LLM_OUTPUT_COST_PER_MTOK"
+    )
+    root_cached_input_cost_per_mtok: float | None = Field(
+        default=None,
+        ge=0,
+        allow_inf_nan=False,
+        alias="STRIX_ROOT_LLM_CACHED_INPUT_COST_PER_MTOK",
     )
     force_required_tool_choice: bool = Field(
         default=False,

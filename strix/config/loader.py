@@ -175,6 +175,8 @@ def _drop_stale_llm_connection(env_block: dict[str, Any]) -> dict[str, Any]:
     if not changed:
         return env_block
     stale = {alias for aliases in linked_aliases for alias in aliases}
+    # The saved root model belonged to the old connection; the reverse does not hold.
+    stale.update(a.upper() for a in _aliases_for(LlmSettings.model_fields["root_model"]))
     return {k: v for k, v in env_block.items() if k not in stale}
 
 

@@ -25,6 +25,7 @@ from openai import (
 from strix.config import codex
 from strix.config.models import provider_quota_pause
 from strix.core.hooks import (
+    SUBAGENT_CONTEXT_KEY,
     SUBAGENT_TURN_LIMITS_KEY,
     TURN_LIMIT_KEY,
     BudgetExceededError,
@@ -140,6 +141,8 @@ async def _compact_session(
         instructions=_agent_instructions(agent),
         tools_text=_agent_tools_text(agent),
         force=force,
+        # The root agent's model has its own route, not the process-wide one.
+        provider=run_config.model_provider,
     )
 
 
@@ -1198,6 +1201,7 @@ async def _start_child_runner(
     child_ctx[TURN_LIMIT_KEY] = skill_turn_limit(
         skills, parent_ctx.get(SUBAGENT_TURN_LIMITS_KEY) or {}
     )
+    child_ctx.update(parent_ctx.get(SUBAGENT_CONTEXT_KEY) or {})
 
     async def _child_loop() -> None:
         # A budget stop is a clean scan-wide shutdown, not a child failure: the

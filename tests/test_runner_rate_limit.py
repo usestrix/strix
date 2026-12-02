@@ -39,6 +39,7 @@ async def test_persistent_rate_limit_stops_gracefully(
         action_approvals=ActionApprovalSettings(),
         llm=types.SimpleNamespace(
             model="openai/gpt-4o",
+            root_model=None,
             reasoning_effort="high",
             force_required_tool_choice=False,
             parallel_tool_calls=False,

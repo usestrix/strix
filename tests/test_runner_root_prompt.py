@@ -9,7 +9,7 @@ from __future__ import annotations
 import importlib
 import os
 import types
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -25,6 +25,7 @@ from strix.config.models import _split_cached_prefix
 from strix.config.settings import ActionApprovalSettings
 from strix.core import runner
 from strix.core.agents import AgentCoordinator
+from strix.core.hooks import LLM_MODEL_KEY, SUBAGENT_CONTEXT_KEY
 from strix.core.inputs import make_model_settings
 from strix.runtime import session_manager
 from strix.tools.load_skill.tool import load_skill
@@ -61,6 +62,7 @@ def _patch_engine_scaffold(
         action_approvals=ActionApprovalSettings(),
         llm=types.SimpleNamespace(
             model="openai/gpt-4o",
+            root_model=None,
             reasoning_effort="high",
             force_required_tool_choice=False,
             parallel_tool_calls=False,
@@ -317,6 +319,50 @@ async def test_unknown_tool_calls_are_returned_to_the_model(
     )
 
     assert captured["run_config"].tool_not_found_behavior == "return_error_to_model"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("root_model", [None, "openai/gpt-4.1"])
+async def test_root_model_runs_the_root_alone_on_that_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, root_model: str | None
+) -> None:
+    _patch_engine_scaffold(monkeypatch, tmp_path, {})
+    llm = cast("Any", runner).load_settings().llm
+    llm.root_model = root_model
+    llm.api_type = llm.api_base = None
+    monkeypatch.setattr(runner, "model_supports_images", lambda model: model == root_model)
+    root: dict[str, Any] = {}
+    spawned: dict[str, Any] = {}
+
+    async def _start_child_agent(**kwargs: Any) -> dict[str, Any]:
+        spawned.update(kwargs)
+        return {"success": True}
+
+    async def _spawn_then_stop(*_args: Any, **kwargs: Any) -> None:
+        root.update(kwargs)
+        await kwargs["context"]["spawn_child_agent"](name="Recon")
+        raise _make_rate_limit_error()
+
+    monkeypatch.setattr(runner, "start_child_agent", _start_child_agent)
+    monkeypatch.setattr(runner, "run_agent_loop", _spawn_then_stop)
+
+    await runner.run_strix_scan(
+        scan_config={"targets": [], "scan_mode": "deep"},
+        scan_id="scan-root-model",
+        image="img",
+        coordinator=AgentCoordinator(),
+    )
+
+    expected = root_model or "openai/gpt-4o"
+    assert root["run_config"].model == root["context"][LLM_MODEL_KEY] == expected
+    assert root["context"]["supports_images"] is bool(root_model)
+    # Sub-agents stay on STRIX_LLM and get its values in place of the root's.
+    assert spawned["run_config"].model == "openai/gpt-4o"
+    assert root["context"][SUBAGENT_CONTEXT_KEY] == {
+        LLM_MODEL_KEY: "openai/gpt-4o",
+        "supports_images": False,
+    }
+    assert (root["run_config"] is spawned["run_config"]) is (root_model is None)
 
 
 @pytest.mark.parametrize("interactive", [False, True])

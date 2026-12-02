@@ -588,7 +588,9 @@ class StrixProvider(MultiProvider):
 
     ``api_key``/``base_url`` bind every route this provider resolves to one
     endpoint, for a secondary model (the dedupe judge) whose endpoint differs
-    from the main model's process-wide defaults.
+    from the main model's process-wide defaults. ``use_responses`` picks the
+    Responses API or chat completions for this provider alone, for a model (the
+    root agent's) that needs the other one from the main model's.
     """
 
     def __init__(
@@ -596,14 +598,18 @@ class StrixProvider(MultiProvider):
         *,
         api_key: str | None = None,
         base_url: str | None = None,
+        use_responses: bool | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(
             openai_api_key=api_key,
             openai_base_url=base_url,
-            # A custom endpoint is OpenAI-compatible, i.e. chat completions; the
-            # global default is the main model's and may say otherwise.
-            openai_use_responses=False if base_url else None,
+            # Unless the caller chose, a custom endpoint is OpenAI-compatible,
+            # i.e. chat completions; the global default is the main model's and
+            # may say otherwise.
+            openai_use_responses=(
+                use_responses if use_responses is not None else (False if base_url else None)
+            ),
             **kwargs,
         )
         self._override_api_key = api_key
@@ -776,6 +782,43 @@ def _catalog_supported_endpoints(model_name: str) -> list[str]:
     entry = _catalog_entry(model_name)
     endpoints = entry.get("supported_endpoints") if entry else None
     return [str(e) for e in endpoints] if isinstance(endpoints, list) else []
+
+
+def resolve_root_model(main_model: str, settings: Settings, override: str | None = None) -> str:
+    """The root agent's model when it differs from ``main_model``, else ``""``.
+
+    The root is called with the main model's key, base URL and extra request
+    fields, so it has to be on the same provider. ``override`` is used in place
+    of ``STRIX_ROOT_LLM``.
+    """
+    name = (override or settings.llm.root_model or "").strip()
+    if not name or name == main_model.strip():
+        return ""
+    # Behind one LLM_API_BASE every model goes to that endpoint, whatever its prefix.
+    same_endpoint = bool(settings.llm.api_base) and not (
+        codex.subscription_model(name) or codex.subscription_model(main_model)
+    )
+    if not same_endpoint and _credentials_route(name) != _credentials_route(main_model):
+        raise ValueError(
+            f"STRIX_ROOT_LLM={name} is on a different provider than STRIX_LLM={main_model}. "
+            "The root model uses the main model's key and endpoint, so both must be on "
+            "the same provider."
+        )
+    return name
+
+
+def provider_for_model(model_name: str, settings: Settings) -> StrixProvider:
+    """Provider for a second model, which may need the other API from the main model's."""
+    return StrixProvider(use_responses=resolve_api_type(model_name, settings) == "responses")
+
+
+def _credentials_route(model_name: str) -> str:
+    """Whose credentials a model is called with: the subscription's or a provider's."""
+    name = model_name.strip().lower().removeprefix("litellm/")
+    if codex.subscription_model(name):
+        return "chatgpt"
+    prefix, _, rest = name.partition("/")
+    return prefix if rest else "openai"
 
 
 def _mirror_api_key_to_provider_env(model_name: str | None, api_key: str) -> None:
