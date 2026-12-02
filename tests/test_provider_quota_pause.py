@@ -10,6 +10,9 @@ import httpx
 import pytest
 from openai import APIStatusError, PermissionDeniedError, RateLimitError
 
+from strix.config import load_settings
+from strix.config.models import provider_quota_pause
+from strix.config.settings import Settings
 from strix.core import execution
 from strix.core.agents import AgentCoordinator, BudgetPolicy
 from strix.core.execution import run_agent_loop
@@ -155,6 +158,31 @@ def test_wrapped_error_is_classified() -> None:
         assert classify_provider_failure(outer) == "provider_quota"
 
 
+@pytest.fixture
+def opted_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = load_settings()
+    monkeypatch.setattr(
+        "strix.config.models.load_settings",
+        lambda: settings.model_copy(
+            update={"llm": settings.llm.model_copy(update={"pause_on_provider_quota": True})}
+        ),
+    )
+
+
+def test_pausing_is_off_unless_opted_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    exc = _status_error(RateLimitError, 429, {"code": "insufficient_quota"})
+    assert classify_provider_failure(exc) == "provider_quota"
+    monkeypatch.delenv("STRIX_PAUSE_ON_PROVIDER_QUOTA", raising=False)
+    assert Settings().llm.pause_on_provider_quota is False
+    assert provider_quota_pause(exc) is None
+
+
+@pytest.mark.usefixtures("opted_in")
+def test_opting_in_pauses_on_an_exhausted_account() -> None:
+    exc = _status_error(RateLimitError, 429, {"code": "insufficient_quota"})
+    assert provider_quota_pause(exc) == "provider_quota"
+
+
 async def _coordinator(*agents: str) -> AgentCoordinator:
     coordinator = AgentCoordinator()
     for index, agent_id in enumerate(agents):
@@ -277,6 +305,7 @@ async def _until(predicate: Callable[[], bool], timeout: float = 5.0) -> None:
     await asyncio.wait_for(poll(), timeout)
 
 
+@pytest.mark.usefixtures("opted_in")
 @pytest.mark.parametrize("budget_policy", ["stop", "pause"])
 async def test_scan_pauses_on_quota_and_finishes_after_it_is_restored(
     tmp_path: Path,
@@ -360,6 +389,43 @@ async def test_restarting_a_quota_paused_scan_puts_parked_agents_back_to_work() 
     assert not await restored.clear_restored_provider_pause()
 
 
+async def test_scan_fails_on_quota_as_before_when_not_opted_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state: dict[str, Any] = {"broke": True, "attempts": []}
+    coordinator = AgentCoordinator()
+    hooks = ReportUsageHooks(model="test-model", max_budget_usd=None)
+
+    class _Runner:
+        @staticmethod
+        def run_streamed(*_args: Any, context: dict[str, Any], hooks: Any, **_kw: Any) -> Any:
+            return _QuotaStream(state, hooks, context, coordinator)
+
+    monkeypatch.setattr(execution, "Runner", _Runner)
+    monkeypatch.setattr(execution, "_compact_session", _noop_compact)
+    monkeypatch.setattr(execution, "_transient_model_retry_delay", lambda _attempt: 0.0)
+    monkeypatch.setattr("strix.core.hooks.get_global_report_state", lambda: None)
+
+    await coordinator.register("root", "root", None)
+    with pytest.raises(RateLimitError):
+        await run_agent_loop(
+            agent=MagicMock(),
+            initial_input=[],
+            run_config=MagicMock(),
+            context={"agent_id": "root", "parent_id": None, "coordinator": coordinator},
+            max_turns=50,
+            coordinator=coordinator,
+            agent_id="root",
+            interactive=False,
+            session=open_agent_session("root", tmp_path / "agents.sqlite"),
+            hooks=hooks,
+        )
+    assert coordinator.pause_reason is None
+    assert coordinator.statuses["root"] == "failed"
+    assert len(state["attempts"]) > 1
+
+
+@pytest.mark.usefixtures("opted_in")
 async def test_restarted_agent_reads_messages_queued_while_it_was_parked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

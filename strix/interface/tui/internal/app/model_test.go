@@ -1225,6 +1225,25 @@ func TestBudgetPauseShowsOneWarningToastUntilResumed(t *testing.T) {
 	}
 }
 
+func TestProviderQuotaPauseNamesTheProviderAccount(t *testing.T) {
+	model := New(nil)
+	model.width = 120
+	model.snapshot.Agents = []protocol.Agent{{
+		ID: "root", Name: "Strix", Status: "budget_paused",
+		ErrorMessage: "LLM provider account is out of quota or credits: insufficient_quota",
+	}}
+	if cmd := model.notifyBudgetPause(); cmd == nil {
+		t.Fatal("expected a toast command on a provider pause")
+	}
+	if !strings.Contains(model.toast, "LLM provider account is out of quota or credits") {
+		t.Fatalf("toast %q does not name the provider account", model.toast)
+	}
+	status := ansi.Strip(model.statusView(120))
+	if strings.Contains(status, "Budget limit reached") || !strings.Contains(status, "insufficient_quota") {
+		t.Fatalf("status bar does not show the provider error: %s", status)
+	}
+}
+
 func TestStatsViewShowsSubscription(t *testing.T) {
 	model := New(nil)
 	model.snapshot.Model = "gpt-5"
