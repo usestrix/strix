@@ -78,6 +78,25 @@ def test_resume_remounts_a_clone_after_the_temp_dir_changes(
     assert [source["source_path"] for source in args.local_sources] == [str(clone)]
 
 
+def test_resume_remounts_a_clone_in_a_symlinked_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    temp = tmp_path / "tmp"
+    clone = tmp_path / "cache" / "run_1" / "repo"
+    clone.mkdir(parents=True)
+    temp.mkdir()
+    (temp / "strix_repos").symlink_to(tmp_path / "cache", target_is_directory=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+
+    args = _resume(
+        tmp_path, monkeypatch, targets_info=[_repository(temp / "strix_repos" / "run_1" / "repo")]
+    )
+
+    assert args.targets_info[0]["details"]["cloned_repo_path"] == str(
+        temp / "strix_repos" / "run_1" / "repo"
+    )
+
+
 def test_resume_rejects_a_workspace_mount_other_than_the_run_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

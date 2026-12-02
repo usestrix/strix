@@ -1555,12 +1555,16 @@ def stage_api_specs(targets_info: list[dict[str, Any]], run_name: str) -> list[d
 
 
 def is_run_clone_path(path: Path, run_name: str) -> bool:
-    """True when ``path`` resolves to a directory below a ``strix_repos/<run_name>`` clone root.
+    """True when ``path`` resolves to a directory inside this run's clone root.
 
-    The temp directory itself is not compared, so a run stays resumable after TMPDIR changes.
+    The root is matched by its ``strix_repos/<run_name>`` name, so a run stays resumable
+    after TMPDIR changes, or by the current temp location, so a symlinked cache works.
     """
-    parents = path.resolve().parts[:-1]
-    return any(pair == ("strix_repos", run_name) for pair in pairwise(parents))
+    resolved = path.resolve()
+    if any(pair == ("strix_repos", run_name) for pair in pairwise(resolved.parts[:-1])):
+        return True
+    root = (Path(tempfile.gettempdir()) / "strix_repos" / run_name).resolve()
+    return resolved != root and resolved.is_relative_to(root)
 
 
 def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None) -> str:
