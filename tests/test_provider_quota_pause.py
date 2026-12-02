@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
+from litellm.litellm_core_utils.exception_mapping_utils import exception_type
 from openai import APIStatusError, PermissionDeniedError, RateLimitError
 
 from strix.config import load_settings
@@ -156,6 +157,31 @@ def test_wrapped_error_is_classified() -> None:
             raise RuntimeError("model call failed") from inner
     except RuntimeError as outer:
         assert classify_provider_failure(outer) == "provider_quota"
+
+
+def _litellm_mapped(code: str, message: str) -> BaseException:
+    """The error LiteLLM raises after mapping an OpenAI 429, as the scan sees it."""
+    original = _status_error(RateLimitError, 429, {"message": message, "code": code, "type": code})
+    try:
+        try:
+            raise original
+        except RateLimitError as caught:
+            exception_type(  # type: ignore[no-untyped-call]
+                model="gpt-4o", original_exception=caught, custom_llm_provider="openai"
+            )
+    except Exception as mapped:  # noqa: BLE001
+        return mapped
+    raise AssertionError("LiteLLM did not map the error")
+
+
+def test_litellm_mapped_openai_errors_keep_their_meaning() -> None:
+    out_of_credits = _litellm_mapped(
+        "insufficient_quota",
+        "You exceeded your current quota, please check your plan and billing details.",
+    )
+    throttled = _litellm_mapped("rate_limit_exceeded", "Rate limit reached for gpt-4o on TPM.")
+    assert classify_provider_failure(out_of_credits) == "provider_quota"
+    assert classify_provider_failure(throttled) is None
 
 
 @pytest.fixture
