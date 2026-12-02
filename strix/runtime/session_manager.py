@@ -87,7 +87,9 @@ def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any
             continue
         resolved = Path(host_path).expanduser().resolve()
         target = f"{_WORKSPACE_ROOT}/{ws_subdir}"
-        read_only = bool(src.get("read_only"))
+        # A source inside the run records must not let the sandbox edit them.
+        in_run_records = resolved.is_relative_to(runs_base_dir().resolve())
+        read_only = bool(src.get("read_only")) or in_run_records
         bind_mounts.append({"source": str(resolved), "target": target, "read_only": read_only})
         if src.get("protect_metadata") and not read_only:
             bind_mounts.extend(_metadata_mounts(resolved, target))

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -1553,9 +1554,13 @@ def stage_api_specs(targets_info: list[dict[str, Any]], run_name: str) -> list[d
     ]
 
 
-def repo_clone_root(run_name: str) -> Path:
-    """The only directory a run clones repositories into."""
-    return (Path(tempfile.gettempdir()) / "strix_repos" / run_name).resolve()
+def is_run_clone_path(path: Path, run_name: str) -> bool:
+    """True when ``path`` resolves to a directory below a ``strix_repos/<run_name>`` clone root.
+
+    The temp directory itself is not compared, so a run stays resumable after TMPDIR changes.
+    """
+    parents = path.resolve().parts[:-1]
+    return any(pair == ("strix_repos", run_name) for pair in pairwise(parents))
 
 
 def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None) -> str:
@@ -1565,7 +1570,7 @@ def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None)
     if git_executable is None:
         raise FileNotFoundError("Git executable not found in PATH")
 
-    temp_dir = repo_clone_root(run_name)
+    temp_dir = Path(tempfile.gettempdir()) / "strix_repos" / run_name
     temp_dir.mkdir(parents=True, exist_ok=True)
 
     if dest_name:
