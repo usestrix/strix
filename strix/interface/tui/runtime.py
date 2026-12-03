@@ -97,6 +97,7 @@ class GoTuiRuntime:
             "targets": self.args.targets_info,
             "user_instructions": self.args.instruction or "",
             "run_name": self.args.run_name,
+            "subagent_model": getattr(self.args, "subagent_model", None),
             "diff_scope": self.args.diff_scope,
             "scan_mode": self.args.scan_mode,
             "non_interactive": False,

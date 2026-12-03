@@ -22,9 +22,11 @@ from strix.agents.prompt import render_scope_prompt, render_system_prompt
 from strix.config import codex, load_settings
 from strix.config.models import (
     StrixProvider,
+    configure_non_subscription_model_env,
     configure_sdk_api_route,
     configure_sdk_model_defaults,
     model_supports_images,
+    resolve_api_type,
     supports_strict_tool_schemas,
     uses_chat_completions_tool_schema,
 )
@@ -241,6 +243,7 @@ async def run_strix_scan(
     status_sink: StatusSink | None = None,
     mcp_connection_requests: list[McpConnectionRequest] | None = None,
     mcp_status_sink: McpStatusSink | None = None,
+    subagent_model: str | None = None,
     action_approvals: ActionApprovalSettings | None = None,
     approval_event_sink: ApprovalEventSink | None = None,
     root_finish_tool: Tool = finish_scan,
@@ -340,6 +343,21 @@ async def run_strix_scan(
     supports_images = model_supports_images(resolved_model)
     if not supports_images:
         logger.info("Leaving out image tools: %s does not accept images", resolved_model)
+
+    raw_subagent_model = (subagent_model or scan_config.get("subagent_model") or "").strip()
+    effective_subagent_model = raw_subagent_model or resolved_model
+    if effective_subagent_model != resolved_model:
+        if not codex.subscription_model(effective_subagent_model):
+            configure_non_subscription_model_env(effective_subagent_model, settings)
+        child_chat_completions_tools = uses_chat_completions_tool_schema(
+            effective_subagent_model, settings
+        )
+        child_strict_tool_schemas = supports_strict_tool_schemas(effective_subagent_model)
+        child_supports_images = model_supports_images(effective_subagent_model)
+    else:
+        child_chat_completions_tools = chat_completions_tools
+        child_strict_tool_schemas = strict_tool_schemas
+        child_supports_images = supports_images
 
     if budget_policy not in ("stop", "pause"):
         raise ValueError(f"unknown budget_policy: {budget_policy!r}")
@@ -475,9 +493,14 @@ async def run_strix_scan(
             extra_headers=settings.llm.extra_headers,
             extra_body=settings.llm.extra_body,
         )
+        root_use_responses = (
+            None
+            if codex.subscription_model(resolved_model)
+            else resolve_api_type(resolved_model, settings) == "responses"
+        )
         run_config = RunConfig(
             model=resolved_model,
-            model_provider=StrixProvider(),
+            model_provider=StrixProvider(openai_use_responses=root_use_responses),
             model_settings=model_settings,
             sandbox=SandboxRunConfig(client=bundle["client"], session=bundle["session"]),
             trace_include_sensitive_data=False,
@@ -485,6 +508,38 @@ async def run_strix_scan(
             # error: hand it back as a tool result so the agent can correct itself.
             tool_not_found_behavior="return_error_to_model",
         )
+        if effective_subagent_model != resolved_model:
+            child_is_subscription = bool(codex.subscription_model(effective_subagent_model))
+            child_use_responses = (
+                None
+                if child_is_subscription
+                else resolve_api_type(effective_subagent_model, settings) == "responses"
+            )
+            child_provider = StrixProvider(
+                api_key=None if child_is_subscription else settings.llm.api_key,
+                base_url=None if child_is_subscription else settings.llm.api_base,
+                openai_use_responses=child_use_responses,
+            )
+            child_model_settings = make_model_settings(
+                settings.llm.reasoning_effort,
+                model_name=effective_subagent_model,
+                force_required_tool_choice=settings.llm.force_required_tool_choice,
+                parallel_tool_calls=settings.llm.parallel_tool_calls,
+                request_timeout=settings.llm.timeout,
+                prompt_cache=settings.llm.prompt_cache,
+                extra_headers=settings.llm.extra_headers,
+                extra_body=settings.llm.extra_body,
+            )
+            child_run_config = RunConfig(
+                model=effective_subagent_model,
+                model_provider=child_provider,
+                model_settings=child_model_settings,
+                sandbox=SandboxRunConfig(client=bundle["client"], session=bundle["session"]),
+                trace_include_sensitive_data=False,
+                tool_not_found_behavior="return_error_to_model",
+            )
+        else:
+            child_run_config = run_config
         hooks = ReportUsageHooks(
             model=resolved_model,
             max_budget_usd=max_budget_usd,
@@ -610,10 +665,11 @@ async def run_strix_scan(
             is_diff_scoped=is_diff_scoped,
             interactive=interactive,
             parallel_tool_calls=settings.llm.parallel_tool_calls,
-            chat_completions_tools=chat_completions_tools,
-            strict_tool_schemas=strict_tool_schemas,
+            chat_completions_tools=child_chat_completions_tools,
+            strict_tool_schemas=child_strict_tool_schemas,
             system_prompt_context=scope_context,
-            supports_images=supports_images,
+            subagent_model=raw_subagent_model or None,
+            supports_images=child_supports_images,
             report_tool=report_tool,
             coverage_tools=coverage_tools,
             proxy_tools=proxy,
@@ -626,7 +682,7 @@ async def run_strix_scan(
                 factory=child_agent_builder,
                 agents_db_path=agents_db,
                 sessions_to_close=sessions_to_close,
-                run_config=run_config,
+                run_config=child_run_config,
                 max_turns=max_turns,
                 interactive=interactive,
                 event_sink=event_sink,
@@ -662,7 +718,7 @@ async def run_strix_scan(
                 factory=child_agent_builder,
                 agents_db_path=agents_db,
                 sessions_to_close=sessions_to_close,
-                run_config=run_config,
+                run_config=child_run_config,
                 max_turns=max_turns,
                 interactive=interactive,
                 parent_ctx=context,

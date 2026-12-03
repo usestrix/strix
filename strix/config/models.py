@@ -596,14 +596,18 @@ class StrixProvider(MultiProvider):
         *,
         api_key: str | None = None,
         base_url: str | None = None,
+        openai_use_responses: bool | None = None,
         **kwargs: Any,
     ) -> None:
+        use_responses = (
+            openai_use_responses
+            if openai_use_responses is not None
+            else (False if base_url else None)
+        )
         super().__init__(
             openai_api_key=api_key,
             openai_base_url=base_url,
-            # A custom endpoint is OpenAI-compatible, i.e. chat completions; the
-            # global default is the main model's and may say otherwise.
-            openai_use_responses=False if base_url else None,
+            openai_use_responses=use_responses,
             **kwargs,
         )
         self._override_api_key = api_key
@@ -724,6 +728,21 @@ DEFAULT_MODEL_RETRY = ModelRetrySettings(
 )
 
 
+def configure_non_subscription_model_env(model_name: str, settings: Settings) -> None:
+    """Configure LiteLLM/OpenAI key, base URL, and headers for an API-key model."""
+    llm = settings.llm
+    _configure_litellm_compatibility()
+    _configure_attribution(model_name)
+    if llm.api_key:
+        set_default_openai_key(llm.api_key, use_for_tracing=False)
+        _configure_litellm_default("api_key", llm.api_key)
+        _mirror_api_key_to_provider_env(model_name, llm.api_key)
+    if llm.api_base:
+        os.environ["OPENAI_BASE_URL"] = llm.api_base
+        _configure_litellm_default("api_base", llm.api_base)
+    _configure_extra_headers(llm)
+
+
 def configure_sdk_model_defaults(settings: Settings) -> None:
     """Apply Strix config to SDK-native defaults."""
     llm = settings.llm
@@ -735,17 +754,8 @@ def configure_sdk_model_defaults(settings: Settings) -> None:
         request_log.register_sink(record_llm_request)
     if codex.subscription_model(llm.model):
         return
-    _configure_litellm_compatibility()
-    _configure_attribution(llm.model)
-    if llm.api_key:
-        set_default_openai_key(llm.api_key, use_for_tracing=False)
-        _configure_litellm_default("api_key", llm.api_key)
-        _mirror_api_key_to_provider_env(llm.model, llm.api_key)
-    if llm.api_base:
-        os.environ["OPENAI_BASE_URL"] = llm.api_base
-        _configure_litellm_default("api_base", llm.api_base)
+    configure_non_subscription_model_env(llm.model or "", settings)
     configure_sdk_api_route(llm.model or "", settings)
-    _configure_extra_headers(llm)
 
 
 def configure_sdk_api_route(model_name: str, settings: Settings) -> None:
