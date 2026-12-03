@@ -40,7 +40,6 @@ from strix.core.action_approvals import (
 )
 from strix.core.agents import AgentCoordinator, BudgetPolicy
 from strix.core.execution import (
-    ChildModel,
     respawn_subagents,
     run_agent_loop,
 )
@@ -665,24 +664,22 @@ async def run_strix_scan(
         # Each effort model has its own tool-schema dialect, image input and API
         # route. The main model gets an entry too, so a sub-agent given it by
         # effort is saved with it and stays on it when a resume changes the main model.
-        child_models: dict[str, ChildModel] = {}
+        # Each entry is the factory, the run config and the context values for it.
+        child_models: dict[str, tuple[Any, RunConfig, dict[str, Any]]] = {}
         for effort_model in resolved_effort_models:
             if effort_model in child_models:
                 continue
             effort_supports_images = model_supports_images(effort_model)
-            child_models[effort_model] = ChildModel(
-                factory=child_factory_for(
+            child_models[effort_model] = (
+                child_factory_for(
                     chat_completions_tools=uses_chat_completions_tool_schema(
                         effort_model, settings
                     ),
                     strict_tool_schemas=supports_strict_tool_schemas(effort_model),
                     supports_images=effort_supports_images,
                 ),
-                run_config=run_config_for(effort_model),
-                context={
-                    LLM_MODEL_KEY: effort_model,
-                    "supports_images": effort_supports_images,
-                },
+                run_config_for(effort_model),
+                {LLM_MODEL_KEY: effort_model, "supports_images": effort_supports_images},
             )
 
         async def spawn_child_agent(*, effort: int | None = None, **kwargs: Any) -> dict[str, Any]:

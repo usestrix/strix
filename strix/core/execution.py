@@ -9,7 +9,7 @@ import logging
 import re
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import cache
 from typing import TYPE_CHECKING, Any, cast
 
@@ -394,18 +394,6 @@ async def _run_agent_loop(
             )
 
 
-@dataclass(frozen=True)
-class ChildModel:
-    """What a sub-agent on one effort model is built and run with.
-
-    ``context`` holds the values its context gets in place of the root's.
-    """
-
-    factory: Any
-    run_config: RunConfig
-    context: dict[str, Any]
-
-
 async def spawn_child_agent(
     *,
     coordinator: AgentCoordinator,
@@ -423,13 +411,15 @@ async def spawn_child_agent(
     event_sink: StreamEventSink | None = None,
     hooks: RunHooks[dict[str, Any]] | None = None,
     model: str | None = None,
-    child_models: Mapping[str, ChildModel] | None = None,
+    child_models: Mapping[str, tuple[Any, RunConfig, dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Start a sub-agent on ``factory`` and ``run_config``.
 
-    ``model`` names an entry of ``child_models`` to build and run it with
-    instead, whichever model its parent runs on. Only a caller that names no
-    model leaves a child of a sub-agent on its parent's model.
+    ``model`` names an entry of ``child_models`` to use instead, whichever
+    model its parent runs on: the factory and run config for that model, and
+    the values its context gets in place of the ones copied from its parent.
+    Only a caller that names no model leaves a child of a sub-agent on its
+    parent's model.
     """
     parent_id = parent_ctx.get("agent_id")
     if not isinstance(parent_id, str):
@@ -437,8 +427,9 @@ async def spawn_child_agent(
 
     model = model or parent_ctx.get(LLM_MODEL_KEY)
     child_model = (child_models or {}).get(model or "")
+    child_context: dict[str, Any] | None = None
     if child_model is not None:
-        factory = child_model.factory
+        factory, run_config, child_context = child_model
 
     child_id = uuid.uuid4().hex[:8]
     child_agent = factory(name=name, skills=skills)
@@ -475,7 +466,7 @@ async def spawn_child_agent(
         ),
         event_sink=event_sink,
         hooks=hooks,
-        child_model=child_model,
+        child_context=child_context,
     )
 
     return {
@@ -500,7 +491,7 @@ async def respawn_subagents(
     root_id: str,
     event_sink: StreamEventSink | None = None,
     hooks: RunHooks[dict[str, Any]] | None = None,
-    child_models: Mapping[str, ChildModel] | None = None,
+    child_models: Mapping[str, tuple[Any, RunConfig, dict[str, Any]]] | None = None,
 ) -> None:
     async with coordinator._lock:
         agents_snapshot = [
@@ -546,14 +537,18 @@ async def respawn_subagents(
                     name,
                     md["model"],
                 )
-            child_factory = child_model.factory if child_model is not None else factory
+            child_factory, child_run_config, child_context = child_model or (
+                factory,
+                run_config,
+                None,
+            )
             child_agent = child_factory(name=name, skills=child_skills)
             await _start_child_runner(
                 parent_ctx=parent_ctx,
                 coordinator=coordinator,
                 agents_db_path=agents_db_path,
                 sessions_to_close=sessions_to_close,
-                run_config=run_config,
+                run_config=child_run_config,
                 max_turns=max_turns,
                 interactive=interactive,
                 child_agent=child_agent,
@@ -566,7 +561,7 @@ async def respawn_subagents(
                 start_parked=start_parked,
                 event_sink=event_sink,
                 hooks=hooks,
-                child_model=child_model,
+                child_context=child_context,
             )
             logger.info(
                 "respawned %s (%s) parent=%s task_len=%d",
@@ -1228,7 +1223,7 @@ async def _start_child_runner(
     start_parked: bool = False,
     event_sink: StreamEventSink | None = None,
     hooks: RunHooks[dict[str, Any]] | None = None,
-    child_model: ChildModel | None = None,
+    child_context: dict[str, Any] | None = None,
 ) -> None:
     session = open_agent_session(child_id, agents_db_path)
     sessions_to_close.append(session)
@@ -1241,10 +1236,8 @@ async def _start_child_runner(
     child_ctx[TURN_LIMIT_KEY] = skill_turn_limit(
         skills, parent_ctx.get(SUBAGENT_TURN_LIMITS_KEY) or {}
     )
-    if child_model is not None:
-        # These replace what the copied context says about the parent's model.
-        run_config = child_model.run_config
-        child_ctx.update(child_model.context)
+    # These replace what the copied context says about the parent's model.
+    child_ctx.update(child_context or {})
 
     async def _child_loop() -> None:
         # A budget stop is a clean scan-wide shutdown, not a child failure: the

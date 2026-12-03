@@ -23,7 +23,7 @@ from strix.config.models import (
 from strix.config.settings import LlmSettings, Settings
 from strix.core import execution
 from strix.core.agents import AgentCoordinator
-from strix.core.execution import ChildModel, respawn_subagents, spawn_child_agent
+from strix.core.execution import respawn_subagents, spawn_child_agent
 from strix.core.hooks import LLM_MODEL_KEY, ReportUsageHooks
 from strix.interface import scan_setup
 from strix.report import usage as usage_module
@@ -237,11 +237,11 @@ async def test_the_effort_reaches_the_spawner_and_the_reply_names_no_model() -> 
 # --- running a child on its model ------------------------------------------------
 
 
-def _child_model(name: str) -> ChildModel:
-    return ChildModel(
-        factory=lambda **_kwargs: f"agent-on-{name}",
-        run_config=RunConfig(model=name),
-        context={LLM_MODEL_KEY: name, "supports_images": name == HIGH},
+def _child_model(name: str) -> tuple[Any, RunConfig, dict[str, Any]]:
+    return (
+        lambda **_kwargs: f"agent-on-{name}",
+        RunConfig(model=name),
+        {LLM_MODEL_KEY: name, "supports_images": name == HIGH},
     )
 
 

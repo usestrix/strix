@@ -391,9 +391,9 @@ async def test_effort_models_give_each_sub_agent_the_model_at_its_effort(
     assert [call.get("model") for call in spawned] == models
     child_models = spawned[0]["child_models"]
     assert set(child_models) == built
-    for name, child_model in child_models.items():
-        assert child_model.run_config.model == name
-        assert child_model.context[LLM_MODEL_KEY] == name
+    for name, (_factory, child_run_config, child_context) in child_models.items():
+        assert child_run_config.model == name
+        assert child_context[LLM_MODEL_KEY] == name
     # The root stays on STRIX_LLM, as does a sub-agent with no effort model.
     assert root["run_config"].model == "openai/gpt-4o"
     assert root["run_config"] is spawned[0]["run_config"]
