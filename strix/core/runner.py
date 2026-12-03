@@ -7,8 +7,9 @@ import contextlib
 import io
 import json
 import logging
+import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -27,7 +28,12 @@ from strix.config.models import (
     supports_strict_tool_schemas,
     uses_chat_completions_tool_schema,
 )
-from strix.config.settings import DEFAULT_MAX_TURNS
+from strix.config.settings import DEFAULT_MAX_TURNS, ActionApprovalSettings
+from strix.core.action_approvals import (
+    ActionApprovalGuard,
+    ApprovalEventSink,
+    build_execution_facts,
+)
 from strix.core.agents import AgentCoordinator, BudgetPolicy
 from strix.core.execution import (
     respawn_subagents,
@@ -36,7 +42,12 @@ from strix.core.execution import (
 from strix.core.execution import (
     spawn_child_agent as start_child_agent,
 )
-from strix.core.hooks import BudgetExceededError, ReportUsageHooks, recomputed_budget_flags
+from strix.core.hooks import (
+    SUBAGENT_TURN_LIMITS_KEY,
+    BudgetExceededError,
+    ReportUsageHooks,
+    recomputed_budget_flags,
+)
 from strix.core.inputs import (
     build_root_task,
     build_scan_targets,
@@ -54,6 +65,7 @@ from strix.tools.output_store import (
     WORKSPACE_SPILL_DIR,
     configure_spill_writer,
 )
+from strix.tools.reporting.tool import create_vulnerability_report
 
 
 if TYPE_CHECKING:
@@ -170,11 +182,18 @@ def _compose_root_instructions_override(
     is_whitebox: bool,
     is_diff_scoped: bool,
     interactive: bool,
+    parallel_tool_calls: bool,
     system_prompt_context: dict[str, Any],
     supports_images: bool,
+    report_tool: str,
+    coverage_tools: bool,
+    proxy_tools: bool,
+    replace_scan_prompt: bool = False,
 ) -> str | None:
     if root_instructions_override is None:
         return None
+    if replace_scan_prompt:
+        return f"{root_instructions_override}\n\n{render_scope_prompt(system_prompt_context)}"
 
     base_instructions = render_system_prompt(
         skills=skills,
@@ -183,9 +202,13 @@ def _compose_root_instructions_override(
         is_root=True,
         is_diff_scoped=is_diff_scoped,
         interactive=interactive,
+        parallel_tool_calls=parallel_tool_calls,
         system_prompt_context=system_prompt_context,
         include_scope=False,
         supports_images=supports_images,
+        report_tool=report_tool,
+        coverage_tools=coverage_tools,
+        proxy_tools=proxy_tools,
     )
     return (
         f"{base_instructions}\n\n"
@@ -203,7 +226,7 @@ async def run_strix_scan(
     scan_id: str | None = None,
     image: str,
     local_sources: list[dict[str, Any]] | None = None,
-    extra_files: list[dict[str, Any]] | None = None,
+    extra_files: list[dict[str, Any]] | Awaitable[list[dict[str, Any]] | None] | None = None,
     coordinator: AgentCoordinator | None = None,
     interactive: bool = False,
     max_turns: int = DEFAULT_MAX_TURNS,
@@ -213,17 +236,28 @@ async def run_strix_scan(
     cleanup_on_exit: bool = True,
     event_sink: StreamEventSink | None = None,
     root_instructions_override: str | None = None,
+    replace_root_scan_prompt: bool = False,
     extra_system_prompt_context: dict[str, Any] | None = None,
     status_sink: StatusSink | None = None,
     mcp_connection_requests: list[McpConnectionRequest] | None = None,
     mcp_status_sink: McpStatusSink | None = None,
     subagent_model: str | None = None,
+    action_approvals: ActionApprovalSettings | None = None,
+    approval_event_sink: ApprovalEventSink | None = None,
     root_finish_tool: Tool = finish_scan,
+    report_tool: Tool = create_vulnerability_report,
+    coverage_tools: bool = True,
+    proxy: bool = True,
+    proxy_upstream: str | None = None,
+    subagent_turn_limits: Mapping[str, int] | None = None,
+    select_tools: Callable[..., Sequence[Tool]] | None = None,
 ) -> RunResultBase | None:
     """Run or resume one Strix scan against a sandbox.
 
     ``root_instructions_override`` adds root scan instructions to the rendered
     root prompt without replacing the system-verified scope block.
+    ``replace_root_scan_prompt=True`` makes it the root's whole prompt, followed
+    by the scope, instead of adding it to the rendered scan prompt.
     ``extra_files`` entries (``{"workspace_path", "content"}``) are placed into
     the sandbox workspace at session bring-up; see
     :func:`strix.runtime.session_manager.create_or_reuse`.
@@ -236,12 +270,28 @@ async def run_strix_scan(
     agent before its next LLM call until the caller resumes the scan through
     ``coordinator.resume_budget()`` (optionally with a higher limit) or cancels
     it. ``coordinator.pause_budget()`` parks a running scan the same way.
+    When the LLM provider rejects a call because the account is out of quota or
+    credits, the scan pauses under either policy: every agent parks with its
+    session intact and ``coordinator.pause_reason`` is set. It stays paused until
+    ``coordinator.resume_budget()``, a user message in interactive mode, or a
+    restart with ``--resume``.
     ``mcp_connection_requests`` supplies the run's MCP connections from any
     source: when given, the engine connects those requests; when ``None`` (the
     command-line default) it reads ``~/.strix/mcp-servers.json`` itself. Either
     way the engine does the connecting, so the caller passes inert configs plus
     metadata and never live sessions.
+    ``action_approvals`` overrides action approval settings for this scan.
+    ``approval_event_sink`` receives checked, requested, resolved, and automatic
+    block events. Resolve pending IDs through ``coordinator.action_approvals``.
     ``root_finish_tool`` is the tool the root agent ends the run with.
+    ``report_tool`` is the tool every agent files findings with, in place of
+    ``create_vulnerability_report``.
+    ``coverage_tools=False`` drops the coverage ledger tools and their prompt
+    rules from every agent.
+    ``subagent_turn_limits`` maps a skill name to a soft turn limit for sub-agents
+    spawned with that skill (the largest applies). Agents are warned 10 turns
+    before it and reminded past it, but never stopped.
+    ``select_tools`` picks each agent's tools; see ``build_strix_agent``.
     """
 
     def report(phase: str) -> None:
@@ -292,21 +342,56 @@ async def run_strix_scan(
     if not supports_images:
         logger.info("Leaving out image tools: %s does not accept images", resolved_model)
 
+    raw_subagent_model = (subagent_model or scan_config.get("subagent_model") or "").strip()
+    effective_subagent_model = raw_subagent_model or resolved_model
+    if effective_subagent_model != resolved_model:
+        if effective_subagent_model != (
+            settings.llm.model or ""
+        ).strip() and not codex.subscription_model(effective_subagent_model):
+            configure_sdk_api_route(effective_subagent_model, settings)
+        child_chat_completions_tools = uses_chat_completions_tool_schema(
+            effective_subagent_model, settings
+        )
+        child_strict_tool_schemas = supports_strict_tool_schemas(effective_subagent_model)
+        child_supports_images = model_supports_images(effective_subagent_model)
+    else:
+        child_chat_completions_tools = chat_completions_tools
+        child_strict_tool_schemas = strict_tool_schemas
+        child_supports_images = supports_images
+
     if budget_policy not in ("stop", "pause"):
         raise ValueError(f"unknown budget_policy: {budget_policy!r}")
     if coordinator is None:
         coordinator = AgentCoordinator()
+    coordinator.action_approvals = ActionApprovalGuard(
+        action_approvals if action_approvals is not None else settings.action_approvals,
+        event_sink=approval_event_sink,
+        default_model=resolved_model,
+    )
+    approval_settings = coordinator.action_approvals.settings
+    if approval_settings.enabled and approval_settings.mode == "ask" and not interactive:
+        logger.warning(
+            "Action approvals are in ask mode but this scan is non-interactive; "
+            "approvals will be decided by the timeout policy (%s).",
+            approval_settings.on_timeout,
+        )
     coordinator.set_snapshot_path(agents_path)
     coordinator.set_budget_policy(budget_policy)
     coordinator.root_finish_tool = root_finish_tool.name
 
     from strix.tools.coverage.tools import hydrate_coverage_from_disk
     from strix.tools.notes.tools import hydrate_notes_from_disk
+    from strix.tools.test_objects.tools import (
+        hydrate_test_objects_from_disk,
+        seed_provisioned_accounts,
+    )
     from strix.tools.threat_model.tools import hydrate_threat_models_from_disk
     from strix.tools.todo.tools import hydrate_todos_from_disk
 
     hydrate_todos_from_disk(state_dir)
     hydrate_notes_from_disk(state_dir)
+    hydrate_test_objects_from_disk(state_dir)
+    seed_provisioned_accounts(str(scan_config.get("user_instructions") or ""))
     hydrate_coverage_from_disk(state_dir)
     hydrate_threat_models_from_disk(state_dir)
 
@@ -323,6 +408,7 @@ async def run_strix_scan(
                 f"Cannot resume scan {scan_id}: missing SDK session database at {agents_db}",
             )
         await coordinator.restore(snap)
+        await coordinator.clear_restored_provider_pause()
         report_state = get_global_report_state()
         if report_state is not None:
             budget_stopped, reserve_stopped = recomputed_budget_flags(
@@ -365,6 +451,8 @@ async def run_strix_scan(
         local_sources=local_sources or [],
         extra_files=extra_files,
         status_sink=status_sink,
+        proxy=proxy,
+        proxy_upstream=proxy_upstream,
     )
     report("Waiting for the first model response")
     logger.info("Sandbox ready for scan %s", scan_id)
@@ -399,9 +487,11 @@ async def run_strix_scan(
             settings.llm.reasoning_effort,
             model_name=resolved_model,
             force_required_tool_choice=settings.llm.force_required_tool_choice,
+            parallel_tool_calls=settings.llm.parallel_tool_calls,
             request_timeout=settings.llm.timeout,
             prompt_cache=settings.llm.prompt_cache,
             extra_headers=settings.llm.extra_headers,
+            extra_body=settings.llm.extra_body,
         )
         run_config = RunConfig(
             model=resolved_model,
@@ -413,12 +503,34 @@ async def run_strix_scan(
             # error: hand it back as a tool result so the agent can correct itself.
             tool_not_found_behavior="return_error_to_model",
         )
+        if effective_subagent_model != resolved_model:
+            child_model_settings = make_model_settings(
+                settings.llm.reasoning_effort,
+                model_name=effective_subagent_model,
+                force_required_tool_choice=settings.llm.force_required_tool_choice,
+                parallel_tool_calls=settings.llm.parallel_tool_calls,
+                request_timeout=settings.llm.timeout,
+                prompt_cache=settings.llm.prompt_cache,
+                extra_headers=settings.llm.extra_headers,
+                extra_body=settings.llm.extra_body,
+            )
+            child_run_config = RunConfig(
+                model=effective_subagent_model,
+                model_provider=StrixProvider(),
+                model_settings=child_model_settings,
+                sandbox=SandboxRunConfig(client=bundle["client"], session=bundle["session"]),
+                trace_include_sensitive_data=False,
+                tool_not_found_behavior="return_error_to_model",
+            )
+        else:
+            child_run_config = run_config
         hooks = ReportUsageHooks(
             model=resolved_model,
             max_budget_usd=max_budget_usd,
             max_turns=max_turns,
             interactive=interactive,
             budget_policy=budget_policy,
+            record_tool_timings=settings.telemetry.run_record_timings,
         )
         coordinator.set_budget_limit_setter(hooks.set_max_budget_usd)
         if interactive and budget_policy != "pause":
@@ -492,8 +604,13 @@ async def run_strix_scan(
             is_whitebox=is_whitebox,
             is_diff_scoped=is_diff_scoped,
             interactive=interactive,
+            parallel_tool_calls=settings.llm.parallel_tool_calls,
             system_prompt_context=root_context,
             supports_images=supports_images,
+            report_tool=report_tool.name,
+            coverage_tools=coverage_tools,
+            proxy_tools=proxy,
+            replace_scan_prompt=replace_root_scan_prompt,
         )
 
         root_agent = build_strix_agent(
@@ -504,12 +621,17 @@ async def run_strix_scan(
             is_whitebox=is_whitebox,
             is_diff_scoped=is_diff_scoped,
             interactive=interactive,
+            parallel_tool_calls=settings.llm.parallel_tool_calls,
             chat_completions_tools=chat_completions_tools,
             strict_tool_schemas=strict_tool_schemas,
             system_prompt_context=root_context,
             instructions_override=root_instructions,
             supports_images=supports_images,
             finish_tool=root_finish_tool,
+            report_tool=report_tool,
+            coverage_tools=coverage_tools,
+            proxy_tools=proxy,
+            select_tools=select_tools,
         )
 
         if not is_resume:
@@ -526,11 +648,16 @@ async def run_strix_scan(
             is_whitebox=is_whitebox,
             is_diff_scoped=is_diff_scoped,
             interactive=interactive,
-            chat_completions_tools=chat_completions_tools,
-            strict_tool_schemas=strict_tool_schemas,
+            parallel_tool_calls=settings.llm.parallel_tool_calls,
+            chat_completions_tools=child_chat_completions_tools,
+            strict_tool_schemas=child_strict_tool_schemas,
             system_prompt_context=scope_context,
-            subagent_model=subagent_model or scan_config.get("subagent_model"),
-            supports_images=supports_images,
+            subagent_model=raw_subagent_model or None,
+            supports_images=child_supports_images,
+            report_tool=report_tool,
+            coverage_tools=coverage_tools,
+            proxy_tools=proxy,
+            select_tools=select_tools,
         )
 
         async def spawn_child_agent(**kwargs: Any) -> dict[str, Any]:
@@ -539,7 +666,7 @@ async def run_strix_scan(
                 factory=child_agent_builder,
                 agents_db_path=agents_db,
                 sessions_to_close=sessions_to_close,
-                run_config=run_config,
+                run_config=child_run_config,
                 max_turns=max_turns,
                 interactive=interactive,
                 event_sink=event_sink,
@@ -554,11 +681,15 @@ async def run_strix_scan(
             "mcp_registry": mcp_registry,
             "agent_id": root_id,
             "parent_id": None,
+            "started_at": time.monotonic(),
             "interactive": interactive,
             "spawn_child_agent": spawn_child_agent,
             "scan_targets": build_scan_targets(scan_config),
+            "approval_execution_facts": build_execution_facts(scope_context, local_sources or []),
             "max_context_images": settings.runtime.max_context_images,
             "supports_images": supports_images,
+            "coverage_tools": coverage_tools,
+            SUBAGENT_TURN_LIMITS_KEY: dict(subagent_turn_limits or {}),
         }
 
         root_session = open_agent_session(root_id, agents_db)
@@ -571,7 +702,7 @@ async def run_strix_scan(
                 factory=child_agent_builder,
                 agents_db_path=agents_db,
                 sessions_to_close=sessions_to_close,
-                run_config=run_config,
+                run_config=child_run_config,
                 max_turns=max_turns,
                 interactive=interactive,
                 parent_ctx=context,
@@ -669,6 +800,7 @@ async def run_strix_scan(
                 await coordinator.set_status(root_id, "failed")
         raise
     finally:
+        coordinator.action_approvals.block_pending()
         configure_spill_writer(None)
         # Settle descendants before closing sessions: on a clean finish a child
         # can still be mid-turn, and closing its session underneath it crashes it.

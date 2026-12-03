@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from agents.items import TResponseInputItem
     from agents.memory import Session
 
+    from strix.core.action_approvals import ActionApprovalGuard
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,7 @@ class AgentCoordinator:
     """Single owner for graph state, SDK runtimes, messages, and resume snapshots."""
 
     def __init__(self) -> None:
+        self.action_approvals: ActionApprovalGuard | None = None
         self.statuses: dict[str, Status] = {}
         self.parent_of: dict[str, str | None] = {}
         self.names: dict[str, str] = {}
@@ -75,7 +77,12 @@ class AgentCoordinator:
         self._budget_stopped = False
         self._reserve_stopped = False
         self._budget_paused = False
+        self._operator_paused = False
+        # The operator's own pause, which ending a provider pause must not lift.
+        self._operator_hold = False
         self._resume_epoch = 0
+        self._pause_reason: str | None = None
+        self._pause_detail: str | None = None
         self._budget_policy: BudgetPolicy = "stop"
         self._extend_budget: Callable[[], None] | None = None
         self._set_budget_limit: Callable[[float | None], None] | None = None
@@ -85,6 +92,8 @@ class AgentCoordinator:
 
     def mark_shutting_down(self) -> None:
         self.is_shutting_down = True
+        if self.action_approvals is not None:
+            self.action_approvals.block_pending()
 
     @property
     def budget_stopped(self) -> bool:
@@ -104,6 +113,24 @@ class AgentCoordinator:
     @property
     def budget_paused(self) -> bool:
         return self._budget_paused
+
+    @property
+    def operator_paused(self) -> bool:
+        return self._operator_paused
+
+    @property
+    def operator_hold(self) -> bool:
+        """The operator paused the scan, whether or not the provider paused it too."""
+        return self._operator_hold
+
+    @property
+    def pause_reason(self) -> str | None:
+        """Why the scan is paused when the LLM provider caused it, else ``None``."""
+        return self._pause_reason
+
+    @property
+    def pause_detail(self) -> str | None:
+        return self._pause_detail
 
     @property
     def resume_epoch(self) -> int:
@@ -142,6 +169,55 @@ class AgentCoordinator:
         await self._maybe_snapshot()
         return True
 
+    async def pause_for_provider(self, agent_id: str, reason: str, detail: str) -> int:
+        """Pause the whole scan because the LLM provider account is out of budget.
+
+        ``agent_id`` parks now with its failed call still pending; every other
+        agent parks before its next call. Returns the ``resume_epoch`` to wait on.
+        """
+        async with self._lock:
+            first = self._pause_reason is None
+            self._budget_paused = True
+            self._operator_paused = True
+            self._pause_reason = reason
+            self._pause_detail = detail
+            epoch = self._resume_epoch
+            if self.statuses.get(agent_id) == "running":
+                self._set_status_locked(agent_id, "budget_paused")
+        if first:
+            logger.warning("scan paused: the LLM provider rejected a call (%s): %s", reason, detail)
+        await self._maybe_snapshot()
+        return epoch
+
+    async def lift_provider_pause(self) -> list[str]:
+        """End the provider pause; agents wake unless the operator paused the scan too."""
+        async with self._lock:
+            if self._pause_reason is None:
+                return []
+            self._pause_reason = None
+            self._pause_detail = None
+            held = self._operator_hold
+        if held:
+            await self._maybe_snapshot()
+            return []
+        return await self.resume_budget()
+
+    async def clear_restored_provider_pause(self) -> bool:
+        """Starting a restored scan is the resume: parked agents go back to their calls."""
+        async with self._lock:
+            if self._pause_reason is None:
+                return False
+            self._pause_reason = None
+            self._pause_detail = None
+            if not self._operator_hold:
+                self._budget_paused = False
+                self._operator_paused = False
+                for aid, status in self.statuses.items():
+                    if status == "budget_paused":
+                        self.statuses[aid] = "running"
+        await self._maybe_snapshot()
+        return True
+
     async def pause_budget(self) -> None:
         """Operator pause: every agent parks before its next LLM call.
 
@@ -150,6 +226,8 @@ class AgentCoordinator:
         """
         async with self._lock:
             self._budget_paused = True
+            self._operator_paused = True
+            self._operator_hold = True
         logger.info("scan paused by the operator")
         await self._maybe_snapshot()
 
@@ -165,6 +243,10 @@ class AgentCoordinator:
             self._set_budget_limit(max_budget_usd)
         async with self._lock:
             self._budget_paused = False
+            self._operator_paused = False
+            self._operator_hold = False
+            self._pause_reason = None
+            self._pause_detail = None
             self._resume_epoch += 1
             woken = [aid for aid, status in self.statuses.items() if status == "budget_paused"]
             for aid in woken:
@@ -232,7 +314,7 @@ class AgentCoordinator:
             self._budget_stopped = budget_stopped
             self._reserve_stopped = reserve_stopped
             if not budget_paused:
-                self._budget_paused = False
+                self._budget_paused = self._operator_paused
                 for aid, status in self.statuses.items():
                     if status == "budget_paused":
                         self.statuses[aid] = "waiting"
@@ -310,6 +392,8 @@ class AgentCoordinator:
 
     def _set_running_locked(self, agent_id: str) -> None:
         self.statuses[agent_id] = "running"
+        if self.action_approvals is not None:
+            self.action_approvals.resume_agent(agent_id)
         self.errors.pop(agent_id, None)
         self.wait_kinds.pop(agent_id, None)
         self.runtimes.setdefault(agent_id, AgentRuntime()).user_wake_required = False
@@ -377,6 +461,11 @@ class AgentCoordinator:
         self, agent_id: str, status: Status | str, *, error: str | None = None
     ) -> None:
         self.statuses[agent_id] = status  # type: ignore[assignment]
+        if self.action_approvals is not None:
+            if status in TERMINAL_STATUSES:
+                self.action_approvals.block_pending(agent_id)
+            elif status == "running":
+                self.action_approvals.resume_agent(agent_id)
         if error is not None:
             self.errors[agent_id] = error
         elif status == "running":
@@ -424,8 +513,15 @@ class AgentCoordinator:
         unknown, or it is terminal and its loop does not park for wake-ups.
         """
         from_user = message.get("from") == "user"
-        if from_user and self._budget_paused and self._budget_policy != "pause":
+        if (
+            from_user
+            and self._budget_paused
+            and not self._operator_paused
+            and self._budget_policy != "pause"
+        ):
             await self.resume_from_budget_pause(exclude=target_agent_id)
+        if from_user and self._pause_reason is not None:
+            await self.lift_provider_pause()
         async with self._lock:
             if target_agent_id not in self.statuses:
                 logger.debug("agent.send dropped unknown target=%s", target_agent_id)
@@ -447,12 +543,17 @@ class AgentCoordinator:
                 self.recovery_counts.pop(target_agent_id, None)
                 self.idle_resume_counts.pop(target_agent_id, None)
                 self._parent_notified.discard(target_agent_id)
-                self.statuses[target_agent_id] = "waiting"
+                held = self._operator_paused and self.statuses[target_agent_id] == "budget_paused"
+                if not held:
+                    self.statuses[target_agent_id] = "waiting"
             runtime.wake.set()
             stream = runtime.stream
             interrupt_on_message = runtime.interrupt_on_message
         if stream is not None and interrupt and interrupt_on_message:
-            stream.cancel(mode="immediate")
+            pending_approval = self.action_approvals is not None and any(
+                item["agent_id"] == target_agent_id for item in self.action_approvals.pending()
+            )
+            stream.cancel(mode="after_turn" if pending_approval else "immediate")
         await self._maybe_snapshot()
         return True
 
@@ -521,6 +622,8 @@ class AgentCoordinator:
             if agent_id not in self.statuses:
                 return
             self.statuses[agent_id] = "stopped"
+            if self.action_approvals is not None:
+                self.action_approvals.block_pending(agent_id)
             runtime = self.runtimes.setdefault(agent_id, AgentRuntime())
             runtime.wake.set()
             stream = runtime.stream
@@ -640,6 +743,10 @@ class AgentCoordinator:
                 "budget_stopped": self._budget_stopped,
                 "reserve_stopped": self._reserve_stopped,
                 "budget_paused": self._budget_paused,
+                "operator_paused": self._operator_paused,
+                "operator_hold": self._operator_hold,
+                "pause_reason": self._pause_reason,
+                "pause_detail": self._pause_detail,
             }
 
     async def restore(self, snap: dict[str, Any]) -> None:
@@ -662,6 +769,14 @@ class AgentCoordinator:
             self._budget_stopped = bool(snap.get("budget_stopped", False))
             self._reserve_stopped = bool(snap.get("reserve_stopped", False))
             self._budget_paused = bool(snap.get("budget_paused", False))
+            self._operator_paused = bool(snap.get("operator_paused", False))
+            reason = snap.get("pause_reason")
+            self._pause_reason = reason if isinstance(reason, str) else None
+            detail = snap.get("pause_detail")
+            self._pause_detail = detail if isinstance(detail, str) else None
+            self._operator_hold = bool(
+                snap.get("operator_hold", self._operator_paused and self._pause_reason is None)
+            )
             for aid in self.statuses:
                 self.runtimes.setdefault(aid, AgentRuntime())
 

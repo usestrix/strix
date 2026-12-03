@@ -23,6 +23,7 @@ from strix.interface.scan_setup import (
     prepare_run,
     telemetry_start,
 )
+from strix.interface.tui.approval_history import record_approval_history
 from strix.interface.tui.backend import TuiBackendServer, TuiController
 from strix.interface.tui.backend.live_view import TuiLiveView
 from strix.interface.tui.sidecar import (
@@ -47,6 +48,10 @@ if TYPE_CHECKING:
     import subprocess
 
 logger = logging.getLogger(__name__)
+
+# A cold go run can download a toolchain and modules, then compile, before the
+# child connects and answers the handshake.
+_GO_RUN_HANDSHAKE_TIMEOUT = 300.0
 
 
 def _revision_count(report: dict[str, Any]) -> int:
@@ -92,12 +97,14 @@ class GoTuiRuntime:
             "targets": self.args.targets_info,
             "user_instructions": self.args.instruction or "",
             "run_name": self.args.run_name,
+            "subagent_model": getattr(self.args, "subagent_model", None),
             "diff_scope": self.args.diff_scope,
             "scan_mode": self.args.scan_mode,
             "non_interactive": False,
             "local_sources": self.args.local_sources or [],
             "workspace_files": getattr(self.args, "workspace_files", None) or [],
             "scope_mode": self.args.scope_mode,
+            "skills": list(getattr(self.args, "skills", None) or []),
             "diff_base": self.args.diff_base,
             "resume_instruction": self.args.user_explicit_instruction or "",
             "workspace_mount": getattr(self.args, "workspace_mount", None) or "",
@@ -227,6 +234,7 @@ class GoTuiRuntime:
                 max_budget_usd=self.args.max_budget_usd,
                 event_sink=self.capture_event,
                 mcp_status_sink=self.capture_mcp_status,
+                approval_event_sink=self.capture_approval,
             )
             await self._sync_agent_state()
             if self.controller.scan_state == "running":
@@ -267,6 +275,40 @@ class GoTuiRuntime:
             await self._sync_agent_state()
         self.controller.notify_changed()
 
+    def capture_approval(self, event: dict[str, Any]) -> None:
+        category = str(event.get("category", "")).replace("_", " ")
+        content = ""
+        if event["type"] == "requested":
+            content = f"Waiting for approval: {event['summary']} ({category})"
+        elif event["type"] == "blocked":
+            content = f"Blocked automatically ({category})"
+        elif event["type"] == "resolved":
+            decision = event.get("decision")
+            if decision in ("approved", "denied"):
+                action = "Approved" if decision == "approved" else "Denied"
+                who = "you" if event.get("decided_by") == "terminal" else "a person"
+                content = f"{action} by {who}"
+            elif decision == "timed_out":
+                guard = self.coordinator.action_approvals
+                minutes = guard.settings.timeout_seconds / 60 if guard is not None else 5
+                action = "Allowed" if guard and guard.settings.on_timeout == "allow" else "Blocked"
+                content = f"{action}: no answer within {minutes:g} minutes"
+            else:
+                content = "Blocked: agent or scan stopped"
+        if content:
+            self.live_view.record_approval(str(event["agent_id"]), content)
+            if self.report_state is not None and event["type"] in {"resolved", "blocked"}:
+                try:
+                    record_approval_history(
+                        self.report_state.get_run_dir(),
+                        str(event["agent_id"]),
+                        content,
+                        summary=str(event["summary"]) if "summary" in event else None,
+                    )
+                except OSError:
+                    logger.exception("Could not save approval history")
+        self.controller.notify_changed()
+
     def capture_mcp_status(self, roster: list[dict[str, Any]]) -> None:
         """Receive the engine's MCP connection roster and hand it to the controller.
 
@@ -276,8 +318,21 @@ class GoTuiRuntime:
         safe. The controller renders it as the sidebar MCP connections panel."""
         self.controller.set_mcp_connections(roster)
 
+    def _with_provider_pause(
+        self, statuses: dict[str, Any], errors: dict[str, str]
+    ) -> dict[str, str]:
+        """Label agents parked on an exhausted provider account, so the UI names the cause."""
+        if self.coordinator.pause_reason is None:
+            return errors
+        detail = self.coordinator.pause_detail
+        message = "LLM provider account is out of quota or credits" + (
+            f": {detail[:300]}" if detail else ""
+        )
+        return {**errors, **{a: message for a, s in statuses.items() if s == "budget_paused"}}
+
     async def _sync_agent_state(self) -> bool:
         parent_of, statuses, names, errors = await self.coordinator.graph_snapshot()
+        errors = self._with_provider_pause(statuses, errors)
         changed = False
         for agent_id, status in statuses.items():
             error = errors.get(agent_id)
@@ -431,8 +486,9 @@ class GoTuiRuntime:
                     file=original_stdout,
                     flush=True,
                 )
-            process, backend_socket = await launch_tui_process(command, env, cwd)
-            await self.server.start(backend_socket)
+            startup_timeout = _GO_RUN_HANDSHAKE_TIMEOUT if cwd is not None else None
+            process, backend_socket = await launch_tui_process(command, env, cwd, startup_timeout)
+            await self.server.start(backend_socket, handshake_timeout=startup_timeout)
             prepare_task = self._start_preparation()
             sync_task = asyncio.create_task(self.sync_state())
             return_code = await wait_process(process)
