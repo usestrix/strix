@@ -832,7 +832,7 @@ class ReportState:
         if self.run_record.get("status") not in _TERMINAL_RUN_STATUSES:
             return
         self.run_record["exit_reason"] = self.scan_ended_exit_reason
-        if self.scan_ended_error_type is None:
+        if self.scan_ended_exit_reason != "error" or self.scan_ended_error_type is None:
             self.run_record.pop("error_type", None)
             return
         self.run_record["error_type"] = self.scan_ended_error_type

@@ -92,6 +92,23 @@ def test_unhandled_error_records_class_name_only(
     assert secret not in raw
 
 
+def test_interrupt_caught_as_exception_writes_no_error_type(
+    report_state: ReportState,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _silence_beacons(monkeypatch)
+    # The headless signal handler records the interrupt, then its SystemExit
+    # reaches the runner's generic handler, which notes the class name.
+    runner._note_exit_reason("interrupted")
+    runner._note_exit_reason("error")
+    runner._note_error_type("SystemExit")
+    report_state.cleanup(status="interrupted")
+
+    record = _written_record(report_state)
+    assert record["exit_reason"] == "interrupted"
+    assert "error_type" not in record
+
+
 def test_resume_clears_prior_exit_reason(
     report_state: ReportState,
     monkeypatch: pytest.MonkeyPatch,
