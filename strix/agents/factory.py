@@ -24,6 +24,7 @@ from strix.core.action_approvals import check_action, separate_tool_timeout
 from strix.tools.agents_graph.tools import (
     agent_finish,
     create_agent,
+    create_agent_with_effort,
     send_message_to_agent,
     stop_agent,
     view_agent_graph,
@@ -797,6 +798,7 @@ def build_strix_agent(
     coverage_tools: bool = True,
     proxy_tools: bool = True,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
+    effort_levels: int = 0,
 ) -> SandboxAgent[Any]:
     """Build a SandboxAgent for either root or child use.
 
@@ -818,6 +820,8 @@ def build_strix_agent(
             rules for them.
         select_tools: Called with ``is_root``, the agent's ``skills`` and its
             default ``tools``; returns the tools to build it with instead.
+        effort_levels: When above zero, ``create_agent`` requires an effort
+            from 1 to this number for each child it spawns.
     """
     if instructions_override is not None:
         instructions = instructions_override
@@ -848,6 +852,9 @@ def build_strix_agent(
             finish_tool = _without_coverage_step(finish_scan)
     if not proxy_tools:
         base_tools = [t for t in base_tools if t not in _PROXY_TOOLS]
+    if effort_levels:
+        effort_tool = create_agent_with_effort(effort_levels)
+        base_tools = [effort_tool if t is create_agent else t for t in base_tools]
     if is_root:
         tools: list[Tool] = [*base_tools, *agent_tools, finish_tool]
     else:

@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any, Literal, get_args
 
-from agents import RunContextWrapper, function_tool
+from agents import FunctionTool, RunContextWrapper, function_tool
 
 from strix.core.agents import ACTIVE_STATUSES, Status, coordinator_from_context
 from strix.core.execution import notify_parent_on_terminal
@@ -543,6 +543,73 @@ async def create_agent(
         skills: List of skill names (e.g. ``["xss", "sql_injection"]``).
             Max 5; prefer 1-3.
     """
+    return await _spawn_child(ctx, name, task, inherit_context, skills)
+
+
+_EFFORT_GUIDANCE = """
+
+**Effort:** every child needs an ``effort`` from 1 to {levels}, which sets how
+capable a model it runs on. Judge it from the task, not from its importance:
+
+- 1 is for mechanical, well-specified work: running a known tool, enumerating,
+  crawling, checking one fixed thing, collecting output.
+- {levels} is for the hardest reasoning: subtle business logic, multi-step
+  exploit chains, reading unfamiliar code for non-obvious flaws.
+
+Use the lowest effort that can do the task well. Higher effort costs more and
+is slower, so save it for tasks that need the reasoning."""
+
+
+def create_agent_with_effort(levels: int) -> FunctionTool:
+    """``create_agent`` with a required ``effort`` from 1 to ``levels``.
+
+    The agent sees only the scale. The scan runner maps the level to a model.
+    """
+
+    async def spawn(
+        ctx: RunContextWrapper,
+        name: str,
+        task: str,
+        effort: int,
+        inherit_context: bool = True,
+        skills: list[str] | None = None,
+    ) -> str:
+        if effort not in range(1, levels + 1):
+            return json.dumps(
+                {
+                    "success": False,
+                    "error": f"effort must be a whole number from 1 to {levels}",
+                    "agent_id": None,
+                },
+                ensure_ascii=False,
+            )
+        return await _spawn_child(ctx, name, task, inherit_context, skills, effort=effort)
+
+    tool = function_tool(
+        spawn,
+        name_override=create_agent.name,
+        description_override=create_agent.description + _EFFORT_GUIDANCE.format(levels=levels),
+        timeout=create_agent.timeout_seconds,
+    )
+    properties = tool.params_json_schema["properties"]
+    for param, spec in create_agent.params_json_schema["properties"].items():
+        properties[param]["description"] = spec["description"]
+    properties["effort"].update(
+        description=f"How capable a model the child needs, from 1 (lowest) to {levels} (highest).",
+        enum=list(range(1, levels + 1)),
+    )
+    return tool
+
+
+async def _spawn_child(
+    ctx: RunContextWrapper,
+    name: str,
+    task: str,
+    inherit_context: bool,
+    skills: list[str] | None,
+    *,
+    effort: int | None = None,
+) -> str:
     inner = _ctx(ctx)
     coordinator = coordinator_from_context(inner)
     parent_id = inner.get("agent_id")
@@ -581,6 +648,7 @@ async def create_agent(
             task=task,
             skills=skill_list,
             parent_history=parent_history,
+            **({} if effort is None else {"effort": effort}),
         )
     except Exception as e:
         logger.exception("create_agent: scan runner failed to spawn child '%s'", name)

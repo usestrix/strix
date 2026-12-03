@@ -11,6 +11,35 @@ Configure Strix using environment variables or a config file.
   Model name in LiteLLM format (e.g., `openrouter/z-ai/glm-5.3`, `openai/gpt-6.1-sol`).
 </ParamField>
 
+<ParamField path="STRIX_EFFORT_LLMS" type="string">
+  Optional comma-separated list of sub-agent models, ordered from lowest to
+  highest effort (e.g. `openrouter/<small-model>,openrouter/<large-model>`).
+  A JSON array is also accepted.
+
+  When set, the root agent gives every sub-agent it spawns an effort from `1` to
+  the length of the list, and that sub-agent runs on the model at that position.
+  The root agent sees only the scale, never the model names. A sub-agent spawned
+  by another sub-agent runs on its parent's model.
+
+  `STRIX_LLM` is still required and always runs the root agent, which plans the
+  scan and coordinates the others. To make it one of the levels, include it in
+  the list.
+
+  With a single model in the list, every sub-agent runs on it and the root agent
+  is not asked for an effort. Use this to run the root agent on one model and
+  all sub-agents on another, e.g. `STRIX_LLM=openrouter/<large-model>` with
+  `STRIX_EFFORT_LLMS=openrouter/<small-model>`.
+
+  Every model in the list uses the same connection as `STRIX_LLM`: `LLM_API_KEY`,
+  `LLM_API_BASE`, `LLM_EXTRA_HEADERS` and `LLM_EXTRA_BODY`. Each must be on the
+  same provider as `STRIX_LLM` (for example two `openrouter/` models), or behind
+  the same `LLM_API_BASE`; the scan stops otherwise.
+
+  The `STRIX_LLM_*_COST_PER_MTOK` overrides do not apply to these models. If
+  LiteLLM can't price one and the provider reports no cost, its usage counts as
+  `$0` against `--max-budget`.
+</ParamField>
+
 <ParamField path="LLM_API_KEY" type="string">
   API key for your LLM provider. Not required for local models or cloud provider auth (Vertex AI, AWS Bedrock).
 </ParamField>

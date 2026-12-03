@@ -49,7 +49,7 @@ from strix.llm.provider_errors import ProviderFailure, classify_provider_failure
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Sequence
 
     from agents.agent_output import AgentOutputSchemaBase
     from agents.handoffs import Handoff
@@ -588,7 +588,9 @@ class StrixProvider(MultiProvider):
 
     ``api_key``/``base_url`` bind every route this provider resolves to one
     endpoint, for a secondary model (the dedupe judge) whose endpoint differs
-    from the main model's process-wide defaults.
+    from the main model's process-wide defaults. ``use_responses`` picks the
+    Responses API or chat completions for this provider alone, for a model (a
+    sub-agent's effort model) that needs the other one from the main model's.
     """
 
     def __init__(
@@ -596,14 +598,18 @@ class StrixProvider(MultiProvider):
         *,
         api_key: str | None = None,
         base_url: str | None = None,
+        use_responses: bool | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(
             openai_api_key=api_key,
             openai_base_url=base_url,
-            # A custom endpoint is OpenAI-compatible, i.e. chat completions; the
-            # global default is the main model's and may say otherwise.
-            openai_use_responses=False if base_url else None,
+            # Unless the caller chose, a custom endpoint is OpenAI-compatible,
+            # i.e. chat completions; the global default is the main model's and
+            # may say otherwise.
+            openai_use_responses=(
+                use_responses if use_responses is not None else (False if base_url else None)
+            ),
             **kwargs,
         )
         self._override_api_key = api_key
@@ -778,18 +784,61 @@ def _catalog_supported_endpoints(model_name: str) -> list[str]:
     return [str(e) for e in endpoints] if isinstance(endpoints, list) else []
 
 
+def resolve_effort_models(
+    main_model: str, settings: Settings, override: Sequence[str] | None = None
+) -> list[str]:
+    """The sub-agent models from lowest to highest effort, or ``[]`` when none are set.
+
+    Each is called with the main model's key, base URL and extra request fields,
+    so each has to be on the same provider. ``override`` is used in place of
+    ``STRIX_EFFORT_LLMS``.
+    """
+    configured = settings.llm.effort_models if override is None else override
+    names = [name.strip() for name in configured if name.strip()]
+    for name in names:
+        _require_main_connection("STRIX_EFFORT_LLMS", name, main_model, settings)
+    return names
+
+
+def _require_main_connection(setting: str, name: str, main_model: str, settings: Settings) -> None:
+    """Refuse a second model that the main model's key and endpoint cannot serve."""
+    # Only an unwrapped chatgpt/ model uses the subscription client.
+    if codex.auth_mode(name) == codex.auth_mode(main_model) and (
+        settings.llm.api_base or _credentials_route(name) == _credentials_route(main_model)
+    ):
+        return
+    raise ValueError(
+        f"{setting}={name} is on a different provider than STRIX_LLM={main_model}. "
+        "It uses the main model's key and endpoint, so both must be on "
+        "the same provider."
+    )
+
+
+def provider_for_model(model_name: str, settings: Settings) -> StrixProvider:
+    """Provider for a second model, which may need the other API from the main model's."""
+    return StrixProvider(use_responses=resolve_api_type(model_name, settings) == "responses")
+
+
+def _provider_model_name(model_name: str) -> str:
+    """Provider model ID after removing one optional SDK adapter prefix."""
+    name = model_name.strip().lower()
+    adapter, sep, rest = name.partition("/")
+    return rest if sep and adapter in {"litellm", "any-llm"} else name
+
+
+def _credentials_route(model_name: str) -> str:
+    """The provider whose credentials the underlying model uses."""
+    prefix, _, rest = _provider_model_name(model_name).partition("/")
+    return prefix if rest else "openai"
+
+
 def _mirror_api_key_to_provider_env(model_name: str | None, api_key: str) -> None:
     if not model_name:
         return
     import litellm
 
-    name = model_name.strip()
-    for prefix in ("litellm/", "any-llm/"):
-        if name.lower().startswith(prefix):
-            name = name[len(prefix) :]
-            break
     try:
-        report = litellm.validate_environment(model=name.lower())
+        report = litellm.validate_environment(model=_provider_model_name(model_name))
     except Exception:  # noqa: BLE001
         return
     for env_key in report.get("missing_keys") or []:

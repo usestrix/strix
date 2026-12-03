@@ -337,7 +337,9 @@ class AgentCoordinator:
         *,
         task: str | None = None,
         skills: list[str] | None = None,
+        model: str | None = None,
     ) -> None:
+        """``model`` is the effort model a sub-agent runs on, kept so a resume restores it."""
         async with self._lock:
             self.statuses[agent_id] = "running"
             self.parent_of[agent_id] = parent_id
@@ -346,6 +348,7 @@ class AgentCoordinator:
             self.metadata[agent_id] = {
                 "task": task or "",
                 "skills": list(skills or []),
+                **({"model": model} if model else {}),
             }
             self.runtimes.setdefault(agent_id, AgentRuntime())
         logger.info("agent.register %s (%s) parent=%s", agent_id, name, parent_id or "-")

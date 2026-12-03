@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import TYPE_CHECKING
 
 import pytest
@@ -28,6 +29,7 @@ _LLM_ENV_KEYS = [
     "ACTION_APPROVAL_API_KEY",
     "ACTION_APPROVAL_API_BASE",
     "STRIX_LLM",
+    "STRIX_EFFORT_LLMS",
     "LLM_API_KEY",
     "OPENAI_API_KEY",
     "LLM_API_BASE",
@@ -58,8 +60,9 @@ _LLM_ENV_KEYS = [
 @pytest.fixture(autouse=True)
 def _reset_loader_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """Reset module globals and clear known env vars for deterministic runs."""
-    for key in _LLM_ENV_KEYS:
-        monkeypatch.delenv(key, raising=False)
+    for key in list(os.environ):
+        if key.upper() in _LLM_ENV_KEYS:
+            monkeypatch.delenv(key)
     monkeypatch.setattr(loader, "_cached", None)
     monkeypatch.setattr(loader, "_override", None)
 
@@ -270,8 +273,9 @@ def test_persist_current_env_overrides_file_value(
     }
 
 
+@pytest.mark.parametrize("model_env", ["STRIX_LLM", "strix_llm"])
 def test_linked_llm_model_change_drops_stored_key_and_base(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_env: str
 ) -> None:
     target = tmp_path / "cli-config.json"
     target.write_text(
@@ -279,6 +283,7 @@ def test_linked_llm_model_change_drops_stored_key_and_base(
             {
                 "env": {
                     "STRIX_LLM": "file-model",
+                    "STRIX_EFFORT_LLMS": "low,high",
                     "LLM_API_KEY": "file-key",
                     "LLM_API_BASE": "http://file-base",
                     "PERPLEXITY_API_KEY": "pplx",
@@ -288,17 +293,47 @@ def test_linked_llm_model_change_drops_stored_key_and_base(
         encoding="utf-8",
     )
     loader.apply_config_override(target)
-    monkeypatch.setenv("STRIX_LLM", "env-model")
+    monkeypatch.setenv(model_env, "env-model")
 
     llm = loader.load_settings().llm
     assert llm.model == "env-model"
     assert llm.api_key is None
     assert llm.api_base is None
+    assert llm.effort_models == []
 
     loader.persist_current()
 
     assert json.loads(target.read_text(encoding="utf-8")) == {
         "env": {"STRIX_LLM": "env-model", "PERPLEXITY_API_KEY": "pplx"}
+    }
+
+
+def test_effort_models_change_keeps_the_stored_llm_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "cli-config.json"
+    target.write_text(
+        json.dumps({"env": {"STRIX_LLM": "file-model", "LLM_API_KEY": "file-key"}}),
+        encoding="utf-8",
+    )
+    loader.apply_config_override(target)
+    monkeypatch.setenv("STRIX_EFFORT_LLMS", "env-low,env-high")
+
+    llm = loader.load_settings().llm
+    assert (llm.model, llm.api_key, llm.effort_models) == (
+        "file-model",
+        "file-key",
+        ["env-low", "env-high"],
+    )
+
+    loader.persist_current()
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {
+        "env": {
+            "STRIX_LLM": "file-model",
+            "LLM_API_KEY": "file-key",
+            "STRIX_EFFORT_LLMS": "env-low,env-high",
+        }
     }
 
 
@@ -329,7 +364,7 @@ def test_linked_llm_secondary_alias_in_env_is_not_a_change(
         encoding="utf-8",
     )
     loader.apply_config_override(target)
-    monkeypatch.setenv("LLM_API_KEY", "file-key")
+    monkeypatch.setenv("llm_api_key", "file-key")
     monkeypatch.setenv("OPENAI_API_KEY", "unrelated-global-key")
 
     llm = loader.load_settings().llm
@@ -398,7 +433,7 @@ def test_persist_current_empty_primary_alias_does_not_save_sibling(
     target = tmp_path / "cli-config.json"
     target.write_text(json.dumps({"env": {"PERPLEXITY_API_KEY": "pplx"}}), encoding="utf-8")
     loader.apply_config_override(target)
-    monkeypatch.setenv("LLM_API_KEY", "")
+    monkeypatch.setenv("llm_api_key", "")
     monkeypatch.setenv("OPENAI_API_KEY", "sibling-key")
 
     assert loader.load_settings().llm.api_key == ""

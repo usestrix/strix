@@ -28,6 +28,8 @@ LLM_TURN_KEY = "llm_turn"
 # ``run_strix_scan(subagent_turn_limits=...)``, and the limit it gives one sub-agent.
 SUBAGENT_TURN_LIMITS_KEY = "subagent_turn_limits"
 TURN_LIMIT_KEY = "turn_limit"
+# The effort model a sub-agent runs on, which its own sub-agents inherit.
+LLM_MODEL_KEY = "llm_model"
 # A sub-agent's finish tool when it is not agent_finish, set on the context it is spawned with.
 FINISH_TOOL_KEY = "finish_tool"
 _TURN_LIMIT_WARN_BEFORE = 10
@@ -45,6 +47,7 @@ _TURN_LIMIT_REPEAT = 5
 # same call when the operator raises the limit or resumes.
 __all__ = [
     "FINISH_TOOL_KEY",
+    "LLM_MODEL_KEY",
     "LLM_TURN_KEY",
     "SUBAGENT_TURN_LIMITS_KEY",
     "TURN_LIMIT_KEY",
@@ -429,7 +432,7 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
             report_state.record_sdk_usage(
                 agent_id=agent_id,
                 agent_name=agent_name,
-                model=self._model,
+                model=ctx.get(LLM_MODEL_KEY) or self._model,
                 usage=response.usage,
             )
         except Exception:
