@@ -28,7 +28,7 @@ LLM_TURN_KEY = "llm_turn"
 # ``run_strix_scan(subagent_turn_limits=...)``, and the limit it gives one sub-agent.
 SUBAGENT_TURN_LIMITS_KEY = "subagent_turn_limits"
 TURN_LIMIT_KEY = "turn_limit"
-# The effort model a sub-agent runs on, which its own sub-agents inherit.
+# The effort model a sub-agent runs on.
 LLM_MODEL_KEY = "llm_model"
 # A sub-agent's finish tool when it is not agent_finish, set on the context it is spawned with.
 FINISH_TOOL_KEY = "finish_tool"

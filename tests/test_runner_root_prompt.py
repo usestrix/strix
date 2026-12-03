@@ -332,7 +332,7 @@ async def test_unknown_tool_calls_are_returned_to_the_model(
             # The main model has an entry too, so a resume restores a sub-agent given it.
             {"openai/low", "openai/gpt-4o", "openai/high"},
         ),
-        # One model leaves the root nothing to choose: every sub-agent runs on it.
+        # One model leaves an agent nothing to choose: every sub-agent runs on it.
         (["openai/only"], 0, ["openai/only"], {"openai/only"}),
     ],
 )
@@ -350,6 +350,11 @@ async def test_effort_models_give_each_sub_agent_the_model_at_its_effort(
     llm.api_type = llm.api_base = None
     root: dict[str, Any] = {}
     spawned: list[dict[str, Any]] = []
+    child_factories: list[dict[str, Any]] = []
+
+    def _make_child_factory(**kwargs: Any) -> Any:
+        child_factories.append(kwargs)
+        return lambda **_k: object()
 
     async def _start_child_agent(**kwargs: Any) -> dict[str, Any]:
         spawned.append(kwargs)
@@ -365,6 +370,7 @@ async def test_effort_models_give_each_sub_agent_the_model_at_its_effort(
 
     monkeypatch.setattr(runner, "start_child_agent", _start_child_agent)
     monkeypatch.setattr(runner, "run_agent_loop", _spawn_then_stop)
+    monkeypatch.setattr(runner, "make_child_factory", _make_child_factory)
 
     await runner.run_strix_scan(
         scan_config={"targets": [], "scan_mode": "deep"},
@@ -374,6 +380,9 @@ async def test_effort_models_give_each_sub_agent_the_model_at_its_effort(
     )
 
     assert captured["kwargs"]["effort_levels"] == effort_levels
+    # Sub-agents pick an effort for their own sub-agents on the same scale as the root.
+    assert len(child_factories) == len(built) + 1
+    assert all(kwargs["effort_levels"] == effort_levels for kwargs in child_factories)
     assert [call.get("model") for call in spawned] == models
     child_models = spawned[0]["child_models"]
     assert set(child_models) == built

@@ -32,7 +32,7 @@ class LlmSettings(BaseSettings):
 
     model: str | None = Field(default=None, alias="STRIX_LLM")
     # Sub-agent models from lowest to highest effort, on the same connection as
-    # ``STRIX_LLM``. The root picks an effort level per sub-agent, never a model.
+    # ``STRIX_LLM``. An agent picks an effort level per sub-agent, never a model.
     effort_models: Annotated[list[str], NoDecode] = Field(
         default_factory=list, alias="STRIX_EFFORT_LLMS"
     )

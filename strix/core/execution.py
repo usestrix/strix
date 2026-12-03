@@ -428,7 +428,8 @@ async def spawn_child_agent(
     """Start a sub-agent on ``factory`` and ``run_config``.
 
     ``model`` names an entry of ``child_models`` to build and run it with
-    instead. Without one, a child of a sub-agent runs on its parent's model.
+    instead, whichever model its parent runs on. Only a caller that names no
+    model leaves a child of a sub-agent on its parent's model.
     """
     parent_id = parent_ctx.get("agent_id")
     if not isinstance(parent_id, str):
@@ -1241,7 +1242,7 @@ async def _start_child_runner(
         skills, parent_ctx.get(SUBAGENT_TURN_LIMITS_KEY) or {}
     )
     if child_model is not None:
-        # Its own children copy this context, and so inherit its model.
+        # These replace what the copied context says about the parent's model.
         run_config = child_model.run_config
         child_ctx.update(child_model.context)
 

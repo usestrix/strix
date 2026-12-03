@@ -821,7 +821,8 @@ def build_strix_agent(
         select_tools: Called with ``is_root``, the agent's ``skills`` and its
             default ``tools``; returns the tools to build it with instead.
         effort_levels: When above zero, ``create_agent`` requires an effort
-            from 1 to this number for each child it spawns.
+            from 1 to this number for each child it spawns. Root and child
+            agents get the same value.
     """
     if instructions_override is not None:
         instructions = instructions_override
@@ -918,6 +919,7 @@ def make_child_factory(
     coverage_tools: bool = True,
     proxy_tools: bool = True,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
+    effort_levels: int = 0,
 ) -> Any:
     """Return the runner-owned builder used by ``spawn_child_agent``.
 
@@ -944,6 +946,7 @@ def make_child_factory(
             coverage_tools=coverage_tools,
             proxy_tools=proxy_tools,
             select_tools=select_tools,
+            effort_levels=effort_levels,
         )
 
     return _factory

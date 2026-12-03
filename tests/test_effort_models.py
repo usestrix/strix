@@ -178,7 +178,7 @@ def test_a_changed_connection_drops_the_stored_effort_models(
     assert loader.load_settings().llm.effort_models == []
 
 
-# --- the tool the root sees ------------------------------------------------------
+# --- the tool every agent sees ------------------------------------------------------
 
 
 async def _call(tool: Any, spawner: Any, **args: Any) -> dict[str, Any]:
@@ -206,13 +206,16 @@ def test_the_effort_tool_shows_a_scale_and_no_model() -> None:
     assert "effort" not in create_agent.description.lower()
 
 
-def test_only_an_agent_built_with_effort_levels_gets_the_effort_tool() -> None:
+def test_root_and_child_agents_get_the_same_effort_tool() -> None:
     def spawn_tool(agent: Any) -> Any:
         return next(tool for tool in agent.tools if tool.name == "create_agent")
 
-    with_effort = spawn_tool(factory.build_strix_agent(is_root=True, effort_levels=2))
+    root = spawn_tool(factory.build_strix_agent(is_root=True, effort_levels=2))
+    child = spawn_tool(factory.make_child_factory(effort_levels=2)(name="child", skills=[]))
 
-    assert with_effort.params_json_schema["properties"]["effort"]["enum"] == [1, 2]
+    assert root.params_json_schema["properties"]["effort"]["enum"] == [1, 2]
+    assert child.params_json_schema == root.params_json_schema
+    assert child.description == root.description
     for agent in (
         factory.build_strix_agent(is_root=True),
         factory.make_child_factory()(name="child", skills=[]),
@@ -315,18 +318,31 @@ async def scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 @pytest.mark.asyncio
-async def test_a_child_runs_on_its_effort_model_and_its_own_child_inherits_it(
+@pytest.mark.parametrize("models", [(HIGH, LOW), (LOW, HIGH), (HIGH, HIGH)])
+async def test_a_child_and_its_own_child_each_run_on_the_model_they_were_given(
+    scan: _Scan, models: tuple[str, str]
+) -> None:
+    child = await scan.spawn(scan.root_ctx, model=models[0])
+    grandchild = await scan.spawn(child["context"], model=models[1])
+
+    for run, model in zip((child, grandchild), models, strict=True):
+        assert run["agent"] == f"agent-on-{model}"
+        assert run["run_config"].model == model
+        assert run["context"][LLM_MODEL_KEY] == model
+        assert run["context"]["supports_images"] is (model == HIGH)
+        assert scan.coordinator.metadata[run["agent_id"]]["model"] == model
+
+
+@pytest.mark.asyncio
+async def test_a_child_spawned_with_no_model_by_a_sub_agent_stays_on_its_parents(
     scan: _Scan,
 ) -> None:
     child = await scan.spawn(scan.root_ctx, model=HIGH)
     grandchild = await scan.spawn(child["context"])
 
-    for run in (child, grandchild):
-        assert run["agent"] == f"agent-on-{HIGH}"
-        assert run["run_config"].model == HIGH
-        assert run["context"][LLM_MODEL_KEY] == HIGH
-        assert run["context"]["supports_images"] is True
-        assert scan.coordinator.metadata[run["agent_id"]]["model"] == HIGH
+    assert grandchild["run_config"].model == HIGH
+    assert grandchild["context"][LLM_MODEL_KEY] == HIGH
+    assert scan.coordinator.metadata[grandchild["agent_id"]]["model"] == HIGH
 
 
 @pytest.mark.asyncio

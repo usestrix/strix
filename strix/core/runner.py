@@ -295,11 +295,12 @@ async def run_strix_scan(
     ``coverage_tools=False`` drops the coverage ledger tools and their prompt
     rules from every agent.
     ``effort_models`` (default ``STRIX_EFFORT_LLMS``) lists sub-agent models on
-    the same provider from lowest to highest effort. The root gives each
-    sub-agent it spawns an effort from 1 to the length of the list, without
-    seeing the models, and the sub-agent runs on the model at that position.
-    With one model every sub-agent runs on it and the root is not asked, which
-    is how to run the root on ``model`` and every sub-agent on another model.
+    the same provider from lowest to highest effort. Any agent that spawns a
+    sub-agent, the root or a sub-agent itself, gives it an effort from 1 to the
+    length of the list, without seeing the models, and the sub-agent runs on the
+    model at that position. With one model every sub-agent runs on it and no
+    agent is asked, which is how to run the root on ``model`` and every
+    sub-agent on another model.
     ``subagent_turn_limits`` maps a skill name to a soft turn limit for sub-agents
     spawned with that skill (the largest applies). Agents are warned 10 turns
     before it and reminded past it, but never stopped.
@@ -356,7 +357,7 @@ async def run_strix_scan(
     resolved_effort_models = resolve_effort_models(resolved_model, settings, effort_models)
     if resolved_effort_models:
         logger.info("Sub-agent effort models, lowest first: %s", resolved_effort_models)
-    # One model leaves the root nothing to choose: every sub-agent runs on it.
+    # One model leaves an agent nothing to choose: every sub-agent runs on it.
     effort_levels = len(resolved_effort_models) if len(resolved_effort_models) > 1 else 0
 
     if budget_policy not in ("stop", "pause"):
@@ -644,6 +645,8 @@ async def run_strix_scan(
             coverage_tools=coverage_tools,
             proxy_tools=proxy,
             select_tools=select_tools,
+            # A sub-agent picks an effort for each of its own sub-agents too.
+            effort_levels=effort_levels,
         )
         child_agent_builder = child_factory_for(
             chat_completions_tools=chat_completions_tools,
