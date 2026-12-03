@@ -443,8 +443,6 @@ class ActionApprovalGuard:
         if verdict is None:
             verdict = (True, "not_assessed", "the approval judge could not assess the action")
         risky, category, explanation = verdict
-        if self.settings.mode == "ask" and not risky:
-            risky, explanation = True, "Human approval required for this test."
         event = {
             "type": "checked",
             "approval_id": None,
