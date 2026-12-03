@@ -328,7 +328,7 @@ async def test_unknown_tool_calls_are_returned_to_the_model(
         (
             ["openai/low", "openai/gpt-4o", "openai/high"],
             3,
-            ["openai/low", "openai/gpt-4o", "openai/high", None],
+            ["openai/low", "openai/gpt-4o", "openai/high"],
             # The main model has an entry too, so a resume restores a sub-agent given it.
             {"openai/low", "openai/gpt-4o", "openai/high"},
         ),
@@ -365,7 +365,12 @@ async def test_effort_models_give_each_sub_agent_the_model_at_its_effort(
         spawn = kwargs["context"]["spawn_child_agent"]
         for effort in range(1, effort_levels + 1):
             await spawn(name="Recon", effort=effort)
-        await spawn(name="Recon")
+        if effort_levels:
+            for effort in (None, 0, effort_levels + 1):
+                with pytest.raises(ValueError, match=f"from 1 to {effort_levels}"):
+                    await spawn(name="Recon", effort=effort)
+        else:
+            await spawn(name="Recon")
         raise _make_rate_limit_error()
 
     monkeypatch.setattr(runner, "start_child_agent", _start_child_agent)

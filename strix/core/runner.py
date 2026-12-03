@@ -226,6 +226,15 @@ def _compose_root_instructions_override(
     )
 
 
+def _effort_model(models: Sequence[str], effort: int | None) -> str:
+    """The model at ``effort``, counted from 1. A single model takes any effort."""
+    if len(models) == 1:
+        return models[0]
+    if effort is None or effort not in range(1, len(models) + 1):
+        raise ValueError(f"effort must be a whole number from 1 to {len(models)}")
+    return models[effort - 1]
+
+
 async def run_strix_scan(
     *,
     scan_config: dict[str, Any],
@@ -677,10 +686,8 @@ async def run_strix_scan(
             )
 
         async def spawn_child_agent(*, effort: int | None = None, **kwargs: Any) -> dict[str, Any]:
-            if effort is not None:
-                kwargs["model"] = resolved_effort_models[effort - 1]
-            elif len(resolved_effort_models) == 1:
-                kwargs["model"] = resolved_effort_models[0]
+            if resolved_effort_models:
+                kwargs["model"] = _effort_model(resolved_effort_models, effort)
             return await start_child_agent(
                 child_models=child_models,
                 coordinator=coordinator,

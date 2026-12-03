@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import inspect
 import json
@@ -24,7 +25,6 @@ from strix.core.action_approvals import check_action, separate_tool_timeout
 from strix.tools.agents_graph.tools import (
     agent_finish,
     create_agent,
-    create_agent_with_effort,
     send_message_to_agent,
     stop_agent,
     view_agent_graph,
@@ -679,6 +679,22 @@ def _without_coverage_step(tool: FunctionTool) -> FunctionTool:
     return dataclasses.replace(tool, description=description)
 
 
+def _with_effort_scale(tool: FunctionTool, levels: int) -> FunctionTool:
+    """Require ``effort`` from 1 to ``levels``, or drop it when the scan has no scale."""
+    schema = copy.deepcopy(tool.params_json_schema)
+    required = [name for name in schema.get("required", []) if name != "effort"]
+    effort = schema["properties"].pop("effort")
+    if levels:
+        schema["properties"]["effort"] = {
+            "type": "integer",
+            "enum": list(range(1, levels + 1)),
+            "description": effort["description"],
+        }
+        required.append("effort")
+    schema["required"] = required
+    return dataclasses.replace(tool, params_json_schema=schema)
+
+
 _PROXY_TOOLS: tuple[Tool, ...] = (
     list_requests,
     view_request,
@@ -821,8 +837,8 @@ def build_strix_agent(
         select_tools: Called with ``is_root``, the agent's ``skills`` and its
             default ``tools``; returns the tools to build it with instead.
         effort_levels: When above zero, ``create_agent`` requires an effort
-            from 1 to this number for each child it spawns. Root and child
-            agents get the same value.
+            from 1 to this number for each child it spawns; otherwise it
+            takes none. Root and child agents get the same value.
     """
     if instructions_override is not None:
         instructions = instructions_override
@@ -853,9 +869,8 @@ def build_strix_agent(
             finish_tool = _without_coverage_step(finish_scan)
     if not proxy_tools:
         base_tools = [t for t in base_tools if t not in _PROXY_TOOLS]
-    if effort_levels:
-        effort_tool = create_agent_with_effort(effort_levels)
-        base_tools = [effort_tool if t is create_agent else t for t in base_tools]
+    spawn_tool = _with_effort_scale(create_agent, effort_levels)
+    base_tools = [spawn_tool if t is create_agent else t for t in base_tools]
     if is_root:
         tools: list[Tool] = [*base_tools, *agent_tools, finish_tool]
     else:

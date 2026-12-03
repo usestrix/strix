@@ -28,7 +28,7 @@ from strix.core.hooks import LLM_MODEL_KEY, ReportUsageHooks
 from strix.interface import scan_setup
 from strix.report import usage as usage_module
 from strix.report.usage import LLMUsageLedger
-from strix.tools.agents_graph.tools import create_agent, create_agent_with_effort
+from strix.tools.agents_graph.tools import create_agent
 
 
 if TYPE_CHECKING:
@@ -190,37 +190,32 @@ async def _call(tool: Any, spawner: Any, **args: Any) -> dict[str, Any]:
     return cast("dict[str, Any]", json.loads(await tool.on_invoke_tool(ctx, json.dumps(args))))
 
 
-def test_the_effort_tool_shows_a_scale_and_no_model() -> None:
-    tool = create_agent_with_effort(3)
-    properties = tool.params_json_schema["properties"]
-
-    assert tool.name == "create_agent"
-    assert properties["effort"]["enum"] == [1, 2, 3]
-    assert "effort" in tool.params_json_schema["required"]
-    assert tool.description.startswith(create_agent.description)
-    assert "from 1 to 3" in tool.description
-    for name, spec in create_agent.params_json_schema["properties"].items():
-        assert properties[name]["description"] == spec["description"]
-    # Without the setting no agent is asked for an effort.
-    assert "effort" not in create_agent.params_json_schema["properties"]
-    assert "effort" not in create_agent.description.lower()
+def _spawn_tool(agent: Any) -> Any:
+    return next(tool for tool in agent.tools if tool.name == "create_agent")
 
 
-def test_root_and_child_agents_get_the_same_effort_tool() -> None:
-    def spawn_tool(agent: Any) -> Any:
-        return next(tool for tool in agent.tools if tool.name == "create_agent")
+@pytest.mark.parametrize("levels", [2, 3])
+def test_root_and_child_agents_get_the_same_effort_scale_and_no_model(levels: int) -> None:
+    root = _spawn_tool(factory.build_strix_agent(is_root=True, effort_levels=levels))
+    child = _spawn_tool(factory.make_child_factory(effort_levels=levels)(name="c", skills=[]))
 
-    root = spawn_tool(factory.build_strix_agent(is_root=True, effort_levels=2))
-    child = spawn_tool(factory.make_child_factory(effort_levels=2)(name="child", skills=[]))
-
-    assert root.params_json_schema["properties"]["effort"]["enum"] == [1, 2]
+    effort = root.params_json_schema["properties"]["effort"]
+    assert effort["enum"] == list(range(1, levels + 1))
+    assert effort["description"].startswith("How capable a model")
+    assert "effort" in root.params_json_schema["required"]
     assert child.params_json_schema == root.params_json_schema
     assert child.description == root.description
+
+
+def test_without_the_setting_no_agent_is_asked_for_an_effort() -> None:
     for agent in (
         factory.build_strix_agent(is_root=True),
         factory.make_child_factory()(name="child", skills=[]),
     ):
-        assert "effort" not in spawn_tool(agent).params_json_schema["properties"]
+        schema = _spawn_tool(agent).params_json_schema
+        assert "effort" not in schema["properties"]
+        assert "effort" not in schema["required"]
+    assert "effort" not in create_agent.description.lower()
 
 
 @pytest.mark.asyncio
@@ -231,24 +226,12 @@ async def test_the_effort_reaches_the_spawner_and_the_reply_names_no_model() -> 
         seen.append(kwargs)
         return {"success": True, "agent_id": "c1"}
 
-    result = await _call(create_agent_with_effort(3), spawner, effort=2)
+    result = await _call(create_agent, spawner, effort=2)
     await _call(create_agent, spawner)
 
     assert result == {"success": True, "agent_id": "c1"}
     assert seen[0]["effort"] == 2
     assert "effort" not in seen[1]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("effort", [0, 4, -1])
-async def test_an_effort_outside_the_scale_spawns_nothing(effort: int) -> None:
-    async def spawner(**_kwargs: Any) -> dict[str, Any]:
-        raise AssertionError("must not spawn")
-
-    result = await _call(create_agent_with_effort(3), spawner, effort=effort)
-
-    assert result["success"] is False
-    assert "from 1 to 3" in result["error"]
 
 
 # --- running a child on its model ------------------------------------------------
