@@ -14,7 +14,7 @@ from functools import cache
 from typing import TYPE_CHECKING, Any
 
 from agents.model_settings import ModelSettings
-from agents.models.interface import ModelTracing
+from agents.models.interface import ModelProvider, ModelTracing
 from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 
 from strix.config import load_settings
@@ -299,7 +299,9 @@ def _extract_text(response: ModelResponse) -> str:
     return "".join(parts)
 
 
-async def _summarize(model: str, prompt: str, max_tokens: int) -> str | None:
+async def _summarize(
+    model: str, prompt: str, max_tokens: int, provider: ModelProvider | None = None
+) -> str | None:
     llm = load_settings().llm
     model_settings = make_model_settings(
         None,
@@ -312,7 +314,7 @@ async def _summarize(model: str, prompt: str, max_tokens: int) -> str | None:
     ).resolve(ModelSettings(max_tokens=max_tokens))
     try:
         response = (
-            await StrixProvider()
+            await (provider or StrixProvider())
             .get_model(model)
             .get_response(
                 system_instructions=None,
@@ -344,6 +346,7 @@ async def maybe_compact(
     instructions: str = "",
     tools_text: str = "",
     force: bool = False,
+    provider: ModelProvider | None = None,
 ) -> bool:
     """Compact ``session`` if it is near the model's context window.
 
@@ -383,6 +386,7 @@ async def maybe_compact(
         model,
         _build_summary_prompt(serialized_head, previous),
         _summary_output_tokens(model),
+        provider,
     )
     if summary is None:
         return False

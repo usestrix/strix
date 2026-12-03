@@ -9,7 +9,7 @@ from __future__ import annotations
 import importlib
 import os
 import types
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -25,6 +25,7 @@ from strix.config.models import _split_cached_prefix
 from strix.config.settings import ActionApprovalSettings
 from strix.core import runner
 from strix.core.agents import AgentCoordinator
+from strix.core.hooks import LLM_MODEL_KEY
 from strix.core.inputs import make_model_settings
 from strix.runtime import session_manager
 from strix.tools.load_skill.tool import load_skill
@@ -61,6 +62,7 @@ def _patch_engine_scaffold(
         action_approvals=ActionApprovalSettings(),
         llm=types.SimpleNamespace(
             model="openai/gpt-4o",
+            effort_models=[],
             reasoning_effort="high",
             force_required_tool_choice=False,
             parallel_tool_calls=False,
@@ -317,6 +319,86 @@ async def test_unknown_tool_calls_are_returned_to_the_model(
     )
 
     assert captured["run_config"].tool_not_found_behavior == "return_error_to_model"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("effort_models", "effort_levels", "models", "built"),
+    [
+        (
+            ["openai/low", "openai/gpt-4o", "openai/high"],
+            3,
+            ["openai/low", "openai/gpt-4o", "openai/high"],
+            # The main model has an entry too, so a resume restores a sub-agent given it.
+            {"openai/low", "openai/gpt-4o", "openai/high"},
+        ),
+        # One model leaves an agent nothing to choose: every sub-agent runs on it.
+        (["openai/only"], 0, ["openai/only"], {"openai/only"}),
+    ],
+)
+async def test_effort_models_give_each_sub_agent_the_model_at_its_effort(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    effort_models: list[str],
+    effort_levels: int,
+    models: list[str | None],
+    built: set[str],
+) -> None:
+    captured = _patch_engine_scaffold(monkeypatch, tmp_path, {})
+    llm = cast("Any", runner).load_settings().llm
+    llm.effort_models = effort_models
+    llm.api_type = llm.api_base = None
+    root: dict[str, Any] = {}
+    spawned: list[dict[str, Any]] = []
+    child_factories: list[dict[str, Any]] = []
+
+    def _make_child_factory(**kwargs: Any) -> Any:
+        child_factories.append(kwargs)
+        return lambda **_k: object()
+
+    async def _start_child_agent(**kwargs: Any) -> dict[str, Any]:
+        spawned.append(kwargs)
+        return {"success": True}
+
+    async def _spawn_then_stop(*_args: Any, **kwargs: Any) -> None:
+        root.update(kwargs)
+        spawn = kwargs["context"]["spawn_child_agent"]
+        for effort in range(1, effort_levels + 1):
+            await spawn(name="Recon", effort=effort)
+        if effort_levels:
+            for effort in (None, 0, effort_levels + 1):
+                with pytest.raises(ValueError, match=f"from 1 to {effort_levels}"):
+                    await spawn(name="Recon", effort=effort)
+        else:
+            await spawn(name="Recon")
+        raise _make_rate_limit_error()
+
+    monkeypatch.setattr(runner, "start_child_agent", _start_child_agent)
+    monkeypatch.setattr(runner, "run_agent_loop", _spawn_then_stop)
+    monkeypatch.setattr(runner, "make_child_factory", _make_child_factory)
+
+    await runner.run_strix_scan(
+        scan_config={"targets": [], "scan_mode": "deep"},
+        scan_id="scan-effort-models",
+        image="img",
+        coordinator=AgentCoordinator(),
+    )
+
+    assert captured["kwargs"]["effort_levels"] == effort_levels
+    # Sub-agents pick an effort for their own sub-agents on the same scale as the root.
+    assert len(child_factories) == len(built) + 1
+    assert all(kwargs["effort_levels"] == effort_levels for kwargs in child_factories)
+    assert [call.get("model") for call in spawned] == models
+    assert [call["effort"] for call in spawned] == list(range(1, len(models) + 1))
+    child_models = spawned[0]["child_models"]
+    assert set(child_models) == built
+    for name, (_factory, child_run_config, child_context) in child_models.items():
+        assert child_run_config.model == name
+        assert child_context[LLM_MODEL_KEY] == name
+    # The root stays on STRIX_LLM, as does a sub-agent with no effort model.
+    assert root["run_config"].model == "openai/gpt-4o"
+    assert root["run_config"] is spawned[0]["run_config"]
+    assert LLM_MODEL_KEY not in root["context"]
 
 
 @pytest.mark.parametrize("interactive", [False, True])

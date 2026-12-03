@@ -480,14 +480,23 @@ func (m *Model) refreshAfterCollection(name string) tea.Cmd {
 // any agent hits the budget limit, re-armed once no agent is paused.
 func (m *Model) notifyBudgetPause() tea.Cmd {
 	paused := false
+	provider := false
 	for _, agent := range m.snapshot.Agents {
 		if agent.Status == "budget_paused" {
 			paused = true
+			provider = agent.ErrorMessage != ""
 			break
 		}
 	}
 	if paused && !m.budgetPauseNotified {
 		m.budgetPauseNotified = true
+		if provider {
+			return m.showToastFor(
+				"LLM provider account is out of quota or credits — agents paused. "+
+					"Restore it, then send a message to continue, or ctrl-q to quit.",
+				15*time.Second,
+			)
+		}
 		return m.showToastFor(
 			"Budget limit reached — agents paused. Send a message to continue "+
 				"(this extends the budget), or ctrl-q to quit.",

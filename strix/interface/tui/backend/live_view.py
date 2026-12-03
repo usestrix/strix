@@ -36,6 +36,8 @@ class TuiLiveView(BaseLiveView):
         agent_id: str,
         *,
         name: str | None = None,
+        model: str | None = None,
+        effort_fraction: str = "",
         parent_id: str | None = None,
         status: str | None = None,
         error_message: str | None = None,
@@ -51,6 +53,8 @@ class TuiLiveView(BaseLiveView):
                 "created_at": now,
                 "updated_at": now,
             }
+            if model is not None:
+                current.update(model=model, effort_fraction=effort_fraction)
             if error_message:
                 current["error_message"] = error_message
             self.agents[agent_id] = current
@@ -59,6 +63,11 @@ class TuiLiveView(BaseLiveView):
         changed = False
         if name is not None and current.get("name") != name:
             current["name"] = name
+            changed = True
+        if model is not None and (
+            current.get("model") != model or current.get("effort_fraction") != effort_fraction
+        ):
+            current.update(model=model, effort_fraction=effort_fraction)
             changed = True
         if (parent_id is not None or "parent_id" not in current) and current.get(
             "parent_id"

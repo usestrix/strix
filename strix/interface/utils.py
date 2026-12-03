@@ -19,6 +19,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from strix.config import load_settings
+from strix.interface.terminal_text import sanitize_terminal_text
 from strix.telemetry import report_error
 from strix.utils.api_spec import detect_spec_format
 
@@ -383,13 +384,17 @@ def build_live_stats_text(report_state: Any) -> Text:
     if not report_state:
         return stats_text
 
-    model = load_settings().llm.model or "unknown"
+    llm = load_settings().llm
     stats_text.append("Model ", style="dim")
-    stats_text.append(str(model), style="white")
+    stats_text.append(sanitize_terminal_text(llm.model or "unknown"), style="white")
     if is_subscription_run(report_state):
         stats_text.append("  ·  ", style="dim white")
         stats_text.append("ChatGPT subscription", style="#22c55e")
     stats_text.append("\n")
+    if llm.effort_models:
+        stats_text.append("Sub-agent models ", style="dim")
+        stats_text.append(", ".join(map(sanitize_terminal_text, llm.effort_models)), style="white")
+        stats_text.append("\n")
 
     vuln_count = len(report_state.vulnerability_reports)
     stats_text.append("Vulnerabilities ", style="dim")
