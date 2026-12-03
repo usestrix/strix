@@ -718,7 +718,7 @@ async def run_strix_scan(
 
         root_session = open_agent_session(root_id, agents_db)
         sessions_to_close.append(root_session)
-        await coordinator.attach_runtime(root_id, session=root_session)
+        await coordinator.attach_runtime(root_id, session=root_session, model=resolved_model)
 
         if is_resume:
             await respawn_subagents(

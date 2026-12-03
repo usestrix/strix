@@ -1140,6 +1140,24 @@ async def test_agent_state_sync_uses_latest_graph_snapshot_shape() -> None:
 
 
 @pytest.mark.asyncio
+async def test_model_assignment_reaches_live_agents_before_any_usage() -> None:
+    runtime = GoTuiRuntime(args())
+    await runtime.coordinator.register("root", "Strix", parent_id=None)
+    await runtime.coordinator.attach_runtime("root", model="provider/main")
+    await runtime.coordinator.register("child", "Child", parent_id="root")
+    await runtime._sync_agent_state()
+
+    await runtime.coordinator.attach_runtime("child", model="provider/small")
+    assert await runtime._sync_agent_state()
+    agents = runtime.controller.collection("agents")
+    assert {a["id"]: a["model"] for a in agents} == {
+        "root": "provider/main",
+        "child": "provider/small",
+    }
+    assert not await runtime._sync_agent_state()
+
+
+@pytest.mark.asyncio
 async def test_tool_output_carries_the_status_it_parked_the_agent_in() -> None:
     runtime = GoTuiRuntime(args())
     await runtime.coordinator.register("root", "Strix", parent_id=None)

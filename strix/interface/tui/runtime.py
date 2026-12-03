@@ -335,10 +335,12 @@ class GoTuiRuntime:
         changed = False
         for agent_id, status in statuses.items():
             error = errors.get(agent_id)
+            runtime = self.coordinator.runtimes.get(agent_id)
             changed = (
                 self.live_view.upsert_agent(
                     agent_id,
                     name=names.get(agent_id, agent_id),
+                    model=runtime.model if runtime else None,
                     parent_id=parent_of.get(agent_id),
                     status=str(status),
                     error_message=error,

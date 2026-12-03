@@ -41,6 +41,8 @@ WaitKind = Literal["user", "agents", "stalled"]
 
 @dataclass(slots=True)
 class AgentRuntime:
+    # Effective route for this run; a resumed agent's saved effort model may be gone.
+    model: str | None = None
     session: Session | None = None
     task: asyncio.Task[Any] | None = None
     stream: Any | None = None
@@ -358,6 +360,7 @@ class AgentCoordinator:
         self,
         agent_id: str,
         *,
+        model: str | None = None,
         session: Session | None = None,
         task: asyncio.Task[Any] | None = None,
         interrupt_on_message: bool | None = None,
@@ -365,6 +368,8 @@ class AgentCoordinator:
     ) -> None:
         async with self._lock:
             runtime = self.runtimes.setdefault(agent_id, AgentRuntime())
+            if model is not None:
+                runtime.model = model
             if session is not None:
                 runtime.session = session
             if task is not None:

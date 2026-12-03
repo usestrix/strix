@@ -277,6 +277,7 @@ class TuiController:
                         for key in (
                             "id",
                             "name",
+                            "model",
                             "parent_id",
                             "status",
                             "error_message",

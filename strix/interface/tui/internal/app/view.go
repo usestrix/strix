@@ -710,7 +710,7 @@ func (m Model) viewerView(width int) string {
 func (m Model) statsView() string {
 	w := lipgloss.NewStyle().Foreground(white)
 	var b strings.Builder
-	if model := m.snapshot.Model; model != "" {
+	if model := m.selectedAgentModel(); model != "" {
 		b.WriteString(w.Render(model))
 	}
 	if m.snapshot.Subscription {
@@ -913,6 +913,11 @@ func (m Model) statusView(width int) string {
 				msg = "Agent failed"
 			}
 			left = statusMessage(msg, red, " · Send message to resume", width)
+		}
+		if showSidebar, _, _, _ := m.layout(); !showSidebar {
+			if model := m.selectedAgentModel(); model != "" {
+				left += render.Dim().Render(" · " + model)
+			}
 		}
 	}
 	if m.errorText != "" {
