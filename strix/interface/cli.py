@@ -167,13 +167,12 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
 
     startup_phase: list[str] = ["Starting up"]
     coordinator = AgentCoordinator()
-    last_agent: tuple[str, str | None] | None = None
+    active_model: str | None = None
 
     def note_agent_activity(agent_id: str, _event: object) -> None:
-        nonlocal last_agent
+        nonlocal active_model
         runtime = coordinator.runtimes.get(agent_id)
-        # Publish the pair together: the panel refreshes on a different thread.
-        last_agent = (coordinator.names.get(agent_id, agent_id), runtime.model if runtime else None)
+        active_model = runtime.model if runtime else None
 
     max_budget = getattr(args, "max_budget_usd", None)
     resume_command = (
@@ -209,7 +208,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
             status_text.append(f"{startup_phase[0]}...", style="dim")
             status_text.append("\n\n")
 
-        stats_text = build_live_stats_text(report_state, last_agent=last_agent)
+        stats_text = build_live_stats_text(report_state, model=active_model)
         if stats_text:
             status_text.append(stats_text)
 

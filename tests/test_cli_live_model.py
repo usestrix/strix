@@ -46,4 +46,6 @@ async def test_headless_panel_follows_activity_not_spawn_order(
         )
     )
 
-    assert "Model provider/flash  ·  Last active agent First child" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "Model provider/flash" in output
+    assert "First child" not in output

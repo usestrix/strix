@@ -379,20 +379,14 @@ def build_final_stats_text(report_state: Any) -> Text:
     return stats_text
 
 
-def build_live_stats_text(
-    report_state: Any, *, last_agent: tuple[str, str | None] | None = None
-) -> Text:
+def build_live_stats_text(report_state: Any, *, model: str | None = None) -> Text:
     stats_text = Text()
     if not report_state:
         return stats_text
 
-    agent_name, agent_model = last_agent or (None, None)
-    model = agent_model or load_settings().llm.model or "unknown"
+    model = model or load_settings().llm.model or "unknown"
     stats_text.append("Model ", style="dim")
     stats_text.append(sanitize_terminal_text(model), style="white")
-    if agent_name:
-        stats_text.append("  ·  Last active agent ", style="dim")
-        stats_text.append(sanitize_terminal_text(agent_name), style="white")
     if is_subscription_run(report_state):
         stats_text.append("  ·  ", style="dim white")
         stats_text.append("ChatGPT subscription", style="#22c55e")
