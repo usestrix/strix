@@ -19,6 +19,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from strix.config import load_settings
+from strix.interface.terminal_text import sanitize_terminal_text
 from strix.telemetry import report_error
 from strix.utils.api_spec import detect_spec_format
 
@@ -378,14 +379,20 @@ def build_final_stats_text(report_state: Any) -> Text:
     return stats_text
 
 
-def build_live_stats_text(report_state: Any) -> Text:
+def build_live_stats_text(
+    report_state: Any, *, last_agent: tuple[str, str | None] | None = None
+) -> Text:
     stats_text = Text()
     if not report_state:
         return stats_text
 
-    model = load_settings().llm.model or "unknown"
+    agent_name, agent_model = last_agent or (None, None)
+    model = agent_model or load_settings().llm.model or "unknown"
     stats_text.append("Model ", style="dim")
-    stats_text.append(str(model), style="white")
+    stats_text.append(sanitize_terminal_text(model), style="white")
+    if agent_name:
+        stats_text.append("  ·  Last active agent ", style="dim")
+        stats_text.append(sanitize_terminal_text(agent_name), style="white")
     if is_subscription_run(report_state):
         stats_text.append("  ·  ", style="dim white")
         stats_text.append("ChatGPT subscription", style="#22c55e")
