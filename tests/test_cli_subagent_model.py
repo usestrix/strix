@@ -219,3 +219,98 @@ async def test_tui_init_run_state_propagates_subagent_model(monkeypatch, tmp_pat
 
     runtime.init_run_state()
     assert runtime.scan_config["subagent_model"] == "gpt-4o-mini"
+
+
+def test_strix_provider_pins_api_route_per_provider_instance(monkeypatch):
+    """Verify separate StrixProvider instances do not leak Responses vs chat-completions routes."""
+    from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
+    from agents.models.openai_responses import OpenAIResponsesModel
+
+    from strix.config import load_settings
+    from strix.config.models import StrixProvider, resolve_api_type
+
+    monkeypatch.setenv("STRIX_LLM", "gpt-4o-mini")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-route")
+    monkeypatch.delenv("STRIX_API_TYPE", raising=False)
+    settings = load_settings()
+
+    responses_provider = StrixProvider(
+        openai_use_responses=(resolve_api_type("gpt-5", settings) == "responses")
+    )
+    chat_provider = StrixProvider(
+        openai_use_responses=(resolve_api_type("gpt-4o-mini", settings) == "responses")
+    )
+
+    root_sdk_model = responses_provider.get_model("gpt-5")._inner  # type: ignore[attr-defined]
+    child_sdk_model = chat_provider.get_model("gpt-4o-mini")._inner  # type: ignore[attr-defined]
+    assert isinstance(root_sdk_model, OpenAIResponsesModel)
+    assert isinstance(child_sdk_model, OpenAIChatCompletionsModel)
+
+    # Reverse pairing: chat root with Responses child
+    chat_root = chat_provider.get_model("gpt-4o-mini")._inner  # type: ignore[attr-defined]
+    responses_child = responses_provider.get_model("gpt-5")._inner  # type: ignore[attr-defined]
+    assert isinstance(chat_root, OpenAIChatCompletionsModel)
+    assert isinstance(responses_child, OpenAIResponsesModel)
+
+
+async def test_runner_route_isolation_and_subscription_root_with_api_key_child(
+    monkeypatch, tmp_path
+):
+    """Verify run_strix_scan isolates root/child routes and binds LLM_API_KEY under a chatgpt/ root."""
+    from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
+
+    from strix.core.runner import run_strix_scan
+
+    monkeypatch.setenv("STRIX_LLM", "chatgpt/gpt-5.4")
+    monkeypatch.setenv("LLM_API_KEY", "sk-child-only-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("STRIX_API_TYPE", raising=False)
+
+    monkeypatch.setattr("strix.core.runner.run_dir_for", lambda _s: tmp_path)
+    monkeypatch.setattr("strix.core.runner.setup_scan_logging", lambda _d: lambda: None)
+    monkeypatch.setattr(
+        "strix.config.codex.get_subscription_client",
+        lambda: MagicMock(),
+    )
+
+    fake_session = MagicMock()
+    fake_session.write = AsyncMock()
+    monkeypatch.setattr(
+        "strix.core.runner.session_manager.create_or_reuse",
+        AsyncMock(
+            return_value={
+                "client": MagicMock(),
+                "session": fake_session,
+                "caido_client": None,
+            }
+        ),
+    )
+
+    captured_child_configs: list[RunConfig] = []
+
+    async def fake_run_agent_loop(*, agent, run_config, context, **_kwargs):
+        await context["spawn_child_agent"](name="Child", task="Check endpoint", skills=[])
+
+    async def fake_start_child_agent(*, factory, run_config, **_kwargs):
+        captured_child_configs.append(run_config)
+        child = factory(name="Child", skills=[])
+        sdk_model = run_config.model_provider.get_model(child.model)
+        assert sdk_model is not None
+        assert isinstance(sdk_model._inner, OpenAIChatCompletionsModel)  # type: ignore[attr-defined]
+        return {"agent_id": "child-1"}
+
+    monkeypatch.setattr("strix.core.runner.run_agent_loop", fake_run_agent_loop)
+    monkeypatch.setattr("strix.core.runner.start_child_agent", fake_start_child_agent)
+
+    await run_strix_scan(
+        scan_config={
+            "targets": [{"type": "domain", "original": "example.com", "details": {}}],
+            "subagent_model": "gpt-4o-mini",
+        },
+        scan_id="sub-root-test",
+        image="strix-sandbox:latest",
+        cleanup_on_exit=False,
+    )
+
+    assert len(captured_child_configs) == 1
+    assert captured_child_configs[0].model == "gpt-4o-mini"

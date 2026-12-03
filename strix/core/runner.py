@@ -22,9 +22,11 @@ from strix.agents.prompt import render_scope_prompt, render_system_prompt
 from strix.config import codex, load_settings
 from strix.config.models import (
     StrixProvider,
+    configure_non_subscription_model_env,
     configure_sdk_api_route,
     configure_sdk_model_defaults,
     model_supports_images,
+    resolve_api_type,
     supports_strict_tool_schemas,
     uses_chat_completions_tool_schema,
 )
@@ -345,10 +347,8 @@ async def run_strix_scan(
     raw_subagent_model = (subagent_model or scan_config.get("subagent_model") or "").strip()
     effective_subagent_model = raw_subagent_model or resolved_model
     if effective_subagent_model != resolved_model:
-        if effective_subagent_model != (
-            settings.llm.model or ""
-        ).strip() and not codex.subscription_model(effective_subagent_model):
-            configure_sdk_api_route(effective_subagent_model, settings)
+        if not codex.subscription_model(effective_subagent_model):
+            configure_non_subscription_model_env(effective_subagent_model, settings)
         child_chat_completions_tools = uses_chat_completions_tool_schema(
             effective_subagent_model, settings
         )
@@ -493,9 +493,14 @@ async def run_strix_scan(
             extra_headers=settings.llm.extra_headers,
             extra_body=settings.llm.extra_body,
         )
+        root_use_responses = (
+            None
+            if codex.subscription_model(resolved_model)
+            else resolve_api_type(resolved_model, settings) == "responses"
+        )
         run_config = RunConfig(
             model=resolved_model,
-            model_provider=StrixProvider(),
+            model_provider=StrixProvider(openai_use_responses=root_use_responses),
             model_settings=model_settings,
             sandbox=SandboxRunConfig(client=bundle["client"], session=bundle["session"]),
             trace_include_sensitive_data=False,
@@ -504,6 +509,17 @@ async def run_strix_scan(
             tool_not_found_behavior="return_error_to_model",
         )
         if effective_subagent_model != resolved_model:
+            child_is_subscription = bool(codex.subscription_model(effective_subagent_model))
+            child_use_responses = (
+                None
+                if child_is_subscription
+                else resolve_api_type(effective_subagent_model, settings) == "responses"
+            )
+            child_provider = StrixProvider(
+                api_key=None if child_is_subscription else settings.llm.api_key,
+                base_url=None if child_is_subscription else settings.llm.api_base,
+                openai_use_responses=child_use_responses,
+            )
             child_model_settings = make_model_settings(
                 settings.llm.reasoning_effort,
                 model_name=effective_subagent_model,
@@ -516,7 +532,7 @@ async def run_strix_scan(
             )
             child_run_config = RunConfig(
                 model=effective_subagent_model,
-                model_provider=StrixProvider(),
+                model_provider=child_provider,
                 model_settings=child_model_settings,
                 sandbox=SandboxRunConfig(client=bundle["client"], session=bundle["session"]),
                 trace_include_sensitive_data=False,
