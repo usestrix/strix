@@ -3,16 +3,31 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from agents import RunConfig
+from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
+from agents.models.openai_responses import OpenAIResponsesModel
 
 from strix.agents.factory import make_child_factory
+from strix.config import load_settings
+from strix.config.models import StrixProvider, resolve_api_type
 from strix.core.execution import spawn_child_agent
 from strix.core.inputs import build_root_task
+from strix.core.runner import run_strix_scan
 from strix.interface.cli import run_cli
 from strix.interface.cli_args import load_resume_state, parse_arguments
 from strix.interface.scan_setup import _persist_run_record
 from strix.interface.tui.runtime import GoTuiRuntime
 from strix.report.state import ReportState
 from strix.report.writer import read_run_record
+
+
+def _unwrap_sdk_model(model: object) -> object:
+    current = model
+    for _ in range(4):
+        inner = getattr(current, "_inner", None) or getattr(current, "inner", None)
+        if inner is None:
+            break
+        current = inner
+    return current
 
 
 def test_subagent_model_default_none(monkeypatch):
@@ -222,17 +237,11 @@ async def test_tui_init_run_state_propagates_subagent_model(monkeypatch, tmp_pat
 
 
 def test_strix_provider_pins_api_route_per_provider_instance(monkeypatch):
-    """Verify separate StrixProvider instances do not leak Responses vs chat-completions routes."""
-    from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
-    from agents.models.openai_responses import OpenAIResponsesModel
-
-    from strix.config import load_settings
-    from strix.config.models import StrixProvider, resolve_api_type
-
+    """Verify separate StrixProvider instances isolate Responses vs chat-completions routes."""
     monkeypatch.setenv("STRIX_LLM", "gpt-4o-mini")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-route")
     monkeypatch.delenv("STRIX_API_TYPE", raising=False)
-    settings = load_settings()
+    settings = load_settings(reload=True)
 
     responses_provider = StrixProvider(
         openai_use_responses=(resolve_api_type("gpt-5", settings) == "responses")
@@ -241,14 +250,13 @@ def test_strix_provider_pins_api_route_per_provider_instance(monkeypatch):
         openai_use_responses=(resolve_api_type("gpt-4o-mini", settings) == "responses")
     )
 
-    root_sdk_model = responses_provider.get_model("gpt-5")._inner  # type: ignore[attr-defined]
-    child_sdk_model = chat_provider.get_model("gpt-4o-mini")._inner  # type: ignore[attr-defined]
+    root_sdk_model = _unwrap_sdk_model(responses_provider.get_model("gpt-5"))
+    child_sdk_model = _unwrap_sdk_model(chat_provider.get_model("gpt-4o-mini"))
     assert isinstance(root_sdk_model, OpenAIResponsesModel)
     assert isinstance(child_sdk_model, OpenAIChatCompletionsModel)
 
-    # Reverse pairing: chat root with Responses child
-    chat_root = chat_provider.get_model("gpt-4o-mini")._inner  # type: ignore[attr-defined]
-    responses_child = responses_provider.get_model("gpt-5")._inner  # type: ignore[attr-defined]
+    chat_root = _unwrap_sdk_model(chat_provider.get_model("gpt-4o-mini"))
+    responses_child = _unwrap_sdk_model(responses_provider.get_model("gpt-5"))
     assert isinstance(chat_root, OpenAIChatCompletionsModel)
     assert isinstance(responses_child, OpenAIResponsesModel)
 
@@ -256,22 +264,18 @@ def test_strix_provider_pins_api_route_per_provider_instance(monkeypatch):
 async def test_runner_route_isolation_and_subscription_root_with_api_key_child(
     monkeypatch, tmp_path
 ):
-    """Verify run_strix_scan isolates root/child routes and binds LLM_API_KEY under a chatgpt/ root."""
-    from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
-
-    from strix.core.runner import run_strix_scan
-
+    """Verify run_strix_scan isolates routes and binds LLM_API_KEY under a chatgpt/ root."""
     monkeypatch.setenv("STRIX_LLM", "chatgpt/gpt-5.4")
     monkeypatch.setenv("LLM_API_KEY", "sk-child-only-key")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("STRIX_API_TYPE", raising=False)
+    fresh_settings = load_settings(reload=True)
 
+    monkeypatch.setattr("strix.core.runner.load_settings", lambda: fresh_settings)
+    monkeypatch.setattr("strix.config.models.load_settings", lambda: fresh_settings)
     monkeypatch.setattr("strix.core.runner.run_dir_for", lambda _s: tmp_path)
     monkeypatch.setattr("strix.core.runner.setup_scan_logging", lambda _d: lambda: None)
-    monkeypatch.setattr(
-        "strix.config.codex.get_subscription_client",
-        lambda: MagicMock(),
-    )
+    monkeypatch.setattr("strix.config.codex.get_subscription_client", MagicMock())
 
     fake_session = MagicMock()
     fake_session.write = AsyncMock()
@@ -288,15 +292,14 @@ async def test_runner_route_isolation_and_subscription_root_with_api_key_child(
 
     captured_child_configs: list[RunConfig] = []
 
-    async def fake_run_agent_loop(*, agent, run_config, context, **_kwargs):
+    async def fake_run_agent_loop(*, context, **_kwargs):
         await context["spawn_child_agent"](name="Child", task="Check endpoint", skills=[])
 
     async def fake_start_child_agent(*, factory, run_config, **_kwargs):
         captured_child_configs.append(run_config)
         child = factory(name="Child", skills=[])
-        sdk_model = run_config.model_provider.get_model(child.model)
-        assert sdk_model is not None
-        assert isinstance(sdk_model._inner, OpenAIChatCompletionsModel)  # type: ignore[attr-defined]
+        sdk_model = _unwrap_sdk_model(run_config.model_provider.get_model(child.model))
+        assert isinstance(sdk_model, OpenAIChatCompletionsModel)
         return {"agent_id": "child-1"}
 
     monkeypatch.setattr("strix.core.runner.run_agent_loop", fake_run_agent_loop)
