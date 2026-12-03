@@ -410,8 +410,9 @@ class ActionApprovalGuard:
             if cut
             else await self._evaluate(state)
         )
+        unassessed = verdict is None
         if verdict is None:
-            return self._blocked("the approval judge could not assess the action")
+            verdict = (True, "not_assessed", "the approval judge could not assess the action")
         risky, category, explanation = verdict
         if self.settings.mode == "ask" and not risky:
             risky, explanation = True, "Human approval required for this test."
@@ -437,7 +438,7 @@ class ActionApprovalGuard:
             self._emit(event, "checked")
             return None
         reason = explanation or category.replace("_", " ")
-        if self.settings.mode == "auto":
+        if unassessed or self.settings.mode == "auto":
             event["approval_id"] = str(uuid.uuid4())
             self._emit(event, "checked", decision="blocked", decided_by="strix")
             self._emit(event, "blocked", decision="blocked", decided_by="strix")

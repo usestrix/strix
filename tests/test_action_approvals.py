@@ -1559,7 +1559,14 @@ async def test_permanent_first_pass_error_blocks_without_running_action(
     model.assert_awaited_once()
     invoke.assert_not_awaited()
     assert "the approval judge could not assess the action" in result
-    assert not events
+    assert [event["type"] for event in events] == ["checked", "blocked"]
+    checked, blocked = events
+    assert blocked["approval_id"]
+    assert blocked["approval_id"] == checked["approval_id"]
+    assert blocked["decision"] == "blocked"
+    assert blocked["decided_by"] == "strix"
+    assert blocked["expires_at"] is None
+    assert blocked["reason"] == "the approval judge could not assess the action"
     assert not guard.pending()
 
 
