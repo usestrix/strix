@@ -14,8 +14,6 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from strix.runtime.deferred_session import BoundedReadUnavailableError, read_sandbox_file_bounded
-
 
 logger = logging.getLogger(__name__)
 
@@ -132,43 +130,52 @@ def script_paths(command: str, workdir: str = ".", *, _depth: int = 0) -> list[s
     return list(usable)[:_MAX_PATHS]
 
 
-async def command_files(session: Any, args: dict[str, Any]) -> tuple[dict[str, str], str | None]:
+async def _file_size(session: Any, path: str) -> int | None:
+    result = await session.exec("stat", "-L", "-c", "%s", "--", path, shell=False)
+    if not result.ok():
+        return None
+    return int(result.stdout.decode().strip())
+
+
+async def command_files(
+    session: Any, args: dict[str, Any]
+) -> tuple[dict[str, str], dict[str, int]]:
+    """Return the readable text files a command names, and the ones too large to show."""
     if session is None or not isinstance(args.get("cmd"), str):
-        return {}, None
+        return {}, {}
     workdir = args.get("workdir") or "."
     if not isinstance(workdir, str):
-        return {}, None
+        return {}, {}
     files: dict[str, str] = {}
+    not_shown: dict[str, int] = {}
     bytes_read = 0
-    cap_tripped = False
-    reason = None
     for path in script_paths(args["cmd"], workdir):
-        remaining = _MAX_TOTAL_FILE_BYTES - bytes_read
-        limit = min(_MAX_FILE_BYTES, remaining)
-        data: bytes | None
+        limit = min(_MAX_FILE_BYTES, _MAX_TOTAL_FILE_BYTES - bytes_read)
         try:
-            data = await read_sandbox_file_bounded(session, Path(path), max_bytes=limit)
-        except BoundedReadUnavailableError:
-            reason = "the sandbox does not support bounded file reads"
-            break
+            size = await _file_size(session, path)
+            if size is None:
+                continue
+            if size > limit:
+                not_shown[path] = size
+                continue
+            with await session.read(Path(path)) as stream:
+                data = stream.read(limit + 1)
         except Exception:  # noqa: BLE001 - unavailable context must not prevent judging.
-            data = None
-        if data is None:
+            logger.debug("Could not read an approval script", exc_info=True)
+            continue
+        if not isinstance(data, bytes):
+            continue
+        if len(data) > limit:
+            not_shown[path] = len(data)
             continue
         bytes_read += len(data)
-        if len(data) > limit:
-            cap_tripped = True
-            reason = (
-                "a file named by the command exceeds the 64 KiB file limit"
-                if remaining >= _MAX_FILE_BYTES
-                else "files named by the command exceed the 128 KiB total limit"
-            )
-            break
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             continue
         if "\x00" not in text:
             files[path] = text
-    logger.debug("Action approval file reads: bytes=%d, cap_tripped=%s", bytes_read, cap_tripped)
-    return ({}, reason) if reason is not None else (files, None)
+    logger.debug(
+        "Action approval file reads: bytes=%d, files_not_shown=%d", bytes_read, len(not_shown)
+    )
+    return files, not_shown
