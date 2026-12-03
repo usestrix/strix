@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from agents.model_settings import ModelSettings
 from agents.models.interface import ModelTracing
+from agents.retry import ModelRetryAdviceRequest
+from agents.run_internal.model_retry import _evaluate_retry
 from agents.tool import FunctionTool, invoke_function_tool
 from litellm.exceptions import BadRequestError
 from openai.types.responses import ResponseOutputMessage
@@ -34,6 +36,8 @@ from strix.tools.test_objects.tools import matching_test_objects
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
+
+    from agents.models.interface import Model
 
     from strix.config.settings import ActionApprovalSettings
 
@@ -124,6 +128,13 @@ def _permanent_judge_error(exc: Exception) -> bool:
     return isinstance(exc, BadRequestError) or _judge_error_status_code(exc) in (400, 413)
 
 
+class _JudgeModelError(Exception):
+    def __init__(self, error: Exception, model: Model) -> None:
+        super().__init__()
+        self.error = error
+        self.model = model
+
+
 class LlmJudge:
     """SDK-native approval judge using the same provider routing as deduplication."""
 
@@ -148,6 +159,7 @@ class LlmJudge:
             if api_key or api_base
             else StrixProvider()
         )
+        model = provider.get_model(model_name)
 
         async def ask(prompt_text: str, payload: dict[str, Any], effort: Any) -> str:
             model_settings = make_model_settings(
@@ -170,18 +182,21 @@ class LlmJudge:
                         }
                     )
                 )
-            response = await provider.get_model(model_name).get_response(
-                system_instructions=prompt_text,
-                input=json.dumps(payload, ensure_ascii=False),
-                model_settings=model_settings,
-                tools=[],
-                output_schema=None,
-                handoffs=[],
-                tracing=ModelTracing.DISABLED,
-                previous_response_id=None,
-                conversation_id=None,
-                prompt=None,
-            )
+            try:
+                response = await model.get_response(
+                    system_instructions=prompt_text,
+                    input=json.dumps(payload, ensure_ascii=False),
+                    model_settings=model_settings,
+                    tools=[],
+                    output_schema=None,
+                    handoffs=[],
+                    tracing=ModelTracing.DISABLED,
+                    previous_response_id=None,
+                    conversation_id=None,
+                    prompt=None,
+                )
+            except Exception as exc:
+                raise _JudgeModelError(exc, model) from exc
             return "".join(
                 chunk.text
                 for item in response.output
@@ -191,14 +206,7 @@ class LlmJudge:
             )
 
         first_pass = {k: v for k, v in state.items() if k != "registered_test_objects"}
-        try:
-            word = (
-                (await ask(PREFILTER_INSTRUCTIONS, first_pass, "none")).strip().strip('".`').lower()
-            )
-        except Exception as exc:
-            if _permanent_judge_error(exc):
-                raise
-            word = "check"
+        word = (await ask(PREFILTER_INSTRUCTIONS, first_pass, "none")).strip().strip('".`').lower()
         if word == "safe":
             return False, "safe", "First pass found no risk."
         content = await ask(LLM_SYSTEM_PROMPT, state, "medium")
@@ -364,23 +372,43 @@ class ActionApprovalGuard:
             self._checks.pop(task, None)
 
     async def _evaluate(self, state: dict[str, Any]) -> tuple[bool, str, str | None] | None:
-        delay = 1.0
-        max_attempts = 1 + (DEFAULT_MODEL_RETRY.max_retries or 0)
-        for attempt in range(1, max_attempts + 1):
+        max_retries = DEFAULT_MODEL_RETRY.max_retries or 0
+        for attempt in range(1, max_retries + 2):
             try:
                 return await self.judge.evaluate(state)
             except Exception as exc:  # noqa: BLE001
-                will_retry = not _permanent_judge_error(exc) and attempt < max_attempts
+                error = exc.error if isinstance(exc, _JudgeModelError) else exc
+                delay = None
+                if attempt <= max_retries and not _permanent_judge_error(error):
+                    advice = (
+                        exc.model.get_retry_advice(
+                            ModelRetryAdviceRequest(error=error, attempt=attempt, stream=False)
+                        )
+                        if isinstance(exc, _JudgeModelError)
+                        else None
+                    )
+                    decision = await _evaluate_retry(
+                        error=error,
+                        attempt=attempt,
+                        max_retries=max_retries,
+                        retry_policy=DEFAULT_MODEL_RETRY.policy,
+                        retry_backoff=DEFAULT_MODEL_RETRY.backoff,
+                        stream=False,
+                        replay_unsafe_request=False,
+                        emitted_retry_unsafe_event=False,
+                        provider_advice=advice,
+                    )
+                    if decision.retry:
+                        delay = decision.delay or 0.0
                 logger.warning(
                     "Action approval judge failed (attempt=%d, status=%s, will_retry=%s)",
                     attempt,
-                    _judge_error_status_code(exc),
-                    will_retry,
+                    _judge_error_status_code(error),
+                    delay is not None,
                 )
-                if not will_retry:
+                if delay is None:
                     break
             await asyncio.sleep(delay)
-            delay = min(delay * 2, 30)
         return None
 
     async def _check(self, context: dict[str, Any], tool: str, args: dict[str, Any]) -> str | None:

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID
 
 import pytest
+from agents.retry import ModelRetryAdvice
 from agents.sandbox.capabilities.tools.apply_patch_tool import SandboxApplyPatchTool
 from agents.sandbox.capabilities.tools.shell_tool import ExecCommandTool, WriteStdinTool
 from agents.sandbox.sandboxes.docker import DockerSandboxClient, DockerSandboxSession
@@ -1299,6 +1300,7 @@ def _fake_llm(monkeypatch: pytest.MonkeyPatch, *outputs: str) -> tuple[Mock, Asy
     get_response = AsyncMock(side_effect=responses)
     provider = Mock()
     provider.return_value.get_model.return_value.get_response = get_response
+    provider.return_value.get_model.return_value.get_retry_advice.return_value = None
     monkeypatch.setattr(action_approvals, "StrixProvider", provider)
     monkeypatch.setattr(action_approvals, "configure_sdk_model_defaults", Mock())
     monkeypatch.setattr(
@@ -1439,7 +1441,7 @@ async def test_llm_invalid_output_retried(monkeypatch: pytest.MonkeyPatch, outpu
     guard = ActionApprovalGuard(_settings())
     assert await guard.check(_ctx(guard), "exec_command", {"cmd": "test command"}) is None
     assert model.await_count == 4
-    sleep.assert_awaited_once_with(1.0)
+    sleep.assert_awaited_once_with(2.0)
 
 
 @pytest.mark.asyncio
@@ -1522,15 +1524,24 @@ async def test_first_pass_safe_skips_full_check(monkeypatch: pytest.MonkeyPatch)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("first", [_message("check"), RuntimeError("first pass down")])
-async def test_first_pass_check_or_failure_runs_full_check(
+async def test_first_pass_failure_retries_before_full_check(
     monkeypatch: pytest.MonkeyPatch, first: Any
 ) -> None:
     _, model = _fake_llm(monkeypatch)
-    model.side_effect = [first, _message(_RISKY_JSON)]
-    judge = action_approvals.LlmJudge(_settings())
+    failed = isinstance(first, Exception)
+    model.side_effect = (
+        [first, _message("check"), _message(_RISKY_JSON)]
+        if failed
+        else [first, _message(_RISKY_JSON)]
+    )
+    sleep = AsyncMock()
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    guard = ActionApprovalGuard(_settings())
     state = {"tool": "exec_command", "registered_test_objects": [{"identifier": "3007"}]}
-    assert await judge.evaluate(state) == (True, "deletes_data", "Deletes a real user.")
-    assert "registered_test_objects" in model.await_args_list[1].kwargs["input"]
+    assert await guard._evaluate(state) == (True, "deletes_data", "Deletes a real user.")
+    assert sleep.await_count == int(failed)
+    assert model.await_count == (3 if failed else 2)
+    assert "registered_test_objects" in model.await_args_list[-1].kwargs["input"]
 
 
 class _JudgeRequestError(Exception):
@@ -1539,7 +1550,7 @@ class _JudgeRequestError(Exception):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status_code", [400, 413])
+@pytest.mark.parametrize("status_code", [400, 401, 413])
 async def test_permanent_first_pass_error_blocks_without_running_action(
     monkeypatch: pytest.MonkeyPatch, status_code: int
 ) -> None:
@@ -1572,7 +1583,8 @@ async def test_permanent_first_pass_error_blocks_without_running_action(
 
 @pytest.mark.asyncio
 async def test_transient_judge_errors_block_after_five_retries() -> None:
-    guard = ActionApprovalGuard(_settings(mode="ask", on_timeout="allow"))
+    events: list[dict[str, Any]] = []
+    guard = ActionApprovalGuard(_settings(mode="ask", on_timeout="allow"), event_sink=events.append)
     with (
         patch.object(guard.judge, "evaluate", side_effect=_JudgeRequestError(503)) as evaluate,
         patch.object(asyncio, "sleep", new_callable=AsyncMock) as sleep,
@@ -1580,6 +1592,23 @@ async def test_transient_judge_errors_block_after_five_retries() -> None:
         result = await guard.check(_ctx(guard), "exec_command", {"cmd": "printf hello"})
 
     assert evaluate.await_count == 6
-    assert [call.args[0] for call in sleep.await_args_list] == [1, 2, 4, 8, 16]
+    assert [call.args[0] for call in sleep.await_args_list] == [2, 4, 8, 16, 32]
     assert result and "the approval judge could not assess the action" in result
+    assert [event["type"] for event in events] == ["checked", "blocked"]
     assert not guard.pending()
+
+
+@pytest.mark.asyncio
+async def test_judge_retries_when_provider_suggests_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider, model = _fake_llm(monkeypatch)
+    model.side_effect = [_JudgeRequestError(409), _message("safe")]
+    retry_advice = provider.return_value.get_model.return_value.get_retry_advice
+    retry_advice.return_value = ModelRetryAdvice(suggested=True, retry_after=7.0)
+    sleep = AsyncMock()
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    guard = ActionApprovalGuard(_settings())
+
+    assert await guard.check(_ctx(guard), "exec_command", {}) is None
+
+    assert model.await_count == 2
+    sleep.assert_awaited_once_with(7.0)
