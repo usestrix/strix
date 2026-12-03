@@ -73,21 +73,20 @@ def persist_current() -> None:
     target = _override or _DEFAULT_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    shell_env = _read_shell_env()
-    env_block = _drop_stale_llm_connection(_read_env_block(target), shell_env)
+    env_block = _drop_stale_llm_connection(_read_env_block(target))
     for sub_name in type(s).model_fields:
         sub_model = getattr(s, sub_name)
         if not isinstance(sub_model, BaseModel):
             continue
         for finfo in type(sub_model).model_fields.values():
             aliases = [alias.upper() for alias in _aliases_for(finfo)]
-            active = next((alias for alias in aliases if alias in shell_env), None)
+            active = next((alias for alias in aliases if alias in os.environ), None)
             if active is None:
                 continue
             for alias in aliases:
                 env_block.pop(alias, None)
-            if shell_env[active]:
-                env_block[active] = shell_env[active]
+            if os.environ[active]:
+                env_block[active] = os.environ[active]
 
     write_secret_text(target, json.dumps({"env": env_block}, indent=2))
 
@@ -105,21 +104,16 @@ def _aliases_for(finfo: FieldInfo) -> list[str]:
     return aliases
 
 
-def _read_shell_env() -> dict[str, str]:
-    """Match the case-insensitive environment lookup used by Settings."""
-    return {k.upper(): v for k, v in os.environ.items()}
-
-
 def _read_json_overrides(path: Path) -> dict[str, dict[str, Any]]:
     """Read ``{"env": {...}}`` from ``path`` and remap to nested kwargs.
 
     Only includes keys whose env var is NOT already set, so env always
     wins over the persisted file.
     """
-    shell_env = _read_shell_env()
-    env_block_upper = _drop_stale_llm_connection(_read_env_block(path), shell_env)
+    env_block_upper = _drop_stale_llm_connection(_read_env_block(path))
     if not env_block_upper:
         return {}
+    env_present = {k.upper() for k in os.environ}
 
     nested: dict[str, dict[str, Any]] = {}
     for sub_name, sub_finfo in Settings.model_fields.items():
@@ -129,7 +123,7 @@ def _read_json_overrides(path: Path) -> dict[str, dict[str, Any]]:
         sub_data: dict[str, Any] = {}
         for fname, finfo in sub_cls.model_fields.items():
             aliases = [alias.upper() for alias in _aliases_for(finfo)]
-            if any(alias in shell_env for alias in aliases):
+            if any(alias in env_present for alias in aliases):
                 continue  # env wins under some alias; skip the JSON file for this field
             for alias in aliases:
                 if alias in env_block_upper:
@@ -167,16 +161,14 @@ def _first_alias_value(aliases: list[str], source: Mapping[str, Any]) -> Any | N
     return next((source[alias] for alias in aliases if alias in source), None)
 
 
-def _drop_stale_llm_connection(
-    env_block: dict[str, Any], shell_env: Mapping[str, str]
-) -> dict[str, Any]:
+def _drop_stale_llm_connection(env_block: dict[str, Any]) -> dict[str, Any]:
     """Remove every linked LLM var from ``env_block`` if the shell changed any of them."""
     linked_aliases = [
         [alias.upper() for alias in _aliases_for(LlmSettings.model_fields[name])]
         for name in _LINKED_LLM_FIELDS
     ]
     changed = any(
-        (env_value := _first_alias_value(aliases, shell_env)) is not None
+        (env_value := _first_alias_value(aliases, os.environ)) is not None
         and env_value != _first_alias_value(aliases, env_block)
         for aliases in linked_aliases
     )

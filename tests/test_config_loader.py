@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from typing import TYPE_CHECKING
 
 import pytest
@@ -60,9 +59,8 @@ _LLM_ENV_KEYS = [
 @pytest.fixture(autouse=True)
 def _reset_loader_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """Reset module globals and clear known env vars for deterministic runs."""
-    for key in list(os.environ):
-        if key.upper() in _LLM_ENV_KEYS:
-            monkeypatch.delenv(key)
+    for key in _LLM_ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(loader, "_cached", None)
     monkeypatch.setattr(loader, "_override", None)
 
@@ -273,9 +271,8 @@ def test_persist_current_env_overrides_file_value(
     }
 
 
-@pytest.mark.parametrize("model_env", ["STRIX_LLM", "strix_llm"])
 def test_linked_llm_model_change_drops_stored_key_and_base(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_env: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target = tmp_path / "cli-config.json"
     target.write_text(
@@ -293,7 +290,7 @@ def test_linked_llm_model_change_drops_stored_key_and_base(
         encoding="utf-8",
     )
     loader.apply_config_override(target)
-    monkeypatch.setenv(model_env, "env-model")
+    monkeypatch.setenv("STRIX_LLM", "env-model")
 
     llm = loader.load_settings().llm
     assert llm.model == "env-model"
@@ -364,7 +361,7 @@ def test_linked_llm_secondary_alias_in_env_is_not_a_change(
         encoding="utf-8",
     )
     loader.apply_config_override(target)
-    monkeypatch.setenv("llm_api_key", "file-key")
+    monkeypatch.setenv("LLM_API_KEY", "file-key")
     monkeypatch.setenv("OPENAI_API_KEY", "unrelated-global-key")
 
     llm = loader.load_settings().llm
@@ -433,7 +430,7 @@ def test_persist_current_empty_primary_alias_does_not_save_sibling(
     target = tmp_path / "cli-config.json"
     target.write_text(json.dumps({"env": {"PERPLEXITY_API_KEY": "pplx"}}), encoding="utf-8")
     loader.apply_config_override(target)
-    monkeypatch.setenv("llm_api_key", "")
+    monkeypatch.setenv("LLM_API_KEY", "")
     monkeypatch.setenv("OPENAI_API_KEY", "sibling-key")
 
     assert loader.load_settings().llm.api_key == ""
