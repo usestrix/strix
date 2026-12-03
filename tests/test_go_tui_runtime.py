@@ -1140,19 +1140,25 @@ async def test_agent_state_sync_uses_latest_graph_snapshot_shape() -> None:
 
 
 @pytest.mark.asyncio
-async def test_model_assignment_reaches_live_agents_before_any_usage() -> None:
+async def test_model_assignment_reaches_live_agents_before_any_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    levels = ["provider/small", "provider/small", "provider/main"]
+    monkeypatch.setattr(
+        go_tui, "load_settings", lambda: SimpleNamespace(llm=SimpleNamespace(effort_models=levels))
+    )
     runtime = GoTuiRuntime(args())
     await runtime.coordinator.register("root", "Strix", parent_id=None)
     await runtime.coordinator.attach_runtime("root", model="provider/main")
-    await runtime.coordinator.register("child", "Child", parent_id="root")
+    await runtime.coordinator.register("child", "Child", "root", model="provider/small", effort=2)
     await runtime._sync_agent_state()
 
     await runtime.coordinator.attach_runtime("child", model="provider/small")
     assert await runtime._sync_agent_state()
     agents = runtime.controller.collection("agents")
-    assert {a["id"]: a["model"] for a in agents} == {
-        "root": "provider/main",
-        "child": "provider/small",
+    assert {a["id"]: (a["model"], a["effort_fraction"]) for a in agents} == {
+        "root": ("provider/main", ""),
+        "child": ("provider/small", "2/3"),
     }
     assert not await runtime._sync_agent_state()
 

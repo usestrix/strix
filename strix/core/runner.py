@@ -684,6 +684,7 @@ async def run_strix_scan(
         async def spawn_child_agent(*, effort: int | None = None, **kwargs: Any) -> dict[str, Any]:
             if resolved_effort_models:
                 kwargs["model"] = _effort_model(resolved_effort_models, effort)
+                kwargs["effort"] = 1 if len(resolved_effort_models) == 1 else effort
             return await start_child_agent(
                 child_models=child_models,
                 coordinator=coordinator,

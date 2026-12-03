@@ -4,6 +4,7 @@ import logging
 import signal
 import sys
 import threading
+import time
 from typing import Any
 
 from rich.console import Console
@@ -167,13 +168,6 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
 
     startup_phase: list[str] = ["Starting up"]
     coordinator = AgentCoordinator()
-    active_model: str | None = None
-
-    def note_agent_activity(agent_id: str, _event: object) -> None:
-        nonlocal active_model
-        runtime = coordinator.runtimes.get(agent_id)
-        active_model = runtime.model if runtime else None
-
     max_budget = getattr(args, "max_budget_usd", None)
     resume_command = (
         ("strix -n" if getattr(args, "non_interactive", False) else "strix")
@@ -208,7 +202,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
             status_text.append(f"{startup_phase[0]}...", style="dim")
             status_text.append("\n\n")
 
-        stats_text = build_live_stats_text(report_state, model=active_model)
+        stats_text = build_live_stats_text(report_state)
         if stats_text:
             status_text.append(stats_text)
 
@@ -246,7 +240,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
                             )
                         announced = paused
                         live.update(create_live_status())
-                        stop_updates.wait(2)
+                        time.sleep(2)
                     except Exception:
                         break
 
@@ -270,7 +264,6 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
                     max_budget_usd=getattr(args, "max_budget_usd", None),
                     max_turns=getattr(args, "max_turns", DEFAULT_MAX_TURNS),
                     status_sink=_note_startup_phase,
-                    event_sink=note_agent_activity,
                     coordinator=coordinator,
                 )
             finally:
@@ -278,8 +271,6 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
                 update_thread.join(timeout=1)
                 with contextlib.suppress(Exception):
                     await session_manager.cleanup(args.run_name)
-            # Redirected output keeps only this last frame, even for short runs.
-            live.update(create_live_status())
 
     except Exception as e:
         console.print(f"[bold red]Error during penetration test:[/] {e}")

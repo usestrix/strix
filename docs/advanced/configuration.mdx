@@ -22,9 +22,10 @@ Configure Strix using environment variables or a config file.
   each picks the effort for the task it hands off, so a sub-agent can run on a
   higher or a lower model than the agent that spawned it. Agents see only the
   scale, never the model names. In the live TUI, select an agent to see its model
-  in the sidebar. When the sidebar is hidden, the model appears on the status line.
-  With `-n`, the `Model` line shows the model of the agent that most recently emitted an event.
-  Token counts and cost are totals for the whole scan.
+  in the sidebar, or on the status line when the sidebar is hidden. A routed
+  sub-agent's model shows its effort level, e.g. `effort 2/3` for the second
+  of three configured levels. With `-n`, the progress panel lists the root model
+  and all configured sub-agent models in effort order.
 
   `STRIX_LLM` is still required and always runs the root agent, which plans the
   scan and coordinates the others. To make it one of the levels, include it in

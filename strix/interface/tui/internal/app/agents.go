@@ -158,8 +158,12 @@ func (m Model) selectedAgentID() string {
 func (m Model) selectedAgentModel() string {
 	name := m.snapshot.Model
 	if m.selectedAgent >= 0 && m.selectedAgent < len(m.snapshot.Agents) {
-		if model := m.snapshot.Agents[m.selectedAgent].Model; model != "" {
-			name = model
+		agent := m.snapshot.Agents[m.selectedAgent]
+		if agent.Model != "" {
+			name = agent.Model
+			if agent.EffortFraction != "" {
+				name += " (effort " + agent.EffortFraction + ")"
+			}
 		}
 	}
 	return strings.Join(strings.Fields(name), " ")

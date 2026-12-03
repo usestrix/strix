@@ -379,18 +379,22 @@ def build_final_stats_text(report_state: Any) -> Text:
     return stats_text
 
 
-def build_live_stats_text(report_state: Any, *, model: str | None = None) -> Text:
+def build_live_stats_text(report_state: Any) -> Text:
     stats_text = Text()
     if not report_state:
         return stats_text
 
-    model = model or load_settings().llm.model or "unknown"
+    llm = load_settings().llm
     stats_text.append("Model ", style="dim")
-    stats_text.append(sanitize_terminal_text(model), style="white")
+    stats_text.append(sanitize_terminal_text(llm.model or "unknown"), style="white")
     if is_subscription_run(report_state):
         stats_text.append("  ·  ", style="dim white")
         stats_text.append("ChatGPT subscription", style="#22c55e")
     stats_text.append("\n")
+    if llm.effort_models:
+        stats_text.append("Sub-agent models ", style="dim")
+        stats_text.append(", ".join(map(sanitize_terminal_text, llm.effort_models)), style="white")
+        stats_text.append("\n")
 
     vuln_count = len(report_state.vulnerability_reports)
     stats_text.append("Vulnerabilities ", style="dim")

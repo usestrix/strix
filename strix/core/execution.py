@@ -410,6 +410,7 @@ async def spawn_child_agent(
     event_sink: StreamEventSink | None = None,
     hooks: RunHooks[dict[str, Any]] | None = None,
     model: str | None = None,
+    effort: int | None = None,
     child_models: Mapping[str, tuple[Any, RunConfig, dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Start a sub-agent on ``factory`` and ``run_config``.
@@ -436,6 +437,7 @@ async def spawn_child_agent(
         task=task,
         skills=skills,
         model=model if child_model is not None else None,
+        effort=effort if child_model is not None else None,
     )
 
     await _start_child_runner(

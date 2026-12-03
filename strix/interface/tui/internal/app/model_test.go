@@ -1250,12 +1250,12 @@ func TestLiveModelFollowsSelectedAgentWithAndWithoutSidebar(t *testing.T) {
 	m.snapshot.Model = "provider/main"
 	m.handleEnvelope(bootstrapEnvelope(t, "agents", 1,
 		map[string]string{"id": "root", "status": "running"},
-		map[string]string{"id": "child", "parent_id": "root", "status": "running", "model": "provider/small"},
+		map[string]string{"id": "child", "parent_id": "root", "status": "running", "model": "provider/small", "effort_fraction": "2/3"},
 	))
-	for _, width := range []int{130, 80} {
+	for _, width := range []int{180, 80} {
 		m.width = width
 		m.resizeViewport()
-		for i, want := range []string{"provider/main", "provider/small"} {
+		for i, want := range []string{"provider/main", "provider/small (effort 2/3)"} {
 			m.selectedAgent = i
 			view := ansi.Strip(m.mainView())
 			if !strings.Contains(view, want) || (i == 1 && strings.Contains(view, "provider/main")) {
