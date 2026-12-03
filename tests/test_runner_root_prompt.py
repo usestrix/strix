@@ -389,6 +389,7 @@ async def test_effort_models_give_each_sub_agent_the_model_at_its_effort(
     assert len(child_factories) == len(built) + 1
     assert all(kwargs["effort_levels"] == effort_levels for kwargs in child_factories)
     assert [call.get("model") for call in spawned] == models
+    assert [call["effort"] for call in spawned] == list(range(1, len(models) + 1))
     child_models = spawned[0]["child_models"]
     assert set(child_models) == built
     for name, (_factory, child_run_config, child_context) in child_models.items():

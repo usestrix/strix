@@ -1244,6 +1244,27 @@ func TestProviderQuotaPauseNamesTheProviderAccount(t *testing.T) {
 	}
 }
 
+func TestLiveModelFollowsSelectedAgentWithAndWithoutSidebar(t *testing.T) {
+	m := New(nil)
+	m.height = 34
+	m.snapshot.Model = "provider/main"
+	m.handleEnvelope(bootstrapEnvelope(t, "agents", 1,
+		map[string]string{"id": "root", "status": "running"},
+		map[string]string{"id": "child", "parent_id": "root", "status": "running", "model": "provider/small", "effort_fraction": "2/3"},
+	))
+	for _, width := range []int{180, 80} {
+		m.width = width
+		m.resizeViewport()
+		for i, want := range []string{"provider/main", "provider/small (effort 2/3)"} {
+			m.selectedAgent = i
+			view := ansi.Strip(m.mainView())
+			if !strings.Contains(view, want) || (i == 1 && strings.Contains(view, "provider/main")) {
+				t.Fatalf("width %d, agent %d: expected model %q in view:\n%s", width, i, want, view)
+			}
+		}
+	}
+}
+
 func TestStatsViewShowsSubscription(t *testing.T) {
 	model := New(nil)
 	model.snapshot.Model = "gpt-5"

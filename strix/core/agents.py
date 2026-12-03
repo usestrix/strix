@@ -41,6 +41,8 @@ WaitKind = Literal["user", "agents", "stalled"]
 
 @dataclass(slots=True)
 class AgentRuntime:
+    # Effective route for this run; a resumed agent's saved effort model may be gone.
+    model: str | None = None
     session: Session | None = None
     task: asyncio.Task[Any] | None = None
     stream: Any | None = None
@@ -338,6 +340,7 @@ class AgentCoordinator:
         task: str | None = None,
         skills: list[str] | None = None,
         model: str | None = None,
+        effort: int | None = None,
     ) -> None:
         """``model`` is the effort model a sub-agent runs on, kept so a resume restores it."""
         async with self._lock:
@@ -349,6 +352,7 @@ class AgentCoordinator:
                 "task": task or "",
                 "skills": list(skills or []),
                 **({"model": model} if model else {}),
+                **({"effort": effort} if effort is not None else {}),
             }
             self.runtimes.setdefault(agent_id, AgentRuntime())
         logger.info("agent.register %s (%s) parent=%s", agent_id, name, parent_id or "-")
@@ -358,6 +362,7 @@ class AgentCoordinator:
         self,
         agent_id: str,
         *,
+        model: str | None = None,
         session: Session | None = None,
         task: asyncio.Task[Any] | None = None,
         interrupt_on_message: bool | None = None,
@@ -365,6 +370,8 @@ class AgentCoordinator:
     ) -> None:
         async with self._lock:
             runtime = self.runtimes.setdefault(agent_id, AgentRuntime())
+            if model is not None:
+                runtime.model = model
             if session is not None:
                 runtime.session = session
             if task is not None:

@@ -337,6 +337,7 @@ async def test_a_resumed_child_goes_back_on_its_model_unless_it_was_removed(scan
 
     models = {aid: (await scan.ran(aid))["run_config"].model for aid in ("low", "gone", "main")}
     assert models == {"low": LOW, "gone": MAIN, "main": MAIN}
+    assert {aid: scan.coordinator.runtimes[aid].model for aid in models} == models
     assert scan.started["low"]["agent"] == f"agent-on-{LOW}"
     assert scan.started["low"]["context"][LLM_MODEL_KEY] == LOW
     assert LLM_MODEL_KEY not in scan.started["gone"]["context"]

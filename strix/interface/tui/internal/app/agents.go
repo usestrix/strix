@@ -155,6 +155,20 @@ func (m Model) selectedAgentID() string {
 	return ""
 }
 
+func (m Model) selectedAgentModel() string {
+	name := m.snapshot.Model
+	if m.selectedAgent >= 0 && m.selectedAgent < len(m.snapshot.Agents) {
+		agent := m.snapshot.Agents[m.selectedAgent]
+		if agent.Model != "" {
+			name = agent.Model
+			if agent.EffortFraction != "" {
+				name += " (effort " + agent.EffortFraction + ")"
+			}
+		}
+	}
+	return strings.Join(strings.Fields(name), " ")
+}
+
 func (m Model) selectedAgentCanStop() bool {
 	if m.selectedAgent < 0 || m.selectedAgent >= len(m.snapshot.Agents) {
 		return false
