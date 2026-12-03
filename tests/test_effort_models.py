@@ -74,8 +74,6 @@ def test_effort_models_keep_their_order_repeats_and_the_main_model() -> None:
     names = [LOW, MAIN, MAIN, HIGH]
 
     assert resolve_effort_models(MAIN, _settings(names)) == names
-    assert resolve_effort_models(MAIN, _settings(names), [HIGH]) == [HIGH]
-    assert resolve_effort_models(MAIN, _settings(names), []) == []
 
 
 def test_an_effort_model_on_another_provider_is_refused() -> None:
@@ -314,18 +312,6 @@ async def test_a_child_and_its_own_child_each_run_on_the_model_they_were_given(
         assert run["context"][LLM_MODEL_KEY] == model
         assert run["context"]["supports_images"] is (model == HIGH)
         assert scan.coordinator.metadata[run["agent_id"]]["model"] == model
-
-
-@pytest.mark.asyncio
-async def test_a_child_spawned_with_no_model_by_a_sub_agent_stays_on_its_parents(
-    scan: _Scan,
-) -> None:
-    child = await scan.spawn(scan.root_ctx, model=HIGH)
-    grandchild = await scan.spawn(child["context"])
-
-    assert grandchild["run_config"].model == HIGH
-    assert grandchild["context"][LLM_MODEL_KEY] == HIGH
-    assert scan.coordinator.metadata[grandchild["agent_id"]]["model"] == HIGH
 
 
 @pytest.mark.asyncio

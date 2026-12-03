@@ -25,7 +25,6 @@ from openai import (
 from strix.config import codex
 from strix.config.models import provider_quota_pause
 from strix.core.hooks import (
-    LLM_MODEL_KEY,
     SUBAGENT_TURN_LIMITS_KEY,
     TURN_LIMIT_KEY,
     BudgetExceededError,
@@ -418,14 +417,11 @@ async def spawn_child_agent(
     ``model`` names an entry of ``child_models`` to use instead, whichever
     model its parent runs on: the factory and run config for that model, and
     the values its context gets in place of the ones copied from its parent.
-    Only a caller that names no model leaves a child of a sub-agent on its
-    parent's model.
     """
     parent_id = parent_ctx.get("agent_id")
     if not isinstance(parent_id, str):
         raise TypeError("Parent agent_id missing from context")
 
-    model = model or parent_ctx.get(LLM_MODEL_KEY)
     child_model = (child_models or {}).get(model or "")
     child_context: dict[str, Any] | None = None
     if child_model is not None:

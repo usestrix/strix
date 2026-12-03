@@ -247,7 +247,6 @@ async def run_strix_scan(
     max_budget_usd: float | None = None,
     budget_policy: BudgetPolicy = "stop",
     model: str | None = None,
-    effort_models: Sequence[str] | None = None,
     cleanup_on_exit: bool = True,
     event_sink: StreamEventSink | None = None,
     root_instructions_override: str | None = None,
@@ -302,8 +301,8 @@ async def run_strix_scan(
     ``create_vulnerability_report``.
     ``coverage_tools=False`` drops the coverage ledger tools and their prompt
     rules from every agent.
-    ``effort_models`` (default ``STRIX_EFFORT_LLMS``) lists sub-agent models on
-    the same provider from lowest to highest effort. Any agent that spawns a
+    ``STRIX_EFFORT_LLMS`` lists sub-agent models on the same provider from
+    lowest to highest effort. Any agent that spawns a
     sub-agent, the root or a sub-agent itself, gives it an effort from 1 to the
     length of the list, without seeing the models, and the sub-agent runs on the
     model at that position. With one model every sub-agent runs on it and no
@@ -362,7 +361,7 @@ async def run_strix_scan(
     supports_images = model_supports_images(resolved_model)
     if not supports_images:
         logger.info("Leaving out image tools: %s does not accept images", resolved_model)
-    resolved_effort_models = resolve_effort_models(resolved_model, settings, effort_models)
+    resolved_effort_models = resolve_effort_models(resolved_model, settings)
     if resolved_effort_models:
         logger.info("Sub-agent effort models, lowest first: %s", resolved_effort_models)
     # One model leaves an agent nothing to choose: every sub-agent runs on it.

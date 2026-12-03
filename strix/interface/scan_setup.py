@@ -116,26 +116,19 @@ async def preflight_model_connection(
     resolved_settings = load_settings() if settings is None else settings
     check_header_safe_credentials(resolved_settings)
     configure_sdk_model_defaults(resolved_settings)
-    model = StrixProvider().get_model(model_name)
-    await preflight_request(
-        model,
-        model_name=model_name,
-        extra_headers=resolved_settings.llm.extra_headers,
-        extra_body=resolved_settings.llm.extra_body,
-        timeout=resolved_settings.llm.preflight_timeout,
-        api_base_setting="LLM_API_BASE",
-    )
-
     llm = resolved_settings.llm
     try:
-        others = resolve_effort_models(model_name, resolved_settings)
+        effort_models = resolve_effort_models(model_name, resolved_settings)
     except Exception as exc:
         raise ModelConnectionError(model_name, exc) from exc
+    # An effort model may need the other API from the main model's.
+    providers = {name: provider_for_model(name, resolved_settings) for name in effort_models}
+    providers[model_name] = StrixProvider()
 
-    async def _preflight(name: str) -> None:
+    async def _preflight(name: str, provider: StrixProvider) -> None:
         try:
             await preflight_request(
-                provider_for_model(name, resolved_settings).get_model(name),
+                provider.get_model(name),
                 model_name=name,
                 extra_headers=llm.extra_headers,
                 extra_body=llm.extra_body,
@@ -145,10 +138,7 @@ async def preflight_model_connection(
         except Exception as exc:
             raise ModelConnectionError(name, exc) from exc
 
-    # The main model was checked above.
-    await asyncio.gather(
-        *(_preflight(name) for name in dict.fromkeys(others) if name and name != model_name)
-    )
+    await asyncio.gather(*(_preflight(name, provider) for name, provider in providers.items()))
 
 
 async def preflight_request(
