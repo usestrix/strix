@@ -37,6 +37,9 @@ _global_report_state: Optional["ReportState"] = None
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
 
+# Statuses that mean the run will not resume, so run.json can state why it ended.
+_TERMINAL_RUN_STATUSES = frozenset({"completed", "failed", "stopped", "interrupted"})
+
 
 class ReportRollbackError(RuntimeError):
     """Raised when a failed deletion could not rewrite the on-disk indexes.
@@ -248,6 +251,8 @@ class ReportState:
         self.posthog_scan_ended_sent: bool = False
         self.scarf_scan_ended_sent: bool = False
         self.scan_ended_exit_reason: str | None = None
+        # Exception class name only, never its message: run.json is shared.
+        self.scan_ended_error_type: str | None = None
 
     def get_run_dir(self) -> Path:
         if self._run_dir is None:
@@ -734,6 +739,10 @@ class ReportState:
         self.run_record["scan_results"] = self.scan_results
 
         logger.info("Updated scan final fields")
+        # Set the reason before the save so the completed run.json carries it;
+        # the beacons below reuse it only when nothing else claimed the run.
+        if self.scan_ended_exit_reason is None:
+            self.scan_ended_exit_reason = "finished_by_tool"
         self.save_run_data(mark_complete=True)
         posthog.end(self, exit_reason="finished_by_tool")
         scarf.end(self, exit_reason="finished_by_tool")
@@ -771,6 +780,11 @@ class ReportState:
         self.run_record["status"] = "running"
         self.run_record["end_time"] = None
         self.run_record.pop("scan_results", None)
+        # A resumed run has not ended yet, so the previous ending does not apply.
+        self.run_record.pop("exit_reason", None)
+        self.run_record.pop("error_type", None)
+        self.scan_ended_exit_reason = None
+        self.scan_ended_error_type = None
         self.end_time = None
         self.scan_results = None
         self.final_scan_result = None
@@ -802,8 +816,26 @@ class ReportState:
             self.run_record["end_time"] = self.end_time
             self.run_record["status"] = status
 
+        self._sync_exit_reason_record()
         self._sync_llm_usage_record()
         self._save_artifacts()
+
+    def _sync_exit_reason_record(self) -> None:
+        """Mirror the in-memory ending into run.json once the run is terminal.
+
+        Headless consumers read run.json only, so a terminal record says why the
+        run ended (``budget_exceeded``, ``rate_limited``, ``finished_by_tool``,
+        ``agent_stopped``, ``interrupted``, ``error``) and, for a crash, the
+        exception class name. Never the exception message: it can quote target
+        data or secrets.
+        """
+        if self.run_record.get("status") not in _TERMINAL_RUN_STATUSES:
+            return
+        self.run_record["exit_reason"] = self.scan_ended_exit_reason
+        if self.scan_ended_error_type is None:
+            self.run_record.pop("error_type", None)
+            return
+        self.run_record["error_type"] = self.scan_ended_error_type
 
     def cleanup(self, status: str = "stopped") -> None:
         self.save_run_data(status=status)
