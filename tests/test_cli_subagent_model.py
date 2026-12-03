@@ -241,7 +241,7 @@ def test_strix_provider_pins_api_route_per_provider_instance(monkeypatch):
     monkeypatch.setenv("STRIX_LLM", "gpt-4o-mini")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-route")
     monkeypatch.delenv("STRIX_API_TYPE", raising=False)
-    settings = Settings.from_env()
+    settings = Settings()
 
     responses_provider = StrixProvider(
         openai_use_responses=(resolve_api_type("gpt-5", settings) == "responses")
@@ -269,7 +269,7 @@ async def test_runner_route_isolation_and_subscription_root_with_api_key_child(
     monkeypatch.setenv("LLM_API_KEY", "sk-child-only-key")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("STRIX_API_TYPE", raising=False)
-    fresh_settings = Settings.from_env()
+    fresh_settings = Settings()
 
     monkeypatch.setattr("strix.core.runner.load_settings", lambda: fresh_settings)
     monkeypatch.setattr("strix.config.models.load_settings", lambda: fresh_settings)
