@@ -1120,7 +1120,8 @@ def resolve_diff_scope_context(
 
 
 def _challenges_basic_auth(www_authenticate: str) -> bool:
-    return re.search(r"(?:^|,)\s*basic\b", www_authenticate, re.IGNORECASE) is not None
+    unquoted = re.sub(r'"(?:[^"\\]|\\.)*"', '""', www_authenticate)
+    return re.search(r"(?:^|,)\s*basic\b", unquoted, re.IGNORECASE) is not None
 
 
 def _is_http_git_repo(url: str) -> bool:

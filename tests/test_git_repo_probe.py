@@ -59,6 +59,13 @@ def test_private_repo_with_basic_challenge_is_a_repository(
         {},
         {"WWW-Authenticate": 'Bearer realm="api"'},
         {"WWW-Authenticate": 'Bearer error="invalid_token", error_description="basic"'},
+        {
+            "WWW-Authenticate": (
+                'Bearer error="invalid_token", '
+                'error_description="Token expired, basic authentication is disabled"'
+            )
+        },
+        {"WWW-Authenticate": r'Bearer realm="a \"quoted\", basic"'},
     ],
 )
 def test_login_protected_api_is_a_web_application(
