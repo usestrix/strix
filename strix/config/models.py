@@ -42,6 +42,7 @@ from strix.config.tool_call_arguments import repair_input
 from strix.config.tool_call_ids import TurnCallIdRewriter, dedupe_input
 from strix.config.tool_call_limits import TurnToolCallLimiter
 from strix.llm import request_log
+from strix.llm.provider_errors import ProviderFailure, classify_provider_failure
 
 
 if TYPE_CHECKING:
@@ -68,6 +69,13 @@ def request_timeout_extra_args(timeout_s: float | None) -> dict[str, float] | No
     if not timeout_s or timeout_s <= 0:
         return None
     return {"timeout": timeout_s}
+
+
+def provider_quota_pause(error: BaseException) -> ProviderFailure | None:
+    """Why ``error`` should pause the scan, or None. Off unless the user opted in."""
+    if not load_settings().llm.pause_on_provider_quota:
+        return None
+    return classify_provider_failure(error)
 
 
 class _CodexResponsesModel(OpenAIResponsesModel):
@@ -554,7 +562,9 @@ class StrixProvider(MultiProvider):
 
     ``api_key``/``base_url`` bind every route this provider resolves to one
     endpoint, for a secondary model (the dedupe judge) whose endpoint differs
-    from the main model's process-wide defaults.
+    from the main model's process-wide defaults. ``use_responses`` picks the
+    Responses API or chat completions for this provider alone, for a model (a
+    sub-agent's effort model) that needs the other one from the main model's.
     """
 
     def __init__(
@@ -562,14 +572,18 @@ class StrixProvider(MultiProvider):
         *,
         api_key: str | None = None,
         base_url: str | None = None,
+        use_responses: bool | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(
             openai_api_key=api_key,
             openai_base_url=base_url,
-            # A custom endpoint is OpenAI-compatible, i.e. chat completions; the
-            # global default is the main model's and may say otherwise.
-            openai_use_responses=False if base_url else None,
+            # Unless the caller chose, a custom endpoint is OpenAI-compatible,
+            # i.e. chat completions; the global default is the main model's and
+            # may say otherwise.
+            openai_use_responses=(
+                use_responses if use_responses is not None else (False if base_url else None)
+            ),
             **kwargs,
         )
         self._override_api_key = api_key
@@ -728,6 +742,41 @@ def _catalog_supported_endpoints(model_name: str) -> list[str]:
     entry = _catalog_entry(model_name)
     endpoints = entry.get("supported_endpoints") if entry else None
     return [str(e) for e in endpoints] if isinstance(endpoints, list) else []
+
+
+def resolve_effort_models(main_model: str, settings: Settings) -> list[str]:
+    """``STRIX_EFFORT_LLMS``: the sub-agent models from lowest to highest effort.
+
+    Each is called with the main model's key, base URL and extra request fields,
+    so one that those cannot serve is refused.
+    """
+    names = settings.llm.effort_models
+    for name in names:
+        # Only an unwrapped chatgpt/ model uses the subscription client.
+        if codex.auth_mode(name) != codex.auth_mode(main_model) or not (
+            settings.llm.api_base or _credentials_route(name) == _credentials_route(main_model)
+        ):
+            raise ValueError(
+                f"STRIX_EFFORT_LLMS={name} is on a different provider than "
+                f"STRIX_LLM={main_model}. It uses the main model's key and endpoint, "
+                "so both must be on the same provider."
+            )
+    return names
+
+
+def provider_for_model(model_name: str, settings: Settings) -> StrixProvider:
+    """Provider for a second model, which may need the other API from the main model's."""
+    return StrixProvider(use_responses=resolve_api_type(model_name, settings) == "responses")
+
+
+def _credentials_route(model_name: str) -> str:
+    """The provider whose credentials the model uses, under any SDK adapter prefix."""
+    name = model_name.strip().lower()
+    adapter, sep, rest = name.partition("/")
+    if sep and adapter in {"litellm", "any-llm"}:
+        name = rest
+    prefix, _, rest = name.partition("/")
+    return prefix if rest else "openai"
 
 
 def _mirror_api_key_to_provider_env(model_name: str | None, api_key: str) -> None:

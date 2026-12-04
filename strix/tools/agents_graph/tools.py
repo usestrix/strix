@@ -498,6 +498,7 @@ async def create_agent(
     task: str,
     inherit_context: bool = True,
     skills: list[str] | None = None,
+    effort: int | None = None,
 ) -> str:
     """Spawn a specialist child agent to run in parallel.
 
@@ -542,6 +543,14 @@ async def create_agent(
             when starting a clean-slate task.
         skills: List of skill names (e.g. ``["xss", "sql_injection"]``).
             Max 5; prefer 1-3.
+        effort: How capable a model the child runs on, from 1 (lowest) to
+            the highest value allowed. Judge it from the task, not from
+            its importance. 1 is for mechanical, well-specified work:
+            running a known tool, enumerating, crawling, checking one
+            fixed thing. The highest is for the hardest reasoning: subtle
+            business logic, multi-step exploit chains, reading unfamiliar
+            code for non-obvious flaws. Use the lowest effort that can do
+            the task well; higher effort costs more and is slower.
     """
     inner = _ctx(ctx)
     coordinator = coordinator_from_context(inner)
@@ -581,6 +590,7 @@ async def create_agent(
             task=task,
             skills=skill_list,
             parent_history=parent_history,
+            **({} if effort is None else {"effort": effort}),
         )
     except Exception as e:
         logger.exception("create_agent: scan runner failed to spawn child '%s'", name)

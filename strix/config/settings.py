@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+import json
+from typing import Annotated, Any, Literal
 
 from pydantic import AliasChoices, Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
@@ -30,6 +31,11 @@ class LlmSettings(BaseSettings):
     model_config = _BASE_CONFIG
 
     model: str | None = Field(default=None, alias="STRIX_LLM")
+    # Sub-agent models from lowest to highest effort, on the same connection as
+    # ``STRIX_LLM``. An agent picks an effort level per sub-agent, never a model.
+    effort_models: Annotated[list[str], NoDecode] = Field(
+        default_factory=list, alias="STRIX_EFFORT_LLMS"
+    )
     api_type: ApiType | None = Field(
         default=None,
         validation_alias=AliasChoices("STRIX_API_TYPE", "STRIX_FORCE_API"),
@@ -90,6 +96,12 @@ class LlmSettings(BaseSettings):
         default=False,
         alias="STRIX_OPENROUTER_STICKY_SESSIONS",
     )
+    # Opt-in: park the scan instead of failing it when the provider account
+    # runs out of quota or credits.
+    pause_on_provider_quota: bool = Field(
+        default=False,
+        alias="STRIX_PAUSE_ON_PROVIDER_QUOTA",
+    )
     disable_streaming: bool = Field(
         default=False,
         alias="LLM_DISABLE_STREAMING",
@@ -111,6 +123,19 @@ class LlmSettings(BaseSettings):
     @classmethod
     def _normalize_case(cls, value: object) -> object:
         return _lowercase(value)
+
+    @field_validator("effort_models", mode="before")
+    @classmethod
+    def _split_effort_models(cls, value: object) -> object:
+        """Accept a comma-separated list or a JSON array of model names."""
+        if value is None:
+            return []
+        if isinstance(value, str):
+            text = value.strip()
+            value = json.loads(text) if text.startswith("[") else text.split(",")
+        if isinstance(value, list):
+            return [name.strip() for name in value if isinstance(name, str) and name.strip()]
+        return value
 
 
 class DedupeSettings(BaseSettings):
@@ -185,7 +210,7 @@ class RuntimeSettings(BaseSettings):
     model_config = _BASE_CONFIG
 
     image: str = Field(
-        default="ghcr.io/usestrix/strix-sandbox:1.4.1",
+        default="ghcr.io/usestrix/strix-sandbox:1.4.2",
         alias="STRIX_IMAGE",
     )
     backend: str = Field(default="docker", alias="STRIX_RUNTIME_BACKEND")

@@ -37,6 +37,9 @@ func (m Model) updateMain(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "up", "down":
+		if m.focus == focusInput && !m.snapshot.SetupMode && m.navigatePromptHistory(key.String() == "up") {
+			return m, nil
+		}
 		if m.focus == focusAgents && len(m.snapshot.Agents) > 0 {
 			delta := 1
 			if key.String() == "up" {
@@ -45,7 +48,7 @@ func (m Model) updateMain(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			entries := agentTreeEntries(m.snapshot.Agents, m.collapsedAgents)
 			row := selectedAgentRow(entries, m.selectedAgent)
 			row = max(0, min(len(entries)-1, row+delta))
-			m.selectedAgent = entries[row].index
+			m.selectAgent(entries[row].index)
 			m.ensureAgentVisible()
 			m.refreshViewport()
 			return m, nil
@@ -89,6 +92,12 @@ func (m Model) updateMain(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if key.String() == "enter" && m.focus == focusInput {
 			value := strings.TrimSpace(m.input.Value())
+			m.historyOffset = 0
+			if agentID := m.selectedAgentID(); !m.snapshot.SetupMode && agentID != "" {
+				prompt := m.agentPrompts[agentID]
+				prompt.draft = ""
+				m.setAgentPrompt(agentID, prompt)
+			}
 			m.input.SetValue("")
 			m.resizeViewport()
 			if value != "" {
@@ -276,7 +285,7 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		entries := m.agentDisplayEntries()
 		start := windowStart(m.agentOffset, len(entries), m.agentPageSize())
 		if row := start + localY - 2; localY >= 2 && localY < rect.height-1 && row < len(entries) {
-			m.selectedAgent = entries[row].index
+			m.selectAgent(entries[row].index)
 			agentID := m.snapshot.Agents[m.selectedAgent].ID
 			if !entries[row].approvalStatus && hasAgentChildren(agentID, m.snapshot.Agents) {
 				m.collapsedAgents[agentID] = !m.collapsedAgents[agentID]

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
+import functools
 import io
 import json
 import logging
@@ -25,6 +27,8 @@ from strix.config.models import (
     configure_sdk_api_route,
     configure_sdk_model_defaults,
     model_supports_images,
+    provider_for_model,
+    resolve_effort_models,
     supports_strict_tool_schemas,
     uses_chat_completions_tool_schema,
 )
@@ -43,6 +47,7 @@ from strix.core.execution import (
     spawn_child_agent as start_child_agent,
 )
 from strix.core.hooks import (
+    LLM_MODEL_KEY,
     SUBAGENT_TURN_LIMITS_KEY,
     BudgetExceededError,
     ReportUsageHooks,
@@ -187,6 +192,7 @@ def _compose_root_instructions_override(
     supports_images: bool,
     report_tool: str,
     coverage_tools: bool,
+    proxy_tools: bool,
     replace_scan_prompt: bool = False,
 ) -> str | None:
     if root_instructions_override is None:
@@ -207,6 +213,7 @@ def _compose_root_instructions_override(
         supports_images=supports_images,
         report_tool=report_tool,
         coverage_tools=coverage_tools,
+        proxy_tools=proxy_tools,
     )
     return (
         f"{base_instructions}\n\n"
@@ -216,6 +223,15 @@ def _compose_root_instructions_override(
         "</root_scan_instructions_override>\n\n"
         f"{render_scope_prompt(system_prompt_context)}"
     )
+
+
+def _effort_model(models: Sequence[str], effort: int | None) -> str:
+    """The model at ``effort``, counted from 1. A single model takes any effort."""
+    if len(models) == 1:
+        return models[0]
+    if effort is None or effort not in range(1, len(models) + 1):
+        raise ValueError(f"effort must be a whole number from 1 to {len(models)}")
+    return models[effort - 1]
 
 
 async def run_strix_scan(
@@ -244,6 +260,8 @@ async def run_strix_scan(
     root_finish_tool: Tool = finish_scan,
     report_tool: Tool = create_vulnerability_report,
     coverage_tools: bool = True,
+    proxy: bool = True,
+    proxy_upstream: str | None = None,
     subagent_turn_limits: Mapping[str, int] | None = None,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
 ) -> RunResultBase | None:
@@ -265,6 +283,11 @@ async def run_strix_scan(
     agent before its next LLM call until the caller resumes the scan through
     ``coordinator.resume_budget()`` (optionally with a higher limit) or cancels
     it. ``coordinator.pause_budget()`` parks a running scan the same way.
+    When the LLM provider rejects a call because the account is out of quota or
+    credits, the scan pauses under either policy: every agent parks with its
+    session intact and ``coordinator.pause_reason`` is set. It stays paused until
+    ``coordinator.resume_budget()``, a user message in interactive mode, or a
+    restart with ``--resume``.
     ``mcp_connection_requests`` supplies the run's MCP connections from any
     source: when given, the engine connects those requests; when ``None`` (the
     command-line default) it reads ``~/.strix/mcp-servers.json`` itself. Either
@@ -278,6 +301,13 @@ async def run_strix_scan(
     ``create_vulnerability_report``.
     ``coverage_tools=False`` drops the coverage ledger tools and their prompt
     rules from every agent.
+    ``STRIX_EFFORT_LLMS`` lists sub-agent models on the same provider from
+    lowest to highest effort. Any agent that spawns a
+    sub-agent, the root or a sub-agent itself, gives it an effort from 1 to the
+    length of the list, without seeing the models, and the sub-agent runs on the
+    model at that position. With one model every sub-agent runs on it and no
+    agent is asked, which is how to run the root on ``model`` and every
+    sub-agent on another model.
     ``subagent_turn_limits`` maps a skill name to a soft turn limit for sub-agents
     spawned with that skill (the largest applies). Agents are warned 10 turns
     before it and reminded past it, but never stopped.
@@ -331,6 +361,11 @@ async def run_strix_scan(
     supports_images = model_supports_images(resolved_model)
     if not supports_images:
         logger.info("Leaving out image tools: %s does not accept images", resolved_model)
+    resolved_effort_models = resolve_effort_models(resolved_model, settings)
+    if resolved_effort_models:
+        logger.info("Sub-agent effort models, lowest first: %s", resolved_effort_models)
+    # One model leaves an agent nothing to choose: every sub-agent runs on it.
+    effort_levels = len(resolved_effort_models) if len(resolved_effort_models) > 1 else 0
 
     if budget_policy not in ("stop", "pause"):
         raise ValueError(f"unknown budget_policy: {budget_policy!r}")
@@ -381,6 +416,7 @@ async def run_strix_scan(
                 f"Cannot resume scan {scan_id}: missing SDK session database at {agents_db}",
             )
         await coordinator.restore(snap)
+        await coordinator.clear_restored_provider_pause()
         report_state = get_global_report_state()
         if report_state is not None:
             budget_stopped, reserve_stopped = recomputed_budget_flags(
@@ -423,6 +459,8 @@ async def run_strix_scan(
         local_sources=local_sources or [],
         extra_files=extra_files,
         status_sink=status_sink,
+        proxy=proxy,
+        proxy_upstream=proxy_upstream,
     )
     report("Waiting for the first model response")
     logger.info("Sandbox ready for scan %s", scan_id)
@@ -453,9 +491,9 @@ async def run_strix_scan(
         is_diff_scoped = bool(isinstance(diff_scope, dict) and diff_scope.get("active"))
         skills = list(scan_config.get("skills") or [])
         root_task = build_root_task(scan_config)
-        model_settings = make_model_settings(
+        model_settings_for = functools.partial(
+            make_model_settings,
             settings.llm.reasoning_effort,
-            model_name=resolved_model,
             force_required_tool_choice=settings.llm.force_required_tool_choice,
             parallel_tool_calls=settings.llm.parallel_tool_calls,
             request_timeout=settings.llm.timeout,
@@ -466,13 +504,22 @@ async def run_strix_scan(
         run_config = RunConfig(
             model=resolved_model,
             model_provider=StrixProvider(),
-            model_settings=model_settings,
+            model_settings=model_settings_for(model_name=resolved_model),
             sandbox=SandboxRunConfig(client=bundle["client"], session=bundle["session"]),
             trace_include_sensitive_data=False,
             # A hallucinated tool name is a recoverable model mistake, not a scan-ending
             # error: hand it back as a tool result so the agent can correct itself.
             tool_not_found_behavior="return_error_to_model",
         )
+
+        def run_config_for(name: str) -> RunConfig:
+            return dataclasses.replace(
+                run_config,
+                model=name,
+                model_provider=provider_for_model(name, settings),
+                model_settings=model_settings_for(model_name=name),
+            )
+
         hooks = ReportUsageHooks(
             model=resolved_model,
             max_budget_usd=max_budget_usd,
@@ -558,6 +605,7 @@ async def run_strix_scan(
             supports_images=supports_images,
             report_tool=report_tool.name,
             coverage_tools=coverage_tools,
+            proxy_tools=proxy,
             replace_scan_prompt=replace_root_scan_prompt,
         )
 
@@ -578,7 +626,9 @@ async def run_strix_scan(
             finish_tool=root_finish_tool,
             report_tool=report_tool,
             coverage_tools=coverage_tools,
+            proxy_tools=proxy,
             select_tools=select_tools,
+            effort_levels=effort_levels,
         )
 
         if not is_resume:
@@ -590,23 +640,53 @@ async def run_strix_scan(
                 skills=skills,
             )
 
-        child_agent_builder = make_child_factory(
+        child_factory_for = functools.partial(
+            make_child_factory,
             scan_mode=scan_mode,
             is_whitebox=is_whitebox,
             is_diff_scoped=is_diff_scoped,
             interactive=interactive,
             parallel_tool_calls=settings.llm.parallel_tool_calls,
-            chat_completions_tools=chat_completions_tools,
-            strict_tool_schemas=strict_tool_schemas,
             system_prompt_context=scope_context,
-            supports_images=supports_images,
             report_tool=report_tool,
             coverage_tools=coverage_tools,
+            proxy_tools=proxy,
             select_tools=select_tools,
+            # A sub-agent picks an effort for each of its own sub-agents too.
+            effort_levels=effort_levels,
         )
+        child_agent_builder = child_factory_for(
+            chat_completions_tools=chat_completions_tools,
+            strict_tool_schemas=strict_tool_schemas,
+            supports_images=supports_images,
+        )
+        # Each effort model has its own tool-schema dialect, image input and API
+        # route. The main model gets an entry too, so a sub-agent given it by
+        # effort is saved with it and stays on it when a resume changes the main model.
+        # Each entry is the factory, the run config and the context values for it.
+        child_models: dict[str, tuple[Any, RunConfig, dict[str, Any]]] = {}
+        for effort_model in resolved_effort_models:
+            if effort_model in child_models:
+                continue
+            effort_supports_images = model_supports_images(effort_model)
+            child_models[effort_model] = (
+                child_factory_for(
+                    chat_completions_tools=uses_chat_completions_tool_schema(
+                        effort_model, settings
+                    ),
+                    strict_tool_schemas=supports_strict_tool_schemas(effort_model),
+                    supports_images=effort_supports_images,
+                ),
+                run_config_for(effort_model),
+                {LLM_MODEL_KEY: effort_model, "supports_images": effort_supports_images},
+            )
 
-        async def spawn_child_agent(**kwargs: Any) -> dict[str, Any]:
+        async def spawn_child_agent(*, effort: int | None = None, **kwargs: Any) -> dict[str, Any]:
+            if resolved_effort_models:
+                kwargs["model"] = _effort_model(resolved_effort_models, effort)
+                kwargs["effort"] = 1 if len(resolved_effort_models) == 1 else effort
             return await start_child_agent(
+                child_models=child_models,
                 coordinator=coordinator,
                 factory=child_agent_builder,
                 agents_db_path=agents_db,
@@ -639,7 +719,7 @@ async def run_strix_scan(
 
         root_session = open_agent_session(root_id, agents_db)
         sessions_to_close.append(root_session)
-        await coordinator.attach_runtime(root_id, session=root_session)
+        await coordinator.attach_runtime(root_id, session=root_session, model=resolved_model)
 
         if is_resume:
             await respawn_subagents(
@@ -654,6 +734,7 @@ async def run_strix_scan(
                 root_id=root_id,
                 event_sink=event_sink,
                 hooks=hooks,
+                child_models=child_models,
             )
 
         initial_input: Any = [] if is_resume else root_task
