@@ -155,6 +155,19 @@ func (m Model) selectedAgentID() string {
 	return ""
 }
 
+func (m *Model) selectAgent(index int) {
+	previousID := m.selectedAgentID()
+	m.selectedAgent = index
+	m.switchAgentPrompt(previousID, m.selectedAgentID())
+}
+
+func (m *Model) replaceAgents(agents []protocol.Agent) {
+	previousID := m.selectedAgentID()
+	m.snapshot.Agents = agents
+	m.selectedAgent = selectedAgentIndex(agents, previousID)
+	m.switchAgentPrompt(previousID, m.selectedAgentID())
+}
+
 func (m Model) selectedAgentModel() string {
 	name := m.snapshot.Model
 	if m.selectedAgent >= 0 && m.selectedAgent < len(m.snapshot.Agents) {
@@ -268,9 +281,9 @@ func (m *Model) keepAgentSelectionInWindow() {
 	rows := m.agentPageSize()
 	row := selectedAgentRow(entries, m.selectedAgent)
 	if row < m.agentOffset {
-		m.selectedAgent = entries[m.agentOffset].index
+		m.selectAgent(entries[m.agentOffset].index)
 	} else if row >= m.agentOffset+rows {
-		m.selectedAgent = entries[min(len(entries)-1, m.agentOffset+rows-1)].index
+		m.selectAgent(entries[min(len(entries)-1, m.agentOffset+rows-1)].index)
 	}
 }
 
