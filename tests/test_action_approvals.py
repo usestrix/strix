@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 from uuid import UUID
 
 import pytest
@@ -112,17 +112,24 @@ def test_script_paths(command: str, workdir: str, expected: list[str]) -> None:
 def _sandbox(files: dict[str, bytes], *, sizes: dict[str, int] | None = None) -> SimpleNamespace:
     sizes = sizes or {}
 
-    async def stat(*argv: str, **_kwargs: Any) -> ExecResult:
+    async def exec_command(*argv: str, **_kwargs: Any) -> ExecResult:
         name = Path(argv[-1]).name
         if name not in files:
             return ExecResult(stdout=b"", stderr=b"missing", exit_code=1)
+        if argv[0] == "head":
+            return ExecResult(stdout=files[name][: int(argv[2])], stderr=b"", exit_code=0)
+        assert argv[0] == "stat"
         size = sizes.get(name, len(files[name]))
         return ExecResult(stdout=f"{size}\n".encode(), stderr=b"", exit_code=0)
 
     async def read(path: Path, **_kwargs: Any) -> io.BytesIO:
         return io.BytesIO(files[path.name])
 
-    return SimpleNamespace(exec=AsyncMock(side_effect=stat), read=AsyncMock(side_effect=read))
+    return SimpleNamespace(
+        exec=AsyncMock(side_effect=exec_command),
+        read=AsyncMock(side_effect=read),
+        _validate_path_access=AsyncMock(side_effect=Path),
+    )
 
 
 @pytest.mark.asyncio
@@ -142,7 +149,7 @@ async def test_script_file_context(judge: AsyncMock, data: bytes) -> None:
     assert state["arguments"] == args
     assert state["agent_task"] == "Check the authorized application"
     assert state["authorized_targets"] == ["example.com"]
-    assert "files_not_shown" not in state
+    assert "files_truncated" not in state
     if b"\x00" in data or data == b"\xff":
         assert "files" not in state
     else:
@@ -179,28 +186,32 @@ async def test_command_without_script_does_not_read_files(judge: AsyncMock) -> N
 
 @pytest.mark.asyncio
 @patch.object(LlmJudge, "evaluate", new_callable=AsyncMock)
-async def test_oversized_file_is_judged_without_its_content(judge: AsyncMock) -> None:
+async def test_oversized_file_is_judged_with_only_its_prefix(judge: AsyncMock) -> None:
     judge.return_value = _verdict(risky=False)
     guard = ActionApprovalGuard(_settings())
     ctx = _ctx(guard)
-    session = _sandbox({"output.txt": b""}, sizes={"output.txt": 64 * 1024 + 1})
+    prefix = b"x" * (64 * 1024)
+    session = _sandbox({"output.txt": prefix + b"not shown"})
     ctx.context["sandbox_session"] = session
     args = {"cmd": "tail -n 5 output.txt", "workdir": "/workspace"}
 
-    assert await guard.check(ctx, "exec_command", args) is None
+    with patch.object(action_approvals, "matching_test_objects", return_value=[]) as matching:
+        assert await guard.check(ctx, "exec_command", args) is None
+    assert json.loads(matching.call_args.args[0])[1] == {}
 
-    session.exec.assert_awaited_once_with(
-        "stat", "-L", "-c", "%s", "--", "/workspace/output.txt", shell=False
-    )
+    assert session.exec.await_args_list == [
+        call("stat", "-L", "-c", "%s", "--", "/workspace/output.txt", shell=False),
+        call("head", "-c", str(64 * 1024), "--", "/workspace/output.txt", shell=False, timeout=10),
+    ]
     session.read.assert_not_awaited()
     state = judge.call_args.args[0]
-    assert "files" not in state
-    assert state["files_not_shown"] == {"/workspace/output.txt": 64 * 1024 + 1}
+    assert state["files"] == {"/workspace/output.txt": prefix.decode()}
+    assert state["files_truncated"] == {"/workspace/output.txt": len(prefix + b"not shown")}
 
 
 @pytest.mark.asyncio
 @patch.object(LlmJudge, "evaluate", new_callable=AsyncMock)
-async def test_file_that_grows_after_the_size_check_is_not_shown(judge: AsyncMock) -> None:
+async def test_file_that_grows_after_the_size_check_shows_only_its_prefix(judge: AsyncMock) -> None:
     judge.return_value = _verdict(risky=False)
     guard = ActionApprovalGuard(_settings())
     ctx = _ctx(guard)
@@ -209,8 +220,8 @@ async def test_file_that_grows_after_the_size_check_is_not_shown(judge: AsyncMoc
     )
     assert await guard.check(ctx, "exec_command", {"cmd": "python3 probe.py"}) is None
     state = judge.call_args.args[0]
-    assert "files" not in state
-    assert state["files_not_shown"] == {"probe.py": 64 * 1024 + 1}
+    assert state["files"] == {"probe.py": "x" * (64 * 1024)}
+    assert state["files_truncated"] == {"probe.py": 64 * 1024 + 1}
 
 
 @pytest.mark.asyncio
@@ -220,18 +231,51 @@ async def test_command_files_share_one_read_budget(judge: AsyncMock, last_file_b
     judge.return_value = _verdict(risky=False)
     guard = ActionApprovalGuard(_settings())
     ctx = _ctx(guard)
-    files = {"a.txt": 64 * 1024, "b.txt": 56 * 1024, "c.txt": last_file_bytes}
-    ctx.context["sandbox_session"] = _sandbox({k: b"x" * v for k, v in files.items()})
+    files = {"a.txt": 64 * 1024, "b.txt": 56 * 1024, "c.txt": last_file_bytes, "d.txt": 1}
+    session = _sandbox({k: b"x" * v for k, v in files.items()})
+    ctx.context["sandbox_session"] = session
 
-    assert await guard.check(ctx, "exec_command", {"cmd": "cat a.txt b.txt c.txt"}) is None
+    assert await guard.check(ctx, "exec_command", {"cmd": "cat a.txt b.txt c.txt d.txt"}) is None
 
     state = judge.call_args.args[0]
-    if last_file_bytes == 8192:
-        assert sum(map(len, state["files"].values())) == 128 * 1024
-        assert "files_not_shown" not in state
-    else:
-        assert set(state["files"]) == {"a.txt", "b.txt"}
-        assert state["files_not_shown"] == {"c.txt": last_file_bytes}
+    assert sum(map(len, state["files"].values())) == 128 * 1024
+    assert state["files"]["c.txt"] == "x" * (8 * 1024)
+    assert "d.txt" not in state["files"]
+    assert session.exec.await_args_list[-1] == call(
+        "stat", "-L", "-c", "%s", "--", "d.txt", shell=False
+    )
+    assert state["files_truncated"] == (
+        {"c.txt": last_file_bytes, "d.txt": 1} if last_file_bytes > 8192 else {"d.txt": 1}
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stdout,exit_code,deny_access", [(b"", 1, False), (b"\x00binary", 0, False), (b"", 0, True)]
+)
+@patch.object(LlmJudge, "evaluate", new_callable=AsyncMock)
+async def test_unavailable_oversized_prefix_still_reports_size(
+    judge: AsyncMock, stdout: bytes, exit_code: int, deny_access: bool
+) -> None:
+    judge.return_value = _verdict(risky=False)
+    guard = ActionApprovalGuard(_settings())
+    ctx = _ctx(guard)
+    session = _sandbox({})
+    session.exec.side_effect = [
+        ExecResult(stdout=b"65537\n", stderr=b"", exit_code=0),
+        ExecResult(stdout=stdout, stderr=b"", exit_code=exit_code),
+    ]
+    if deny_access:
+        session._validate_path_access.side_effect = PermissionError
+    ctx.context["sandbox_session"] = session
+
+    assert await guard.check(ctx, "exec_command", {"cmd": "cat data.bin"}) is None
+
+    state = judge.call_args.args[0]
+    assert "files" not in state
+    assert state["files_truncated"] == {"data.bin": 65537}
+    session.read.assert_not_awaited()
+    assert session.exec.await_count == (1 if deny_access else 2)
 
 
 @pytest.mark.parametrize(

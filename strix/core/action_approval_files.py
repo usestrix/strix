@@ -12,7 +12,13 @@ import posixpath
 import re
 import shlex
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from agents.sandbox.workspace_paths import sandbox_path_str
+
+
+if TYPE_CHECKING:
+    from agents.sandbox.types import ExecResult
 
 
 logger = logging.getLogger(__name__)
@@ -137,17 +143,31 @@ async def _file_size(session: Any, path: str) -> int | None:
     return int(result.stdout.decode().strip())
 
 
+async def _file_prefix(session: Any, path: str, limit: int) -> bytes | None:
+    workspace_path = sandbox_path_str(await session._validate_path_access(Path(path)))
+    result: ExecResult = await session.exec(
+        "head",
+        "-c",
+        str(limit),
+        "--",
+        "./-" if workspace_path == "-" else workspace_path,
+        shell=False,
+        timeout=10,
+    )
+    return result.stdout if result.ok() else None
+
+
 async def command_files(
     session: Any, args: dict[str, Any]
 ) -> tuple[dict[str, str], dict[str, int]]:
-    """Return the readable text files a command names, and the ones too large to show."""
+    """Return file text within the byte budget, and observed sizes of incomplete files."""
     if session is None or not isinstance(args.get("cmd"), str):
         return {}, {}
     workdir = args.get("workdir") or "."
     if not isinstance(workdir, str):
         return {}, {}
     files: dict[str, str] = {}
-    not_shown: dict[str, int] = {}
+    truncated: dict[str, int] = {}
     bytes_read = 0
     for path in script_paths(args["cmd"], workdir):
         limit = min(_MAX_FILE_BYTES, _MAX_TOTAL_FILE_BYTES - bytes_read)
@@ -155,27 +175,30 @@ async def command_files(
             size = await _file_size(session, path)
             if size is None:
                 continue
-            if size > limit:
-                not_shown[path] = size
-                continue
-            with await session.read(Path(path)) as stream:
-                data = stream.read(limit + 1)
+            if not limit or size > limit:
+                truncated[path] = size
+                if not limit:
+                    continue
+                data = await _file_prefix(session, path, limit)
+            else:
+                with await session.read(Path(path)) as stream:
+                    data = stream.read(limit + 1)
         except Exception:  # noqa: BLE001 - unavailable context must not prevent judging.
             logger.debug("Could not read an approval script", exc_info=True)
             continue
         if not isinstance(data, bytes):
             continue
         if len(data) > limit:
-            not_shown[path] = len(data)
-            continue
+            truncated.setdefault(path, len(data))
+            data = data[:limit]
         bytes_read += len(data)
+        if b"\x00" in data:
+            continue
         try:
-            text = data.decode("utf-8")
+            files[path] = data.decode("utf-8", errors="replace" if path in truncated else "strict")
         except UnicodeDecodeError:
             continue
-        if "\x00" not in text:
-            files[path] = text
     logger.debug(
-        "Action approval file reads: bytes=%d, files_not_shown=%d", bytes_read, len(not_shown)
+        "Action approval file reads: bytes=%d, files_truncated=%d", bytes_read, len(truncated)
     )
-    return files, not_shown
+    return files, truncated
