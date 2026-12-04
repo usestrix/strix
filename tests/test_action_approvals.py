@@ -5,14 +5,17 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock, Mock, patch
+from typing import Any
+from unittest.mock import AsyncMock, Mock, call, patch
 from uuid import UUID
 
 import pytest
+from agents.retry import ModelRetryAdvice
 from agents.sandbox.capabilities.tools.apply_patch_tool import SandboxApplyPatchTool
 from agents.sandbox.capabilities.tools.shell_tool import ExecCommandTool, WriteStdinTool
+from agents.sandbox.types import ExecResult
 from agents.sandbox.workspace_paths import WorkspacePathPolicy
 from agents.tool import FunctionTool, invoke_function_tool
 from agents.tool_context import ToolContext
@@ -35,10 +38,6 @@ from strix.tools.proxy import caido_api
 from strix.tools.proxy import tools as proxy_tools
 from strix.tools.proxy.tools import repeat_request
 from tests.test_runner_root_prompt import _patch_engine_scaffold
-
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def _verdict(risky: bool = True) -> tuple[bool, str, str | None]:
@@ -110,23 +109,47 @@ def test_script_paths(command: str, workdir: str, expected: list[str]) -> None:
     assert script_paths(command, workdir) == expected
 
 
+def _sandbox(files: dict[str, bytes], *, sizes: dict[str, int] | None = None) -> SimpleNamespace:
+    sizes = sizes or {}
+
+    async def exec_command(*argv: str, **_kwargs: Any) -> ExecResult:
+        name = Path(argv[-1]).name
+        if name not in files:
+            return ExecResult(stdout=b"", stderr=b"missing", exit_code=1)
+        if argv[0] == "head":
+            return ExecResult(stdout=files[name][: int(argv[2])], stderr=b"", exit_code=0)
+        assert argv[0] == "stat"
+        size = sizes.get(name, len(files[name]))
+        return ExecResult(stdout=f"{size}\n".encode(), stderr=b"", exit_code=0)
+
+    async def read(path: Path, **_kwargs: Any) -> io.BytesIO:
+        return io.BytesIO(files[path.name])
+
+    return SimpleNamespace(
+        exec=AsyncMock(side_effect=exec_command),
+        read=AsyncMock(side_effect=read),
+        _validate_path_access=AsyncMock(side_effect=Path),
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "data",
-    [b"print('hello')\n", b"", b"x" * 100_000, b"\x00binary", b"\xff"],
+    [b"print('hello')\n", b"", b"x" * (64 * 1024), b"\x00binary", b"\xff"],
 )
 @patch.object(LlmJudge, "evaluate", new_callable=AsyncMock)
 async def test_script_file_context(judge: AsyncMock, data: bytes) -> None:
     judge.return_value = _verdict(risky=False)
     guard = ActionApprovalGuard(_settings())
     ctx = _ctx(guard)
-    ctx.context["sandbox_session"] = SimpleNamespace(read=AsyncMock(return_value=io.BytesIO(data)))
+    ctx.context["sandbox_session"] = _sandbox({"probe.py": data})
     args = {"cmd": "python3 probe.py", "workdir": "/scratch"}
     assert await guard.check(ctx, "exec_command", args) is None
     state = judge.call_args.args[0]
     assert state["arguments"] == args
     assert state["agent_task"] == "Check the authorized application"
     assert state["authorized_targets"] == ["example.com"]
+    assert "files_truncated" not in state
     if b"\x00" in data or data == b"\xff":
         assert "files" not in state
     else:
@@ -140,8 +163,9 @@ async def test_script_read_failure_still_judges(judge: AsyncMock, error: type[Ex
     guard = ActionApprovalGuard(_settings())
     judge.return_value = _verdict(risky=True)
     ctx = _ctx(guard)
-    reader = AsyncMock(side_effect=error)
-    ctx.context["sandbox_session"] = SimpleNamespace(read=reader)
+    session = _sandbox({"missing.py": b"x"})
+    session.read.side_effect = error
+    ctx.context["sandbox_session"] = session
     result = await guard.check(ctx, "exec_command", {"cmd": "python3 missing.py"})
     assert result and "this action did not run" in result
     assert "files" not in judge.call_args.args[0]
@@ -153,10 +177,105 @@ async def test_command_without_script_does_not_read_files(judge: AsyncMock) -> N
     guard = ActionApprovalGuard(_settings())
     judge.return_value = _verdict(risky=False)
     ctx = _ctx(guard)
-    reader = AsyncMock()
-    ctx.context["sandbox_session"] = SimpleNamespace(read=reader)
+    session = _sandbox({})
+    ctx.context["sandbox_session"] = session
     assert await guard.check(ctx, "exec_command", {"cmd": "printf hello"}) is None
-    reader.assert_not_called()
+    session.exec.assert_not_called()
+    session.read.assert_not_called()
+
+
+@pytest.mark.asyncio
+@patch.object(LlmJudge, "evaluate", new_callable=AsyncMock)
+async def test_oversized_file_is_judged_with_only_its_prefix(judge: AsyncMock) -> None:
+    judge.return_value = _verdict(risky=False)
+    guard = ActionApprovalGuard(_settings())
+    ctx = _ctx(guard)
+    prefix = b"x" * (64 * 1024)
+    session = _sandbox({"output.txt": prefix + b"not shown"})
+    ctx.context["sandbox_session"] = session
+    args = {"cmd": "tail -n 5 output.txt", "workdir": "/workspace"}
+
+    with patch.object(action_approvals, "matching_test_objects", return_value=[]) as matching:
+        assert await guard.check(ctx, "exec_command", args) is None
+    assert json.loads(matching.call_args.args[0])[1] == {}
+
+    assert session.exec.await_args_list == [
+        call("stat", "-L", "-c", "%s", "--", "/workspace/output.txt", shell=False),
+        call("head", "-c", str(64 * 1024), "--", "/workspace/output.txt", shell=False, timeout=10),
+    ]
+    session.read.assert_not_awaited()
+    state = judge.call_args.args[0]
+    assert state["files"] == {"/workspace/output.txt": prefix.decode()}
+    assert state["files_truncated"] == {"/workspace/output.txt": len(prefix + b"not shown")}
+
+
+@pytest.mark.asyncio
+@patch.object(LlmJudge, "evaluate", new_callable=AsyncMock)
+async def test_file_that_grows_after_the_size_check_shows_only_its_prefix(judge: AsyncMock) -> None:
+    judge.return_value = _verdict(risky=False)
+    guard = ActionApprovalGuard(_settings())
+    ctx = _ctx(guard)
+    ctx.context["sandbox_session"] = _sandbox(
+        {"probe.py": b"x" * (70 * 1024)}, sizes={"probe.py": 10}
+    )
+    assert await guard.check(ctx, "exec_command", {"cmd": "python3 probe.py"}) is None
+    state = judge.call_args.args[0]
+    assert state["files"] == {"probe.py": "x" * (64 * 1024)}
+    assert state["files_truncated"] == {"probe.py": 64 * 1024 + 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("last_file_bytes", [8 * 1024, 8 * 1024 + 1])
+@patch.object(LlmJudge, "evaluate", new_callable=AsyncMock)
+async def test_command_files_share_one_read_budget(judge: AsyncMock, last_file_bytes: int) -> None:
+    judge.return_value = _verdict(risky=False)
+    guard = ActionApprovalGuard(_settings())
+    ctx = _ctx(guard)
+    files = {"a.txt": 64 * 1024, "b.txt": 56 * 1024, "c.txt": last_file_bytes, "d.txt": 1}
+    session = _sandbox({k: b"x" * v for k, v in files.items()})
+    ctx.context["sandbox_session"] = session
+
+    assert await guard.check(ctx, "exec_command", {"cmd": "cat a.txt b.txt c.txt d.txt"}) is None
+
+    state = judge.call_args.args[0]
+    assert sum(map(len, state["files"].values())) == 128 * 1024
+    assert state["files"]["c.txt"] == "x" * (8 * 1024)
+    assert "d.txt" not in state["files"]
+    assert session.exec.await_args_list[-1] == call(
+        "stat", "-L", "-c", "%s", "--", "d.txt", shell=False
+    )
+    assert state["files_truncated"] == (
+        {"c.txt": last_file_bytes, "d.txt": 1} if last_file_bytes > 8192 else {"d.txt": 1}
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stdout,exit_code,deny_access", [(b"", 1, False), (b"\x00binary", 0, False), (b"", 0, True)]
+)
+@patch.object(LlmJudge, "evaluate", new_callable=AsyncMock)
+async def test_unavailable_oversized_prefix_still_reports_size(
+    judge: AsyncMock, stdout: bytes, exit_code: int, deny_access: bool
+) -> None:
+    judge.return_value = _verdict(risky=False)
+    guard = ActionApprovalGuard(_settings())
+    ctx = _ctx(guard)
+    session = _sandbox({})
+    session.exec.side_effect = [
+        ExecResult(stdout=b"65537\n", stderr=b"", exit_code=0),
+        ExecResult(stdout=stdout, stderr=b"", exit_code=exit_code),
+    ]
+    if deny_access:
+        session._validate_path_access.side_effect = PermissionError
+    ctx.context["sandbox_session"] = session
+
+    assert await guard.check(ctx, "exec_command", {"cmd": "cat data.bin"}) is None
+
+    state = judge.call_args.args[0]
+    assert "files" not in state
+    assert state["files_truncated"] == {"data.bin": 65537}
+    session.read.assert_not_awaited()
+    assert session.exec.await_count == (1 if deny_access else 2)
 
 
 @pytest.mark.parametrize(
@@ -1202,6 +1321,7 @@ def _fake_llm(monkeypatch: pytest.MonkeyPatch, *outputs: str) -> tuple[Mock, Asy
     get_response = AsyncMock(side_effect=responses)
     provider = Mock()
     provider.return_value.get_model.return_value.get_response = get_response
+    provider.return_value.get_model.return_value.get_retry_advice.return_value = None
     monkeypatch.setattr(action_approvals, "StrixProvider", provider)
     monkeypatch.setattr(action_approvals, "configure_sdk_model_defaults", Mock())
     monkeypatch.setattr(
@@ -1342,7 +1462,7 @@ async def test_llm_invalid_output_retried(monkeypatch: pytest.MonkeyPatch, outpu
     guard = ActionApprovalGuard(_settings())
     assert await guard.check(_ctx(guard), "exec_command", {"cmd": "test command"}) is None
     assert model.await_count == 4
-    sleep.assert_awaited_once_with(1.0)
+    sleep.assert_awaited_once_with(2.0)
 
 
 @pytest.mark.asyncio
@@ -1425,12 +1545,91 @@ async def test_first_pass_safe_skips_full_check(monkeypatch: pytest.MonkeyPatch)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("first", [_message("check"), RuntimeError("first pass down")])
-async def test_first_pass_check_or_failure_runs_full_check(
+async def test_first_pass_failure_retries_before_full_check(
     monkeypatch: pytest.MonkeyPatch, first: Any
 ) -> None:
     _, model = _fake_llm(monkeypatch)
-    model.side_effect = [first, _message(_RISKY_JSON)]
-    judge = action_approvals.LlmJudge(_settings())
+    failed = isinstance(first, Exception)
+    model.side_effect = (
+        [first, _message("check"), _message(_RISKY_JSON)]
+        if failed
+        else [first, _message(_RISKY_JSON)]
+    )
+    sleep = AsyncMock()
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    guard = ActionApprovalGuard(_settings())
     state = {"tool": "exec_command", "registered_test_objects": [{"identifier": "3007"}]}
-    assert await judge.evaluate(state) == (True, "deletes_data", "Deletes a real user.")
-    assert "registered_test_objects" in model.await_args_list[1].kwargs["input"]
+    assert await guard._evaluate(state) == (True, "deletes_data", "Deletes a real user.")
+    assert sleep.await_count == int(failed)
+    assert model.await_count == (3 if failed else 2)
+    assert "registered_test_objects" in model.await_args_list[-1].kwargs["input"]
+
+
+class _JudgeRequestError(Exception):
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [400, 401, 413])
+async def test_permanent_first_pass_error_blocks_without_running_action(
+    monkeypatch: pytest.MonkeyPatch, status_code: int
+) -> None:
+    _, model = _fake_llm(monkeypatch)
+    model.side_effect = _JudgeRequestError(status_code)
+    events: list[dict[str, Any]] = []
+    guard = ActionApprovalGuard(_settings(mode="ask", on_timeout="allow"), event_sink=events.append)
+    invoke = AsyncMock(return_value="output")
+    tool = _wrap_exec_command(
+        FunctionTool(
+            name="exec_command", description="test", params_json_schema={}, on_invoke_tool=invoke
+        )
+    )
+
+    result = await tool.on_invoke_tool(_ctx(guard), '{"cmd":"printf hello"}')
+
+    model.assert_awaited_once()
+    invoke.assert_not_awaited()
+    assert "the approval judge could not assess the action" in result
+    assert [event["type"] for event in events] == ["checked", "blocked"]
+    checked, blocked = events
+    assert blocked["approval_id"]
+    assert blocked["approval_id"] == checked["approval_id"]
+    assert blocked["decision"] == "blocked"
+    assert blocked["decided_by"] == "strix"
+    assert blocked["expires_at"] is None
+    assert blocked["reason"] == "the approval judge could not assess the action"
+    assert not guard.pending()
+
+
+@pytest.mark.asyncio
+async def test_transient_judge_errors_block_after_five_retries() -> None:
+    events: list[dict[str, Any]] = []
+    guard = ActionApprovalGuard(_settings(mode="ask", on_timeout="allow"), event_sink=events.append)
+    with (
+        patch.object(guard.judge, "evaluate", side_effect=_JudgeRequestError(503)) as evaluate,
+        patch.object(asyncio, "sleep", new_callable=AsyncMock) as sleep,
+    ):
+        result = await guard.check(_ctx(guard), "exec_command", {"cmd": "printf hello"})
+
+    assert evaluate.await_count == 6
+    assert [call.args[0] for call in sleep.await_args_list] == [2, 4, 8, 16, 32]
+    assert result and "the approval judge could not assess the action" in result
+    assert [event["type"] for event in events] == ["checked", "blocked"]
+    assert not guard.pending()
+
+
+@pytest.mark.asyncio
+async def test_judge_retries_when_provider_suggests_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider, model = _fake_llm(monkeypatch)
+    model.side_effect = [_JudgeRequestError(409), _message("safe")]
+    retry_advice = provider.return_value.get_model.return_value.get_retry_advice
+    retry_advice.return_value = ModelRetryAdvice(suggested=True, retry_after=7.0)
+    sleep = AsyncMock()
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    guard = ActionApprovalGuard(_settings())
+
+    assert await guard.check(_ctx(guard), "exec_command", {}) is None
+
+    assert model.await_count == 2
+    sleep.assert_awaited_once_with(7.0)
