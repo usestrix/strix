@@ -15,6 +15,7 @@ from agents.items import MessageOutputItem
 from agents.memory import SQLiteSession
 from agents.run_config import CallModelData, ModelInputData
 from agents.tool_context import ToolContext
+from litellm.exceptions import ContextWindowExceededError
 from openai.types.responses import ResponseOutputMessage, ResponseOutputRefusal, ResponseOutputText
 
 from strix.core import execution
@@ -1599,3 +1600,100 @@ async def test_text_only_filter_scrubs_images_then_chains_existing_filter() -> N
         {"type": "input_text", "text": execution._TEXT_ONLY_IMAGE_TEXT}
     ]
     assert data.model_data.input[0]["output"] == [image]
+
+
+class _CompletedStream:
+    def __init__(self) -> None:
+        self.run_loop_exception: BaseException | None = None
+        self.new_items: list[Any] = []
+
+    async def stream_events(self) -> Any:
+        for event in _NO_STREAM_EVENTS:
+            yield event
+
+    def cancel(self, mode: str = "immediate") -> None:  # noqa: ARG002
+        return
+
+    def to_input_list(self) -> list[Any]:
+        return []
+
+
+def _context_overflow_error() -> BaseException:
+    return ContextWindowExceededError(
+        "This model's maximum context length is 400000 tokens", "gpt-test", "openai"
+    )
+
+
+@pytest.mark.parametrize(
+    ("with_session", "overflows", "compactions", "model_calls", "forced", "sleeps", "status"),
+    [
+        # Overflow once, compaction shrinks the history: retry once and keep going.
+        (True, 1, [True], 2, 1, 0, "running"),
+        # The first compaction fails transiently (e.g. a flaky summary call): back off,
+        # compact again on the replay, and keep going.
+        (True, 2, [False, True], 3, 2, 1, "running"),
+        # Compaction keeps failing: the bounded transient replay still applies.
+        (True, -1, [False], 6, 6, 5, "failed"),
+        # Compactions succeed but the request still overflows once they are spent:
+        # nothing left can shrink it, so fail without replaying.
+        (True, -1, [True], 3, 2, 0, "failed"),
+        # No session to compact: fail without replaying.
+        (False, -1, [], 1, 0, 0, "failed"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_run_cycle_context_overflow_recovery(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    with_session: bool,
+    overflows: int,
+    compactions: list[bool],
+    model_calls: int,
+    forced: int,
+    sleeps: int,
+    status: str,
+) -> None:
+    calls = {"model": 0, "forced": 0}
+    delays: list[float] = []
+
+    def _run_streamed(*_args: Any, **_kwargs: Any) -> Any:
+        calls["model"] += 1
+        if overflows < 0 or calls["model"] <= overflows:
+            raise _context_overflow_error()
+        return _CompletedStream()
+
+    async def _compact(*_args: Any, force: bool, **_kwargs: Any) -> bool:
+        if not force:
+            return False
+        calls["forced"] += 1
+        return compactions[min(calls["forced"], len(compactions)) - 1]
+
+    async def _sleep(delay: float) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr("strix.core.execution.Runner.run_streamed", _run_streamed)
+    monkeypatch.setattr(execution, "_compact_session", _compact)
+    monkeypatch.setattr(execution.asyncio, "sleep", _sleep)
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "strix", parent_id=None)
+    session = SQLiteSession("root", tmp_path / "agents.db") if with_session else None
+
+    await execution._run_cycle(
+        MagicMock(),
+        coordinator,
+        "root",
+        input_data=[],
+        run_config=MagicMock(),
+        context={},
+        max_turns=5,
+        session=session,
+        interactive=True,
+        event_sink=None,
+        hooks=None,
+    )
+
+    assert calls == {"model": model_calls, "forced": forced}
+    assert len(delays) == sleeps
+    assert coordinator.statuses["root"] == status
+    if session is not None:
+        session.close()
