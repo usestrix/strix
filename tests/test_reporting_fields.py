@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from typing import TYPE_CHECKING, Any, cast
@@ -138,6 +139,48 @@ async def test_create_report_persists_new_fields(report_state: ReportState) -> N
     assert report["confidence"] == "high"
     assert report["severity_change_conditions"] == "A strict CSP would lower the severity."
     assert report["http_exchange_ids"] == ["1042", "1088"]
+
+
+async def test_concurrent_identical_reports_file_once(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _slow_check(_candidate: dict[str, Any], existing: list[dict[str, Any]]) -> Any:
+        await asyncio.sleep(0)
+        return {
+            "is_duplicate": bool(existing),
+            "duplicate_id": existing[0]["id"] if existing else "",
+        }
+
+    monkeypatch.setattr("strix.report.dedupe.check_duplicate", _slow_check)
+
+    def _file() -> Any:
+        return _do_create(
+            title="Reflected XSS in search",
+            description="q reflects unencoded input.",
+            impact="Session theft.",
+            target="https://app.example.com",
+            technical_analysis="Input interpolated into HTML.",
+            poc_description="1. open /search?q=<payload>",
+            poc_script_code="GET /search?q=<script>alert(1)</script>",
+            remediation_steps="Context-encode output.",
+            evidence="Response echoes the payload verbatim.",
+            assumptions="Assumes a victim opens a crafted link.",
+            counterevidence="No output encoding or CSP observed on this response.",
+            confidence="HIGH",
+            severity_change_conditions="A strict CSP would lower the severity.",
+            fix_effort="LOW",
+            cvss_breakdown=_CVSS,
+            endpoint="/search",
+            method="GET",
+            cve=None,
+            cwe="CWE-79",
+            code_locations=None,
+        )
+
+    results = await asyncio.gather(_file(), _file())
+
+    assert sorted(r["success"] for r in results) == [False, True]
+    assert len(report_state.vulnerability_reports) == 1
 
 
 def test_create_report_does_not_commit_when_callback_fails(
