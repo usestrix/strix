@@ -1065,17 +1065,19 @@ def supports_strict_tool_schemas(model_name: str, api_base: str | None = None) -
     turns every optional parameter into a nullable union, so both caps are
     exceeded and the request is rejected outright.
 
-    Azure-hosted DeepSeek rejects a request that mixes strict and non-strict
-    tools, and some Strix tools can't be strict.
+    Azure rejects a request that mixes strict and non-strict tools for some
+    deployed models (DeepSeek), and some Strix tools can't be strict. Azure
+    calls name the deployment, not the model, so every Azure route goes
+    non-strict.
     """
     name = model_name.strip().lower()
     if any(marker in name for marker in _ANTHROPIC_MODEL_MARKERS):
         return False
-    return not ("deepseek" in name and _is_azure_route(name, api_base))
+    return not _is_azure_route(name, api_base)
 
 
 def _is_azure_route(model_name: str, api_base: str | None) -> bool:
-    if model_name.startswith(("azure/", "azure_ai/")):
+    if _credentials_route(model_name) in {"azure", "azure_ai"}:
         return True
     host = (urlparse(api_base).hostname or "").lower() if api_base else ""
     return host.endswith(_AZURE_HOST_SUFFIXES)

@@ -62,6 +62,7 @@ def _patch_engine_scaffold(
         action_approvals=ActionApprovalSettings(),
         llm=types.SimpleNamespace(
             model="openai/gpt-4o",
+            api_base=None,
             effort_models=[],
             reasoning_effort="high",
             force_required_tool_choice=False,
