@@ -355,7 +355,7 @@ async def run_strix_scan(
         configure_sdk_api_route(resolved_model, settings)
     logger.info("LLM model resolved: %s", resolved_model)
     chat_completions_tools = uses_chat_completions_tool_schema(resolved_model, settings)
-    strict_tool_schemas = supports_strict_tool_schemas(resolved_model)
+    strict_tool_schemas = supports_strict_tool_schemas(resolved_model, settings.llm.api_base)
     if not strict_tool_schemas:
         logger.info("Sending non-strict tool schemas: %s caps strict tools", resolved_model)
     supports_images = model_supports_images(resolved_model)
@@ -674,7 +674,9 @@ async def run_strix_scan(
                     chat_completions_tools=uses_chat_completions_tool_schema(
                         effort_model, settings
                     ),
-                    strict_tool_schemas=supports_strict_tool_schemas(effort_model),
+                    strict_tool_schemas=supports_strict_tool_schemas(
+                        effort_model, settings.llm.api_base
+                    ),
                     supports_images=effort_supports_images,
                 ),
                 run_config_for(effort_model),
