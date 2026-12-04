@@ -153,9 +153,9 @@ async def test_concurrent_identical_reports_file_once(
 
     monkeypatch.setattr("strix.report.dedupe.check_duplicate", _slow_check)
 
-    def _file() -> Any:
+    def _file(title: str = "Reflected XSS in search") -> Any:
         return _do_create(
-            title="Reflected XSS in search",
+            title=title,
             description="q reflects unencoded input.",
             impact="Session theft.",
             target="https://app.example.com",
@@ -181,6 +181,24 @@ async def test_concurrent_identical_reports_file_once(
 
     assert sorted(r["success"] for r in results) == [False, True]
     assert len(report_state.vulnerability_reports) == 1
+
+    # Two more filings check at the same time instead of queueing.
+    checking = 0
+    most_checking = 0
+
+    async def _counting_check(_candidate: dict[str, Any], _existing: list[dict[str, Any]]) -> Any:
+        nonlocal checking, most_checking
+        checking += 1
+        most_checking = max(most_checking, checking)
+        await asyncio.sleep(0)
+        checking -= 1
+        return {"is_duplicate": False, "duplicate_id": ""}
+
+    monkeypatch.setattr("strix.report.dedupe.check_duplicate", _counting_check)
+    await asyncio.gather(_file("SQL injection in login"), _file("IDOR on invoices"))
+
+    assert most_checking == 2
+    assert len(report_state.vulnerability_reports) == 3
 
 
 def test_create_report_does_not_commit_when_callback_fails(
