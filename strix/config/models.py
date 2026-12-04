@@ -1063,9 +1063,12 @@ def supports_strict_tool_schemas(model_name: str) -> bool:
     across all strict schemas. Strix ships ~30 tools and the strict dialect
     turns every optional parameter into a nullable union, so both caps are
     exceeded and the request is rejected outright.
+
+    Amazon Bedrock, which serves `amazon/ergo-1.0` via OpenRouter, has the same
+    20-strict-tool cap, so Bedrock/Ergo routes also use non-strict schemas.
     """
     name = model_name.strip().lower()
-    return not any(marker in name for marker in _ANTHROPIC_MODEL_MARKERS)
+    return not any(marker in name for marker in _STRICT_TOOL_CAP_MARKERS)
 
 
 def model_supports_reasoning(model_name: str) -> bool:
@@ -1075,6 +1078,9 @@ def model_supports_reasoning(model_name: str) -> bool:
 
 def model_supports_images(model_name: str) -> bool:
     """Return whether the model accepts image input. Assume yes until proven otherwise."""
+    name = model_name.strip().lower()
+    if any(marker in name for marker in _TEXT_ONLY_MODEL_MARKERS):
+        return False
     entry = _catalog_entry(model_name)
     return entry is None or bool(entry.get("supports_vision"))
 
@@ -1108,7 +1114,11 @@ def is_known_openai_bare_model(model_name: str) -> bool:
     return bool(entry and entry.get("litellm_provider") == "openai")
 
 
-_ANTHROPIC_MODEL_MARKERS = ("anthropic", "claude", "sonnet", "opus", "haiku")
+# Anthropic/Claude routes and Amazon Bedrock's Ergo route cap strict tools at 20.
+_STRICT_TOOL_CAP_MARKERS = ("anthropic", "claude", "sonnet", "opus", "haiku", "ergo-")
+
+# Routes with no image input (text-only); Strix must not send image tools/content.
+_TEXT_ONLY_MODEL_MARKERS = ("ergo-",)
 
 
 def is_claude_model(model_name: str) -> bool:

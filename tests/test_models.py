@@ -59,7 +59,21 @@ def test_claude_routes_reject_strict_tool_schemas(model_name: str) -> None:
 
 @pytest.mark.parametrize(
     "model_name",
-    ["openai/gpt-5.4", "gpt-5.4", "gemini/gemini-3.1-pro-preview", "deepseek/deepseek-v4"],
+    ["openrouter/amazon/ergo-1.0", "amazon/ergo-1.0", "Ergo-1.0"],
+)
+def test_bedrock_ergo_routes_reject_strict_tool_schemas(model_name: str) -> None:
+    assert not supports_strict_tool_schemas(model_name)
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    [
+        "openai/gpt-5.4",
+        "gpt-5.4",
+        "gemini/gemini-3.1-pro-preview",
+        "deepseek/deepseek-v4",
+        "azure/ergonomics-gpt-5",
+    ],
 )
 def test_other_routes_keep_strict_tool_schemas(model_name: str) -> None:
     assert supports_strict_tool_schemas(model_name)
@@ -211,3 +225,11 @@ def test_image_support_follows_the_catalog(monkeypatch: pytest.MonkeyPatch) -> N
     assert model_supports_images("acme-text") is False
     assert model_supports_images("litellm/openai/acme-vision") is True
     assert model_supports_images("acme-unknown-model") is True
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    ["openrouter/amazon/ergo-1.0", "amazon/ergo-1.0", "Ergo-1.0"],
+)
+def test_text_only_routes_reject_image_tools(model_name: str) -> None:
+    assert not model_supports_images(model_name)
