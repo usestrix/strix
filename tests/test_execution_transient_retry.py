@@ -115,16 +115,14 @@ def test_client_errors_are_transient() -> None:
     assert execution._is_transient_model_error(ValueError("nope")) is False
 
 
+def _raw(kind: str) -> Any:
+    return SimpleNamespace(type="raw_response_event", data=SimpleNamespace(type=kind))
+
+
 class _FakeStream:
-    def __init__(self, exc: BaseException | None = None, replies: int = 0) -> None:
+    def __init__(self, exc: BaseException | None = None, events: tuple[str, ...] = ()) -> None:
         self._exc = exc
-        reply = SimpleNamespace(
-            type="raw_response_event", data=SimpleNamespace(type="response.completed")
-        )
-        next_turn = SimpleNamespace(
-            type="raw_response_event", data=SimpleNamespace(type="response.created")
-        )
-        self._events: list[Any] = [reply, next_turn] * (replies // 2) + [reply] * (replies % 2)
+        self._events: list[Any] = [_raw(kind) for kind in events]
         self.run_loop_exception: BaseException | None = None
 
     async def stream_events(self) -> Any:
@@ -200,8 +198,9 @@ async def test_run_cycle_gives_up_after_max_retries(
 async def test_a_turn_that_got_its_reply_starts_a_new_retry_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    two_turns = ("response.created", "response.completed") * 2
     failures = execution._MAX_TRANSIENT_MODEL_RETRIES + 3
-    streams = [_FakeStream(exc=_midstream_api_error(), replies=2) for _ in range(failures)]
+    streams = [_FakeStream(exc=_midstream_api_error(), events=two_turns) for _ in range(failures)]
     streams.append(_FakeStream())
     result, attempts, _coordinator = await _run_once(monkeypatch, streams)
 
@@ -214,9 +213,29 @@ async def test_a_failure_right_after_the_reply_still_uses_the_same_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     streams = [
-        _FakeStream(exc=_midstream_api_error(), replies=1)
+        _FakeStream(exc=_midstream_api_error(), events=("response.completed",))
         for _ in range(execution._MAX_TRANSIENT_MODEL_RETRIES + 1)
     ]
+    with pytest.raises(APIError):
+        await _run_once(monkeypatch, streams)
+
+
+@pytest.mark.asyncio
+async def test_a_next_turn_that_starts_and_fails_does_not_reset_the_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reply_then_failed_turn = (
+        "response.created",
+        "response.completed",
+        "response.created",
+        "response.in_progress",
+        "response.failed",
+    )
+    streams = [
+        _FakeStream(exc=_midstream_api_error(), events=reply_then_failed_turn)
+        for _ in range(execution._MAX_TRANSIENT_MODEL_RETRIES + 1)
+    ]
+    streams.append(_FakeStream())
     with pytest.raises(APIError):
         await _run_once(monkeypatch, streams)
 

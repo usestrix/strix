@@ -845,7 +845,7 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
     while True:
         stream: Any = None
         pre_run_items: list[Any] = []
-        replied = False
+        completed_turns = 0
         try:
             await coordinator.mark_running(agent_id)
             if session is not None:
@@ -874,15 +874,14 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
             try:
                 try:
                     async for event in stream.stream_events():
-                        # The budget is per turn. A turn is over once the next one streams:
-                        # a failure between its reply and that point replays the same turn.
-                        if replied and _is_model_response_event(event):
-                            replied = False
-                            if model_retries:
+                        # The budget is per turn. Only a second completed turn in this stream
+                        # proves the replayed one got past its failure: a replay that streams a
+                        # reply and then fails, however far it gets, keeps spending the budget.
+                        if _is_model_response_event(event, completed=True):
+                            completed_turns += 1
+                            if completed_turns > 1 and model_retries:
                                 model_retries = 0
                                 request_log.set_retry_attempt(0)
-                        if _is_model_response_event(event, completed=True):
-                            replied = True
                         if event_sink is not None:
                             try:
                                 event_sink(agent_id, event)
