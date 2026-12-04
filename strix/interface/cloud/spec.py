@@ -912,7 +912,18 @@ SPEC: dict[str, dict[str, Cmd]] = {
             "POST",
             "/connectors",
             "Create a network connector.",
-            body=(P("name", required=True, help="Connector name."),),
+            body=(
+                P("name", required=True, help="Connector name."),
+                P(
+                    "hostname",
+                    help="Tailscale machine name or MagicDNS name of a connector "
+                    "you enroll yourself. "
+                    "The install operator must approve this exact name for your organization. "
+                    "Requires a Tailscale credential limited to creating auth keys. "
+                    "Strix returns no auth key or deploy commands. "
+                    "New scans cannot use the hostname after the operator removes approval.",
+                ),
+            ),
         ),
         "get": Cmd(
             "GET",
