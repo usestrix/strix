@@ -12,6 +12,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import urlparse
 
 from agents import (
     set_default_openai_api,
@@ -1056,16 +1057,28 @@ def uses_chat_completions_tool_schema(model_name: str, settings: Settings) -> bo
     return resolve_api_type(model_name, settings) == "chat_completions"
 
 
-def supports_strict_tool_schemas(model_name: str) -> bool:
+def supports_strict_tool_schemas(model_name: str, api_base: str | None = None) -> bool:
     """Return whether the route accepts strict tool schemas for Strix's toolset.
 
     Claude caps a request at 20 strict tools and 16 union-typed parameters
     across all strict schemas. Strix ships ~30 tools and the strict dialect
     turns every optional parameter into a nullable union, so both caps are
     exceeded and the request is rejected outright.
+
+    Azure-hosted DeepSeek rejects a request that mixes strict and non-strict
+    tools, and some Strix tools can't be strict.
     """
     name = model_name.strip().lower()
-    return not any(marker in name for marker in _ANTHROPIC_MODEL_MARKERS)
+    if any(marker in name for marker in _ANTHROPIC_MODEL_MARKERS):
+        return False
+    return not ("deepseek" in name and _is_azure_route(name, api_base))
+
+
+def _is_azure_route(model_name: str, api_base: str | None) -> bool:
+    if model_name.startswith(("azure/", "azure_ai/")):
+        return True
+    host = (urlparse(api_base).hostname or "").lower() if api_base else ""
+    return host.endswith(_AZURE_HOST_SUFFIXES)
 
 
 def model_supports_reasoning(model_name: str) -> bool:
@@ -1109,6 +1122,7 @@ def is_known_openai_bare_model(model_name: str) -> bool:
 
 
 _ANTHROPIC_MODEL_MARKERS = ("anthropic", "claude", "sonnet", "opus", "haiku")
+_AZURE_HOST_SUFFIXES = (".openai.azure.com", ".services.ai.azure.com", ".models.ai.azure.com")
 
 
 def is_claude_model(model_name: str) -> bool:

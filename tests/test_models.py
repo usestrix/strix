@@ -66,6 +66,35 @@ def test_other_routes_keep_strict_tool_schemas(model_name: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("model_name", "api_base"),
+    [
+        ("DeepSeek-V4-Flash", "https://example-resource.openai.azure.com/openai/v1"),
+        ("deepseek-v4-flash", "https://example.services.ai.azure.com/models"),
+        ("azure/DeepSeek-V4-Flash", None),
+        ("azure_ai/deepseek-v4", None),
+    ],
+)
+def test_azure_deepseek_routes_reject_strict_tool_schemas(
+    model_name: str, api_base: str | None
+) -> None:
+    assert not supports_strict_tool_schemas(model_name, api_base)
+
+
+@pytest.mark.parametrize(
+    ("model_name", "api_base"),
+    [
+        ("deepseek/deepseek-v4", "https://openrouter.ai/api/v1"),
+        ("gpt-4.1-mini", "https://example-resource.openai.azure.com/openai/v1"),
+        ("azure/gpt-5.4", None),
+    ],
+)
+def test_other_hosted_routes_keep_strict_tool_schemas(
+    model_name: str, api_base: str | None
+) -> None:
+    assert supports_strict_tool_schemas(model_name, api_base)
+
+
+@pytest.mark.parametrize(
     ("model_name", "litellm"),
     [
         ("claude-sonnet-4-5", False),
