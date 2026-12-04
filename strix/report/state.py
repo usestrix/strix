@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import re
@@ -212,6 +213,9 @@ class ReportState:
         self.end_time: str | None = None
 
         self.vulnerability_reports: list[dict[str, Any]] = []
+        # Held across a duplicate check and the insert that follows it, so two
+        # agents filing the same finding at once cannot both pass the check.
+        self.filing_lock = asyncio.Lock()
         self.final_scan_result: str | None = None
 
         self.scan_results: dict[str, Any] | None = None
