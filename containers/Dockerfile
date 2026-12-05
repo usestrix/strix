@@ -12,20 +12,26 @@ RUN apt-get update && \
 
 ENV GOBIN=/out/bin
 ENV CGO_ENABLED=0
-RUN mkdir -p /out/bin && \
+RUN --mount=type=cache,id=strix-go-mod,target=/root/go/pkg/mod \
+    --mount=type=cache,id=strix-go-build,target=/root/.cache/go-build \
+    mkdir -p /out/bin && \
     go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest && \
     go install -v github.com/projectdiscovery/cvemap/cmd/vulnx@latest && \
     go install -v github.com/jaeles-project/gospider@latest && \
     go install -v github.com/projectdiscovery/interactsh/cmd/interactsh-client@latest && \
     go install -v golang.org/x/vuln/cmd/govulncheck@latest
 
-RUN git clone --depth 1 --branch v1.8.0 https://github.com/projectdiscovery/katana.git /tmp/katana && \
+RUN --mount=type=cache,id=strix-go-mod,target=/root/go/pkg/mod \
+    --mount=type=cache,id=strix-go-build,target=/root/.cache/go-build \
+    git clone --depth 1 --branch v1.8.0 https://github.com/projectdiscovery/katana.git /tmp/katana && \
     cd /tmp/katana && \
     go get github.com/jackc/pgx/v5@v5.9.0 && \
     go mod tidy && \
     go build -o /out/bin/katana ./cmd/katana
 
-RUN GOBIN=/out/gitleaks go install -v -ldflags "-X github.com/zricethezav/gitleaks/v8/version.Version=8.30.1" github.com/zricethezav/gitleaks/v8@v8.30.1
+RUN --mount=type=cache,id=strix-go-mod,target=/root/go/pkg/mod \
+    --mount=type=cache,id=strix-go-build,target=/root/.cache/go-build \
+    GOBIN=/out/gitleaks go install -v -ldflags "-X github.com/zricethezav/gitleaks/v8/version.Version=8.30.1" github.com/zricethezav/gitleaks/v8@v8.30.1
 
 # ---------------------------------------------------------------------------
 # Runtime stage
@@ -98,12 +104,11 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/b
 USER pentester
 WORKDIR /tmp
 
-# Go tools are built in the gobuilder stage; copy the static binaries only.
-COPY --from=gobuilder --chown=pentester:pentester /out/bin/ /home/pentester/go/bin/
-
 RUN nuclei -update-templates
 
-RUN pipx install arjun && \
+RUN --mount=type=cache,id=strix-pip,target=/tmp/strix-pip-cache,uid=1000,gid=1000 \
+    export PIP_CACHE_DIR=/tmp/strix-pip-cache && \
+    pipx install arjun && \
     pipx install dirsearch && \
     pipx inject dirsearch 'setuptools<81' && \
     pipx install wafw00f
@@ -111,13 +116,13 @@ RUN pipx install arjun && \
 ENV NPM_CONFIG_PREFIX=/home/pentester/.npm-global
 RUN mkdir -p /home/pentester/.npm-global
 
-RUN npm install -g retire@latest && \
+RUN --mount=type=cache,id=strix-npm,target=/home/pentester/.npm,uid=1000,gid=1000 \
+    npm install -g retire@latest && \
     npm install -g eslint@latest && \
     npm install -g js-beautify@latest && \
     npm install -g @ast-grep/cli@latest && \
     npm install -g tree-sitter-cli@latest && \
     npm install -g agent-browser@0.26.0 && \
-    npm cache clean --force && \
     # ast-grep ships two identical binaries (`ast-grep` and `sg`); dedupe (~52MB)
     ln -sf ast-grep /home/pentester/.npm-global/lib/node_modules/@ast-grep/cli/sg
 
@@ -187,7 +192,6 @@ USER root
 ARG TRUFFLEHOG_VERSION=3.99.2
 RUN curl -sSfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh | sh -s -- -b /home/pentester/.local/bin "v${TRUFFLEHOG_VERSION}" && \
     chown -R pentester:pentester /home/pentester/.local
-COPY --from=gobuilder /out/gitleaks/gitleaks /usr/local/bin/gitleaks
 
 ARG TRIVY_VERSION=0.76.1
 ARG TRIVY_SHA256_X86=c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0
@@ -254,15 +258,13 @@ RUN set -eux; \
     find . -type d -empty -delete; \
     chmod -R a+rX /opt/opengrep-rules
 
-# Strix-authored rules that close gaps in the community ruleset.
-COPY containers/opengrep-rules/ /opt/opengrep-rules/strix/
-RUN chmod -R a+rX /opt/opengrep-rules/strix
-
 USER pentester
 
-RUN pipx install bandit
+RUN --mount=type=cache,id=strix-pip,target=/tmp/strix-pip-cache,uid=1000,gid=1000 \
+    PIP_CACHE_DIR=/tmp/strix-pip-cache pipx install bandit
 
-RUN npm install -g jshint
+RUN --mount=type=cache,id=strix-npm,target=/home/pentester/.npm,uid=1000,gid=1000 \
+    npm install -g jshint
 
 USER root
 
@@ -301,18 +303,19 @@ ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 RUN mkdir -p /workspace && chown -R pentester:pentester /workspace /app
 
 USER pentester
-RUN python3 -m venv /app/.venv && \
-    /app/.venv/bin/pip install --no-cache-dir caido-sdk-client && \
-    /app/.venv/bin/pip install --no-cache-dir \
+RUN --mount=type=cache,id=strix-pip,target=/tmp/strix-pip-cache,uid=1000,gid=1000 \
+    export PIP_CACHE_DIR=/tmp/strix-pip-cache && \
+    python3 -m venv /app/.venv && \
+    /app/.venv/bin/pip install caido-sdk-client && \
+    /app/.venv/bin/pip install \
         requests httpx beautifulsoup4 lxml pyjwt cryptography && \
-    /app/.venv/bin/pip install --no-cache-dir -r /home/pentester/tools/jwt_tool/requirements.txt && \
+    /app/.venv/bin/pip install -r /home/pentester/tools/jwt_tool/requirements.txt && \
     printf '%s\n' \
         '#!/bin/bash' \
         'exec /app/.venv/bin/python /home/pentester/tools/jwt_tool/jwt_tool.py "$@"' \
         > /home/pentester/.local/bin/jwt_tool && \
     chmod +x /home/pentester/.local/bin/jwt_tool
 
-COPY --chown=pentester:pentester strix/tools/proxy/caido_api.py /opt/strix-python/caido_api.py
 ENV PYTHONPATH=/opt/strix-python
 
 # Login shells (e.g. `bash -lc`) source /etc/profile, which on Debian/Kali
@@ -324,8 +327,15 @@ RUN echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/p
     echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/app/.venv/bin:$PATH"' >> /home/pentester/.profile
 
 USER root
-COPY containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+COPY --chmod=0755 containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chown=pentester:pentester strix/tools/proxy/caido_api.py /opt/strix-python/caido_api.py
+
+# The Go toolchain stays in the builder stage; only the static binaries ship.
+COPY --from=gobuilder --chown=pentester:pentester /out/bin/ /home/pentester/go/bin/
+COPY --from=gobuilder /out/gitleaks/gitleaks /usr/local/bin/gitleaks
+
+# Strix-authored rules that close gaps in the community ruleset.
+COPY --link --chmod=a+rX containers/opengrep-rules/ /opt/opengrep-rules/strix/
 
 USER pentester
 WORKDIR /workspace
