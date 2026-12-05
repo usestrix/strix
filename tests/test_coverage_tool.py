@@ -282,3 +282,11 @@ def test_concurrent_records_all_survive_persistence(coverage_store: Path) -> Non
     assert len(persisted) == 8
     hydrate_coverage_from_disk(coverage_store)
     assert len(get_coverage_entries()) == 8
+
+
+def test_hydrate_invalid_utf8_starts_empty(coverage_store: Path) -> None:
+    (coverage_store / "coverage.json").write_bytes(b'{"truncated": "\xff\xfe"}')
+
+    hydrate_coverage_from_disk(coverage_store)
+
+    assert get_coverage_entries() == []

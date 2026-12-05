@@ -1330,6 +1330,13 @@ def test_loader_skips_bad_entry_but_keeps_good_ones(tmp_path: Path) -> None:
     assert [c.name for c in configs] == ["local_fs"]
 
 
+def test_loader_returns_empty_for_invalid_utf8(tmp_path: Path) -> None:
+    config_file = tmp_path / "mcp-servers.json"
+    config_file.write_bytes(b'{"truncated": "\xff\xfe"}')
+
+    assert load_user_mcp_configs(config_file) == []
+
+
 def test_loader_returns_empty_when_file_absent(tmp_path: Path) -> None:
     assert load_user_mcp_configs(tmp_path / "does-not-exist.json") == []
 
