@@ -149,6 +149,19 @@ def test_openapi_drops_unresolved_relative_server() -> None:
     assert spec_base_urls(raw) == []
 
 
+def test_openapi_drops_unresolved_template_server_url() -> None:
+    raw = {
+        "openapi": "3.0.0",
+        "info": {"title": "X"},
+        "servers": [
+            {"url": "https://{env}.example.com/v1"},
+            {"url": "https://api.example.com/{ver}"},
+            {"url": "https://known.example.com/v1"},
+        ],
+    }
+    assert spec_base_urls(raw) == ["https://known.example.com/v1"]
+
+
 def test_swagger_base_urls_built_from_host() -> None:
     assert spec_base_urls(SWAGGER_JSON) == ["https://legacy.test/api"]
 
@@ -157,8 +170,52 @@ def test_swagger_without_host_yields_no_base_urls() -> None:
     assert spec_base_urls({"swagger": "2.0", "info": {}, "paths": {}}) == []
 
 
+def test_swagger_null_host_and_base_path_do_not_produce_literal_none() -> None:
+    assert spec_base_urls({"swagger": "2.0", "host": None, "paths": {}}) == []
+    assert spec_base_urls(
+        {"swagger": "2.0", "host": "api.test", "basePath": None, "paths": {}}
+    ) == ["https://api.test"]
+
+
 def test_postman_base_urls_from_request_hosts() -> None:
     assert spec_base_urls(POSTMAN_JSON) == ["https://petstore.test"]
+
+
+def test_postman_drops_unresolved_template_host_with_scheme() -> None:
+    collection = {
+        "info": {"_postman_id": "u-1"},
+        "item": [
+            {"request": {"url": {"raw": "https://{{host}}/api"}}},
+            {"request": {"url": {"raw": "https://valid.test/api"}}},
+        ],
+    }
+    assert spec_base_urls(collection) == ["https://valid.test"]
+
+
+def test_postman_structured_url_without_raw_preserves_protocol_and_port() -> None:
+    collection = {
+        "info": {"_postman_id": "s-1"},
+        "variable": [{"key": "val_none", "value": None}],
+        "item": [
+            {
+                "request": {
+                    "url": {
+                        "raw": None,
+                        "protocol": "https",
+                        "host": ["api", "example", "com"],
+                        "port": "8443",
+                        "path": ["v1"],
+                    }
+                }
+            },
+            {
+                "request": {
+                    "url": {"raw": "https://{{val_none}}/api"},
+                }
+            },
+        ],
+    }
+    assert spec_base_urls(collection) == ["https://api.example.com:8443"]
 
 
 def test_spec_base_urls_rejects_unrecognized() -> None:
