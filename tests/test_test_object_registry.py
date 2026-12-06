@@ -41,6 +41,25 @@ def test_matching_requires_whole_identifier(tmp_path: Path) -> None:
     assert not registry.matching_test_objects("/User/Delete?id=2686")
 
 
+def test_matching_does_not_extend_into_a_dotted_token(tmp_path: Path) -> None:
+    _fresh(tmp_path)
+    registry.register("zed.qa.probe.001@example.com", "account", "agent")
+    registry.register("3007", "account", "agent")
+    cases = [
+        # A longer dotted token is a different object, not the registered one.
+        ("zed.qa.probe.001@example.com.evil.net", False),
+        ("zed.qa.probe.001@example.com.-evil.net", False),
+        ("x=3007.5", False),
+        ("x=3007.example.com", False),
+        # A dot that ends a sentence or clause does not extend the identifier.
+        ("Logged in as zed.qa.probe.001@example.com.", True),
+        ("Logged in as zed.qa.probe.001@example.com, then out", True),
+        ("id 3007.", True),
+    ]
+    for text, expected in cases:
+        assert bool(registry.matching_test_objects(text)) is expected, text
+
+
 def test_seed_provisioned_accounts(tmp_path: Path) -> None:
     _fresh(tmp_path)
     text = "<credential><username>qa.user@example.com</username></credential>"
