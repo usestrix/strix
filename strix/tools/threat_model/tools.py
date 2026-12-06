@@ -87,17 +87,40 @@ def _local_directory(target: str) -> Path | None:
 
 
 _GIT_REMOTE_SCHEMES = frozenset({"ssh", "git", "git+ssh"})
-_SCP_WITH_USER_RE = re.compile(
-    r"^[^@/\s:]+@(?P<host>[^:/\s]+):(?P<path>(?!\d+(?:/|$))[^\s]+|[^\s]+\.git/?)$"
+_SCP_WITH_USER_RE = re.compile(r"^[^@/\s:]+@(?P<host>[^:/\s\\]+):(?P<path>(?!\d+(?:/|$))[^\s\\]+)$")
+_SCP_DOTTED_HOST_RE = re.compile(
+    r"^(?P<host>[^:/\s\\]+\.[^:/\s\\]+):(?P<path>(?!\d+(?:/|$))[^\s\\]*/[^\s\\]+)$"
 )
-_SCP_BARE_GIT_RE = re.compile(
-    r"^(?P<host>[^:/\s]+\.[^:/\s]+):(?P<path>(?!\d+(?:/|$))[^\s]+\.git/?)$"
-)
+_SCP_GIT_SUFFIX_RE = re.compile(r"^(?P<host>[^:/\s\\]+):(?P<path>(?!\d+(?:/|$))[^\s\\]+\.git/?)$")
+
+
+def _match_scp_git_remote(candidate: str) -> re.Match[str] | None:
+    if "://" in candidate:
+        return None
+    return (
+        _SCP_WITH_USER_RE.match(candidate)
+        or _SCP_DOTTED_HOST_RE.match(candidate)
+        or _SCP_GIT_SUFFIX_RE.match(candidate)
+    )
+
+
+def _remote_candidate(target: str) -> str:
+    """Rewrite recognized SSH/git remote spellings into a URL for authority/path parsing."""
+    candidate = target.strip()
+    if "://" in candidate:
+        scheme, rest = candidate.split("://", 1)
+        if scheme.lower() in _GIT_REMOTE_SCHEMES:
+            return f"https://{rest}"
+        return candidate
+    scp_style = _match_scp_git_remote(candidate)
+    if scp_style:
+        return f"https://{scp_style['host']}/{scp_style['path'].lstrip('/')}"
+    return f"//{candidate}"
 
 
 def _remote_authority(target: str) -> str:
     """The ``host[:port]`` a remote target lives on, or "" if it has none."""
-    candidate = target if "://" in target else f"//{target}"
+    candidate = _remote_candidate(target)
     try:
         parts = urlsplit(candidate)
         port = parts.port
@@ -111,21 +134,12 @@ def _remote_authority(target: str) -> str:
     return f"{host}:{resolved_port}" if resolved_port else host
 
 
-def _is_git_remote_target(target: str) -> bool:
-    """Return True when ``target`` uses an SSH or git remote spelling."""
-    candidate = target.strip()
-    if "://" in candidate:
-        return candidate.split("://", 1)[0].lower() in _GIT_REMOTE_SCHEMES
-    return bool(_SCP_WITH_USER_RE.match(candidate) or _SCP_BARE_GIT_RE.match(candidate))
-
-
 def _normalize_remote_target(target: str) -> str:
     """Collapse the spellings of one remote target onto a single key."""
     authority = _remote_authority(target)
     if not authority:
         return re.sub(r"\s+", " ", target.lower()).strip()
-    candidate = target if "://" in target else f"//{target}"
-    path = urlsplit(candidate).path.rstrip("/")
+    path = urlsplit(_remote_candidate(target)).path.rstrip("/")
     return f"{authority}{path}"
 
 
@@ -168,8 +182,6 @@ def _target_identity(target: str) -> str:
     """
     directory = _local_directory(target)
     if directory is None:
-        if _is_git_remote_target(target):
-            return _normalize_git_remote(target)
         return _normalize_remote_target(target).removesuffix(".git")
     remote = _git(directory, ["config", "--get", "remote.origin.url"])
     if remote:
