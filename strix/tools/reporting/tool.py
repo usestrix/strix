@@ -777,6 +777,30 @@ def _do_delete(
     }
 
 
+async def _check_duplicate_of_filed(
+    report_state: ReportState, candidate: dict[str, Any]
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The duplicate verdict against every filed report, and those reports.
+
+    Reports filed while a check ran are checked too. The caller must insert
+    before its next ``await``, or two agents filing the same finding at once
+    could both pass.
+    """
+    from strix.report.dedupe import check_duplicate
+
+    checked: set[Any] = set()
+    dedupe: dict[str, Any] = {}
+    while True:
+        existing = report_state.get_existing_vulnerabilities()
+        unchecked = [r for r in existing if r.get("id") not in checked]
+        if not unchecked:
+            return dedupe, existing
+        dedupe = await check_duplicate(candidate, unchecked)
+        if dedupe.get("is_duplicate"):
+            return dedupe, existing
+        checked.update(r.get("id") for r in unchecked)
+
+
 async def _do_create(
     *,
     title: str,
@@ -870,9 +894,6 @@ async def _do_create(
                 "warning": "Report could not be persisted - report state unavailable",
             }
 
-        from strix.report.dedupe import check_duplicate
-
-        existing = report_state.get_existing_vulnerabilities()
         candidate = {
             "title": title,
             "description": description,
@@ -913,7 +934,7 @@ async def _do_create(
             "http_exchange_ids": normalized_http_exchange_ids,
         }
 
-        dedupe = await check_duplicate(candidate, existing)
+        dedupe, existing = await _check_duplicate_of_filed(report_state, candidate)
         if dedupe.get("is_duplicate"):
             duplicate_id = str(dedupe.get("duplicate_id") or "")
             duplicate_title = next(
@@ -2021,9 +2042,6 @@ async def _do_create_dependency(  # noqa: PLR0912, PLR0915
                 "warning": "Report could not be persisted - report state unavailable",
             }
 
-        from strix.report.dedupe import check_duplicate
-
-        existing = report_state.get_existing_vulnerabilities()
         candidate = {
             "title": title,
             "description": description,
@@ -2032,7 +2050,7 @@ async def _do_create_dependency(  # noqa: PLR0912, PLR0915
             "dependency_metadata": dependency_metadata,
             "technical_analysis": technical_analysis,
         }
-        dedupe = await check_duplicate(candidate, existing)
+        dedupe, _ = await _check_duplicate_of_filed(report_state, candidate)
         if dedupe.get("is_duplicate"):
             duplicate_id = dedupe.get("duplicate_id", "")
             return {

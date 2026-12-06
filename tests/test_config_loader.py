@@ -28,6 +28,7 @@ _LLM_ENV_KEYS = [
     "ACTION_APPROVAL_API_KEY",
     "ACTION_APPROVAL_API_BASE",
     "STRIX_LLM",
+    "STRIX_EFFORT_LLMS",
     "LLM_API_KEY",
     "OPENAI_API_KEY",
     "LLM_API_BASE",
@@ -279,6 +280,7 @@ def test_linked_llm_model_change_drops_stored_key_and_base(
             {
                 "env": {
                     "STRIX_LLM": "file-model",
+                    "STRIX_EFFORT_LLMS": "low,high",
                     "LLM_API_KEY": "file-key",
                     "LLM_API_BASE": "http://file-base",
                     "PERPLEXITY_API_KEY": "pplx",
@@ -294,11 +296,41 @@ def test_linked_llm_model_change_drops_stored_key_and_base(
     assert llm.model == "env-model"
     assert llm.api_key is None
     assert llm.api_base is None
+    assert llm.effort_models == []
 
     loader.persist_current()
 
     assert json.loads(target.read_text(encoding="utf-8")) == {
         "env": {"STRIX_LLM": "env-model", "PERPLEXITY_API_KEY": "pplx"}
+    }
+
+
+def test_effort_models_change_keeps_the_stored_llm_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "cli-config.json"
+    target.write_text(
+        json.dumps({"env": {"STRIX_LLM": "file-model", "LLM_API_KEY": "file-key"}}),
+        encoding="utf-8",
+    )
+    loader.apply_config_override(target)
+    monkeypatch.setenv("STRIX_EFFORT_LLMS", "env-low,env-high")
+
+    llm = loader.load_settings().llm
+    assert (llm.model, llm.api_key, llm.effort_models) == (
+        "file-model",
+        "file-key",
+        ["env-low", "env-high"],
+    )
+
+    loader.persist_current()
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {
+        "env": {
+            "STRIX_LLM": "file-model",
+            "LLM_API_KEY": "file-key",
+            "STRIX_EFFORT_LLMS": "env-low,env-high",
+        }
     }
 
 

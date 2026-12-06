@@ -25,6 +25,7 @@ def _wire_runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
         action_approvals=ActionApprovalSettings(),
         llm=types.SimpleNamespace(
             model="openai/gpt-4o",
+            effort_models=[],
             reasoning_effort="high",
             force_required_tool_choice=False,
             parallel_tool_calls=False,

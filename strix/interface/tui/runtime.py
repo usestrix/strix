@@ -59,6 +59,19 @@ def _revision_count(report: dict[str, Any]) -> int:
     return len(history) if isinstance(history, list) else 0
 
 
+def _effort_fraction(model: str | None, metadata: dict[str, Any]) -> str:
+    if not model or model != metadata.get("model"):
+        return ""
+    levels = load_settings().llm.effort_models
+    effort = metadata.get("effort")
+    if isinstance(effort, int) and 1 <= effort <= len(levels) and levels[effort - 1] == model:
+        return f"{effort}/{len(levels)}"
+    # Older runs saved only the model, and a resume can reorder the scale.
+    if levels.count(model) == 1:
+        return f"{levels.index(model) + 1}/{len(levels)}"
+    return ""
+
+
 class GoTuiPreActivationError(RuntimeError):
     """A sidecar failure raised before the Go TUI activates."""
 
@@ -317,15 +330,34 @@ class GoTuiRuntime:
         safe. The controller renders it as the sidebar MCP connections panel."""
         self.controller.set_mcp_connections(roster)
 
+    def _with_provider_pause(
+        self, statuses: dict[str, Any], errors: dict[str, str]
+    ) -> dict[str, str]:
+        """Label agents parked on an exhausted provider account, so the UI names the cause."""
+        if self.coordinator.pause_reason is None:
+            return errors
+        detail = self.coordinator.pause_detail
+        message = "LLM provider account is out of quota or credits" + (
+            f": {detail[:300]}" if detail else ""
+        )
+        return {**errors, **{a: message for a, s in statuses.items() if s == "budget_paused"}}
+
     async def _sync_agent_state(self) -> bool:
         parent_of, statuses, names, errors = await self.coordinator.graph_snapshot()
+        errors = self._with_provider_pause(statuses, errors)
         changed = False
         for agent_id, status in statuses.items():
             error = errors.get(agent_id)
+            runtime = self.coordinator.runtimes.get(agent_id)
+            model = runtime.model if runtime else None
             changed = (
                 self.live_view.upsert_agent(
                     agent_id,
                     name=names.get(agent_id, agent_id),
+                    model=model,
+                    effort_fraction=_effort_fraction(
+                        model, self.coordinator.metadata.get(agent_id, {})
+                    ),
                     parent_id=parent_of.get(agent_id),
                     status=str(status),
                     error_message=error,
