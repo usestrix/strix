@@ -98,12 +98,12 @@ def _load_locale(lang: str) -> dict[str, str]:
             return _locales[lang]
 
         locale_file = _locales_dir / f"{lang}.json"
-        if not locale_file.exists():
-            logger.warning("Locale file not found: %s", locale_file)
-            _locales[lang] = {}
-            return {}
-
         try:
+            if not locale_file.exists():
+                logger.warning("Locale file not found: %s", locale_file)
+                _locales[lang] = {}
+                return {}
+
             data = json.loads(locale_file.read_text(encoding="utf-8"))
             _locales[lang] = data if isinstance(data, dict) else {}
             return _locales[lang]

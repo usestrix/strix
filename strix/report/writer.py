@@ -140,10 +140,10 @@ def write_run_record(run_dir: Path, run_record: dict[str, Any]) -> None:
 def write_executive_report(run_dir: Path, final_scan_result: str) -> None:
     path = run_dir / "penetration_test_report.md"
     timestamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
-    with path.open("w", encoding="utf-8") as f:
-        f.write(f"# {t('report.title')}\n\n")
-        f.write(f"**{t('report.generated')}** {timestamp}\n\n")
-        f.write(f"{final_scan_result}\n")
+    report = (
+        f"# {t('report.title')}\n\n**{t('report.generated')}** {timestamp}\n\n{final_scan_result}\n"
+    )
+    atomic_write_text(path, report)
     logger.info("Saved final penetration test report to: %s", path)
 
 
