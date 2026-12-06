@@ -365,3 +365,43 @@ def test_different_repositories_on_one_host_stay_separate(tmp_path: Path) -> Non
     _git(second, "remote", "add", "origin", "git@github.com:acme/payments.git")
 
     assert _get_impl(str(second))["found"] is False
+
+
+def test_direct_ssh_and_git_remote_urls_match_checkout(tmp_path: Path) -> None:
+    """Calling the tool with an scp-style, ssh://, or git:// remote converges with the checkout."""
+    repo = _make_repo(tmp_path)
+    _git(repo, "remote", "add", "origin", "https://github.com/acme/billing.git")
+    _save_impl(str(repo), _MODEL, "root")
+
+    for remote in (
+        "git@github.com:acme/billing.git",
+        "git@github.com:acme/billing",
+        "github.com:acme/billing.git",
+        "ssh://git@github.com/acme/billing.git",
+        "git://github.com/acme/billing.git",
+        "git+ssh://git@github.com/acme/billing.git",
+    ):
+        assert _get_impl(remote)["found"] is True, remote
+
+    assert _get_impl("git@github.com:acme/payments.git")["found"] is False
+
+
+def test_colon_scoped_and_malformed_targets_do_not_crash() -> None:
+    """Named scopes containing colons and malformed URLs fall back cleanly without ValueError."""
+    for target in (
+        "my-service:staging",
+        "http://[::1",
+        "https://example.com:99999/api",
+    ):
+        assert _save_impl(target, _BLACKBOX_MODEL, "recon")["success"] is True, target
+        assert _get_impl(target)["found"] is True, target
+
+    # A colon-scoped scan target alongside a web target must not break host snapping.
+    scan_targets = ["https://app.example.com", "my-service:staging"]
+    _save_impl("https://app.example.com", _BLACKBOX_MODEL, "root", scan_targets)
+    assert _get_impl("https://app.example.com/admin/login", scan_targets)["found"] is True
+
+    # Explicit numeric ports on host[:port]/path targets stay distinct from scp git syntax.
+    _save_impl("user@app.example.com:8443/api", _BLACKBOX_MODEL, "recon")
+    assert _get_impl("https://app.example.com:8443/api")["found"] is True
+    assert _get_impl("https://app.example.com/8443/api")["found"] is False

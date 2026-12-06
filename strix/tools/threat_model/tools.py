@@ -86,16 +86,37 @@ def _local_directory(target: str) -> Path | None:
     return resolved if resolved.is_dir() else None
 
 
+_GIT_REMOTE_SCHEMES = frozenset({"ssh", "git", "git+ssh"})
+_SCP_WITH_USER_RE = re.compile(
+    r"^[^@/\s:]+@(?P<host>[^:/\s]+):(?P<path>(?!\d+(?:/|$))[^\s]+|[^\s]+\.git/?)$"
+)
+_SCP_BARE_GIT_RE = re.compile(
+    r"^(?P<host>[^:/\s]+\.[^:/\s]+):(?P<path>(?!\d+(?:/|$))[^\s]+\.git/?)$"
+)
+
+
 def _remote_authority(target: str) -> str:
     """The ``host[:port]`` a remote target lives on, or "" if it has none."""
     candidate = target if "://" in target else f"//{target}"
-    parts = urlsplit(candidate)
+    try:
+        parts = urlsplit(candidate)
+        port = parts.port
+    except ValueError:
+        return ""
     host = (parts.hostname or "").lower()
     if not host:
         return ""
     scheme = (parts.scheme or "https").lower()
-    port = str(parts.port) if parts.port else _DEFAULT_PORTS.get(scheme, "")
-    return f"{host}:{port}" if port else host
+    resolved_port = str(port) if port else _DEFAULT_PORTS.get(scheme, "")
+    return f"{host}:{resolved_port}" if resolved_port else host
+
+
+def _is_git_remote_target(target: str) -> bool:
+    """Return True when ``target`` uses an SSH or git remote spelling."""
+    candidate = target.strip()
+    if "://" in candidate:
+        return candidate.split("://", 1)[0].lower() in _GIT_REMOTE_SCHEMES
+    return bool(_SCP_WITH_USER_RE.match(candidate) or _SCP_BARE_GIT_RE.match(candidate))
 
 
 def _normalize_remote_target(target: str) -> str:
@@ -147,6 +168,8 @@ def _target_identity(target: str) -> str:
     """
     directory = _local_directory(target)
     if directory is None:
+        if _is_git_remote_target(target):
+            return _normalize_git_remote(target)
         return _normalize_remote_target(target).removesuffix(".git")
     remote = _git(directory, ["config", "--get", "remote.origin.url"])
     if remote:
