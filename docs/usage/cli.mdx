@@ -37,6 +37,20 @@ strix (--target <target> | --target-list <path>) [options]
   Path to a file containing detailed instructions.
 </ParamField>
 
+<ParamField path="--skills" type="string">
+  Comma-separated skills to load into the root agent before the scan starts, for
+  example `idor,mass_assignment,custom/my_method`. Use the bare name or
+  `<category>/<name>`. Unknown names stop the run and list the available skills.
+  See [Skills](/advanced/skills#load-skills-yourself).
+</ParamField>
+
+<ParamField path="--skills-dir" type="string">
+  Directory with extra skills, in the same `<category>/<name>.md` layout as the
+  built-in set. Repeat the option for more directories. A skill with the same
+  path as a built-in skill replaces it. Strix also reads `STRIX_SKILLS_DIR`. See
+  [Add your own skills](/advanced/skills#add-your-own-skills).
+</ParamField>
+
 <ParamField path="--workspace-file" type="string">
   Path to a file on your machine to place into the sandbox workspace before the
   scan starts. Repeat the option for more files. Write `PATH:DEST` to choose the
@@ -57,7 +71,17 @@ strix (--target <target> | --target-list <path>) [options]
 </ParamField>
 
 <ParamField path="--non-interactive, -n" type="boolean">
-  Run in headless mode without TUI. Ideal for CI/CD.
+  Run in headless mode without TUI. Ideal for CI/CD. When no terminal is
+  attached (CI, `nohup`, pipes) and a target is given, Strix runs headless
+  automatically and says so on one line.
+</ParamField>
+
+<ParamField path="--fail-on" type="string">
+  Headless mode only (requires `-n`). Minimum severity that makes the run exit
+  `2`: `critical`, `high`, `medium`, `low`, or `info`. Findings below the
+  threshold are still written to every report artifact. A finding whose
+  severity Strix does not recognize always counts, so the gate never passes on a
+  value it cannot rank. Omit the flag to exit `2` on any finding.
 </ParamField>
 
 <ParamField path="--config" type="string">
@@ -132,6 +156,9 @@ strix --target api.example.com --instruction "Focus on IDOR and auth bypass"
 # CI/CD mode
 strix -n --target ./ --scan-mode quick
 
+# CI/CD mode, failing only on high or critical findings
+strix -n --target ./ --scan-mode quick --fail-on high
+
 # Cap cost and per-agent turns
 strix --target https://example.com --max-budget 25 --max-turns 300
 
@@ -159,6 +186,6 @@ strix --target https://app.com --workspace-file ./openapi.yaml:specs/openapi.yam
 
 | Code | Meaning |
 |------|---------|
-| 0 | Scan completed successfully (interactive mode always exits `0`; in headless mode, `0` means no vulnerabilities were found) |
+| 0 | Scan completed successfully (interactive mode always exits `0`; in headless mode, `0` means no vulnerabilities were found, or with `--fail-on`, none at or above the threshold; lower findings are still in the report) |
 | 1 | A fatal error occurred before or during the scan (e.g. missing environment variables, Docker unavailable, invalid config file, diff-scope resolution failure, or an unhandled error) |
-| 2 | Vulnerabilities found (headless mode only) |
+| 2 | Vulnerabilities found (headless mode only; with `--fail-on`, at least one finding at or above that severity) |

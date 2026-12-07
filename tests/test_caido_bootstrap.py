@@ -20,7 +20,11 @@ from unittest.mock import MagicMock
 import pytest
 from agents.sandbox.errors import ExecTransportError, WorkspaceStopError
 
-from strix.runtime.caido_bootstrap import _login_as_guest, bootstrap_caido
+from strix.runtime.caido_bootstrap import (
+    _login_as_guest,
+    bootstrap_caido,
+    start_proxy_fallback,
+)
 from strix.tools.proxy import caido_api
 
 
@@ -426,3 +430,34 @@ async def test_login_as_guest_fails_promptly_when_curl_permission_denied() -> No
     assert session.call_count == 1
 
 
+
+
+class _RecordingSession:
+    def __init__(self) -> None:
+        self.script = ""
+
+    async def exec(self, *args: Any, **_kwargs: Any) -> _FakeExecResult:
+        self.script = args[-1]
+        return _FakeExecResult("")
+
+
+async def test_fallback_goes_direct_without_an_upstream() -> None:
+    session = _RecordingSession()
+    assert await start_proxy_fallback(session, port=48080)  # type: ignore[arg-type]
+    assert "pkill -x caido-cli" in session.script
+    assert "mitmdump -q --listen-host 127.0.0.1 -p 48080 --ignore-hosts" in session.script
+    assert "ncat -l 127.0.0.1 48080 -k --proxy-type http --allow 127.0.0.1" in session.script
+
+
+async def test_fallback_only_relays_to_the_upstream() -> None:
+    session = _RecordingSession()
+    await start_proxy_fallback(session, port=48080, upstream="127.0.0.1:3128")  # type: ignore[arg-type]
+    assert "ncat -l 127.0.0.1 48080 -k --sh-exec 'ncat 127.0.0.1 3128'" in session.script
+    assert "mitmdump" not in session.script
+
+
+async def test_fallback_rejects_a_malformed_upstream() -> None:
+    session = _RecordingSession()
+    with pytest.raises(ValueError, match="upstream"):
+        await start_proxy_fallback(session, port=48080, upstream="x; rm -rf /")  # type: ignore[arg-type]
+    assert session.script == ""

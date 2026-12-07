@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -137,6 +139,66 @@ async def test_create_report_persists_new_fields(report_state: ReportState) -> N
     assert report["confidence"] == "high"
     assert report["severity_change_conditions"] == "A strict CSP would lower the severity."
     assert report["http_exchange_ids"] == ["1042", "1088"]
+
+
+async def test_concurrent_identical_reports_file_once(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _slow_check(_candidate: dict[str, Any], existing: list[dict[str, Any]]) -> Any:
+        await asyncio.sleep(0)
+        return {
+            "is_duplicate": bool(existing),
+            "duplicate_id": existing[0]["id"] if existing else "",
+        }
+
+    monkeypatch.setattr("strix.report.dedupe.check_duplicate", _slow_check)
+
+    def _file(title: str = "Reflected XSS in search") -> Any:
+        return _do_create(
+            title=title,
+            description="q reflects unencoded input.",
+            impact="Session theft.",
+            target="https://app.example.com",
+            technical_analysis="Input interpolated into HTML.",
+            poc_description="1. open /search?q=<payload>",
+            poc_script_code="GET /search?q=<script>alert(1)</script>",
+            remediation_steps="Context-encode output.",
+            evidence="Response echoes the payload verbatim.",
+            assumptions="Assumes a victim opens a crafted link.",
+            counterevidence="No output encoding or CSP observed on this response.",
+            confidence="HIGH",
+            severity_change_conditions="A strict CSP would lower the severity.",
+            fix_effort="LOW",
+            cvss_breakdown=_CVSS,
+            endpoint="/search",
+            method="GET",
+            cve=None,
+            cwe="CWE-79",
+            code_locations=None,
+        )
+
+    results = await asyncio.gather(_file(), _file())
+
+    assert sorted(r["success"] for r in results) == [False, True]
+    assert len(report_state.vulnerability_reports) == 1
+
+    # Two more filings check at the same time instead of queueing.
+    checking = 0
+    most_checking = 0
+
+    async def _counting_check(_candidate: dict[str, Any], _existing: list[dict[str, Any]]) -> Any:
+        nonlocal checking, most_checking
+        checking += 1
+        most_checking = max(most_checking, checking)
+        await asyncio.sleep(0)
+        checking -= 1
+        return {"is_duplicate": False, "duplicate_id": ""}
+
+    monkeypatch.setattr("strix.report.dedupe.check_duplicate", _counting_check)
+    await asyncio.gather(_file("SQL injection in login"), _file("IDOR on invoices"))
+
+    assert most_checking == 2
+    assert len(report_state.vulnerability_reports) == 3
 
 
 def test_create_report_does_not_commit_when_callback_fails(
@@ -335,7 +397,7 @@ async def test_dependency_report_sets_class_and_metadata(report_state: ReportSta
         advisory_cvss=7.2,
         technical_analysis=None,
         fix_effort="trivial",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -356,7 +418,7 @@ async def test_dependency_report_sets_class_and_metadata(report_state: ReportSta
         "package_ecosystem": "npm",
         "manifest_path": "package-lock.json",
         "fixed_version": "4.17.21",
-        "reachability": "imported",
+        "reachability": "not_reachable",
         "reachability_evidence": _DEP_EVIDENCE,
         "contextual_cvss_breakdown": _DEP_CONTEXT,
         "contextual_cvss_score": pytest.approx(7.5, abs=0.05),
@@ -385,7 +447,7 @@ async def test_dependency_report_records_transitive_chain(report_state: ReportSt
         fix_effort="trivial",
         introduced_by="express@4.18.1",
         dependency_path="express@4.18.1 > body-parser@1.20.0 > qs@6.10.2",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -405,6 +467,165 @@ async def test_dependency_report_records_transitive_chain(report_state: ReportSt
         "**Dependency chain:** `express@4.18.1 > body-parser@1.20.0 > qs@6.10.2`"
         in report["evidence"]
     )
+
+
+async def test_dependency_report_persists_code_locations(report_state: ReportState) -> None:
+    """Usage-site locations file onto a dependency finding like any other."""
+    result = await _do_create_dependency(
+        title="CVE-2021-23337 in lodash 4.17.20",
+        description="Command injection via template.",
+        target="repo/package.json",
+        cve="CVE-2021-23337",
+        package_name="lodash",
+        installed_version="4.17.20",
+        impact="Arbitrary command execution.",
+        remediation_steps="Upgrade to 4.17.21.",
+        assumptions="Assumes the template sink is reachable.",
+        package_ecosystem="npm",
+        manifest_path="package-lock.json",
+        fixed_version="4.17.21",
+        cwe="CWE-94",
+        advisory_cvss=7.2,
+        technical_analysis=None,
+        fix_effort="trivial",
+        reachability="reachable",
+        reachability_evidence=_DEP_EVIDENCE,
+        code_locations=[
+            {
+                "file": "src/render.ts",
+                "start_line": 14,
+                "end_line": 14,
+                "snippet": "const merge = require('lodash').merge",
+                "label": "imports the vulnerable package",
+            }
+        ],
+        contextual_cvss_breakdown=_DEP_CONTEXT,
+        contextual_cvss_reasoning=_DEP_REASONING,
+    )
+    assert result["success"] is True
+    locs = report_state.vulnerability_reports[0]["code_locations"]
+    assert locs[0]["file"] == "src/render.ts"
+    assert locs[0]["label"] == "imports the vulnerable package"
+
+
+async def test_dependency_report_fix_locations_require_verification(
+    report_state: ReportState,
+) -> None:
+    """A location proposing a fix still requires fix_verification."""
+    result = await _do_create_dependency(
+        title="CVE-2021-23337 in lodash 4.17.20",
+        description="Command injection via template.",
+        target="repo/package.json",
+        cve="CVE-2021-23337",
+        package_name="lodash",
+        installed_version="4.17.20",
+        impact="Arbitrary command execution.",
+        remediation_steps="Upgrade to 4.17.21.",
+        assumptions="Assumes the template sink is reachable.",
+        package_ecosystem="npm",
+        manifest_path="package-lock.json",
+        fixed_version="4.17.21",
+        cwe="CWE-94",
+        advisory_cvss=7.2,
+        technical_analysis=None,
+        fix_effort="trivial",
+        reachability="not_reachable",
+        reachability_evidence=_DEP_EVIDENCE,
+        code_locations=[
+            {
+                "file": "package-lock.json",
+                "start_line": 10,
+                "end_line": 10,
+                "fix_before": '"lodash": "4.17.20"',
+                "fix_after": '"lodash": "4.17.21"',
+            }
+        ],
+        contextual_cvss_breakdown=_DEP_CONTEXT,
+        contextual_cvss_reasoning=_DEP_REASONING,
+    )
+    assert result["success"] is False
+    assert any("fix_verification" in e for e in result["errors"])
+    assert not report_state.vulnerability_reports
+
+
+async def test_dependency_report_fix_locations_persist_with_verification(
+    report_state: ReportState,
+) -> None:
+    """A fix-pair location files when fix_verification is supplied, and both
+    fields persist on the stored report."""
+    result = await _do_create_dependency(
+        title="CVE-2021-23337 in lodash 4.17.20",
+        description="Command injection via template.",
+        target="repo/package.json",
+        cve="CVE-2021-23337",
+        package_name="lodash",
+        installed_version="4.17.20",
+        impact="Arbitrary command execution.",
+        remediation_steps="Upgrade to 4.17.21.",
+        assumptions="Assumes the template sink is reachable.",
+        package_ecosystem="npm",
+        manifest_path="package-lock.json",
+        fixed_version="4.17.21",
+        cwe="CWE-94",
+        advisory_cvss=7.2,
+        technical_analysis=None,
+        fix_effort="trivial",
+        reachability="not_reachable",
+        reachability_evidence=_DEP_EVIDENCE,
+        code_locations=[
+            {
+                "file": "package-lock.json",
+                "start_line": 10,
+                "end_line": 10,
+                "fix_before": '"lodash": "4.17.20"',
+                "fix_after": '"lodash": "4.17.21"',
+            }
+        ],
+        fix_verification="Bump verified: lockfile parses and the sink is unreachable.",
+        contextual_cvss_breakdown=_DEP_CONTEXT,
+        contextual_cvss_reasoning=_DEP_REASONING,
+    )
+    assert result["success"] is True
+    report = report_state.vulnerability_reports[0]
+    loc = report["code_locations"][0]
+    assert loc["fix_before"] == '"lodash": "4.17.20"'
+    assert loc["fix_after"] == '"lodash": "4.17.21"'
+    assert report["fix_verification"] == (
+        "Bump verified: lockfile parses and the sink is unreachable."
+    )
+
+
+async def test_dependency_report_rejects_unusable_locations(
+    report_state: ReportState,
+) -> None:
+    """A supplied list that normalizes to nothing errors instead of filing
+    silently without the requested usage evidence."""
+    result = await _do_create_dependency(
+        title="CVE-2021-23337 in lodash 4.17.20",
+        description="Command injection via template.",
+        target="repo/package.json",
+        cve="CVE-2021-23337",
+        package_name="lodash",
+        installed_version="4.17.20",
+        impact="Arbitrary command execution.",
+        remediation_steps="Upgrade to 4.17.21.",
+        assumptions="Assumes the template sink is reachable.",
+        package_ecosystem="npm",
+        manifest_path="package-lock.json",
+        fixed_version="4.17.21",
+        cwe="CWE-94",
+        advisory_cvss=7.2,
+        technical_analysis=None,
+        fix_effort="trivial",
+        reachability="not_reachable",
+        reachability_evidence=_DEP_EVIDENCE,
+        code_locations=[{"file": "/abs/path.ts", "snippet": "require('lodash')"}],
+        contextual_cvss_breakdown=_DEP_CONTEXT,
+        contextual_cvss_reasoning=_DEP_REASONING,
+    )
+    assert result["success"] is False
+    assert any("dropped as unusable" in e for e in result["errors"])
+    assert not report_state.vulnerability_reports
 
 
 async def test_dependency_report_omits_blank_chain_fields(report_state: ReportState) -> None:
@@ -427,7 +648,7 @@ async def test_dependency_report_omits_blank_chain_fields(report_state: ReportSt
         fix_effort="trivial",
         introduced_by="  ",
         dependency_path=None,
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -458,7 +679,7 @@ async def test_dependency_report_with_no_contextual_impact_is_info(
         advisory_cvss=0.0,
         technical_analysis=None,
         fix_effort="low",
-        reachability="not_imported",
+        reachability="not_applicable",
         reachability_evidence="No file imports the package.",
         contextual_cvss_breakdown={**_DEP_CONTEXT, "availability": "N"},
         contextual_cvss_reasoning="No application code imports the package.",
@@ -489,7 +710,7 @@ async def test_dependency_report_records_reachability(report_state: ReportState)
         advisory_cvss=7.2,
         technical_analysis=None,
         fix_effort="low",
-        reachability="vulnerable_symbol_used",
+        reachability="reachable",
         reachability_evidence="src/render.ts:14 calls `_.template()`.",
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -497,13 +718,12 @@ async def test_dependency_report_records_reachability(report_state: ReportState)
 
     assert result["success"] is True
     report = report_state.vulnerability_reports[0]
-    assert report["dependency_metadata"]["reachability"] == "vulnerable_symbol_used"
+    assert report["dependency_metadata"]["reachability"] == "reachable"
     assert (
         report["dependency_metadata"]["reachability_evidence"]
         == "src/render.ts:14 calls `_.template()`."
     )
     assert "**Usage analysis:**" in report["evidence"]
-    assert "not a proof of exploitability or of safety" in report["evidence"]
     # The level must never influence the rating — that comes from the contextual
     # breakdown, or from advisory_cvss when no breakdown applies.
     assert report["severity"] == "high"
@@ -529,7 +749,7 @@ async def test_dependency_report_rejects_reachability_without_evidence(
         advisory_cvss=5.0,
         technical_analysis=None,
         fix_effort="low",
-        reachability="not_imported",
+        reachability="not_applicable",
     )
 
     assert result["success"] is False
@@ -566,7 +786,7 @@ async def test_dependency_report_rejects_unknown_reachability_level(
     assert not report_state.vulnerability_reports
 
 
-async def test_dependency_report_records_unknown_reachability(report_state: ReportState) -> None:
+async def test_dependency_report_requires_a_reachability_verdict(report_state: ReportState) -> None:
     result = await _do_create_dependency(
         title="CVE-2024-0001 in sample 1.0.0",
         description="Published advisory affects the pinned version.",
@@ -589,10 +809,9 @@ async def test_dependency_report_records_unknown_reachability(report_state: Repo
         contextual_cvss_reasoning=_DEP_REASONING,
     )
 
-    assert result["success"] is True, result
-    metadata = report_state.vulnerability_reports[0]["dependency_metadata"]
-    assert metadata["reachability"] == "unknown"
-    assert metadata["reachability_evidence"] == "Grep for the package found no import."
+    assert result["success"] is False, result
+    assert any("reachability is required" in e for e in result["errors"])
+    assert not report_state.vulnerability_reports
 
 
 async def test_dependency_report_requires_advisory_cvss(report_state: ReportState) -> None:
@@ -669,7 +888,7 @@ async def test_dependency_report_dedupe_candidate_includes_dependency_metadata(
         advisory_cvss=0.0,
         technical_analysis=None,
         fix_effort="low",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -688,7 +907,7 @@ async def test_dependency_report_dedupe_candidate_includes_dependency_metadata(
             "package_ecosystem": "npm",
             "manifest_path": "package-lock.json",
             "fixed_version": "1.0.1",
-            "reachability": "imported",
+            "reachability": "not_reachable",
             "reachability_evidence": _DEP_EVIDENCE,
             "contextual_cvss_breakdown": _DEP_CONTEXT,
             "contextual_cvss_score": pytest.approx(7.5, abs=0.05),
@@ -1085,7 +1304,11 @@ def test_tool_descriptions_include_formatting_guidance() -> None:
 
     finish_desc = finish_scan.description
     assert "markdown" in finish_desc.lower()
-    assert "# Executive Summary" in finish_desc
+    assert "section body" in finish_desc.lower()
+    assert "do not start a field with a heading" in finish_desc.lower()
+    example = finish_desc.split("Example (abbreviated", 1)[1]
+    heading_lines = [line for line in example.splitlines() if re.match(r"^\s*#{1,6}\s", line)]
+    assert heading_lines == []
 
     dep_desc = create_dependency_report.description
     assert "cve" in dep_desc.lower()
@@ -1218,7 +1441,7 @@ async def test_dependency_report_computes_contextual_cvss(
         cwe="CWE-94",
         fix_effort="trivial",
         manifest_path="package-lock.json",
-        reachability="vulnerable_symbol_used",
+        reachability="reachable",
         reachability_evidence="scripts/import.py:88 calls `_.template()`.",
         contextual_cvss_breakdown=_CONTEXTUAL_BREAKDOWN,
         contextual_cvss_reasoning="Only scripts/import.py reaches the sink.",
@@ -1258,7 +1481,7 @@ async def test_dependency_report_requires_contextual_breakdown(
         cwe="CWE-94",
         fix_effort="trivial",
         manifest_path="package-lock.json",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
     )
     assert result["success"] is False
@@ -1477,7 +1700,7 @@ async def test_http_exchange_ids_must_exist_in_current_proxy_project(
     assert warning is None
 
 
-async def test_http_exchange_ids_are_dropped_when_proxy_cannot_be_queried(
+async def test_http_exchange_ids_are_kept_when_proxy_cannot_be_queried(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def existing_request_ids(
@@ -1493,11 +1716,10 @@ async def test_http_exchange_ids_are_dropped_when_proxy_cannot_be_queried(
         ["1042", "1042", "1088"],
     )
 
-    assert request_ids is None
+    assert request_ids == ["1042", "1088"]
     assert errors == []
     assert warning is not None
-    assert "not stored" in warning
-    assert "update_vulnerability_report" in warning
+    assert "without verification" in warning
 
 
 async def test_create_reports_persistence_failure_as_tool_error(
@@ -1516,7 +1738,7 @@ async def test_create_reports_persistence_failure_as_tool_error(
     assert report_state.vulnerability_reports == []
 
 
-async def test_evidence_only_update_reports_proxy_outage_as_retryable(
+async def test_evidence_only_update_keeps_ids_when_proxy_cannot_be_queried(
     report_state: ReportState,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1549,11 +1771,11 @@ async def test_evidence_only_update_reports_proxy_outage_as_retryable(
     )
     result = json.loads(raw)
 
-    assert result["success"] is False
-    assert "No fields to update" not in result["error"]
-    assert "update_vulnerability_report" in result["error"]
+    assert result["success"] is True
+    assert "without verification" in result["warning"]
     assert result["report_id"] == "vuln-0009"
-    assert report_state.vulnerability_reports[0] == original
+    assert report_state.vulnerability_reports[0]["http_exchange_ids"] == ["204"]
+    assert report_state.vulnerability_reports[0] != original
 
 
 def test_update_reports_persistence_failure_as_tool_error(report_state: ReportState) -> None:

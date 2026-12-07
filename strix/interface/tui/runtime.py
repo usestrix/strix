@@ -11,7 +11,7 @@ import shutil
 import sys
 from copy import deepcopy
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TextIO
 
 from strix.config import load_settings, persist_current
 from strix.core.agents import AgentCoordinator
@@ -23,6 +23,7 @@ from strix.interface.scan_setup import (
     prepare_run,
     telemetry_start,
 )
+from strix.interface.tui.approval_history import record_approval_history
 from strix.interface.tui.backend import TuiBackendServer, TuiController
 from strix.interface.tui.backend.live_view import TuiLiveView
 from strix.interface.tui.sidecar import (
@@ -48,14 +49,35 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# A cold go run can download a toolchain and modules, then compile, before the
+# child connects and answers the handshake.
+_GO_RUN_HANDSHAKE_TIMEOUT = 300.0
+
 
 def _revision_count(report: dict[str, Any]) -> int:
     history = report.get("update_history")
     return len(history) if isinstance(history, list) else 0
 
 
+def _effort_fraction(model: str | None, metadata: dict[str, Any]) -> str:
+    if not model or model != metadata.get("model"):
+        return ""
+    levels = load_settings().llm.effort_models
+    effort = metadata.get("effort")
+    if isinstance(effort, int) and 1 <= effort <= len(levels) and levels[effort - 1] == model:
+        return f"{effort}/{len(levels)}"
+    # Older runs saved only the model, and a resume can reorder the scale.
+    if levels.count(model) == 1:
+        return f"{levels.index(model) + 1}/{len(levels)}"
+    return ""
+
+
 class GoTuiPreActivationError(RuntimeError):
     """A sidecar failure raised before the Go TUI activates."""
+
+
+def _open_output_sink() -> TextIO:
+    return Path(os.devnull).open("a", buffering=1, encoding="utf-8")
 
 
 class GoTuiRuntime:
@@ -69,6 +91,7 @@ class GoTuiRuntime:
         self.scan_error: BaseException | None = None
         self._last_sync_fingerprint = ""
         self._error_noted_agents: set[str] = set()
+        self._output_syncs: set[asyncio.Task[None]] = set()
         self.model_verified = False
         self._setup_preflight: asyncio.Task[None] | None = None
         self.controller = TuiController(
@@ -93,6 +116,7 @@ class GoTuiRuntime:
             "local_sources": self.args.local_sources or [],
             "workspace_files": getattr(self.args, "workspace_files", None) or [],
             "scope_mode": self.args.scope_mode,
+            "skills": list(getattr(self.args, "skills", None) or []),
             "diff_base": self.args.diff_base,
             "resume_instruction": self.args.user_explicit_instruction or "",
             "workspace_mount": getattr(self.args, "workspace_mount", None) or "",
@@ -122,8 +146,8 @@ class GoTuiRuntime:
     async def check_setup_model(self) -> None:
         """Verify the model route as soon as the start screen is up.
 
-        The same round trip a direct launch makes in prepare_and_start, run in
-        the background so the screen paints first and the outcome lands in the
+        The same round trip main() makes before a direct launch, run in the
+        background so the screen paints first and the outcome lands in the
         setup log before the user has finished typing.
         """
         if not (load_settings().llm.model or "").strip():
@@ -157,13 +181,13 @@ class GoTuiRuntime:
         await preflight_model_connection(model)
         self.model_verified = True
 
-    def _start_preparation(self) -> asyncio.Task[None]:
+    def _start_preparation(self) -> asyncio.Task[None] | None:
         """Kick off the work that runs behind the freshly painted TUI."""
         if self.controller.setup_mode:
             self._setup_preflight = asyncio.create_task(self.check_setup_model())
             return self._setup_preflight
-        self.controller.begin_preparation()
-        return asyncio.create_task(self.prepare_and_start())
+        self.start_scan()
+        return None
 
     async def start_from_setup(self) -> None:
         candidate = deepcopy(self.args)
@@ -203,34 +227,6 @@ class GoTuiRuntime:
         self.init_run_state()
         self.start_scan()
 
-    async def prepare_and_start(self) -> None:
-        """Prepare a directly-launched scan once the TUI is on screen.
-
-        The model round trip and run preparation run here rather than before
-        launch so the interface appears immediately.
-        """
-        model = (load_settings().llm.model or "").strip()
-        set_scan_phase("preflight")
-        try:
-            await preflight_model_connection(model)
-        except Exception as exc:
-            logger.exception("Go TUI scan preparation failed")
-            report_error("model_connection_failed", exc)
-            self.controller.fail_preparation(str(exc))
-            return
-        try:
-            persist_current()
-            prepare_run(self.args)
-            telemetry_start(self.args)
-        except Exception as exc:
-            logger.exception("Go TUI scan preparation failed")
-            report_error("scan_preparation_failed", exc)
-            self.controller.fail_preparation(str(exc))
-            return
-        self.controller.scan_state = "running"
-        self.init_run_state()
-        self.start_scan()
-
     def start_scan(self) -> None:
         if self.scan_task is None:
             self.scan_task = asyncio.create_task(self._run_scan())
@@ -250,6 +246,7 @@ class GoTuiRuntime:
                 max_budget_usd=self.args.max_budget_usd,
                 event_sink=self.capture_event,
                 mcp_status_sink=self.capture_mcp_status,
+                approval_event_sink=self.capture_approval,
             )
             await self._sync_agent_state()
             if self.controller.scan_state == "running":
@@ -276,6 +273,52 @@ class GoTuiRuntime:
 
     def capture_event(self, agent_id: str, event: Any) -> None:
         self.live_view.ingest_sdk_event(agent_id, event)
+        if getattr(getattr(event, "item", None), "type", "") == "tool_call_output_item":
+            # A tool that parks its agent has already set the agent's status by
+            # the time it returns; sync it now so both reach the TUI together.
+            task = asyncio.get_running_loop().create_task(self._sync_and_notify())
+            self._output_syncs.add(task)
+            task.add_done_callback(self._output_syncs.discard)
+            return
+        self.controller.notify_changed()
+
+    async def _sync_and_notify(self) -> None:
+        with contextlib.suppress(Exception):
+            await self._sync_agent_state()
+        self.controller.notify_changed()
+
+    def capture_approval(self, event: dict[str, Any]) -> None:
+        category = str(event.get("category", "")).replace("_", " ")
+        content = ""
+        if event["type"] == "requested":
+            content = f"Waiting for approval: {event['summary']} ({category})"
+        elif event["type"] == "blocked":
+            content = f"Blocked automatically ({category})"
+        elif event["type"] == "resolved":
+            decision = event.get("decision")
+            if decision in ("approved", "denied"):
+                action = "Approved" if decision == "approved" else "Denied"
+                who = "you" if event.get("decided_by") == "terminal" else "a person"
+                content = f"{action} by {who}"
+            elif decision == "timed_out":
+                guard = self.coordinator.action_approvals
+                minutes = guard.settings.timeout_seconds / 60 if guard is not None else 5
+                action = "Allowed" if guard and guard.settings.on_timeout == "allow" else "Blocked"
+                content = f"{action}: no answer within {minutes:g} minutes"
+            else:
+                content = "Blocked: agent or scan stopped"
+        if content:
+            self.live_view.record_approval(str(event["agent_id"]), content)
+            if self.report_state is not None and event["type"] in {"resolved", "blocked"}:
+                try:
+                    record_approval_history(
+                        self.report_state.get_run_dir(),
+                        str(event["agent_id"]),
+                        content,
+                        summary=str(event["summary"]) if "summary" in event else None,
+                    )
+                except OSError:
+                    logger.exception("Could not save approval history")
         self.controller.notify_changed()
 
     def capture_mcp_status(self, roster: list[dict[str, Any]]) -> None:
@@ -287,15 +330,34 @@ class GoTuiRuntime:
         safe. The controller renders it as the sidebar MCP connections panel."""
         self.controller.set_mcp_connections(roster)
 
+    def _with_provider_pause(
+        self, statuses: dict[str, Any], errors: dict[str, str]
+    ) -> dict[str, str]:
+        """Label agents parked on an exhausted provider account, so the UI names the cause."""
+        if self.coordinator.pause_reason is None:
+            return errors
+        detail = self.coordinator.pause_detail
+        message = "LLM provider account is out of quota or credits" + (
+            f": {detail[:300]}" if detail else ""
+        )
+        return {**errors, **{a: message for a, s in statuses.items() if s == "budget_paused"}}
+
     async def _sync_agent_state(self) -> bool:
         parent_of, statuses, names, errors = await self.coordinator.graph_snapshot()
+        errors = self._with_provider_pause(statuses, errors)
         changed = False
         for agent_id, status in statuses.items():
             error = errors.get(agent_id)
+            runtime = self.coordinator.runtimes.get(agent_id)
+            model = runtime.model if runtime else None
             changed = (
                 self.live_view.upsert_agent(
                     agent_id,
                     name=names.get(agent_id, agent_id),
+                    model=model,
+                    effort_fraction=_effort_fraction(
+                        model, self.coordinator.metadata.get(agent_id, {})
+                    ),
                     parent_id=parent_of.get(agent_id),
                     status=str(status),
                     error_message=error,
@@ -420,7 +482,7 @@ class GoTuiRuntime:
         # only the Python-level bindings change.
         original_stdout = sys.stdout
         original_stderr = sys.stderr
-        output_sink = Path(os.devnull).open("a", buffering=1)  # noqa: SIM115
+        output_sink = _open_output_sink()
         sys.stdout = output_sink
         sys.stderr = output_sink
         backend_socket: socket.socket | None = None
@@ -428,6 +490,8 @@ class GoTuiRuntime:
         prepare_task: asyncio.Task[None] | None = None
         process: asyncio.subprocess.Process | subprocess.Popen[bytes] | None = None
         try:
+            if not self.controller.setup_mode:
+                self.init_run_state()
             env = child_environment()
             env["STRIX_VERSION"] = package_version()
             command = self.binary_command()
@@ -440,8 +504,9 @@ class GoTuiRuntime:
                     file=original_stdout,
                     flush=True,
                 )
-            process, backend_socket = await launch_tui_process(command, env, cwd)
-            await self.server.start(backend_socket)
+            startup_timeout = _GO_RUN_HANDSHAKE_TIMEOUT if cwd is not None else None
+            process, backend_socket = await launch_tui_process(command, env, cwd, startup_timeout)
+            await self.server.start(backend_socket, handshake_timeout=startup_timeout)
             prepare_task = self._start_preparation()
             sync_task = asyncio.create_task(self.sync_state())
             return_code = await wait_process(process)

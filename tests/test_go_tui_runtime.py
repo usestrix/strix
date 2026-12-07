@@ -9,15 +9,19 @@ import socket
 import struct
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
-from strix.config.settings import DEFAULT_MAX_TURNS
+from strix.config.settings import DEFAULT_MAX_TURNS, ActionApprovalSettings
+from strix.core.action_approvals import ActionApprovalGuard
 from strix.interface.tui import runtime as go_tui
 from strix.interface.tui import sidecar
+from strix.interface.tui.backend import server as server_module
+from strix.interface.tui.backend.protocol import PROTOCOL_CAPABILITIES
 from strix.interface.tui.runtime import GoTuiRuntime
 from strix.report.state import ReportState
 
@@ -37,6 +41,43 @@ def args() -> argparse.Namespace:
         user_explicit_instruction=None,
         run_name="test-run",
     )
+
+
+@pytest.mark.parametrize(
+    "event_type,decision,expected",
+    [
+        ("requested", "pending", "Waiting for approval: test (deletes data)"),
+        ("resolved", "approved", "Approved by you"),
+        ("resolved", "denied", "Denied by you"),
+        ("resolved", "timed_out", "Blocked: no answer within 5 minutes"),
+        ("blocked", "blocked", "Blocked automatically (deletes data)"),
+        ("checked", "allowed", None),
+    ],
+)
+def test_approval_events_record_transcript_and_notify(
+    event_type: str, decision: str, expected: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = GoTuiRuntime(args())
+    runtime.coordinator.action_approvals = ActionApprovalGuard(ActionApprovalSettings())
+    notifications: list[bool] = []
+    monkeypatch.setattr(runtime.controller, "notify_changed", lambda: notifications.append(True))
+    runtime.capture_approval(
+        {
+            "type": event_type,
+            "decision": decision,
+            "agent_id": "acting",
+            "summary": "test",
+            "risky": True,
+            "category": "deletes_data",
+            "decided_by": "terminal",
+        }
+    )
+    assert notifications == [True]
+    if expected is None:
+        assert not runtime.live_view.events
+    else:
+        assert runtime.live_view.events[0]["agent_id"] == "acting"
+        assert runtime.live_view.events[0]["data"]["content"] == expected
 
 
 def test_binary_command_prefers_packaged_sidecar(
@@ -175,6 +216,76 @@ with socket.create_connection((host, int(port))) as connection:
     assert await sidecar.wait_process(process) == 0
 
 
+_CONNECT_AFTER_DELAY = """
+import os
+import socket
+import sys
+import time
+
+time.sleep(float(sys.argv[1]))
+host, port = os.environ["STRIX_TUI_ADDR"].rsplit(":", 1)
+with socket.create_connection((host, int(port))) as connection:
+    connection.sendall(os.environ["STRIX_TUI_TOKEN"].encode("ascii"))
+"""
+
+
+@pytest.mark.asyncio
+async def test_windows_transport_waits_for_a_child_that_is_still_compiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sidecar, "_WINDOWS_AUTH_TIMEOUT", 0.1)
+
+    process, connection = await sidecar._launch_windows_tui_process(
+        [sys.executable, "-c", _CONNECT_AFTER_DELAY, "1"], os.environ.copy(), None, 30.0
+    )
+    connection.close()
+
+    assert await sidecar.wait_process(process) == 0
+
+
+@pytest.mark.asyncio
+async def test_windows_transport_keeps_the_short_limit_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sidecar, "_WINDOWS_AUTH_TIMEOUT", 0.1)
+
+    with pytest.raises(TimeoutError, match="Timed out waiting for the TUI to connect"):
+        await sidecar._launch_windows_tui_process(
+            [sys.executable, "-c", _CONNECT_AFTER_DELAY, "30"], os.environ.copy(), None
+        )
+
+
+@pytest.mark.asyncio
+async def test_windows_transport_fails_fast_when_the_child_exits_before_connecting() -> None:
+    launch = sidecar._launch_windows_tui_process(
+        [sys.executable, "-c", "raise SystemExit(3)"], os.environ.copy(), None, 120.0
+    )
+
+    with pytest.raises(ConnectionError, match="status 3"):
+        await asyncio.wait_for(launch, timeout=30)
+
+
+def test_cancelled_windows_launch_does_not_hold_up_shutdown() -> None:
+    async def cancel_launch() -> None:
+        launch = asyncio.create_task(
+            sidecar._launch_windows_tui_process(
+                [sys.executable, "-c", _CONNECT_AFTER_DELAY, "120"],
+                os.environ.copy(),
+                None,
+                120.0,
+            )
+        )
+        await asyncio.sleep(0.5)
+        launch.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await launch
+
+    started = time.monotonic()
+    asyncio.run(cancel_launch())
+
+    assert time.monotonic() - started < 30
+
+
 async def _receive_exactly(connection: socket.socket, size: int) -> bytes:
     result = b""
     while len(result) < size:
@@ -197,7 +308,7 @@ async def _send_message(connection: socket.socket, message: dict[str, Any]) -> N
 
 
 @pytest.mark.asyncio
-async def test_runtime_does_not_initialize_or_scan_before_ready(
+async def test_runtime_prepares_state_before_launch_and_scans_only_after_ready(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runtime_args = args()
@@ -209,7 +320,10 @@ async def test_runtime_does_not_initialize_or_scan_before_ready(
     scan_started = asyncio.Event()
 
     async def launch(
-        _command: list[str], _env: dict[str, str], _cwd: str | None
+        _command: list[str],
+        _env: dict[str, str],
+        _cwd: str | None,
+        _connect_timeout: float | None,
     ) -> tuple[SimpleNamespace, socket.socket]:
         return SimpleNamespace(returncode=None), backend
 
@@ -231,9 +345,9 @@ async def test_runtime_does_not_initialize_or_scan_before_ready(
     monkeypatch.setattr(go_tui, "launch_tui_process", launch)
     monkeypatch.setattr(go_tui, "wait_process", wait_process)
     monkeypatch.setattr(go_tui, "preflight_model_connection", preflight)
-    monkeypatch.setattr(go_tui, "persist_current", lambda: None)
-    monkeypatch.setattr(go_tui, "prepare_run", lambda _args: None)
-    monkeypatch.setattr(go_tui, "telemetry_start", lambda _args: None)
+    monkeypatch.setattr(go_tui, "persist_current", lambda: calls.append("persist"))
+    monkeypatch.setattr(go_tui, "prepare_run", lambda _args: calls.append("prepare"))
+    monkeypatch.setattr(go_tui, "telemetry_start", lambda _args: calls.append("telemetry"))
     monkeypatch.setattr(runtime, "init_run_state", init_state)
     monkeypatch.setattr(runtime, "start_scan", start_scan)
 
@@ -241,7 +355,7 @@ async def test_runtime_does_not_initialize_or_scan_before_ready(
     try:
         hello = await _receive_message(child)
         assert hello["type"] == "hello"
-        assert calls == []
+        assert calls == ["state"]
         await _send_message(
             child,
             {
@@ -253,16 +367,117 @@ async def test_runtime_does_not_initialize_or_scan_before_ready(
                         "collection-deltas",
                         "structured-command-errors",
                         "agents-collection",
+                        "action-approvals",
                     ]
                 },
             },
         )
         await asyncio.wait_for(run_task, timeout=2)
-        assert calls == ["preflight", "state", "scan"]
+        assert calls == ["state", "scan"]
     finally:
         child.close()
         if not run_task.done():
             run_task.cancel()
+
+
+def _stub_launch(
+    monkeypatch: pytest.MonkeyPatch,
+    runtime: GoTuiRuntime,
+    command: list[str],
+    backend: socket.socket,
+) -> list[float | None]:
+    connect_timeouts: list[float | None] = []
+
+    async def launch(
+        _command: list[str],
+        _env: dict[str, str],
+        _cwd: str | None,
+        connect_timeout: float | None,
+    ) -> tuple[SimpleNamespace, socket.socket]:
+        connect_timeouts.append(connect_timeout)
+        return SimpleNamespace(returncode=0), backend
+
+    async def wait_process(_process: object) -> int:
+        return 0
+
+    monkeypatch.setattr(runtime, "binary_command", lambda: command)
+    monkeypatch.setattr(runtime, "init_run_state", lambda: None)
+    monkeypatch.setattr(runtime, "start_scan", lambda: None)
+    monkeypatch.setattr(go_tui, "launch_tui_process", launch)
+    monkeypatch.setattr(go_tui, "wait_process", wait_process)
+    monkeypatch.setattr(go_tui, "persist_current", lambda: None)
+    monkeypatch.setattr(server_module, "_HANDSHAKE_TIMEOUT", 0.05)
+    return connect_timeouts
+
+
+async def _reply_ready_after(child: socket.socket, delay: float) -> None:
+    await _receive_message(child)
+    await asyncio.sleep(delay)
+    await _send_message(
+        child,
+        {"version": 3, "type": "ready", "payload": {"capabilities": list(PROTOCOL_CAPABILITIES)}},
+    )
+
+
+@pytest.mark.asyncio
+async def test_go_run_child_may_compile_past_the_packaged_handshake_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_args = args()
+    runtime_args.needs_setup = False
+    runtime = GoTuiRuntime(runtime_args)
+    backend, child = socket.socketpair()
+    child.setblocking(False)  # noqa: FBT003
+    connect_timeouts = _stub_launch(monkeypatch, runtime, ["go", "run", "./cmd/strix-tui"], backend)
+
+    run_task = asyncio.create_task(runtime.run())
+    try:
+        await asyncio.wait_for(_reply_ready_after(child, 0.2), timeout=2)
+        await asyncio.wait_for(run_task, timeout=2)
+        assert runtime.server.activated is True
+        assert connect_timeouts == [go_tui._GO_RUN_HANDSHAKE_TIMEOUT]
+    finally:
+        child.close()
+        if not run_task.done():
+            run_task.cancel()
+
+
+@pytest.mark.asyncio
+async def test_packaged_child_slower_than_handshake_timeout_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_args = args()
+    runtime_args.needs_setup = False
+    runtime = GoTuiRuntime(runtime_args)
+    backend, child = socket.socketpair()
+    child.setblocking(False)  # noqa: FBT003
+    connect_timeouts = _stub_launch(monkeypatch, runtime, ["test-sidecar"], backend)
+
+    try:
+        with pytest.raises(go_tui.GoTuiPreActivationError, match="Timed out"):
+            await asyncio.wait_for(runtime.run(), timeout=2)
+        assert connect_timeouts == [None]
+    finally:
+        child.close()
+
+
+@pytest.mark.asyncio
+async def test_silent_go_run_child_still_times_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_args = args()
+    runtime_args.needs_setup = False
+    runtime = GoTuiRuntime(runtime_args)
+    backend, child = socket.socketpair()
+    child.setblocking(False)  # noqa: FBT003
+    _stub_launch(monkeypatch, runtime, ["go", "run", "./cmd/strix-tui"], backend)
+    monkeypatch.setattr(go_tui, "_GO_RUN_HANDSHAKE_TIMEOUT", 0.05)
+
+    try:
+        with pytest.raises(go_tui.GoTuiPreActivationError, match="Timed out"):
+            await asyncio.wait_for(runtime.run(), timeout=2)
+    finally:
+        child.close()
 
 
 @pytest.mark.asyncio
@@ -355,7 +570,7 @@ async def test_setup_preflights_model_before_starting(
     await runtime.ensure_model_verified()
     await runtime.start_from_setup()
 
-    # The same steps, in the same order, as a direct launch's prepare_and_start.
+    # The same steps, in the same order, as main() takes before a direct launch.
     assert calls == ["preflight", "persist", "targets", "prepare", "telemetry", "state", "scan"]
     assert runtime.args.scan_mode == "quick"
     assert runtime.args.instruction == ""
@@ -925,6 +1140,52 @@ async def test_agent_state_sync_uses_latest_graph_snapshot_shape() -> None:
 
 
 @pytest.mark.asyncio
+async def test_model_assignment_reaches_live_agents_before_any_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    levels = ["provider/small", "provider/small", "provider/main"]
+    monkeypatch.setattr(
+        go_tui, "load_settings", lambda: SimpleNamespace(llm=SimpleNamespace(effort_models=levels))
+    )
+    runtime = GoTuiRuntime(args())
+    await runtime.coordinator.register("root", "Strix", parent_id=None)
+    await runtime.coordinator.attach_runtime("root", model="provider/main")
+    await runtime.coordinator.register("child", "Child", "root", model="provider/small", effort=2)
+    await runtime._sync_agent_state()
+
+    await runtime.coordinator.attach_runtime("child", model="provider/small")
+    assert await runtime._sync_agent_state()
+    agents = runtime.controller.collection("agents")
+    assert {a["id"]: (a["model"], a["effort_fraction"]) for a in agents} == {
+        "root": ("provider/main", ""),
+        "child": ("provider/small", "2/3"),
+    }
+    assert not await runtime._sync_agent_state()
+
+
+@pytest.mark.asyncio
+async def test_tool_output_carries_the_status_it_parked_the_agent_in() -> None:
+    runtime = GoTuiRuntime(args())
+    await runtime.coordinator.register("root", "Strix", parent_id=None)
+    await runtime._sync_agent_state()
+    notified: list[str] = []
+    runtime.controller._on_change = lambda: notified.append(
+        runtime.live_view.agents["root"]["status"]
+    )
+
+    await runtime.coordinator.park_waiting("root", wait_kind="agents")
+    output = SimpleNamespace(
+        type="tool_call_output_item",
+        raw_item={"call_id": "call-1", "type": "function_call_output"},
+        output=json.dumps({"success": True, "wait_outcome": "waiting"}),
+    )
+    runtime.capture_event("root", SimpleNamespace(type="run_item_stream_event", item=output))
+    await asyncio.gather(*runtime._output_syncs)
+
+    assert notified == ["waiting"]
+
+
+@pytest.mark.asyncio
 async def test_agent_state_sync_projects_completed_report() -> None:
     runtime = GoTuiRuntime(args())
     runtime.report_state = cast("Any", SimpleNamespace(run_record={"status": "completed"}))
@@ -987,28 +1248,7 @@ def _direct_launch_args() -> argparse.Namespace:
 
 
 @pytest.mark.asyncio
-async def test_prepare_and_start_reports_ordinary_connection_failures(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    runtime = GoTuiRuntime(_direct_launch_args())
-    started: list[str] = []
-
-    async def preflight(_model: str) -> None:
-        raise TimeoutError("connection timed out")
-
-    monkeypatch.setattr(go_tui, "preflight_model_connection", preflight)
-    monkeypatch.setattr(runtime, "start_scan", lambda: started.append("scan"))
-
-    await runtime.prepare_and_start()
-
-    assert started == []
-    assert runtime.controller.setup_mode is False
-    assert runtime.controller.scan_state == "failed"
-    assert "connection timed out" in (runtime.controller.error or "")
-
-
-@pytest.mark.asyncio
-async def test_prepare_and_start_runs_the_scan_after_preparation(
+async def test_direct_launch_starts_the_prepared_scan_without_a_model_round_trip(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runtime = GoTuiRuntime(_direct_launch_args())
@@ -1024,9 +1264,10 @@ async def test_prepare_and_start_runs_the_scan_after_preparation(
     monkeypatch.setattr(runtime, "init_run_state", lambda: order.append("state"))
     monkeypatch.setattr(runtime, "start_scan", lambda: order.append("scan"))
 
-    await runtime.prepare_and_start()
+    assert runtime._start_preparation() is None
 
-    assert order == ["preflight", "persist", "prepare", "telemetry", "state", "scan"]
+    assert order == ["scan"]
+    assert runtime.controller.setup_mode is False
     assert runtime.controller.scan_state == "running"
 
 
