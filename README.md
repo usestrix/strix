@@ -352,6 +352,8 @@ Strix can connect to Model Context Protocol (MCP) servers you list and expose th
 
 Each server's tools are namespaced by `name`, for example `github_list_issues`. See the [MCP documentation](https://docs.strix.ai/integrations/mcp) for the full schema, tool filtering, and `stdio` servers.
 
+You can also attach hosted zero-key vulnerability feeds such as the [CISA KEV and NVD CVE MCP Server](https://mcpstamp.com/free-servers/cisa-kev-nvd-cve-vulnerability-mcp/) to look up actively exploited CVEs and CVSS scores during a run.
+
 **Recommended models for best results:**
 
 - [Z.ai GLM-5.3 on Vercel AI Gateway](https://vercel.com/ai-gateway/models/glm-5.3) - `vercel_ai_gateway/zai/glm-5.3` (recommended)
