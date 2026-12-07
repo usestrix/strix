@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -122,12 +121,9 @@ def _sandbox(files: dict[str, bytes], *, sizes: dict[str, int] | None = None) ->
         size = sizes.get(name, len(files[name]))
         return ExecResult(stdout=f"{size}\n".encode(), stderr=b"", exit_code=0)
 
-    async def read(path: Path, **_kwargs: Any) -> io.BytesIO:
-        return io.BytesIO(files[path.name])
-
     return SimpleNamespace(
         exec=AsyncMock(side_effect=exec_command),
-        read=AsyncMock(side_effect=read),
+        read=AsyncMock(side_effect=AssertionError("uncapped file read")),
         _validate_path_access=AsyncMock(side_effect=Path),
     )
 
@@ -142,9 +138,11 @@ async def test_script_file_context(judge: AsyncMock, data: bytes) -> None:
     judge.return_value = _verdict(risky=False)
     guard = ActionApprovalGuard(_settings())
     ctx = _ctx(guard)
-    ctx.context["sandbox_session"] = _sandbox({"probe.py": data})
+    session = _sandbox({"probe.py": data})
+    ctx.context["sandbox_session"] = session
     args = {"cmd": "python3 probe.py", "workdir": "/scratch"}
     assert await guard.check(ctx, "exec_command", args) is None
+    session.read.assert_not_awaited()
     state = judge.call_args.args[0]
     assert state["arguments"] == args
     assert state["agent_task"] == "Check the authorized application"
@@ -164,11 +162,12 @@ async def test_script_read_failure_still_judges(judge: AsyncMock, error: type[Ex
     judge.return_value = _verdict(risky=True)
     ctx = _ctx(guard)
     session = _sandbox({"missing.py": b"x"})
-    session.read.side_effect = error
+    session._validate_path_access.side_effect = error
     ctx.context["sandbox_session"] = session
     result = await guard.check(ctx, "exec_command", {"cmd": "python3 missing.py"})
     assert result and "this action did not run" in result
     assert "files" not in judge.call_args.args[0]
+    session.read.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -210,29 +209,40 @@ async def test_oversized_file_is_judged_with_only_its_prefix(judge: AsyncMock) -
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stat_size", [0, 10])
 @patch.object(LlmJudge, "evaluate", new_callable=AsyncMock)
-async def test_file_that_grows_after_the_size_check_shows_only_its_prefix(judge: AsyncMock) -> None:
+async def test_file_with_more_bytes_than_stat_shows_only_its_prefix(
+    judge: AsyncMock, stat_size: int
+) -> None:
     judge.return_value = _verdict(risky=False)
     guard = ActionApprovalGuard(_settings())
     ctx = _ctx(guard)
-    ctx.context["sandbox_session"] = _sandbox(
-        {"probe.py": b"x" * (70 * 1024)}, sizes={"probe.py": 10}
-    )
+    session = _sandbox({"probe.py": b"x" * (70 * 1024)}, sizes={"probe.py": stat_size})
+    ctx.context["sandbox_session"] = session
     assert await guard.check(ctx, "exec_command", {"cmd": "python3 probe.py"}) is None
+    session.exec.assert_awaited_with(
+        "head", "-c", str(64 * 1024 + 1), "--", "probe.py", shell=False, timeout=10
+    )
+    session.read.assert_not_awaited()
     state = judge.call_args.args[0]
     assert state["files"] == {"probe.py": "x" * (64 * 1024)}
     assert state["files_truncated"] == {"probe.py": 64 * 1024 + 1}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("last_file_bytes", [8 * 1024, 8 * 1024 + 1])
+@pytest.mark.parametrize(
+    "last_file_bytes,stat_size",
+    [(8 * 1024, 8 * 1024), (8 * 1024 + 1, 8 * 1024 + 1), (9 * 1024, 8 * 1024)],
+)
 @patch.object(LlmJudge, "evaluate", new_callable=AsyncMock)
-async def test_command_files_share_one_read_budget(judge: AsyncMock, last_file_bytes: int) -> None:
+async def test_command_files_share_one_read_budget(
+    judge: AsyncMock, last_file_bytes: int, stat_size: int
+) -> None:
     judge.return_value = _verdict(risky=False)
     guard = ActionApprovalGuard(_settings())
     ctx = _ctx(guard)
     files = {"a.txt": 64 * 1024, "b.txt": 56 * 1024, "c.txt": last_file_bytes, "d.txt": 1}
-    session = _sandbox({k: b"x" * v for k, v in files.items()})
+    session = _sandbox({k: b"x" * v for k, v in files.items()}, sizes={"c.txt": stat_size})
     ctx.context["sandbox_session"] = session
 
     assert await guard.check(ctx, "exec_command", {"cmd": "cat a.txt b.txt c.txt d.txt"}) is None
@@ -241,11 +251,12 @@ async def test_command_files_share_one_read_budget(judge: AsyncMock, last_file_b
     assert sum(map(len, state["files"].values())) == 128 * 1024
     assert state["files"]["c.txt"] == "x" * (8 * 1024)
     assert "d.txt" not in state["files"]
+    session.read.assert_not_awaited()
     assert session.exec.await_args_list[-1] == call(
         "stat", "-L", "-c", "%s", "--", "d.txt", shell=False
     )
     assert state["files_truncated"] == (
-        {"c.txt": last_file_bytes, "d.txt": 1} if last_file_bytes > 8192 else {"d.txt": 1}
+        {"c.txt": 8 * 1024 + 1, "d.txt": 1} if last_file_bytes > 8192 else {"d.txt": 1}
     )
 
 

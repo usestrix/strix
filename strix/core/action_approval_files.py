@@ -177,12 +177,9 @@ async def command_files(
                 continue
             if not limit or size > limit:
                 truncated[path] = size
-                if not limit:
-                    continue
-                data = await _file_prefix(session, path, limit)
-            else:
-                with await session.read(Path(path)) as stream:
-                    data = stream.read(limit + 1)
+            if not limit:
+                continue
+            data = await _file_prefix(session, path, limit if size > limit else limit + 1)
         except Exception:  # noqa: BLE001 - unavailable context must not prevent judging.
             logger.debug("Could not read an approval script", exc_info=True)
             continue
