@@ -1124,12 +1124,21 @@ def resolve_diff_scope_context(
     )
 
 
+def _challenges_basic_auth(www_authenticate: str) -> bool:
+    unquoted = re.sub(r'"(?:[^"\\]|\\.)*"', '""', www_authenticate)
+    return re.search(r"(?:^|,)\s*basic\b", unquoted, re.IGNORECASE) is not None
+
+
 def _is_http_git_repo(url: str) -> bool:
     check_url = f"{url.rstrip('/')}/info/refs?service=git-upload-pack"
     try:
         with requests.get(check_url, headers={"User-Agent": "git/2.43.0"}, timeout=10) as resp:
+            if resp.status_code == 401:
+                # Git hosts ask for HTTP Basic credentials on a private repo. A login-protected
+                # API answers 401 too, usually with a Bearer challenge or none.
+                return _challenges_basic_auth(resp.headers.get("WWW-Authenticate", ""))
             if resp.status_code >= 400:
-                return resp.status_code == 401
+                return False
             return "x-git-upload-pack-advertisement" in resp.headers.get("Content-Type", "")
     except (requests.RequestException, ValueError):
         return False
