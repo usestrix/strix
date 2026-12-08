@@ -226,6 +226,13 @@ def test_read_target_list_file_ignores_comment_lines(tmp_path: Path) -> None:
     ]
 
 
+def test_read_target_list_file_drops_a_byte_order_mark(tmp_path: Path) -> None:
+    target_list = tmp_path / "targets.txt"
+    target_list.write_text("example.com\nhttps://test1.com/\n", encoding="utf-8-sig")
+
+    assert read_target_list_file(str(target_list)) == ["example.com", "https://test1.com/"]
+
+
 def test_read_target_list_file_rejects_empty_file(tmp_path: Path) -> None:
     target_list = tmp_path / "targets.txt"
     target_list.write_text(" \n# no targets yet\n\n", encoding="utf-8")
