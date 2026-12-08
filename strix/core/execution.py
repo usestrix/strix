@@ -8,7 +8,7 @@ import inspect
 import logging
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import cache
 from typing import TYPE_CHECKING, Any, cast
@@ -23,12 +23,15 @@ from openai import (
 )
 
 from strix.config import codex
+from strix.config.models import provider_quota_pause
 from strix.core.hooks import (
     SUBAGENT_TURN_LIMITS_KEY,
     TURN_LIMIT_KEY,
     BudgetExceededError,
     BudgetPausedError,
     SubagentBudgetReservedError,
+    finish_tool_name,
+    subagent_finish_tool,
 )
 from strix.core.inputs import child_initial_input
 from strix.core.sessions import (
@@ -137,6 +140,8 @@ async def _compact_session(
         instructions=_agent_instructions(agent),
         tools_text=_agent_tools_text(agent),
         force=force,
+        # The root agent's model has its own route, not the process-wide one.
+        provider=run_config.model_provider,
     )
 
 
@@ -308,6 +313,8 @@ async def _run_agent_loop(
         await coordinator.send(agent_id, _reserve_notice(coordinator.root_finish_tool))
 
     if not (start_parked and interactive):
+        # A restored agent may hold messages queued while it was parked.
+        await coordinator.consume_pending(agent_id)
         with contextlib.suppress(BudgetPausedError):
             result = await _run_until_lifecycle(
                 agent,
@@ -402,10 +409,24 @@ async def spawn_child_agent(
     parent_history: list[Any],
     event_sink: StreamEventSink | None = None,
     hooks: RunHooks[dict[str, Any]] | None = None,
+    model: str | None = None,
+    effort: int | None = None,
+    child_models: Mapping[str, tuple[Any, RunConfig, dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
+    """Start a sub-agent on ``factory`` and ``run_config``.
+
+    ``model`` names an entry of ``child_models`` to use instead, whichever
+    model its parent runs on: the factory and run config for that model, and
+    the values its context gets in place of the ones copied from its parent.
+    """
     parent_id = parent_ctx.get("agent_id")
     if not isinstance(parent_id, str):
         raise TypeError("Parent agent_id missing from context")
+
+    child_model = (child_models or {}).get(model or "")
+    child_context: dict[str, Any] | None = None
+    if child_model is not None:
+        factory, run_config, child_context = child_model
 
     child_id = uuid.uuid4().hex[:8]
     child_agent = factory(name=name, skills=skills)
@@ -415,6 +436,8 @@ async def spawn_child_agent(
         parent_id,
         task=task,
         skills=skills,
+        model=model if child_model is not None else None,
+        effort=effort if child_model is not None else None,
     )
 
     await _start_child_runner(
@@ -437,9 +460,11 @@ async def spawn_child_agent(
             parent_id=parent_id,
             task=task,
             parent_history=parent_history,
+            finish_tool=subagent_finish_tool(parent_ctx),
         ),
         event_sink=event_sink,
         hooks=hooks,
+        child_context=child_context,
     )
 
     return {
@@ -464,6 +489,7 @@ async def respawn_subagents(
     root_id: str,
     event_sink: StreamEventSink | None = None,
     hooks: RunHooks[dict[str, Any]] | None = None,
+    child_models: Mapping[str, tuple[Any, RunConfig, dict[str, Any]]] | None = None,
 ) -> None:
     async with coordinator._lock:
         agents_snapshot = [
@@ -500,13 +526,27 @@ async def respawn_subagents(
                 )
 
             child_skills = list(md.get("skills") or [])
-            child_agent = factory(name=name, skills=child_skills)
+            # An effort model no longer configured leaves the child on the main model.
+            child_model = (child_models or {}).get(str(md.get("model") or ""))
+            if md.get("model") and child_model is None:
+                logger.warning(
+                    "respawn %s (%s): its model %s is no longer an effort model",
+                    child_id,
+                    name,
+                    md["model"],
+                )
+            child_factory, child_run_config, child_context = child_model or (
+                factory,
+                run_config,
+                None,
+            )
+            child_agent = child_factory(name=name, skills=child_skills)
             await _start_child_runner(
                 parent_ctx=parent_ctx,
                 coordinator=coordinator,
                 agents_db_path=agents_db_path,
                 sessions_to_close=sessions_to_close,
-                run_config=run_config,
+                run_config=child_run_config,
                 max_turns=max_turns,
                 interactive=interactive,
                 child_agent=child_agent,
@@ -519,6 +559,7 @@ async def respawn_subagents(
                 start_parked=start_parked,
                 event_sink=event_sink,
                 hooks=hooks,
+                child_context=child_context,
             )
             logger.info(
                 "respawned %s (%s) parent=%s task_len=%d",
@@ -648,7 +689,6 @@ async def _run_until_lifecycle(
         input_data = await _append_tool_required_message(
             session=session,
             context=context,
-            root_finish_tool=coordinator.root_finish_tool,
             attempt=recoveries,
             limit=recovery_limit,
             interactive=interactive,
@@ -889,6 +929,17 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                     )
                     input_data = []
                     continue
+            if (failure := provider_quota_pause(exc)) is not None:
+                # The provider account is out of quota or credits: the scan
+                # waits and this same call goes out again later.
+                epoch = await coordinator.pause_for_provider(
+                    agent_id, failure, request_log.failure_text(exc)
+                )
+                raise BudgetPausedError(
+                    "scan paused; the LLM provider account is out of quota or credits",
+                    resume_epoch=epoch,
+                    operator_pause=True,
+                ) from exc
             if model_retries < _MAX_TRANSIENT_MODEL_RETRIES and _is_transient_model_error(exc):
                 model_retries += 1
                 delay = _transient_model_retry_delay(model_retries)
@@ -995,9 +1046,8 @@ async def _append_tool_required_message(
     limit: int,
     interactive: bool,
     silent_yield: bool = False,
-    root_finish_tool: str = "finish_scan",
 ) -> list[dict[str, str]]:
-    finish_tool = root_finish_tool if context.get("parent_id") is None else "agent_finish"
+    finish_tool = finish_tool_name(context)
     if silent_yield:
         message = (
             "You called wait_for_user without having written anything to the user since "
@@ -1171,10 +1221,13 @@ async def _start_child_runner(
     start_parked: bool = False,
     event_sink: StreamEventSink | None = None,
     hooks: RunHooks[dict[str, Any]] | None = None,
+    child_context: dict[str, Any] | None = None,
 ) -> None:
     session = open_agent_session(child_id, agents_db_path)
     sessions_to_close.append(session)
-    await coordinator.attach_runtime(child_id, session=session, resumable=interactive)
+    await coordinator.attach_runtime(
+        child_id, session=session, resumable=interactive, model=_run_config_model(run_config)
+    )
 
     child_ctx: dict[str, Any] = dict(parent_ctx)
     child_ctx["agent_id"] = child_id
@@ -1183,6 +1236,8 @@ async def _start_child_runner(
     child_ctx[TURN_LIMIT_KEY] = skill_turn_limit(
         skills, parent_ctx.get(SUBAGENT_TURN_LIMITS_KEY) or {}
     )
+    # These replace what the copied context says about the parent's model.
+    child_ctx.update(child_context or {})
 
     async def _child_loop() -> None:
         # A budget stop is a clean scan-wide shutdown, not a child failure: the

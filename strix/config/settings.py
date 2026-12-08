@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+import json
+from typing import Annotated, Any, Literal
 
 from pydantic import AliasChoices, Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
@@ -30,6 +31,11 @@ class LlmSettings(BaseSettings):
     model_config = _BASE_CONFIG
 
     model: str | None = Field(default=None, alias="STRIX_LLM")
+    # Sub-agent models from lowest to highest effort, on the same connection as
+    # ``STRIX_LLM``. An agent picks an effort level per sub-agent, never a model.
+    effort_models: Annotated[list[str], NoDecode] = Field(
+        default_factory=list, alias="STRIX_EFFORT_LLMS"
+    )
     api_type: ApiType | None = Field(
         default=None,
         validation_alias=AliasChoices("STRIX_API_TYPE", "STRIX_FORCE_API"),
@@ -90,6 +96,12 @@ class LlmSettings(BaseSettings):
         default=False,
         alias="STRIX_OPENROUTER_STICKY_SESSIONS",
     )
+    # Opt-in: park the scan instead of failing it when the provider account
+    # runs out of quota or credits.
+    pause_on_provider_quota: bool = Field(
+        default=False,
+        alias="STRIX_PAUSE_ON_PROVIDER_QUOTA",
+    )
     disable_streaming: bool = Field(
         default=False,
         alias="LLM_DISABLE_STREAMING",
@@ -111,6 +123,19 @@ class LlmSettings(BaseSettings):
     @classmethod
     def _normalize_case(cls, value: object) -> object:
         return _lowercase(value)
+
+    @field_validator("effort_models", mode="before")
+    @classmethod
+    def _split_effort_models(cls, value: object) -> object:
+        """Accept a comma-separated list or a JSON array of model names."""
+        if value is None:
+            return []
+        if isinstance(value, str):
+            text = value.strip()
+            value = json.loads(text) if text.startswith("[") else text.split(",")
+        if isinstance(value, list):
+            return [name.strip() for name in value if isinstance(name, str) and name.strip()]
+        return value
 
 
 class DedupeSettings(BaseSettings):
@@ -140,6 +165,27 @@ class DedupeSettings(BaseSettings):
         return _lowercase(value)
 
 
+class ActionApprovalSettings(BaseSettings):
+    model_config = _BASE_CONFIG
+
+    enabled: bool = Field(default=False, alias="STRIX_ACTION_APPROVALS")
+    mode: Literal["auto", "ask"] = Field(default="ask", alias="STRIX_ACTION_APPROVAL_MODE")
+    model: str | None = Field(default=None, alias="STRIX_ACTION_APPROVAL_MODEL")
+    timeout_seconds: float = Field(
+        default=300, gt=0, allow_inf_nan=False, alias="STRIX_ACTION_APPROVAL_TIMEOUT_SECONDS"
+    )
+    on_timeout: Literal["block", "allow"] = Field(
+        default="block", alias="STRIX_ACTION_APPROVAL_ON_TIMEOUT"
+    )
+    api_key: str | None = Field(default=None, alias="ACTION_APPROVAL_API_KEY", repr=False)
+    api_base: str | None = Field(default=None, alias="ACTION_APPROVAL_API_BASE")
+
+    @field_validator("mode", "on_timeout", mode="before")
+    @classmethod
+    def _normalize_case(cls, value: object) -> object:
+        return _lowercase(value)
+
+
 class ContextSettings(BaseSettings):
     """Context-window management: per-tool-output caps and history compaction."""
 
@@ -164,7 +210,7 @@ class RuntimeSettings(BaseSettings):
     model_config = _BASE_CONFIG
 
     image: str = Field(
-        default="ghcr.io/usestrix/strix-sandbox:1.4.1",
+        default="ghcr.io/usestrix/strix-sandbox:1.4.2",
         alias="STRIX_IMAGE",
     )
     backend: str = Field(default="docker", alias="STRIX_RUNTIME_BACKEND")
@@ -231,6 +277,7 @@ class Settings(BaseSettings):
 
     llm: LlmSettings = Field(default_factory=LlmSettings)
     dedupe: DedupeSettings = Field(default_factory=DedupeSettings)
+    action_approvals: ActionApprovalSettings = Field(default_factory=ActionApprovalSettings)
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
     context: ContextSettings = Field(default_factory=ContextSettings)
     telemetry: TelemetrySettings = Field(default_factory=TelemetrySettings)

@@ -155,26 +155,34 @@ class LLMUsageLedger:
     def _configured_agent_cost(self, agent_id: str, model: str | None, prices: Prices) -> float:
         if self._agent_metadata.get(agent_id, {}).get("model") == model:
             return _configured_usage_cost(self._agent_usage[agent_id], prices)
-        return self._agent_estimated_cost.get(agent_id, 0.0)
+        estimated = self._agent_estimated_cost.get(agent_id, 0.0)
+        if estimated or not self._has_observed_cost:
+            return estimated
+        # LiteLLM cannot price this agent's model, so it gets its token share of
+        # what the providers reported; a zero would let it run past the budget.
+        tokens = {aid: _resolve_total_tokens(u) for aid, u in self._agent_usage.items()}
+        total = sum(tokens.values())
+        return self._observed_cost * tokens[agent_id] / total if total else 0.0
 
     def to_record(self) -> dict[str, Any]:
         record = serialize_usage(self._total_usage)
         model, prices = _configured_prices()
         total_cost = self.total_cost
         record["cost"] = total_cost
+        record["observed_cost"] = self._observed_cost if self._has_observed_cost else None
         record["providers"] = {name: tally.model_dump() for name, tally in self._providers.items()}
         record["agents"] = []
 
-        agent_tokens = {aid: _resolve_total_tokens(u) for aid, u in self._agent_usage.items()}
-        total_tokens = sum(agent_tokens.values())
+        weights = self._cost_weights()
+        total_weight = sum(weights.values())
         for agent_id in sorted(self._agent_usage):
             usage = self._agent_usage[agent_id]
             metadata = self._agent_metadata.get(agent_id, {})
             agent_cost = (
                 self._configured_agent_cost(agent_id, model, prices)
                 if prices is not None and not self.zero_cost
-                else total_cost * (agent_tokens[agent_id] / total_tokens)
-                if total_tokens
+                else total_cost * (weights[agent_id] / total_weight)
+                if total_weight
                 else 0.0
             )
 
@@ -185,11 +193,31 @@ class LLMUsageLedger:
                     "agent_name": metadata.get("agent_name") or agent_id,
                     "model": metadata.get("model"),
                     "cost": _round_cost(agent_cost),
+                    "estimated_cost": _round_cost(self._agent_estimated_cost.get(agent_id, 0.0)),
                 }
             )
             record["agents"].append(agent_record)
 
         return record
+
+    def _cost_weights(self) -> dict[str, float]:
+        """How the scan's cost is split between agents when no prices are set by hand.
+
+        An agent weighs its LiteLLM estimate, so tokens on a costlier model count
+        for more. One LiteLLM cannot price weighs its tokens at the priced agents'
+        average rate. With no estimate at all the split is by tokens.
+        """
+        tokens = {aid: _resolve_total_tokens(u) for aid, u in self._agent_usage.items()}
+        priced = {
+            aid: self._agent_estimated_cost.get(aid, 0.0)
+            for aid in tokens
+            if self._agent_estimated_cost.get(aid, 0.0) > 0
+        }
+        priced_tokens = sum(tokens[aid] for aid in priced)
+        if not priced_tokens:
+            return {aid: float(count) for aid, count in tokens.items()}
+        rate = sum(priced.values()) / priced_tokens
+        return {aid: priced.get(aid, count * rate) for aid, count in tokens.items()}
 
     def hydrate(self, raw_usage: Any) -> None:
         self._total_usage = Usage()
@@ -218,6 +246,10 @@ class LLMUsageLedger:
         persisted_cost = _float_or_zero(raw_usage.get("cost"))
         self._observed_cost = persisted_cost
         self._estimated_cost = persisted_cost
+        observed_cost = raw_usage.get("observed_cost")
+        if observed_cost is not None:
+            self._observed_cost = _float_or_zero(observed_cost)
+            self._has_observed_cost = True
 
         for raw_agent in raw_usage.get("agents") or []:
             if not isinstance(raw_agent, dict):
@@ -231,10 +263,20 @@ class LLMUsageLedger:
                 logger.exception("Failed to hydrate llm_usage for agent %s", agent_id)
                 self._agent_usage[agent_id] = Usage()
 
-            self._agent_estimated_cost[agent_id] = _float_or_zero(raw_agent.get("cost"))
             metadata: dict[str, str] = {}
             agent_name = raw_agent.get("agent_name")
             model = raw_agent.get("model")
+            # An unpriced model's cost is its share of the observed cost, which is
+            # worked out again as that grows rather than kept at the saved amount.
+            if not self._has_observed_cost or _estimate_litellm_cost(
+                self._agent_usage[agent_id], model if isinstance(model, str) else None
+            ):
+                self._agent_estimated_cost[agent_id] = _float_or_zero(raw_agent.get("cost"))
+            # A record saved since the estimate was kept has it, and it replaces the
+            # amount worked out above from the agent's cost.
+            self._agent_estimated_cost[agent_id] = _float_or_zero(
+                raw_agent.get("estimated_cost", self._agent_estimated_cost.get(agent_id))
+            )
             if isinstance(agent_name, str) and agent_name:
                 metadata["agent_name"] = agent_name
             if isinstance(model, str) and model:

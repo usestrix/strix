@@ -10,9 +10,27 @@ import (
 )
 
 type agentTreeEntry struct {
-	index  int
-	depth  int
-	prefix string
+	index          int
+	depth          int
+	prefix         string
+	approvalStatus bool
+}
+
+func (m Model) agentDisplayEntries() []agentTreeEntry {
+	var rows []agentTreeEntry
+	for _, entry := range agentTreeEntries(m.snapshot.Agents, m.collapsedAgents) {
+		rows = append(rows, entry)
+		agent := m.snapshot.Agents[entry.index]
+		pending := agent.ApprovalPending
+		for _, approval := range m.snapshot.PendingApprovals {
+			pending = pending || approval.AgentID == agent.ID
+		}
+		if pending {
+			entry.approvalStatus = true
+			rows = append(rows, entry)
+		}
+	}
+	return rows
 }
 
 // agentTreeEntries mirrors Textual Tree's depth-first ordering while retaining
@@ -137,6 +155,33 @@ func (m Model) selectedAgentID() string {
 	return ""
 }
 
+func (m *Model) selectAgent(index int) {
+	previousID := m.selectedAgentID()
+	m.selectedAgent = index
+	m.switchAgentPrompt(previousID, m.selectedAgentID())
+}
+
+func (m *Model) replaceAgents(agents []protocol.Agent) {
+	previousID := m.selectedAgentID()
+	m.snapshot.Agents = agents
+	m.selectedAgent = selectedAgentIndex(agents, previousID)
+	m.switchAgentPrompt(previousID, m.selectedAgentID())
+}
+
+func (m Model) selectedAgentModel() string {
+	name := m.snapshot.Model
+	if m.selectedAgent >= 0 && m.selectedAgent < len(m.snapshot.Agents) {
+		agent := m.snapshot.Agents[m.selectedAgent]
+		if agent.Model != "" {
+			name = agent.Model
+			if agent.EffortFraction != "" {
+				name += " (effort " + agent.EffortFraction + ")"
+			}
+		}
+	}
+	return strings.Join(strings.Fields(name), " ")
+}
+
 func (m Model) selectedAgentCanStop() bool {
 	if m.selectedAgent < 0 || m.selectedAgent >= len(m.snapshot.Agents) {
 		return false
@@ -154,10 +199,14 @@ func (m Model) agentsView(width, height int) string {
 	// is drawn — only the agent nodes.
 	var lines []string
 	statusIcons := map[string]string{"running": "⚪", "waiting": "⏸", "budget_paused": "⏸", "completed": "🟢", "failed": "🔴", "crashed": "🔴", "stopped": "■"}
-	entries := agentTreeEntries(m.snapshot.Agents, m.collapsedAgents)
+	entries := m.agentDisplayEntries()
 	start := windowStart(m.agentOffset, len(entries), height)
 	end := min(len(entries), start+height)
 	for _, entry := range entries[start:end] {
+		if entry.approvalStatus {
+			lines = append(lines, render.Dim().Render(truncate(entry.prefix+"  waiting for approval", width)))
+			continue
+		}
 		agent := m.snapshot.Agents[entry.index]
 		icon := statusIcons[agent.Status]
 		if icon == "" {
@@ -204,7 +253,7 @@ func (m Model) agentVulnCount(agentID string) int {
 }
 
 func (m *Model) ensureAgentVisible() {
-	entries := agentTreeEntries(m.snapshot.Agents, m.collapsedAgents)
+	entries := m.agentDisplayEntries()
 	if len(entries) == 0 {
 		m.agentOffset = 0
 		return
@@ -225,16 +274,16 @@ func (m Model) agentPageSize() int {
 }
 
 func (m *Model) keepAgentSelectionInWindow() {
-	entries := agentTreeEntries(m.snapshot.Agents, m.collapsedAgents)
+	entries := m.agentDisplayEntries()
 	if len(entries) == 0 {
 		return
 	}
 	rows := m.agentPageSize()
 	row := selectedAgentRow(entries, m.selectedAgent)
 	if row < m.agentOffset {
-		m.selectedAgent = entries[m.agentOffset].index
+		m.selectAgent(entries[m.agentOffset].index)
 	} else if row >= m.agentOffset+rows {
-		m.selectedAgent = entries[min(len(entries)-1, m.agentOffset+rows-1)].index
+		m.selectAgent(entries[min(len(entries)-1, m.agentOffset+rows-1)].index)
 	}
 }
 
