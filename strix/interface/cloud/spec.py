@@ -383,9 +383,16 @@ SPEC: dict[str, dict[str, Cmd]] = {
         "update": Cmd(
             "PATCH",
             "/domains/{domainId}",
-            "Update a domain asset.",
+            "Update domain context, the include subdomains note, request rate limit, tags, "
+            "or business_unit. Tags and business_unit require the Enterprise plan.",
             body=(
                 P("context", help="Extra context about the asset."),
+                P(
+                    "include_subdomains",
+                    "bool",
+                    help="Add or remove the include subdomains note at the start of the domain "
+                    "context. This field does not enforce scope.",
+                ),
                 P("tags", "list", help="Tags for the asset."),
                 P("business_unit", help="Business unit for the asset."),
             ),
