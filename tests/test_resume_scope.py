@@ -1,0 +1,149 @@
+"""``--scope-mode`` and ``--diff-base`` on ``--resume`` decide the resumed scope."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from typing import TYPE_CHECKING
+
+import pytest
+
+from strix.interface import cli_args
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+PREAMBLE = "The user is requesting a review of a Pull Request."
+USER_INSTRUCTION = "look at auth"
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(  # noqa: S603
+        ["git", *args],  # noqa: S607
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+
+
+def _committed_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "code"
+    repo.mkdir()
+    (repo / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "first")
+    return repo
+
+
+def _write_run(
+    tmp_path: Path,
+    repo: Path,
+    *,
+    diff_scope: dict[str, object] | None = None,
+    scope_mode: str = "diff",
+    diff_base: str = "origin/main",
+) -> str:
+    """A finished run whose record says it was diff-scoped over ``repo``."""
+    name = "diffscoped_1234"
+    run_dir = tmp_path / "strix_runs" / name
+    (run_dir / ".state").mkdir(parents=True)
+    instruction = f"{PREAMBLE}\n\n{USER_INSTRUCTION}" if diff_scope else USER_INSTRUCTION
+    (run_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "run_name": name,
+                "status": "completed",
+                "start_time": "2026-10-11T09:00:00+00:00",
+                "targets_info": [
+                    {
+                        "type": "local_code",
+                        "details": {"target_path": str(repo), "workspace_subdir": "code"},
+                        "original": str(repo),
+                    }
+                ],
+                "instruction": instruction,
+                "user_instruction": USER_INSTRUCTION,
+                "scan_mode": "deep",
+                "diff_scope": diff_scope or {"active": False, "mode": "full"},
+                "scope_mode": scope_mode,
+                "diff_base": diff_base,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (run_dir / ".state" / "agents.json").write_text("{}", encoding="utf-8")
+    return name
+
+
+def _resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *flags: str) -> object:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["strix", "-n", "--resume", "diffscoped_1234", *flags])
+    return cli_args.parse_arguments()
+
+
+def test_resume_with_full_scope_drops_the_recorded_diff_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``--scope-mode full`` widens a diff-scoped run instead of being ignored."""
+    repo = _committed_repo(tmp_path)
+    _write_run(tmp_path, repo, diff_scope={"active": True, "mode": "diff", "base": "HEAD"})
+
+    args = _resume(tmp_path, monkeypatch, "--scope-mode", "full")
+
+    assert args.diff_scope["active"] is False
+    assert args.scope_mode == "full"
+    # The diff-scope preamble described a scope this run no longer has.
+    assert args.instruction == USER_INSTRUCTION
+
+
+def test_resume_without_a_scope_flag_keeps_the_recorded_scope_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plain resume cannot record ``auto`` next to an active diff scope."""
+    repo = _committed_repo(tmp_path)
+    _write_run(tmp_path, repo, diff_scope={"active": True, "mode": "diff", "base": "HEAD"})
+
+    args = _resume(tmp_path, monkeypatch)
+
+    assert args.diff_scope["active"] is True
+    assert args.scope_mode == "diff"
+    assert args.diff_base == "origin/main"
+
+
+def test_resume_diff_base_resolves_the_diff_scope_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``--diff-base`` on a resume decides the base the resumed run compares against."""
+    repo = _committed_repo(tmp_path)
+    _write_run(tmp_path, repo, diff_scope={"active": True, "mode": "diff", "base": "origin/main"})
+
+    args = _resume(tmp_path, monkeypatch, "--diff-base", "HEAD")
+
+    assert args.diff_scope["active"] is True
+    assert args.scope_mode == "diff"
+    assert [scope["base_ref"] for scope in args.diff_scope["repos"]] == ["HEAD"]
+    assert PREAMBLE in args.instruction
+
+
+def test_resume_scope_that_cannot_be_resolved_is_an_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A scope the restored sources cannot support stops the resume, not widens it."""
+    plain = tmp_path / "code"
+    plain.mkdir()
+    _write_run(tmp_path, plain, diff_scope=None, scope_mode="full", diff_base="origin/main")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", ["strix", "-n", "--resume", "diffscoped_1234", "--scope-mode", "diff"]
+    )
+    with pytest.raises(SystemExit):
+        cli_args.parse_arguments()
+
+    assert "no Git repositories" in capsys.readouterr().err
