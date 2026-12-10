@@ -490,7 +490,15 @@ async def respawn_subagents(
     event_sink: StreamEventSink | None = None,
     hooks: RunHooks[dict[str, Any]] | None = None,
     child_models: Mapping[str, tuple[Any, RunConfig, dict[str, Any]]] | None = None,
+    deferred_notice: dict[str, Any] | None = None,
 ) -> None:
+    """Reopen the sub-agents a saved run left behind.
+
+    ``deferred_notice`` is written into a parked child's session as it is
+    respawned, so a resumed run's re-resolved scope is in place before the
+    follow-up that eventually wakes the child reaches its first model cycle.
+    It is not sent: a parked child stays parked and spends nothing.
+    """
     async with coordinator._lock:
         agents_snapshot = [
             (aid, status, dict(coordinator.metadata.get(aid, {})))
@@ -557,6 +565,7 @@ async def respawn_subagents(
                 skills=child_skills,
                 initial_input=[],
                 start_parked=start_parked,
+                staged_notice=deferred_notice if start_parked else None,
                 event_sink=event_sink,
                 hooks=hooks,
                 child_context=child_context,
@@ -1219,6 +1228,7 @@ async def _start_child_runner(
     skills: list[str],
     initial_input: Any,
     start_parked: bool = False,
+    staged_notice: dict[str, Any] | None = None,
     event_sink: StreamEventSink | None = None,
     hooks: RunHooks[dict[str, Any]] | None = None,
     child_context: dict[str, Any] | None = None,
@@ -1228,6 +1238,10 @@ async def _start_child_runner(
     await coordinator.attach_runtime(
         child_id, session=session, resumable=interactive, model=_run_config_model(run_config)
     )
+    if staged_notice is not None:
+        # In the saved session before the first cycle after a follow-up, and
+        # without a wake: this child is parked and owes nobody a turn yet.
+        await coordinator.stage_message(child_id, dict(staged_notice))
 
     child_ctx: dict[str, Any] = dict(parent_ctx)
     child_ctx["agent_id"] = child_id

@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from agents import RunConfig
 
-from strix.core import runner
+from strix.core import execution, runner
 from strix.core.agents import AgentCoordinator
 from strix.interface import cli_args, utils
 
@@ -275,14 +276,75 @@ class _RecordingSession:
     async def add_items(self, items: list[object]) -> None:
         self.items.extend(items)
 
+    def close(self) -> None:
+        pass
 
-async def test_a_finished_child_gets_the_scope_staged_without_waking() -> None:
-    """A parked child must be left parked: no status change, no wake, no mailbox entry."""
+
+class _Respawn:
+    """Respawns a saved run's children, stopping each at its first cycle."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.opened: dict[str, _RecordingSession] = {}
+        self.first_cycle: dict[str, list[object]] = {}
+        self.coordinator = AgentCoordinator()
+        self.sessions_to_close: list[Any] = []
+        self.db_path = tmp_path / "agents.db"
+
+        def _open(agent_id: str, _path: Path) -> _RecordingSession:
+            session = _RecordingSession()
+            self.opened[agent_id] = session
+            return session
+
+        async def _run_agent_loop(**kwargs: Any) -> None:
+            # What the child's first cycle would replay, captured where it starts.
+            self.first_cycle[kwargs["agent_id"]] = list(kwargs["session"].items)
+
+        async def _notify_parent_on_exit(_coordinator: Any, _agent_id: str) -> None:
+            return
+
+        monkeypatch.setattr(execution, "open_agent_session", _open)
+        monkeypatch.setattr(execution, "run_agent_loop", _run_agent_loop)
+        monkeypatch.setattr(execution, "_notify_parent_on_exit", _notify_parent_on_exit)
+
+    async def register_finished_child(self) -> None:
+        await self.coordinator.register("root", "Root Agent", parent_id=None, task="scan")
+        await self.coordinator.register("done", "Done", parent_id="root", task="sub")
+        await self.coordinator.set_status("done", "completed")
+        self.coordinator.runtimes["done"].wake.clear()
+
+    async def respawn(self, *, interactive: bool, notice: dict[str, Any] | None) -> None:
+        await execution.respawn_subagents(
+            coordinator=self.coordinator,
+            factory=lambda **_kwargs: "agent",
+            agents_db_path=self.db_path,
+            sessions_to_close=self.sessions_to_close,
+            run_config=RunConfig(model="main"),
+            max_turns=5,
+            interactive=interactive,
+            parent_ctx={"agent_id": "root"},
+            root_id="root",
+            deferred_notice=notice,
+        )
+
+    async def settle(self, agent_id: str) -> None:
+        task = self.coordinator.runtimes[agent_id].task
+        assert task is not None
+        await task
+
+
+SCOPE_NOTICE = {
+    "from": "system",
+    "type": "scope_change",
+    "priority": "high",
+    "content": "Base reference: HEAD",
+}
+
+
+async def test_a_finished_child_is_left_parked_for_the_respawn() -> None:
+    """Deliver has no session to write to yet, so it must not wake or start anything."""
     coordinator = AgentCoordinator()
     await coordinator.register("root", "Root Agent", parent_id=None, task="scan")
     await coordinator.register("child", "Child", parent_id="root", task="sub")
-    session = _RecordingSession()
-    await coordinator.attach_runtime("child", session=session)  # type: ignore[arg-type]
     await coordinator.set_status("child", "completed")
     runtime = coordinator.runtimes["child"]
     runtime.wake.clear()
@@ -298,6 +360,44 @@ async def test_a_finished_child_gets_the_scope_staged_without_waking() -> None:
     assert runtime.wake.is_set() is False
     assert runtime.task is None
     assert coordinator.pending_counts.get("child") in (None, 0)
-    # And the notice is in its session, ahead of whatever follow-up wakes it.
-    assert len(session.items) == 1
-    assert "Base reference: HEAD" in str(session.items[0])
+
+
+async def test_an_interactive_respawn_puts_the_new_scope_in_the_childs_first_cycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A finished child is reopened for a follow-up, and must not replay the old scope."""
+    respawn = _Respawn(tmp_path, monkeypatch)
+    await respawn.register_finished_child()
+
+    await respawn.respawn(interactive=True, notice=SCOPE_NOTICE)
+    await respawn.settle("done")
+
+    # In the session the respawn opened, ahead of the first cycle that reads it.
+    assert "done" in respawn.opened
+    staged = respawn.first_cycle["done"]
+    assert len(staged) == 1
+    assert "Base reference: HEAD" in str(staged[0])
+    # And parked: no status change, no queued message, no wake, nothing to spend.
+    runtime = respawn.coordinator.runtimes["done"]
+    assert respawn.coordinator.statuses["done"] == "completed"
+    assert runtime.mailbox == []
+    assert runtime.wake.is_set() is False
+    assert respawn.coordinator.pending_counts.get("done") in (None, 0)
+
+
+async def test_a_headless_respawn_leaves_a_finished_child_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No follow-up can arrive headless, so the child is not reopened or written to."""
+    respawn = _Respawn(tmp_path, monkeypatch)
+    await respawn.register_finished_child()
+
+    await respawn.respawn(interactive=False, notice=SCOPE_NOTICE)
+
+    assert "done" not in respawn.opened
+    assert "done" not in respawn.first_cycle
+    runtime = respawn.coordinator.runtimes["done"]
+    assert respawn.coordinator.statuses["done"] == "completed"
+    assert runtime.task is None
+    assert runtime.mailbox == []
+    assert runtime.wake.is_set() is False

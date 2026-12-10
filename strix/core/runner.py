@@ -251,7 +251,9 @@ async def deliver_resume_scope(
     The root gets it even when its saved status is terminal: this resume runs its
     loop anyway, headless with an empty first input and interactive parked, so a
     skipped notice leaves it replaying the old task or waiting for a message that
-    never comes. Finished sub-agents are skipped; nothing will read theirs.
+    never comes. A finished sub-agent has no session here to write to, and an
+    interactive resume reopens it later, so it is left to ``respawn_subagents``,
+    which stages the same notice into the session it opens.
 
     Returns how many agents accepted the message.
     """
@@ -265,7 +267,7 @@ async def deliver_resume_scope(
         "content": instruction,
     }
     delivered = 0
-    staged = 0
+    deferred = 0
     for agent_id, status in list(coordinator.statuses.items()):
         if agent_id == root_id:
             if status in TERMINAL_STATUSES:
@@ -273,20 +275,18 @@ async def deliver_resume_scope(
                 # a terminal status makes send() drop a message nothing would read.
                 await coordinator.set_status(agent_id, "waiting")
         elif status in TERMINAL_STATUSES:
-            # An interactive resume respawns every child and parks its loop, so a
-            # later follow-up can restart one that is finished now. Stage the
-            # notice in that child's session for its first follow-up instead of
-            # waking it: nothing here starts a turn or spends anything.
-            if await coordinator.stage_message(agent_id, dict(message)):
-                staged += 1
+            # Nothing to do here: an interactive resume respawns these children
+            # parked, and the respawn stages the notice in each session before
+            # its first follow-up. A headless resume leaves them finished.
+            deferred += 1
             continue
         if await coordinator.send(agent_id, dict(message)):
             delivered += 1
-    if delivered or staged:
+    if delivered or deferred:
         logger.info(
-            "Resume: scope delivered to %d agent(s), staged for %d parked child(ren)",
+            "Resume: scope delivered to %d agent(s), deferred to the respawn for %d child(ren)",
             delivered,
-            staged,
+            deferred,
         )
     return delivered
 
@@ -794,6 +794,14 @@ async def run_strix_scan(
                 event_sink=event_sink,
                 hooks=hooks,
                 child_models=child_models,
+                deferred_notice={
+                    "from": "system",
+                    "type": "scope_change",
+                    "priority": "high",
+                    "content": str(scan_config.get("resume_scope_instruction") or ""),
+                }
+                if str(scan_config.get("resume_scope_instruction") or "").strip()
+                else None,
             )
 
         initial_input: Any = [] if is_resume else root_task
