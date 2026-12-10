@@ -9,7 +9,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from strix.interface import cli_args
+from strix.core import runner
+from strix.core.agents import AgentCoordinator
+from strix.interface import cli_args, utils
 
 
 if TYPE_CHECKING:
@@ -147,3 +149,57 @@ def test_resume_scope_that_cannot_be_resolved_is_an_error(
         cli_args.parse_arguments()
 
     assert "no Git repositories" in capsys.readouterr().err
+
+
+def test_a_scope_change_carries_the_instruction_the_agents_will_get(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recording the new scope is not enough: the restored agents replay their old task."""
+    repo = _committed_repo(tmp_path)
+    _write_run(tmp_path, repo, diff_scope={"active": True, "mode": "diff", "base": "origin/main"})
+
+    args = _resume(tmp_path, monkeypatch, "--diff-base", "HEAD")
+
+    assert args.resume_scope_instruction
+    assert "Base reference: HEAD" in args.resume_scope_instruction
+
+
+def test_widening_to_full_scope_withdraws_the_old_restrictions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full-scope resume has no preamble of its own, so it says what no longer applies."""
+    repo = _committed_repo(tmp_path)
+    _write_run(tmp_path, repo, diff_scope={"active": True, "mode": "diff", "base": "HEAD"})
+
+    args = _resume(tmp_path, monkeypatch, "--scope-mode", "full")
+
+    assert args.resume_scope_instruction == utils.FULL_SCOPE_RESUME_NOTICE
+    assert "no longer applies" in args.resume_scope_instruction
+
+
+def test_a_plain_resume_sends_no_scope_instruction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _committed_repo(tmp_path)
+    _write_run(tmp_path, repo, diff_scope={"active": True, "mode": "diff", "base": "HEAD"})
+
+    assert _resume(tmp_path, monkeypatch).resume_scope_instruction is None
+
+
+async def test_the_re_resolved_scope_reaches_every_live_agent() -> None:
+    """The root and its running sub-agents get it; a finished agent is left alone."""
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "Root Agent", parent_id=None, task="scan")
+    await coordinator.register("child", "Child", parent_id="root", task="sub")
+    await coordinator.register("done", "Done", parent_id="root", task="sub")
+    coordinator.statuses["done"] = "completed"
+
+    delivered = await runner.deliver_resume_scope(
+        coordinator, {"resume_scope_instruction": "Base reference: HEAD"}
+    )
+
+    assert delivered == 2
+    for agent_id in ("root", "child"):
+        mailbox = coordinator.runtimes[agent_id].mailbox
+        assert [m["content"] for m in mailbox] == ["Base reference: HEAD"]
+    assert coordinator.runtimes["done"].mailbox == []

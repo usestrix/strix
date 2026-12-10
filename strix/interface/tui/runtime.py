@@ -119,6 +119,7 @@ class GoTuiRuntime:
             "skills": list(getattr(self.args, "skills", None) or []),
             "diff_base": self.args.diff_base,
             "resume_instruction": self.args.user_explicit_instruction or "",
+            "resume_scope_instruction": getattr(self.args, "resume_scope_instruction", None) or "",
             "workspace_mount": getattr(self.args, "workspace_mount", None) or "",
             "workspace_subdir": getattr(self.args, "workspace_subdir", None) or "",
         }

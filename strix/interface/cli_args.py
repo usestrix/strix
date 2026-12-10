@@ -14,6 +14,7 @@ from strix.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
 from strix.interface.scan_setup import attach_workspace_mount, build_targets_info
 from strix.interface.update_check import self_update
 from strix.interface.utils import (
+    FULL_SCOPE_RESUME_NOTICE,
     check_mountable_dir,
     collect_local_sources,
     resolve_diff_scope_context,
@@ -348,6 +349,7 @@ Strix Cloud:
     args.local_sources = []
     args.diff_scope = {"active": False}
     args.run_name = None
+    args.resume_scope_instruction = None
 
     if args.config:
         apply_config_override(validate_config_file(args.config))
@@ -641,6 +643,11 @@ def _restore_resume_scope(args: argparse.Namespace, state: dict[str, Any]) -> No
     args.diff_scope = resolved.metadata
     args.scope_mode = scope_mode
     args.instruction = _resumed_instruction(args, state, resolved.instruction_block)
+    # The restored agents replay the task they were saved with, so recording the
+    # new scope is not enough: this text is delivered to them before the run
+    # continues. A diff scope carries its own preamble; a full one needs the
+    # withdrawal of the old restrictions said out loud.
+    args.resume_scope_instruction = resolved.instruction_block or FULL_SCOPE_RESUME_NOTICE
 
 
 def _resumed_instruction(
