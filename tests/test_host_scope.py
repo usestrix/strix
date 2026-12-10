@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 from typing import TYPE_CHECKING
 
@@ -26,6 +27,7 @@ from strix.core.runner import _require_enforceable_scope
 from strix.interface import scan_setup
 from strix.interface.tui.runtime import build_interactive_scan_config
 from strix.report.writer import read_run_record, write_run_record
+from strix.runtime import caido_bootstrap, egress
 from strix.runtime.session_manager import (
     _caido_ports,
     _container_proxy_url,
@@ -411,3 +413,102 @@ def test_the_sandbox_proxy_env_names_the_guard_not_caido() -> None:
     assert plain_port == 48080
     assert plain_exposed == (48080,)
     assert _sandbox_environment(proxy=True)["http_proxy"] == "http://127.0.0.1:48080"
+
+
+def test_a_scope_from_the_environment_is_recorded_and_survives_a_resume(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(scan_setup, "run_dir_for", lambda _name: tmp_path)
+    monkeypatch.setenv(ALLOWED_HOSTS_ENV, "app.acme.test,api.acme.test")
+
+    def _fresh_args() -> argparse.Namespace:
+        return argparse.Namespace(
+            run_name="r1",
+            targets_info=[],
+            scan_mode="deep",
+            instruction="",
+            user_instruction=None,
+            non_interactive=True,
+            local_sources=[],
+            workspace_files=[],
+            workspace_mount=None,
+            diff_scope={"active": False},
+            scope_mode="auto",
+            diff_base=None,
+            allowed_hosts=None,
+        )
+
+    # A run scoped only by the environment records that scope.
+    scan_setup._persist_run_record(_fresh_args())
+    assert read_run_record(tmp_path)["allowed_hosts"] == ["app.acme.test", "api.acme.test"]
+
+    # A later resume with no flag and no variable still enforces it: this is the
+    # scope the record now carries, so nothing is dropped between invocations.
+    monkeypatch.delenv(ALLOWED_HOSTS_ENV)
+    restored = restore_allowed_hosts(read_run_record(tmp_path))
+    assert restored == ["app.acme.test", "api.acme.test"]
+    resumed_scope = build_host_scope(_scan("https://app.acme.test/", allowed_hosts=restored))
+    assert resumed_scope is not None
+    assert resumed_scope.allows_host("api.acme.test")
+    assert not resumed_scope.allows_host("evil.example")
+
+
+def test_a_resume_with_nothing_supplied_keeps_the_recorded_scope(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(scan_setup, "run_dir_for", lambda _name: tmp_path)
+    monkeypatch.delenv(ALLOWED_HOSTS_ENV, raising=False)
+    write_run_record(tmp_path, {"run_id": "r1", "allowed_hosts": ["app.acme.test"]})
+    scan_setup.prepare_run(argparse.Namespace(resume="r1", allowed_hosts=None))
+    assert read_run_record(tmp_path)["allowed_hosts"] == ["app.acme.test"]
+
+
+def test_a_scoped_run_does_not_exempt_loopback_from_the_guard() -> None:
+    scope = HostScope.parse(["app.acme.test"])
+    env = _sandbox_environment(proxy=True, host_scope=scope)
+
+    # Every destination reaches the guard, loopback included: a request to
+    # Caido's private port must not connect straight to its guest API.
+    assert env["http_proxy"] == _container_proxy_url()
+    assert env["NO_PROXY"] == ""
+    assert "127.0.0.1" not in env["NO_PROXY"]
+    assert "localhost" not in env["NO_PROXY"]
+
+    # The browser's CDP connection keeps its own narrow exception instead.
+    assert env["AGENT_BROWSER_PROXY_BYPASS"] == "localhost,127.0.0.1"
+
+    # Unscoped runs are unchanged: Caido is the proxy, loopback stays out of it.
+    plain = _sandbox_environment(proxy=True)
+    assert plain["NO_PROXY"] == "localhost,127.0.0.1"
+    assert "AGENT_BROWSER_PROXY_BYPASS" not in plain
+
+
+def test_strix_probes_caido_without_going_through_the_proxy() -> None:
+    # The guard's readiness probe runs before the guard listens, and the guest
+    # login runs after it owns the port, so both have to skip the proxy env.
+    assert "--noproxy '*'" in egress._START_SCRIPT
+
+    class _Result:
+        exit_code = 0
+        stdout = b'{"data": {"loginAsGuest": {"token": {"accessToken": "tok"}}}}'
+        stderr = b""
+
+        def ok(self) -> bool:
+            return True
+
+    class _Session:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, ...]] = []
+
+        async def exec(self, *args: str, **_kwargs: object) -> _Result:
+            self.calls.append(args)
+            return _Result()
+
+    session = _Session()
+    token = asyncio.run(
+        caido_bootstrap._login_as_guest(session, container_url="http://127.0.0.1:48082")
+    )
+    assert token == "tok"  # noqa: S105 - a fixture value, not a credential
+    curl = session.calls[0]
+    assert "--noproxy" in curl
+    assert curl[curl.index("--noproxy") + 1] == "*"

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import unicodedata
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -331,6 +332,24 @@ def telemetry_start(args: argparse.Namespace) -> None:
     scarf.start(**kwargs)
 
 
+def _effective_allowed_hosts(args: argparse.Namespace) -> list[str] | None:
+    """The host scope this run will enforce, in the form the record stores.
+
+    ``build_host_scope`` falls back to ``STRIX_ALLOWED_HOSTS`` when the flag is
+    absent, so a run scoped only by the environment has to record that scope:
+    otherwise the next resume, with no flag and no variable, would rebuild no
+    scope and widen the run without anyone asking. The value stored here is the
+    same normalized list, or the empty list for target-derived scope, that
+    ``build_host_scope`` will enforce.
+    """
+    from strix.core.inputs import ALLOWED_HOSTS_ENV, normalize_allowed_hosts
+
+    explicit = normalize_allowed_hosts(getattr(args, "allowed_hosts", None))
+    if explicit is not None:
+        return explicit
+    return normalize_allowed_hosts(os.environ.get(ALLOWED_HOSTS_ENV) or None)
+
+
 def _persist_resumed_allowed_hosts(args: argparse.Namespace) -> None:
     """Keep the run record's host scope equal to what this resume enforces.
 
@@ -340,7 +359,6 @@ def _persist_resumed_allowed_hosts(args: argparse.Namespace) -> None:
     rebuild no scope at all. Only the scope field is rewritten; every other
     recorded field is left as the earlier run wrote it.
     """
-    from strix.core.inputs import normalize_allowed_hosts
     from strix.report.writer import read_run_record, write_run_record
 
     run_dir = run_dir_for(args.run_name)
@@ -348,7 +366,12 @@ def _persist_resumed_allowed_hosts(args: argparse.Namespace) -> None:
         run_record = read_run_record(run_dir)
     except (RuntimeError, TypeError):
         return
-    effective_hosts = normalize_allowed_hosts(getattr(args, "allowed_hosts", None))
+    effective_hosts = _effective_allowed_hosts(args)
+    # A resume that supplies nothing must not erase a scope the record already
+    # carries; that can only happen through load_resume_state, which restores
+    # the recorded scope, but the guard costs nothing and keeps the record safe.
+    if effective_hosts is None and run_record.get("allowed_hosts") is not None:
+        return
     if run_record.get("allowed_hosts") == effective_hosts:
         return
     run_record["allowed_hosts"] = effective_hosts
@@ -356,7 +379,6 @@ def _persist_resumed_allowed_hosts(args: argparse.Namespace) -> None:
 
 
 def _persist_run_record(args: argparse.Namespace) -> None:
-    from strix.core.inputs import normalize_allowed_hosts
     from strix.report.writer import write_run_record
 
     run_dir = run_dir_for(args.run_name)
@@ -385,9 +407,10 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "scope_mode": args.scope_mode,
         "diff_base": args.diff_base,
         # Persisted so --resume enforces the same host scope the run started with.
-        # Normalized so a resumed run reads back the same scope it was started
-        # with, whether it came in as "a.com,b.com", as a list, or as the bare
-        # flag (which records the empty list: "derive from the targets").
-        "allowed_hosts": normalize_allowed_hosts(getattr(args, "allowed_hosts", None)),
+        # Resolved through the environment fallback and normalized, so a resumed
+        # run reads back the scope it was started with whether it came from the
+        # flag as "a.com,b.com", as a list, as the bare flag (the empty list:
+        # "derive from the targets"), or only from STRIX_ALLOWED_HOSTS.
+        "allowed_hosts": _effective_allowed_hosts(args),
     }
     write_run_record(run_dir, run_record)

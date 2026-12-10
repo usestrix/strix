@@ -48,6 +48,11 @@ async def _login_as_guest(
         result = await session.exec(
             "curl",
             "-fsS",
+            # Loopback, and under a scope the guard owns the port this URL
+            # names: the guest login must reach Caido directly, not be sent
+            # through the guard and refused as an out-of-scope destination.
+            "--noproxy",
+            "*",
             "-X",
             "POST",
             "-H",

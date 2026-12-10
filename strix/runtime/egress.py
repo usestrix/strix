@@ -62,7 +62,8 @@ setsid nohup caido-cli --listen 127.0.0.1:%(caido_port)s --allow-guests --no-log
   --no-open "${UI_ARGS[@]}" --import-ca-cert /app/certs/ca.p12 --import-ca-cert-pass "" \\
   >%(caido_log)s 2>&1 </dev/null &
 for _ in $(seq 120); do
-  code=$(curl -sS -o /dev/null -w "%%{http_code}" http://127.0.0.1:%(caido_port)s/graphql || true)
+  code=$(curl -sS --noproxy '*' -o /dev/null -w "%%{http_code}" \
+    http://127.0.0.1:%(caido_port)s/graphql || true)
   case "$code" in 200|400) break;; esac
   sleep 0.5
 done

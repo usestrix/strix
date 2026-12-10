@@ -40,6 +40,9 @@ logger = logging.getLogger(__name__)
 # In-container Caido sidecar port (matches the image's caido-cli bind).
 _CONTAINER_CAIDO_PORT = 48080
 _DISABLE_PROXY_ENV = "STRIX_DISABLE_PROXY"
+# agent-browser's own bypass list, honoured ahead of NO_PROXY.
+_BROWSER_BYPASS_ENV = "AGENT_BROWSER_PROXY_BYPASS"
+_LOOPBACK_NO_PROXY = "localhost,127.0.0.1"
 
 
 _SESSION_CACHE: dict[str, dict[str, Any]] = {}
@@ -96,30 +99,55 @@ def _container_proxy_url() -> str:
     return f"http://127.0.0.1:{_CONTAINER_CAIDO_PORT}"
 
 
-def _sandbox_environment(*, proxy: bool) -> dict[str, str | EnvValue | EnvEntry]:
+def _sandbox_environment(
+    *,
+    proxy: bool,
+    host_scope: HostScope | None = None,
+) -> dict[str, str | EnvValue | EnvEntry]:
     """The environment every sandbox process starts with.
 
     ``http_proxy`` and friends name the guard's port, never Caido's: a scoped
     run's HTTP(S) traffic has to pass the destination check, and naming Caido's
     private port here would hand the sandbox a route around it.
+
+    Under a scope, loopback is *not* in ``NO_PROXY``: a request to
+    ``127.0.0.1:<caido_port>`` would otherwise connect straight to Caido's guest
+    API and reach any host through it without the guard seeing the destination.
+    The one client that legitimately talks to loopback is the browser's CDP
+    connection, and it carries its own bypass variable, so the exemption is
+    narrow rather than global.
     """
     return {
         "PYTHONUNBUFFERED": "1",
         "HOST_GATEWAY": "host.docker.internal",
         **_host_identity_env(),
-        **_proxy_env(_container_proxy_url(), enabled=proxy),
+        **_proxy_env(_container_proxy_url(), enabled=proxy, host_scope=host_scope),
     }
 
 
-def _proxy_env(proxy_url: str, *, enabled: bool) -> dict[str, str]:
+def _proxy_env(
+    proxy_url: str,
+    *,
+    enabled: bool,
+    host_scope: HostScope | None = None,
+) -> dict[str, str]:
     if not enabled:
         return {_DISABLE_PROXY_ENV: "1"}
-    return {
+    env = {
         "http_proxy": proxy_url,
         "https_proxy": proxy_url,
         "ALL_PROXY": proxy_url,
-        "NO_PROXY": "localhost,127.0.0.1",
+        # Unscoped, Caido itself is the proxy, so loopback only has to stay out
+        # of its way. Scoped, the guard is the proxy and every destination has
+        # to reach it, loopback included.
+        "NO_PROXY": "" if host_scope is not None else _LOOPBACK_NO_PROXY,
     }
+    if host_scope is not None:
+        # The browser's CDP client is the one loopback talker that must keep
+        # connecting directly; agent-browser honours its own bypass variable
+        # before NO_PROXY, so this exempts the CDP connection alone.
+        env[_BROWSER_BYPASS_ENV] = _LOOPBACK_NO_PROXY
+    return env
 
 
 def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -450,7 +478,7 @@ async def create_or_reuse(
     container_caido_url = f"http://127.0.0.1:{caido_port}"
     manifest = Manifest(
         entries=entries,
-        environment=Environment(value=_sandbox_environment(proxy=proxy)),
+        environment=Environment(value=_sandbox_environment(proxy=proxy, host_scope=host_scope)),
     )
 
     logger.info(
