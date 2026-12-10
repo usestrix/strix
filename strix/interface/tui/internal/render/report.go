@@ -51,8 +51,63 @@ func renderVulnerabilityReportDelete(args map[string]any, result any) string {
 	return "\n\n" + b.String() + "\n\n"
 }
 
+// A filing, revision or withdrawal that did not land is reported as such, the
+// way renderDependencyReport reports its own unsuccessful variants: the report
+// body is built from the arguments the agent asked to file, so rendering it for
+// a rejected call would show a finding that was never stored.
+func renderReportUnsuccessful(args, result map[string]any, heading string) string {
+	var b strings.Builder
+	b.WriteString("🐞 " + Bold(ReportHdr).Render(heading))
+
+	field := func(label, value string) {
+		if value != "" {
+			b.WriteString("\n\n" + Bold(Field).Render(label+": ") + value)
+		}
+	}
+	field("Title", StringValue(args["title"]))
+	field("Report", StringValue(args["report_id"]))
+	field("Target", StringValue(args["target"]))
+
+	success, hasSuccess := result["success"].(bool)
+	var label, detail string
+	var style lipgloss.Style
+	if hasSuccess && !success {
+		detail = StringValue(result["error"])
+		if errs, ok := result["errors"].([]any); ok && len(errs) > 0 {
+			var parts []string
+			for _, e := range errs {
+				parts = append(parts, StringValue(e))
+			}
+			detail = strings.Join(parts, "; ")
+		}
+		label, style = "✗ Not filed: ", Bold(SevCrit)
+		if detail == "" {
+			detail = "The report was not filed."
+		}
+	} else {
+		// success: true with a warning is the not-persisted case: the tool
+		// reports success because nothing errored, but the finding is not on
+		// file, so it must not read as filed.
+		detail = StringValue(result["warning"])
+		label, style = "⚠ Not stored: ", Bold(SevMed)
+		if detail == "" {
+			detail = "The report could not be persisted."
+		}
+	}
+	b.WriteString("\n\n" + style.Render(label) + detail)
+	return "\n\n" + b.String() + "\n\n"
+}
+
 func renderReport(args map[string]any, result any, heading, pending string) string {
 	resultMap, _ := result.(map[string]any)
+	// Unsuccessful / not-persisted variants.
+	if resultMap != nil {
+		success, hasSuccess := resultMap["success"].(bool)
+		warning := StringValue(resultMap["warning"])
+		if (hasSuccess && !success) || warning != "" {
+			return renderReportUnsuccessful(args, resultMap, heading)
+		}
+	}
 	var b strings.Builder
 	b.WriteString("🐞 " + Bold(ReportHdr).Render(heading))
 
