@@ -99,6 +99,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         "scope_mode": getattr(args, "scope_mode", "auto"),
         "skills": list(getattr(args, "skills", None) or []),
         "diff_base": getattr(args, "diff_base", None),
+        "allowed_hosts": getattr(args, "allowed_hosts", None),
         "resume_instruction": getattr(args, "user_explicit_instruction", None) or "",
     }
 

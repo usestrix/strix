@@ -54,6 +54,7 @@ from strix.core.hooks import (
     recomputed_budget_flags,
 )
 from strix.core.inputs import (
+    build_host_scope,
     build_root_task,
     build_scan_targets,
     build_scope_context,
@@ -453,6 +454,9 @@ async def run_strix_scan(
 
     logger.info("Bringing up sandbox session for scan %s", scan_id)
     set_scan_phase("sandbox_init")
+    host_scope = build_host_scope(scan_config)
+    if host_scope is not None:
+        logger.info("Host scope enforced for scan %s: %s", scan_id, host_scope.describe())
     bundle = await session_manager.create_or_reuse(
         scan_id,
         image=image,
@@ -461,6 +465,7 @@ async def run_strix_scan(
         status_sink=status_sink,
         proxy=proxy,
         proxy_upstream=proxy_upstream,
+        host_scope=host_scope,
     )
     report("Waiting for the first model response")
     logger.info("Sandbox ready for scan %s", scan_id)
@@ -712,6 +717,7 @@ async def run_strix_scan(
             "interactive": interactive,
             "spawn_child_agent": spawn_child_agent,
             "scan_targets": build_scan_targets(scan_config),
+            "host_scope": host_scope,
             "approval_execution_facts": build_execution_facts(scope_context, local_sources or []),
             "max_context_images": settings.runtime.max_context_images,
             "supports_images": supports_images,

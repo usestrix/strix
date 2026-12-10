@@ -70,6 +70,17 @@ strix (--target <target> | --target-list <path>) [options]
   Target branch or commit to compare against (e.g., `origin/main`). Defaults to the repository's default branch.
 </ParamField>
 
+<ParamField path="--allowed-hosts" type="string">
+  Only allow the agent to reach these hosts, comma-separated: hostnames, IP addresses or CIDR
+  ranges. A hostname also covers its subdomains. With no value, the hosts of the `--target`
+  targets are used. Off by default; also settable with `STRIX_ALLOWED_HOSTS`.
+
+  Enforcement covers the sandbox's HTTP(S) traffic (every request a proxy-aware tool makes) and
+  requests replayed through the proxy tools. It does not cover a tool that opens its own socket
+  and ignores `http_proxy` (`nmap`, `nc`, a raw `socket.connect`); fence those at the network
+  level, for example with `STRIX_DOCKER_SANDBOX_NETWORK` and an egress policy on that network.
+</ParamField>
+
 <ParamField path="--non-interactive, -n" type="boolean">
   Run in headless mode without TUI. Ideal for CI/CD. When no terminal is
   attached (CI, `nohup`, pipes) and a target is given, Strix runs headless

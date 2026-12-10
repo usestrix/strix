@@ -17,6 +17,7 @@ from agents.tool import default_tool_timeout_error_message
 from caido_sdk_client import BaseError
 
 from strix.core.action_approvals import check_action
+from strix.core.host_scope import HostScope
 from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.tools.nullish import clean_optional
 from strix.tools.proxy import caido_api
@@ -64,6 +65,32 @@ def _secrets(value: str) -> set[str]:
 # marked, and treated as unchecked: blocked, or shown to a person who can only deny it.
 _CHECKED_BODY_CHARS = 64 * 1024
 _CREDENTIAL_HEADER_RE = re.compile(r"authorization|cookie|token|api[-_]?key|secret|session", re.I)
+
+
+def _host_scope(ctx: RunContextWrapper) -> HostScope | None:
+    """The scope this scan enforces, or None when the operator did not set one."""
+    inner: dict[str, Any] = ctx.context if isinstance(ctx.context, dict) else {}
+    scope = inner.get("host_scope")
+    return scope if isinstance(scope, HostScope) else None
+
+
+def _scope_block(scope: HostScope, host: str) -> str | None:
+    """A tool result refusing ``host``, or None when the host is in scope."""
+    if scope.allows_host(host):
+        return None
+    shown = host or "this request"
+    return json.dumps(
+        {
+            "success": False,
+            "error": (
+                f"Blocked by this scan's host scope: {shown} is not one of the "
+                f"authorized hosts ({scope.describe()}). The request was not sent. "
+                "If this host is part of the engagement, start the scan with a wider "
+                "--allowed-hosts."
+            ),
+        },
+        ensure_ascii=False,
+    )
 
 
 async def _ctx_client(ctx: RunContextWrapper) -> Client | None:
@@ -536,6 +563,13 @@ async def repeat_request(
                 default=str,
             )
         connection, raw, arguments = prepared
+        # A replay is sent by the host process through Caido, so the sandbox's
+        # enforcing proxy never sees it: the scope has to be checked here too.
+        scope = _host_scope(ctx)
+        if scope is not None:
+            refused = _scope_block(scope, str(connection.host or ""))
+            if refused is not None:
+                return refused
         blocked = await check_action(ctx, "repeat_request", arguments)
         if blocked is not None:
             return blocked

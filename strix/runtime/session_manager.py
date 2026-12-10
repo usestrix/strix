@@ -22,6 +22,7 @@ from strix.runtime.backends import backend_supports_bind_mounts, get_backend
 from strix.runtime.caido_bootstrap import bootstrap_caido, start_proxy_fallback
 from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.runtime.deferred_session import DeferredSandboxClient, DeferredSandboxSession
+from strix.runtime.egress import PRIVATE_CAIDO_PORT, start_egress_guard
 
 
 if TYPE_CHECKING:
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
 
     from agents.sandbox.session import BaseSandboxSession
 
+    from strix.core.host_scope import HostScope
     from strix.runtime.status import StatusSink
 
 
@@ -65,6 +67,21 @@ def _host_identity_env() -> dict[str, str]:
     # Bind-mount ownership only needs mapping on Linux, where the container uid
     # must match the host's.
     return {"STRIX_HOST_UID": str(os.getuid()), "STRIX_HOST_GID": str(os.getgid())}
+
+
+def _caido_ports(*, proxy: bool, host_scope: HostScope | None) -> tuple[int, tuple[int, ...]]:
+    """The port Caido listens on inside the container, and the ports to expose.
+
+    With a host scope in force the guard owns the port the proxy environment
+    names, so Caido moves to a private port and both are exposed: the host
+    reaches the guard through one and the Caido API through the other.
+    """
+    caido_port = PRIVATE_CAIDO_PORT if host_scope is not None else _CONTAINER_CAIDO_PORT
+    if not proxy:
+        return caido_port, ()
+    if host_scope is None:
+        return caido_port, (_CONTAINER_CAIDO_PORT,)
+    return caido_port, (_CONTAINER_CAIDO_PORT, caido_port)
 
 
 def _proxy_env(caido_url: str, *, enabled: bool) -> dict[str, str]:
@@ -280,19 +297,53 @@ async def _resolve_extra_file_archive(
     return build_extra_file_archive(files, local_sources) if files else None
 
 
+async def _guard_then_bootstrap(
+    session: Any,
+    *,
+    host_url: str,
+    container_url: str,
+    upstream: str | None,
+    host_scope: HostScope | None,
+    guard_port: int,
+    caido_port: int,
+    report: Any,
+) -> Any:
+    """Start the host-scope guard (when asked for), then reach Caido behind it."""
+    if host_scope is not None:
+        report("Enforcing the host scope")
+        await start_egress_guard(
+            session,
+            scope=host_scope,
+            guard_port=guard_port,
+            caido_port=caido_port,
+        )
+    return await _bootstrap_or_fall_back(
+        session,
+        host_url=host_url,
+        container_url=container_url,
+        upstream=upstream,
+        fallback_port=caido_port,
+    )
+
+
 async def _bootstrap_or_fall_back(
-    session: Any, *, host_url: str, container_url: str, upstream: str | None
+    session: Any,
+    *,
+    host_url: str,
+    container_url: str,
+    upstream: str | None,
+    fallback_port: int = _CONTAINER_CAIDO_PORT,
 ) -> Any:
     try:
         return await bootstrap_caido(session, host_url=host_url, container_url=container_url)
     except Exception:
-        await _start_pass_through(session, upstream)
+        await _start_pass_through(session, upstream, port=fallback_port)
         raise
 
 
-async def _start_pass_through(session: Any, upstream: str | None) -> None:
+async def _start_pass_through(session: Any, upstream: str | None, *, port: int) -> None:
     try:
-        started = await start_proxy_fallback(session, port=_CONTAINER_CAIDO_PORT, upstream=upstream)
+        started = await start_proxy_fallback(session, port=port, upstream=upstream)
     except Exception:
         logger.exception("Pass-through proxy raised after the Caido bootstrap failed")
         return
@@ -312,6 +363,7 @@ async def create_or_reuse(
     defer: bool = False,
     proxy: bool = True,
     proxy_upstream: str | None = None,
+    host_scope: HostScope | None = None,
 ) -> dict[str, Any]:
     """Return the existing session bundle for ``scan_id`` or create a new one.
 
@@ -327,6 +379,12 @@ async def create_or_reuse(
 
     ``proxy=False`` brings the sandbox up without the Caido proxy: nothing is
     routed through it and the bundle's ``caido_client`` is ``None``.
+
+    ``host_scope`` turns on host-scope enforcement: an enforcing proxy takes the
+    port the sandbox's proxy environment already names, Caido moves behind it on
+    a private port, and an out-of-scope HTTP(S) request is refused before it
+    leaves the sandbox. ``None`` (the default) leaves the network path exactly
+    as it is today.
 
     When the Caido bootstrap fails, a pass-through proxy takes over Caido's port
     so the sandbox keeps its network. ``proxy_upstream`` (``host:port``) names
@@ -358,7 +416,8 @@ async def create_or_reuse(
     # picks up these env vars automatically. ``NO_PROXY`` keeps the
     # agent-browser CDP daemon's localhost traffic from looping back
     # through Caido.
-    container_caido_url = f"http://127.0.0.1:{_CONTAINER_CAIDO_PORT}"
+    caido_port, exposed_ports = _caido_ports(proxy=proxy, host_scope=host_scope)
+    container_caido_url = f"http://127.0.0.1:{caido_port}"
     manifest = Manifest(
         entries=entries,
         environment=Environment(
@@ -370,7 +429,6 @@ async def create_or_reuse(
             },
         ),
     )
-    exposed_ports = (_CONTAINER_CAIDO_PORT,) if proxy else ()
 
     logger.info(
         "Creating sandbox session for scan %s (backend=%s, image=%s)",
@@ -401,18 +459,22 @@ async def create_or_reuse(
 
     async def _caido_url(session: Any) -> str:
         report("Setting up the proxy")
-        caido_endpoint = await session.resolve_exposed_port(_CONTAINER_CAIDO_PORT)
+        caido_endpoint = await session.resolve_exposed_port(caido_port)
         scheme = "https" if caido_endpoint.tls else "http"
         host_caido_url = f"{scheme}://{caido_endpoint.host}:{caido_endpoint.port}"
         logger.debug("Caido host endpoint resolved: %s", host_caido_url)
         return host_caido_url
 
-    def _caido(session: Any, host_caido_url: str) -> Any:
-        return _bootstrap_or_fall_back(
+    async def _caido(session: Any, host_caido_url: str) -> Any:
+        return await _guard_then_bootstrap(
             session,
             host_url=host_caido_url,
             container_url=container_caido_url,
             upstream=proxy_upstream,
+            host_scope=host_scope,
+            guard_port=_CONTAINER_CAIDO_PORT,
+            caido_port=caido_port,
+            report=report,
         )
 
     if defer:

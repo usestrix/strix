@@ -243,6 +243,21 @@ Strix Cloud:
     )
 
     parser.add_argument(
+        "--allowed-hosts",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="HOSTS",
+        help=(
+            "Only allow the agent to reach these hosts, comma-separated "
+            "(hostnames, IPs or CIDR ranges). A hostname also covers its subdomains. "
+            "With no value, the hosts of the --target targets are used. "
+            "Enforced for the sandbox's HTTP(S) traffic and for replayed requests; "
+            "off by default. Also settable with STRIX_ALLOWED_HOSTS."
+        ),
+    )
+
+    parser.add_argument(
         "--scope-mode",
         type=str,
         choices=["auto", "diff", "full"],
@@ -582,6 +597,12 @@ def load_resume_state(args: argparse.Namespace) -> None:
     persisted_scan_mode = state.get("scan_mode")
     if persisted_scan_mode and args.scan_mode == "deep":
         args.scan_mode = persisted_scan_mode
+    # A resumed run keeps the host scope it was started with: dropping it would
+    # widen the run between the two invocations without anyone asking.
+    if getattr(args, "allowed_hosts", None) is None:
+        persisted_hosts = state.get("allowed_hosts")
+        if isinstance(persisted_hosts, list):
+            args.allowed_hosts = [str(host) for host in persisted_hosts]
     agents_path = runtime_state_dir(run_dir) / "agents.json"
     if not agents_path.exists():
         raise ResumeError(

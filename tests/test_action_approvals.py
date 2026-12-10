@@ -600,6 +600,7 @@ async def test_auto_decision_and_request_payload(risky: bool, blocked: bool) -> 
                 "arguments": args,
                 "agent_task": "Check the authorized application",
                 "authorized_targets": ["example.com"],
+                "host_scope_enforced": False,
             }
         ]
         assert events[0]["decision"] == ("blocked" if blocked else "allowed")
@@ -1385,7 +1386,12 @@ async def test_llm_judge_and_reason_events(
     request = model.call_args.kwargs
     assert request["tools"] == [] and request["handoffs"] == []
     assert request["output_schema"] is None
-    assert request["system_instructions"] == action_approvals.LLM_SYSTEM_PROMPT
+    # This context carries no host scope, so the judge is told the truth about
+    # that rather than being promised an enforcement the run does not have.
+    assert (
+        request["system_instructions"]
+        == action_approvals.LLM_SYSTEM_PROMPT_WITHOUT_SCOPE_ENFORCEMENT
+    )
     assert request["model_settings"].extra_headers == {"X-Main": "private"}
     assert request["model_settings"].extra_body["metadata"] == {"main": True}
     assert json.loads(request["input"])["authorized_targets"] == ["example.com"]
@@ -1644,3 +1650,23 @@ async def test_judge_retries_when_provider_suggests_it(monkeypatch: pytest.Monke
 
     assert model.await_count == 2
     sleep.assert_awaited_once_with(7.0)
+
+
+@pytest.mark.asyncio
+async def test_a_run_with_a_host_scope_tells_the_judge_it_is_enforced() -> None:
+    """The positive case: the state says enforcement is on, and the judge sees it."""
+    from strix.core.host_scope import HostScope
+
+    requests: list[dict[str, Any]] = []
+
+    def evaluate(state: dict[str, Any]) -> tuple[bool, str, str | None]:
+        requests.append(state)
+        return _verdict()
+
+    with patch.object(LlmJudge, "evaluate", side_effect=evaluate):
+        guard = ActionApprovalGuard(_settings(), event_sink=lambda _event: None)
+        ctx = _ctx(guard)
+        ctx.context["host_scope"] = HostScope.parse(["example.com"])
+        await guard.check(ctx, "exec_command", {"cmd": "test command"})
+
+    assert requests[0]["host_scope_enforced"] is True

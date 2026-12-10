@@ -358,5 +358,7 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "diff_scope": getattr(args, "diff_scope", {"active": False}),
         "scope_mode": args.scope_mode,
         "diff_base": args.diff_base,
+        # Persisted so --resume enforces the same host scope the run started with.
+        "allowed_hosts": getattr(args, "allowed_hosts", None),
     }
     write_run_record(run_dir, run_record)

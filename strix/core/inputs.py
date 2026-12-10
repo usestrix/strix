@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import TYPE_CHECKING, Any
 
 from agents.model_settings import ModelSettings
@@ -19,6 +20,7 @@ from strix.config.models import (
     request_timeout_extra_args,
     routes_through_litellm,
 )
+from strix.core.host_scope import HostScope
 from strix.core.sessions import scrub_images_from_items
 
 
@@ -222,6 +224,54 @@ def build_scope_context(scan_config: dict[str, Any]) -> dict[str, Any]:
         "scope_source": "user_scan_config",
         "authorized_targets": authorized,
     }
+
+
+#: Set to a comma-separated host list to enforce a host scope without the flag.
+ALLOWED_HOSTS_ENV = "STRIX_ALLOWED_HOSTS"
+
+#: The allowlist value that means "the hosts this scan was given as targets".
+DERIVE_FROM_TARGETS = "targets"
+
+
+def build_host_scope(scan_config: dict[str, Any]) -> HostScope | None:
+    """The host scope this run enforces, or ``None`` when it was not asked for.
+
+    Enforcement is opt-in. ``--allowed-hosts`` on the command line (carried here
+    as ``allowed_hosts``) or ``STRIX_ALLOWED_HOSTS`` in the environment turns it
+    on; with neither, a scan behaves exactly as it did before, and
+    ``None`` is what tells the rest of the run that no scope is in force.
+
+    A bare flag, or the value ``targets``, means the scope is the hosts of the
+    scan's own targets. Naming no host at all is a mistake worth stopping for:
+    an empty scope would allow nothing and every request would fail with a
+    scope error that does not explain itself.
+    """
+    requested: object = scan_config.get("allowed_hosts")
+    if requested is None:
+        requested = os.environ.get(ALLOWED_HOSTS_ENV) or None
+    if requested is None:
+        return None
+    raw = requested if isinstance(requested, (list, tuple)) else str(requested).split(",")
+    entries = [str(item).strip() for item in raw if str(item).strip()]
+    if not entries or entries == [DERIVE_FROM_TARGETS]:
+        # Only targets that name a host to test authorize a host. A repository,
+        # a local tree and an API spec file are code, not an endpoint: a spec's
+        # own base URLs are already carried as web targets by
+        # ``build_scope_context``.
+        targets = [
+            str(target.get("value") or "")
+            for target in build_scope_context(scan_config)["authorized_targets"]
+            if target.get("type") in {"web_application", "ip_address"}
+        ]
+        scope = HostScope.for_targets(targets)
+        if not scope:
+            raise ValueError(
+                "host scope was requested but this scan names no host to allow "
+                "(its targets are local paths or repositories); pass "
+                "--allowed-hosts with the hosts to allow",
+            )
+        return scope
+    return HostScope.parse(entries)
 
 
 def build_scan_targets(scan_config: dict[str, Any]) -> list[str]:
