@@ -14,10 +14,13 @@ the user's own hands. Strix cannot read the delivered report.
 from __future__ import annotations
 
 import html
+import logging
 import re
 import secrets
 from datetime import datetime
+from functools import lru_cache
 from io import BytesIO
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from markdown_it import MarkdownIt
@@ -27,6 +30,9 @@ from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as pdfcanvas
 from reportlab.platypus import (
     Flowable,
@@ -48,8 +54,6 @@ from strix.interface.viewer.transcript import (
 
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from markdown_it.token import Token
 
 
@@ -74,6 +78,78 @@ _SANS = "Helvetica"
 _SANS_BOLD = "Helvetica-Bold"
 _MONO = "Courier"
 
+# The standard Type1 faces draw WinAnsi only, so Cyrillic, Greek and CJK text
+# used to reach the page as filled squares. Two things can draw them without a
+# new dependency: reportlab's Adobe-Japan1 CID font, which is referenced rather
+# than embedded, and any Unicode text face the machine already has.
+_WINANSI = "cp1252"
+_CJK = "HeiseiMin-W3"
+_UNICODE_FONT_NAME = "UnicodeFallback"
+
+# reportlab ships no face with Cyrillic or Greek coverage (Bitstream Vera covers
+# neither), so those come from the system, most likely to most specific. A
+# machine with none of them keeps today's behaviour instead of failing.
+_UNICODE_FONT_FILES: dict[str, tuple[str, ...]] = {
+    "normal": (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/Library/Fonts/Arial Unicode.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Arial.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
+    ),
+    "bold": (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/Library/Fonts/Arial Bold.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+    ),
+    "italic": (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Oblique.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans-Oblique.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Italic.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Italic.ttf",
+        "/Library/Fonts/Arial Italic.ttf",
+        "C:/Windows/Fonts/ariali.ttf",
+        "C:/Windows/Fonts/segoeuii.ttf",
+    ),
+    "boldItalic": (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-BoldOblique.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans-BoldOblique.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-BoldItalic.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf",
+        "/Library/Fonts/Arial Bold Italic.ttf",
+        "C:/Windows/Fonts/arialbi.ttf",
+        "C:/Windows/Fonts/segoeuiz.ttf",
+    ),
+}
+#: Which fallback style stands in for a paragraph's own face.
+_STYLE_BY_BASE = {
+    _SANS: "normal",
+    _SANS_BOLD: "bold",
+    _MONO: "normal",
+    "Courier-Bold": "bold",
+    "Helvetica-Oblique": "italic",
+    "Helvetica-BoldOblique": "boldItalic",
+}
+#: What _normalize_text substitutes for characters reportlab cannot serialize.
+#: It stays with the base face, as it did before the fallbacks existed.
+_BASE_SAFE_EXTRA = frozenset({"\ufffd"})
+
 _PAGE_W, _PAGE_H = A4
 _INLINE_MD = MarkdownIt("commonmark", {"html": False, "linkify": False}).disable(
     ["autolink", "image", "link"]
@@ -87,9 +163,148 @@ def _normalize_text(value: Any) -> str:
     return _UNSAFE_TEXT_RE.sub("\ufffd", text)
 
 
-def _esc(value: Any) -> str:
-    """Escape a value for reportlab's Paragraph markup."""
-    return html.escape(_normalize_text(value)).replace("\n", "<br/>")
+logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def _register_fallback_fonts() -> frozenset[str]:
+    """Register every face the PDF can draw non-WinAnsi text with.
+
+    Returns the styles that registered, plus ``"cjk"`` when the CID font is
+    usable, so a caller can tell "nothing available" from "not tried yet".
+    """
+    registered: set[str] = set()
+    for style, paths in _UNICODE_FONT_FILES.items():
+        path = next((candidate for candidate in paths if Path(candidate).is_file()), None)
+        if path is None:
+            continue
+        name = f"{_UNICODE_FONT_NAME}-{style}"
+        try:
+            if name not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont(name, path))
+        except Exception:  # noqa: BLE001 - an unreadable font is a missing font
+            logger.warning("PDF fallback font could not be loaded: %s", path)
+            continue
+        registered.add(style)
+
+    if "normal" in registered:
+        normal = f"{_UNICODE_FONT_NAME}-normal"
+        pdfmetrics.registerFontFamily(
+            _UNICODE_FONT_NAME,
+            normal=normal,
+            bold=f"{_UNICODE_FONT_NAME}-bold" if "bold" in registered else normal,
+            italic=f"{_UNICODE_FONT_NAME}-italic" if "italic" in registered else normal,
+            boldItalic=(
+                f"{_UNICODE_FONT_NAME}-boldItalic" if "boldItalic" in registered else normal
+            ),
+        )
+
+    try:
+        if _CJK not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(UnicodeCIDFont(_CJK))
+        # A bold or italic span inside CJK text must not look for a face that
+        # does not exist: one CID face stands in for all four styles.
+        pdfmetrics.registerFontFamily(_CJK, normal=_CJK, bold=_CJK, italic=_CJK, boldItalic=_CJK)
+    except Exception:  # noqa: BLE001 - no CID support means no CJK, not no export
+        logger.warning("PDF CJK font unavailable; CJK text will not render")
+    else:
+        registered.add("cjk")
+
+    return frozenset(registered)
+
+
+def _draws_base(ch: str) -> bool:
+    """True when the base Type1 face can draw this character."""
+    if ch in _BASE_SAFE_EXTRA:
+        return True
+    try:
+        ch.encode(_WINANSI)
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _is_cjk(ch: str) -> bool:
+    code = ord(ch)
+    return (
+        0x2E80 <= code <= 0x9FFF  # radicals, kana, CJK unified ideographs
+        or 0xAC00 <= code <= 0xD7AF  # Hangul syllables
+        or 0xF900 <= code <= 0xFAFF  # CJK compatibility ideographs
+        or 0xFE30 <= code <= 0xFE4F  # CJK compatibility forms
+        or 0xFF00 <= code <= 0xFFEF  # halfwidth and fullwidth forms
+        or 0x20000 <= code <= 0x2FA1F  # supplementary ideographs
+    )
+
+
+_face_coverage: dict[tuple[str, str], bool] = {}
+
+
+def _face_has(name: str, ch: str) -> bool:
+    """True when the registered face has a glyph for ``ch``."""
+    key = (name, ch)
+    cached = _face_coverage.get(key)
+    if cached is not None:
+        return cached
+    try:
+        face = pdfmetrics.getFont(name).face
+        covered = ord(ch) in face.charToGlyph
+    except Exception:  # noqa: BLE001 - a face without coverage is a face we skip
+        covered = False
+    _face_coverage[key] = covered
+    return covered
+
+
+def _fallback_names(base_font: str, styles: frozenset[str]) -> tuple[str, ...]:
+    """Fallback faces to try for a paragraph, its own style first."""
+    preferred = _STYLE_BY_BASE.get(base_font, "normal")
+    order = (preferred, "normal") if preferred != "normal" else ("normal",)
+    return tuple(f"{_UNICODE_FONT_NAME}-{style}" for style in order if style in styles)
+
+
+def _face_for_char(ch: str, base_font: str, styles: frozenset[str]) -> str | None:
+    """The face that can draw ``ch``; None keeps the paragraph's own face."""
+    if _draws_base(ch):
+        return None
+    if _is_cjk(ch) and "cjk" in styles:
+        return _CJK
+    for name in _fallback_names(base_font, styles):
+        if _face_has(name, ch):
+            return name
+    return None
+
+
+def _font_runs(text: str, base_font: str, styles: frozenset[str]) -> list[tuple[str, str | None]]:
+    """Split text into runs of one face; None keeps the paragraph's own face."""
+    runs: list[tuple[str, str | None]] = []
+    for ch in text:
+        face = _face_for_char(ch, base_font, styles)
+        if runs and runs[-1][1] == face:
+            runs[-1] = (runs[-1][0] + ch, face)
+        else:
+            runs.append((ch, face))
+    return runs
+
+
+def _markup(text: str, base_font: str) -> str:
+    """Escape text for Paragraph markup, wrapping runs the base face cannot draw."""
+    styles = _register_fallback_fonts()
+    parts: list[str] = []
+    for run, face in _font_runs(text, base_font, styles):
+        escaped = html.escape(run).replace("\n", "<br/>")
+        parts.append(escaped if face is None else f'<font face="{face}">{escaped}</font>')
+    return "".join(parts)
+
+
+def _esc(value: Any, font: str = _SANS) -> str:
+    """Escape a value for reportlab's Paragraph markup.
+
+    ``font`` is the face of the paragraph this markup lands in; any character
+    that face cannot draw is wrapped in one that can.
+    """
+    text = _normalize_text(value)
+    if not _register_fallback_fonts():
+        return html.escape(text).replace("\n", "<br/>")
+    return _markup(text, font)
 
 
 class _NumberedCanvas(pdfcanvas.Canvas):  # type: ignore[misc]  # reportlab base is untyped
@@ -338,7 +553,10 @@ def _severity_grid(styles: dict[str, ParagraphStyle], counts: dict[str, int]) ->
 
 def _section(styles: dict[str, ParagraphStyle], title: str) -> Table:
     """Section title with the underline rule from h2.section-title."""
-    table = Table([[Paragraph(_esc(title), styles["section"])]], colWidths=[_PAGE_W - 40 * mm])
+    table = Table(
+        [[Paragraph(_esc(title, _SANS_BOLD), styles["section"])]],
+        colWidths=[_PAGE_W - 40 * mm],
+    )
     table.setStyle(
         TableStyle(
             [
@@ -429,13 +647,13 @@ def _cover(
     ]
 
 
-def _inline_md(text: str) -> str:
+def _inline_md(text: str, font: str = _SANS) -> str:
     """Render a safe subset of inline Markdown as ReportLab markup."""
     tokens = _INLINE_MD.parseInline(_normalize_text(text))[0].children or []
-    return "".join(_inline_token_markup(token) for token in tokens)
+    return "".join(_inline_token_markup(token, font) for token in tokens)
 
 
-def _inline_token_markup(token: Token) -> str:
+def _inline_token_markup(token: Token, font: str = _SANS) -> str:
     fixed_markup = {
         "strong_open": "<b>",
         "strong_close": "</b>",
@@ -447,19 +665,19 @@ def _inline_token_markup(token: Token) -> str:
     if fixed_markup is not None:
         return fixed_markup
     if token.type == "code_inline":
-        return f'<font face="{_MONO}" color="#b31d28">{html.escape(token.content)}</font>'
+        return f'<font face="{_MONO}" color="#b31d28">{_esc(token.content, _MONO)}</font>'
     # Unsupported token content remains escaped so parser extensions cannot
     # expose ReportLab tags.
-    return html.escape(token.content)
+    return _esc(token.content, font)
 
 
 def _markdown_paragraph(text: str, style: ParagraphStyle) -> Paragraph:
     """Build a Markdown paragraph, falling back to escaped source text."""
     source = _normalize_text(text)
     try:
-        return Paragraph(_inline_md(source), style)
+        return Paragraph(_inline_md(source, style.fontName), style)
     except ValueError:
-        return Paragraph(_esc(source), style)
+        return Paragraph(_esc(source, style.fontName), style)
 
 
 def _strip_leading_heading(md: str) -> str:
@@ -501,7 +719,7 @@ def _markdown_flowables(  # noqa: PLR0915 - cohesive block parser, splitting hur
                 code.append(lines[i])
                 i += 1
             i += 1  # closing fence
-            flow.append(Paragraph(_esc("\n".join(code)) or "&nbsp;", styles["code"]))
+            flow.append(Paragraph(_esc("\n".join(code), _MONO) or "&nbsp;", styles["code"]))
             continue
         if not stripped:
             flush_para()
@@ -555,7 +773,7 @@ def _field_block(
         return []
     flow: list[Flowable] = [Paragraph(label.upper(), styles["field_label"])]
     if code:
-        flow.append(Paragraph(_esc(value), styles["code"]))
+        flow.append(Paragraph(_esc(value, _MONO), styles["code"]))
     else:
         flow.extend(_markdown_flowables(str(value), styles))
     return flow
@@ -577,7 +795,7 @@ def _finding_flowables(
     )
 
     header: list[Flowable] = [
-        Paragraph(f"{index}. {_esc(title)}", styles["finding"]),
+        Paragraph(f"{index}. {_esc(title, _SANS_BOLD)}", styles["finding"]),
         Spacer(1, 4),
         _severity_badge(styles, severity),
     ]
