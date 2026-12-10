@@ -285,7 +285,6 @@ class _Respawn:
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.opened: dict[str, _RecordingSession] = {}
-        self.first_cycle: dict[str, list[object]] = {}
         self.coordinator = AgentCoordinator()
         self.sessions_to_close: list[Any] = []
         self.db_path = tmp_path / "agents.db"
@@ -295,9 +294,10 @@ class _Respawn:
             self.opened[agent_id] = session
             return session
 
-        async def _run_agent_loop(**kwargs: Any) -> None:
-            # What the child's first cycle would replay, captured where it starts.
-            self.first_cycle[kwargs["agent_id"]] = list(kwargs["session"].items)
+        async def _run_agent_loop(**_kwargs: Any) -> None:
+            # The cycle itself is not what these tests are about: the loop's own
+            # drain is driven directly, in the order the loop performs it.
+            return
 
         async def _notify_parent_on_exit(_coordinator: Any, _agent_id: str) -> None:
             return
@@ -362,7 +362,7 @@ async def test_a_finished_child_is_left_parked_for_the_respawn() -> None:
     assert coordinator.pending_counts.get("child") in (None, 0)
 
 
-async def test_an_interactive_respawn_puts_the_new_scope_in_the_childs_first_cycle(
+async def test_an_interactive_respawn_gives_the_new_scope_to_the_childs_next_cycle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A finished child is reopened for a follow-up, and must not replay the old scope."""
@@ -371,18 +371,42 @@ async def test_an_interactive_respawn_puts_the_new_scope_in_the_childs_first_cyc
 
     await respawn.respawn(interactive=True, notice=SCOPE_NOTICE)
     await respawn.settle("done")
+    # Parked and unwritten until the drain that precedes its next cycle.
+    assert respawn.coordinator.statuses["done"] == "completed"
+    assert respawn.opened["done"].items == []
 
-    # In the session the respawn opened, ahead of the first cycle that reads it.
-    assert "done" in respawn.opened
-    staged = respawn.first_cycle["done"]
+    await respawn.coordinator.consume_pending("done")
+
+    staged = respawn.opened["done"].items
     assert len(staged) == 1
     assert "Base reference: HEAD" in str(staged[0])
-    # And parked: no status change, no queued message, no wake, nothing to spend.
+    # And still parked: no status change, no queued message, no wake, nothing to spend.
     runtime = respawn.coordinator.runtimes["done"]
     assert respawn.coordinator.statuses["done"] == "completed"
     assert runtime.mailbox == []
     assert runtime.wake.is_set() is False
     assert respawn.coordinator.pending_counts.get("done") in (None, 0)
+
+
+async def test_a_message_queued_before_the_resume_cannot_outrank_the_new_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last instruction a child replays is the one it follows, so order matters."""
+    respawn = _Respawn(tmp_path, monkeypatch)
+    await respawn.register_finished_child()
+    # What the saved run left waiting for this child when it stopped.
+    respawn.coordinator.runtimes["done"].mailbox.append(
+        {"from": "system", "type": "scope_change", "content": "Base reference: origin/main"}
+    )
+
+    await respawn.respawn(interactive=True, notice=SCOPE_NOTICE)
+    await respawn.settle("done")
+    await respawn.coordinator.consume_pending("done")
+
+    replayed = [str(item) for item in respawn.opened["done"].items]
+    assert len(replayed) == 2
+    assert "origin/main" in replayed[0]
+    assert "Base reference: HEAD" in replayed[1]
 
 
 async def test_a_headless_respawn_leaves_a_finished_child_alone(
@@ -395,7 +419,7 @@ async def test_a_headless_respawn_leaves_a_finished_child_alone(
     await respawn.respawn(interactive=False, notice=SCOPE_NOTICE)
 
     assert "done" not in respawn.opened
-    assert "done" not in respawn.first_cycle
+    assert respawn.coordinator.runtimes["done"].deferred_notices == []
     runtime = respawn.coordinator.runtimes["done"]
     assert respawn.coordinator.statuses["done"] == "completed"
     assert runtime.task is None

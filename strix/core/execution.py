@@ -494,10 +494,11 @@ async def respawn_subagents(
 ) -> None:
     """Reopen the sub-agents a saved run left behind.
 
-    ``deferred_notice`` is written into a parked child's session as it is
-    respawned, so a resumed run's re-resolved scope is in place before the
-    follow-up that eventually wakes the child reaches its first model cycle.
-    It is not sent: a parked child stays parked and spends nothing.
+    ``deferred_notice`` is held for a parked child and written into its session
+    by the drain that precedes its next cycle, so a resumed run's re-resolved
+    scope is the last instruction the child replays, even when messages queued
+    before the resume are still waiting. It is not sent: a parked child stays
+    parked and spends nothing.
     """
     async with coordinator._lock:
         agents_snapshot = [
@@ -1239,9 +1240,9 @@ async def _start_child_runner(
         child_id, session=session, resumable=interactive, model=_run_config_model(run_config)
     )
     if staged_notice is not None:
-        # In the saved session before the first cycle after a follow-up, and
-        # without a wake: this child is parked and owes nobody a turn yet.
-        await coordinator.stage_message(child_id, dict(staged_notice))
+        # Held, not written: the drain before this child's next cycle appends it
+        # after anything queued before the resume, and nothing wakes it here.
+        await coordinator.defer_notice(child_id, dict(staged_notice))
 
     child_ctx: dict[str, Any] = dict(parent_ctx)
     child_ctx["agent_id"] = child_id
