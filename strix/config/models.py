@@ -810,13 +810,18 @@ def provider_for_model(model_name: str, settings: Settings) -> StrixProvider:
     return StrixProvider(use_responses=resolve_api_type(model_name, settings) == "responses")
 
 
+def strip_sdk_adapter_prefix(model_name: str) -> str:
+    """The lowercased model name behind a ``litellm/`` or ``any-llm/`` SDK adapter prefix."""
+    name = model_name.strip().lower()
+    for prefix in ("litellm/", "any-llm/"):
+        if name.startswith(prefix):
+            return name[len(prefix) :]
+    return name
+
+
 def _credentials_route(model_name: str) -> str:
     """The provider whose credentials the model uses, under any SDK adapter prefix."""
-    name = model_name.strip().lower()
-    adapter, sep, rest = name.partition("/")
-    if sep and adapter in {"litellm", "any-llm"}:
-        name = rest
-    prefix, _, rest = name.partition("/")
+    prefix, _, rest = strip_sdk_adapter_prefix(model_name).partition("/")
     return prefix if rest else "openai"
 
 
@@ -825,13 +830,8 @@ def _mirror_api_key_to_provider_env(model_name: str | None, api_key: str) -> Non
         return
     import litellm
 
-    name = model_name.strip()
-    for prefix in ("litellm/", "any-llm/"):
-        if name.lower().startswith(prefix):
-            name = name[len(prefix) :]
-            break
     try:
-        report = litellm.validate_environment(model=name.lower())
+        report = litellm.validate_environment(model=strip_sdk_adapter_prefix(model_name))
     except Exception:  # noqa: BLE001
         return
     for env_key in report.get("missing_keys") or []:
