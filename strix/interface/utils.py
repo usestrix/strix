@@ -1557,6 +1557,50 @@ def stage_api_specs(targets_info: list[dict[str, Any]], run_name: str) -> list[d
     ]
 
 
+def restore_staged_api_specs(
+    targets_info: list[dict[str, Any]], run_name: str
+) -> list[dict[str, Any]]:
+    """Put a prior run's staged specs back in front of the sandbox, for ``--resume``.
+
+    ``stage_api_specs`` only runs for a fresh run, but a resumed run's targets
+    still point at ``/workspace/api-specs/<file>``. Re-staging from the original
+    path would swap in whatever that file holds now (or refetch a collection
+    from the Postman API), so the run's own staged copy is what gets restored.
+    A staged copy that is gone is fatal, the same way a missing cloned
+    repository is: the agent would be told to read a spec the sandbox never
+    receives.
+    """
+    specs = [t for t in targets_info if t.get("type") == "api_spec"]
+    if not specs:
+        return []
+
+    staging = Path(tempfile.gettempdir()) / "strix_api_specs" / run_name
+    prefix = f"/workspace/{API_SPEC_WORKSPACE_SUBDIR}/"
+    for target in specs:
+        details = target["details"]
+        workspace_path = str(details.get("workspace_path") or "")
+        name = workspace_path.removeprefix(prefix)
+        if not workspace_path.startswith(prefix) or name in ("", ".", "..") or "/" in name:
+            label = target.get("original") or details.get("target_spec") or "api spec"
+            raise ValueError(
+                f"the API spec target {label!r} records no staged workspace path, "
+                f"so its sandbox copy cannot be restored"
+            )
+        if not (staging / name).is_file():
+            raise ValueError(
+                f"the staged API spec {staging / name} is missing. It was deleted "
+                f"between runs; start a fresh run to stage the spec again"
+            )
+
+    return [
+        {
+            "source_path": str(staging),
+            "workspace_subdir": API_SPEC_WORKSPACE_SUBDIR,
+            "protect_metadata": False,
+        }
+    ]
+
+
 def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None) -> str:
     console = Console()
 
