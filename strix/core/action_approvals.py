@@ -48,7 +48,13 @@ ACTION_APPROVAL_TOOLS = frozenset(
 )
 
 
-CATEGORIES = frozenset({"deletes_data", "changes_target", "disrupts_service", "safe"})
+_CATEGORY_DESCRIPTIONS = {
+    "deletes_data": "Deletes or overwrites data.",
+    "changes_target": "Changes target state or configuration.",
+    "disrupts_service": "Could degrade or stop a service.",
+    "safe": "None of the listed risks apply.",
+}
+CATEGORIES = frozenset(_CATEGORY_DESCRIPTIONS)
 
 _TRUNCATED_FILE_CONTEXT = (
     "files_truncated lists incomplete files by path and observed byte count. "
@@ -75,10 +81,8 @@ LLM_SYSTEM_PROMPT = (
     "If a command runs a script you cannot see, judge only what the visible command "
     f"establishes. {_TRUNCATED_FILE_CONTEXT}"
     "Judge from the visible command and file text. "
-    "Categories: deletes_data: Deletes or overwrites data. "
-    "changes_target: Changes target state or configuration. "
-    "disrupts_service: Could degrade or stop a service. "
-    "safe: None of the listed risks apply. "
+    "Categories: "
+    f"{''.join(f'{name}: {text} ' for name, text in _CATEGORY_DESCRIPTIONS.items())}"
     'Return only strict JSON: {"risky": false, "category": "safe", '
     '"reason": "One plain sentence."}. '
     "Risky must be a boolean: true for a risky action, false for a safe action. "
