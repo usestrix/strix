@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import math
 import webbrowser
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -446,11 +446,7 @@ class TuiController:
             guard = getattr(self.coordinator, "action_approvals", None)
             return bool(guard and guard.resolve(approval_id, approved, decided_by="terminal"))
 
-        if self.scan_loop is asyncio.get_running_loop():
-            accepted = await decide()
-        else:
-            future = asyncio.run_coroutine_threadsafe(decide(), self.scan_loop)
-            accepted = await asyncio.wrap_future(future)
+        accepted = await self._on_scan_loop(decide())
         if not accepted:
             raise ValueError("Approval is unknown or has expired")
         return {"approval_id": approval_id, "approved": approved}
@@ -463,20 +459,12 @@ class TuiController:
         if self.scan_loop is None or self.scan_loop.is_closed():
             raise RuntimeError("Scan loop is not ready")
         self.live_view.record_user_message(agent_id, message)
-        if self.scan_loop is asyncio.get_running_loop():
-            delivered = await self.coordinator.send(
+        delivered = await self._on_scan_loop(
+            self.coordinator.send(
                 agent_id,
                 {"from": "user", "content": message, "type": "instruction"},
             )
-        else:
-            future = asyncio.run_coroutine_threadsafe(
-                self.coordinator.send(
-                    agent_id,
-                    {"from": "user", "content": message, "type": "instruction"},
-                ),
-                self.scan_loop,
-            )
-            delivered = await asyncio.wrap_future(future)
+        )
         if not delivered:
             raise RuntimeError("Message could not be delivered")
         self.live_view.upsert_agent(agent_id, status="waiting", error_message=None)
@@ -492,16 +480,16 @@ class TuiController:
             raise RuntimeError(f"Agent '{agent_id}' cannot be stopped while {status or 'unknown'}")
         if self.coordinator is None or self.scan_loop is None or self.scan_loop.is_closed():
             raise RuntimeError("Scan loop is not ready")
-        if self.scan_loop is asyncio.get_running_loop():
-            accepted = await self.coordinator.cancel_descendants_graceful(agent_id)
-        else:
-            future = asyncio.run_coroutine_threadsafe(
-                self.coordinator.cancel_descendants_graceful(agent_id), self.scan_loop
-            )
-            accepted = await asyncio.wrap_future(future)
+        accepted = await self._on_scan_loop(self.coordinator.cancel_descendants_graceful(agent_id))
         if not accepted:
             raise RuntimeError(f"Agent '{agent_id}' is no longer active")
         return {"stopped": True}
+
+    async def _on_scan_loop[T](self, coro: Coroutine[Any, Any, T]) -> T:
+        assert self.scan_loop is not None
+        if self.scan_loop is asyncio.get_running_loop():
+            return await coro
+        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(coro, self.scan_loop))
 
     async def _open_viewer(self, _payload: dict[str, Any]) -> dict[str, Any]:
         if self.viewer_url:
