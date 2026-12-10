@@ -234,24 +234,44 @@ def _effort_model(models: Sequence[str], effort: int | None) -> str:
     return models[effort - 1]
 
 
-async def deliver_resume_scope(coordinator: AgentCoordinator, scan_config: dict[str, Any]) -> int:
+async def deliver_resume_scope(
+    coordinator: AgentCoordinator,
+    scan_config: dict[str, Any],
+    *,
+    root_id: str | None = None,
+) -> int:
     """Send a resumed run's re-resolved scope to every agent still holding the old one.
 
-    Returns how many agents accepted the message. Terminal agents refuse it, so
-    a run that ended its sub-agents does not wake them.
+    The notice is internal, not a user message: ``AgentCoordinator.send`` reads a
+    ``from: user`` message as the operator speaking, and on a budget-paused scan
+    that lifts the pause and extends the limit. Changing the scope must not buy
+    more model spend, so this goes out as a system notice, the same shape the
+    budget and stall notices use, which still queues and wakes the agent.
+
+    The root gets it even when its saved status is terminal: this resume runs its
+    loop anyway, headless with an empty first input and interactive parked, so a
+    skipped notice leaves it replaying the old task or waiting for a message that
+    never comes. Finished sub-agents are skipped; nothing will read theirs.
+
+    Returns how many agents accepted the message.
     """
     instruction = str(scan_config.get("resume_scope_instruction") or "").strip()
     if not instruction:
         return 0
     message = {
-        "from": "user",
-        "type": "instruction",
+        "from": "system",
+        "type": "scope_change",
         "priority": "high",
         "content": instruction,
     }
     delivered = 0
     for agent_id, status in list(coordinator.statuses.items()):
-        if status in TERMINAL_STATUSES:
+        if agent_id == root_id:
+            if status in TERMINAL_STATUSES:
+                # Where the root is about to be, not a claim that it is working:
+                # a terminal status makes send() drop a message nothing would read.
+                await coordinator.set_status(agent_id, "waiting")
+        elif status in TERMINAL_STATUSES:
             continue
         if await coordinator.send(agent_id, dict(message)):
             delivered += 1
@@ -775,7 +795,7 @@ async def run_strix_scan(
         # A resume that names --scope-mode/--diff-base re-resolves the scope, but
         # the restored agents replay the task they were saved with, so the new
         # base, file list and restrictions only reach them if they are sent.
-        await deliver_resume_scope(coordinator, scan_config)
+        await deliver_resume_scope(coordinator, scan_config, root_id=root_id)
 
         resume_instruction = str(scan_config.get("resume_instruction") or "").strip()
         if is_resume and resume_instruction:

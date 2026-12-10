@@ -203,3 +203,65 @@ async def test_the_re_resolved_scope_reaches_every_live_agent() -> None:
         mailbox = coordinator.runtimes[agent_id].mailbox
         assert [m["content"] for m in mailbox] == ["Base reference: HEAD"]
     assert coordinator.runtimes["done"].mailbox == []
+
+
+async def test_a_scope_change_does_not_extend_a_paused_budget() -> None:
+    """The notice is internal: it must not read as the operator approving more spend."""
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "Root Agent", parent_id=None, task="scan")
+    extended: list[str] = []
+    coordinator.set_budget_policy("stop")
+    coordinator._budget_paused = True
+    coordinator._extend_budget = lambda: extended.append("extended")
+
+    delivered = await runner.deliver_resume_scope(
+        coordinator, {"resume_scope_instruction": "Base reference: HEAD"}, root_id="root"
+    )
+
+    assert delivered == 1
+    assert extended == []
+    assert [m["content"] for m in coordinator.runtimes["root"].mailbox] == ["Base reference: HEAD"]
+
+
+async def test_a_terminal_root_still_gets_the_new_scope() -> None:
+    """A resume runs the root's loop anyway, so its saved status cannot drop the notice."""
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "Root Agent", parent_id=None, task="scan")
+    await coordinator.register("child", "Child", parent_id="root", task="sub")
+    await coordinator.set_status("root", "completed")
+    await coordinator.set_status("child", "completed")
+
+    delivered = await runner.deliver_resume_scope(
+        coordinator, {"resume_scope_instruction": "Base reference: HEAD"}, root_id="root"
+    )
+
+    assert delivered == 1
+    assert [m["content"] for m in coordinator.runtimes["root"].mailbox] == ["Base reference: HEAD"]
+    assert coordinator.runtimes["child"].mailbox == []
+
+
+def test_an_explicit_diff_resume_refuses_a_source_it_cannot_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Keeping the diff scope must not quietly leave a non-Git target unscanned."""
+    repo = _committed_repo(tmp_path)
+    plain = tmp_path / "notes"
+    plain.mkdir()
+    (plain / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    _write_run(tmp_path, repo)
+    run_json = tmp_path / "strix_runs" / "diffscoped_1234" / "run.json"
+    record = json.loads(run_json.read_text(encoding="utf-8"))
+    record["targets_info"].append(
+        {
+            "type": "local_code",
+            "details": {"target_path": str(plain), "workspace_subdir": "notes"},
+            "original": str(plain),
+        }
+    )
+    run_json.write_text(json.dumps(record), encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exit_info:
+        _resume(tmp_path, monkeypatch, "--scope-mode", "diff", "--diff-base", "HEAD")
+
+    assert exit_info.value.code == 2
+    assert str(plain) in capsys.readouterr().err

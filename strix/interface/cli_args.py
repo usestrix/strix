@@ -640,6 +640,19 @@ def _restore_resume_scope(args: argparse.Namespace, state: dict[str, Any]) -> No
             f"--resume {args.resume}: cannot apply --scope-mode {scope_mode}: {exc}"
         ) from exc
 
+    # An explicit diff scope restricts the resumed agents to the listed changes.
+    # A restored source with no Git history cannot be given a diff, so accepting
+    # the partial result would narrow the run's scope to the other sources and
+    # leave this one silently unscanned while run.json says the run covers it.
+    skipped_non_git = list(resolved.metadata.get("skipped_non_git_sources") or [])
+    if scope_mode == "diff" and skipped_non_git:
+        sources = ", ".join(skipped_non_git)
+        raise ResumeError(
+            f"--resume {args.resume}: cannot apply --scope-mode diff: no diff can be "
+            f"resolved for {sources} (not a Git repository). Use --scope-mode full "
+            f"to scan every restored source again."
+        )
+
     args.diff_scope = resolved.metadata
     args.scope_mode = scope_mode
     args.instruction = _resumed_instruction(args, state, resolved.instruction_block)
