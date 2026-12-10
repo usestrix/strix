@@ -265,6 +265,7 @@ async def deliver_resume_scope(
         "content": instruction,
     }
     delivered = 0
+    staged = 0
     for agent_id, status in list(coordinator.statuses.items()):
         if agent_id == root_id:
             if status in TERMINAL_STATUSES:
@@ -272,11 +273,21 @@ async def deliver_resume_scope(
                 # a terminal status makes send() drop a message nothing would read.
                 await coordinator.set_status(agent_id, "waiting")
         elif status in TERMINAL_STATUSES:
+            # An interactive resume respawns every child and parks its loop, so a
+            # later follow-up can restart one that is finished now. Stage the
+            # notice in that child's session for its first follow-up instead of
+            # waking it: nothing here starts a turn or spends anything.
+            if await coordinator.stage_message(agent_id, dict(message)):
+                staged += 1
             continue
         if await coordinator.send(agent_id, dict(message)):
             delivered += 1
-    if delivered:
-        logger.info("Resume: delivered the re-resolved scope to %d agent(s)", delivered)
+    if delivered or staged:
+        logger.info(
+            "Resume: scope delivered to %d agent(s), staged for %d parked child(ren)",
+            delivered,
+            staged,
+        )
     return delivered
 
 

@@ -588,6 +588,31 @@ class AgentCoordinator:
                 except TimeoutError:
                     return False
 
+    async def stage_message(self, agent_id: str, message: dict[str, Any]) -> bool:
+        """Append a message to the agent's session without queuing or waking it.
+
+        For a notice that has to be in the agent's history before its next turn
+        but must not start one: a resumed run's re-resolved scope, staged for a
+        child whose loop respawns parked and is only woken by a later follow-up.
+
+        Nothing here touches the agent's status, mailbox, pending count or wake
+        flag, so a parked agent stays parked and spends nothing. The write goes
+        through the same SQLite-backed session the SDK replays, so it outlives
+        this process and is still there when the child is respawned later.
+        """
+        async with self._lock:
+            runtime = self.runtimes.get(agent_id)
+            session = runtime.session if runtime is not None else None
+        if session is None:
+            return False
+        try:
+            async with session_write_lock(session):
+                await session.add_items([self._message_to_session_item(message)])
+        except Exception:
+            logger.exception("failed to stage a message in the session of %s", agent_id)
+            return False
+        return True
+
     async def consume_pending(
         self,
         agent_id: str,

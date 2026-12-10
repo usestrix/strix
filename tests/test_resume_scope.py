@@ -230,7 +230,6 @@ async def test_a_terminal_root_still_gets_the_new_scope() -> None:
     await coordinator.register("child", "Child", parent_id="root", task="sub")
     await coordinator.set_status("root", "completed")
     await coordinator.set_status("child", "completed")
-
     delivered = await runner.deliver_resume_scope(
         coordinator, {"resume_scope_instruction": "Base reference: HEAD"}, root_id="root"
     )
@@ -265,3 +264,40 @@ def test_an_explicit_diff_resume_refuses_a_source_it_cannot_diff(
 
     assert exit_info.value.code == 2
     assert str(plain) in capsys.readouterr().err
+
+
+class _RecordingSession:
+    """The slice of a sandbox SDK session that staging touches."""
+
+    def __init__(self) -> None:
+        self.items: list[object] = []
+
+    async def add_items(self, items: list[object]) -> None:
+        self.items.extend(items)
+
+
+async def test_a_finished_child_gets_the_scope_staged_without_waking() -> None:
+    """A parked child must be left parked: no status change, no wake, no mailbox entry."""
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "Root Agent", parent_id=None, task="scan")
+    await coordinator.register("child", "Child", parent_id="root", task="sub")
+    session = _RecordingSession()
+    await coordinator.attach_runtime("child", session=session)  # type: ignore[arg-type]
+    await coordinator.set_status("child", "completed")
+    runtime = coordinator.runtimes["child"]
+    runtime.wake.clear()
+
+    delivered = await runner.deliver_resume_scope(
+        coordinator, {"resume_scope_instruction": "Base reference: HEAD"}, root_id="root"
+    )
+
+    assert delivered == 1
+    # Parked, not woken: nothing queued, nothing started, nothing to spend.
+    assert coordinator.statuses["child"] == "completed"
+    assert runtime.mailbox == []
+    assert runtime.wake.is_set() is False
+    assert runtime.task is None
+    assert coordinator.pending_counts.get("child") in (None, 0)
+    # And the notice is in its session, ahead of whatever follow-up wakes it.
+    assert len(session.items) == 1
+    assert "Base reference: HEAD" in str(session.items[0])
