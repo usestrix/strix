@@ -425,3 +425,27 @@ async def test_a_headless_respawn_leaves_a_finished_child_alone(
     assert runtime.task is None
     assert runtime.mailbox == []
     assert runtime.wake.is_set() is False
+
+
+async def test_a_deferred_notice_survives_a_saved_run() -> None:
+    """A parked child that never drains must not lose the scope the run records."""
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "Root Agent", parent_id=None, task="scan")
+    await coordinator.register("done", "Done", parent_id="root", task="sub")
+    # Queued before the resume, and the notice held for the drain that never came.
+    coordinator.runtimes["done"].mailbox.append(
+        {"from": "system", "type": "scope_change", "content": "Base reference: origin/main"}
+    )
+    await coordinator.defer_notice("done", SCOPE_NOTICE)
+
+    resumed = AgentCoordinator()
+    await resumed.restore(await coordinator.snapshot())
+    session = _RecordingSession()
+    await resumed.attach_runtime("done", session=session)  # type: ignore[arg-type]
+
+    await resumed.consume_pending("done")
+
+    replayed = [str(item) for item in session.items]
+    assert len(replayed) == 2
+    assert "origin/main" in replayed[0]
+    assert "Base reference: HEAD" in replayed[1]

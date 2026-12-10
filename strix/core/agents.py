@@ -776,6 +776,13 @@ class AgentCoordinator:
                     for aid, runtime in self.runtimes.items()
                     if runtime.mailbox
                 },
+                # A parked child may never drain before the run is saved and
+                # exits, and the notice exists nowhere else.
+                "deferred_notices": {
+                    aid: [dict(m) for m in runtime.deferred_notices]
+                    for aid, runtime in self.runtimes.items()
+                    if runtime.deferred_notices
+                },
                 "errors": dict(self.errors),
                 "budget_stopped": self._budget_stopped,
                 "reserve_stopped": self._reserve_stopped,
@@ -803,6 +810,12 @@ class AgentCoordinator:
                     if isinstance(msgs, list):
                         runtime = self.runtimes.setdefault(aid, AgentRuntime())
                         runtime.mailbox = [dict(m) for m in msgs if isinstance(m, dict)]
+            deferred = snap.get("deferred_notices", {})
+            if isinstance(deferred, dict):
+                for aid, notices in deferred.items():
+                    if isinstance(notices, list):
+                        runtime = self.runtimes.setdefault(aid, AgentRuntime())
+                        runtime.deferred_notices = [dict(m) for m in notices if isinstance(m, dict)]
             self._budget_stopped = bool(snap.get("budget_stopped", False))
             self._reserve_stopped = bool(snap.get("reserve_stopped", False))
             self._budget_paused = bool(snap.get("budget_paused", False))
