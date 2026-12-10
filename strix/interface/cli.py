@@ -17,6 +17,7 @@ from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.agents import AgentCoordinator
 from strix.core.runner import run_strix_scan
 from strix.report.state import ReportState, set_global_report_state
+from strix.report.usage import unpriced_budget_warning
 from strix.runtime import session_manager
 
 from .utils import (
@@ -85,6 +86,20 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
     console.print()
 
     scan_mode = getattr(args, "scan_mode", "deep")
+    budget_warning = unpriced_budget_warning(
+        load_settings().llm.model, getattr(args, "max_budget_usd", None)
+    )
+    if budget_warning:
+        console.print()
+        console.print(
+            Panel(
+                Text(budget_warning, style="#f59e0b"),
+                title="[bold #f59e0b]Budget cap",
+                title_align="left",
+                border_style="#f59e0b",
+                padding=(0, 2),
+            )
+        )
 
     scan_config: dict[str, Any] = {
         "scan_id": args.run_name,
@@ -100,6 +115,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         "skills": list(getattr(args, "skills", None) or []),
         "diff_base": getattr(args, "diff_base", None),
         "resume_instruction": getattr(args, "user_explicit_instruction", None) or "",
+        "budget_warning": budget_warning,
     }
 
     report_state = ReportState(args.run_name)
@@ -287,6 +303,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
                 final_report_text,
                 "\n\n",
                 report_state.final_scan_result,
+                *(("\n\n", Text(budget_warning, style="#f59e0b")) if budget_warning else ()),
             ),
             title="[bold white]STRIX",
             title_align="left",
