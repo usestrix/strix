@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -14,8 +16,26 @@ from strix.core.action_approvals import (
     _prompts,
 )
 from strix.core.host_scope import HostScope, HostScopeError, host_from_target
-from strix.core.inputs import ALLOWED_HOSTS_ENV, build_host_scope
+from strix.core.inputs import (
+    ALLOWED_HOSTS_ENV,
+    build_host_scope,
+    normalize_allowed_hosts,
+    restore_allowed_hosts,
+)
+from strix.core.runner import _require_enforceable_scope
+from strix.interface import scan_setup
+from strix.interface.tui.runtime import build_interactive_scan_config
+from strix.report.writer import read_run_record, write_run_record
+from strix.runtime.session_manager import (
+    _caido_ports,
+    _container_proxy_url,
+    _sandbox_environment,
+)
 from strix.tools.proxy.tools import _host_scope, _scope_block
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _scan(target: str, **extra: object) -> dict[str, object]:
@@ -241,3 +261,153 @@ def test_the_replay_gate_is_inert_without_a_scope() -> None:
 
     assert _host_scope(_Ctx({})) is None  # type: ignore[arg-type]
     assert _host_scope(_Ctx({"host_scope": "not-a-scope"})) is None  # type: ignore[arg-type]
+
+
+# -- the scope survives every path that carries it ------------------------
+#
+# Each test below states the property a review finding named, feeds the input
+# shape it described, and asserts the scope that comes out the other side.
+
+
+def test_a_command_line_scope_round_trips_through_the_run_record() -> None:
+    # What --allowed-hosts produces on the command line is a string, including
+    # the empty string for the bare flag. Whatever is stored must read back as
+    # the same scope.
+    for supplied, expected in [
+        ("app.acme.test,api.acme.test", ["app.acme.test", "api.acme.test"]),
+        ("", []),
+        ("app.acme.test", ["app.acme.test"]),
+        (["app.acme.test"], ["app.acme.test"]),
+    ]:
+        stored = normalize_allowed_hosts(supplied)
+        assert stored == expected
+        assert restore_allowed_hosts({"allowed_hosts": stored}) == expected
+        # A record written by an older version holds the raw string form.
+        assert restore_allowed_hosts({"allowed_hosts": supplied}) == expected
+
+
+def test_a_resumed_run_rebuilds_the_same_scope_it_was_started_with(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(ALLOWED_HOSTS_ENV, raising=False)
+    for supplied in ["app.acme.test,api.acme.test", ""]:
+        started = build_host_scope(_scan("https://app.acme.test/", allowed_hosts=supplied))
+        assert started is not None
+        resumed = build_host_scope(
+            _scan(
+                "https://app.acme.test/",
+                allowed_hosts=restore_allowed_hosts(
+                    {"allowed_hosts": normalize_allowed_hosts(supplied)},
+                ),
+            ),
+        )
+        assert resumed is not None, f"resume dropped the scope supplied as {supplied!r}"
+        assert resumed == started
+
+
+def test_a_record_without_the_field_resumes_unscoped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(ALLOWED_HOSTS_ENV, raising=False)
+    assert restore_allowed_hosts({}) is None
+    assert restore_allowed_hosts({"allowed_hosts": None}) is None
+
+
+def test_a_scope_added_on_resume_is_kept_for_the_next_resume(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(scan_setup, "run_dir_for", lambda _name: tmp_path)
+    # What an unscoped first run records.
+    write_run_record(
+        tmp_path,
+        {"run_id": "r1", "run_name": "r1", "status": "running", "allowed_hosts": None},
+    )
+
+    # First resume supplies the scope on the command line.
+    scan_setup.prepare_run(argparse.Namespace(resume="r1", allowed_hosts="app.acme.test"))
+    assert read_run_record(tmp_path)["allowed_hosts"] == ["app.acme.test"]
+
+    # Second resume supplies nothing: load_resume_state restored the recorded
+    # scope, and it is left as it is.
+    scan_setup.prepare_run(argparse.Namespace(resume="r1", allowed_hosts=["app.acme.test"]))
+    assert read_run_record(tmp_path)["allowed_hosts"] == ["app.acme.test"]
+
+    # The other recorded fields are untouched.
+    assert read_run_record(tmp_path)["status"] == "running"
+
+
+def test_a_resume_without_a_scope_does_not_erase_a_recorded_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(scan_setup, "run_dir_for", lambda _name: tmp_path)
+    write_run_record(tmp_path, {"run_id": "r1", "allowed_hosts": ["app.acme.test"]})
+    # args.allowed_hosts here is what load_resume_state restored, so it is the
+    # recorded scope, not None.
+    scan_setup.prepare_run(argparse.Namespace(resume="r1", allowed_hosts=["app.acme.test"]))
+    assert read_run_record(tmp_path)["allowed_hosts"] == ["app.acme.test"]
+
+
+def test_the_interactive_config_carries_the_host_allowlist() -> None:
+    def _args(allowed_hosts: object) -> argparse.Namespace:
+        return argparse.Namespace(
+            run_name="interactive-run",
+            targets_info=[
+                {"type": "web_application", "details": {"target_url": "https://app.acme.test/"}},
+            ],
+            instruction=None,
+            diff_scope=None,
+            scan_mode="deep",
+            local_sources=None,
+            scope_mode="auto",
+            diff_base=None,
+            user_explicit_instruction="",
+            allowed_hosts=allowed_hosts,
+        )
+
+    explicit = build_interactive_scan_config(_args("app.acme.test"))
+    assert explicit["non_interactive"] is False
+    assert explicit["allowed_hosts"] == ["app.acme.test"]
+    scope = build_host_scope(explicit)
+    assert scope is not None
+    assert scope.allows_host("app.acme.test")
+    assert not scope.allows_host("evil.example")
+
+    bare = build_interactive_scan_config(_args(""))
+    assert bare["allowed_hosts"] == []
+    derived = build_host_scope(bare)
+    assert derived is not None
+    assert derived.allows_host("app.acme.test")
+
+    unscoped = build_interactive_scan_config(_args(None))
+    assert unscoped["allowed_hosts"] is None
+    assert build_host_scope(unscoped) is None
+
+
+def test_a_scope_is_refused_when_the_proxy_cannot_enforce_it() -> None:
+    scope = HostScope.parse(["app.acme.test"])
+    with pytest.raises(ValueError, match="proxy"):
+        _require_enforceable_scope(scope, proxy=False)
+    # With the proxy on, or with no scope at all, there is nothing to refuse.
+    assert _require_enforceable_scope(scope, proxy=True) is None
+    assert _require_enforceable_scope(None, proxy=False) is None
+
+
+def test_the_sandbox_proxy_env_names_the_guard_not_caido() -> None:
+    scope = HostScope.parse(["app.acme.test"])
+    caido_port, exposed = _caido_ports(proxy=True, host_scope=scope)
+    guard_url = _container_proxy_url()
+    # A scoped run moves Caido to its private port and puts the guard in front.
+    assert guard_url == "http://127.0.0.1:48080"
+    assert caido_port == 48082
+    assert 48080 in exposed
+    assert caido_port in exposed
+
+    # This is the environment the sandbox manifest hands every process, so these
+    # are the values a shell's HTTP client actually picks up.
+    env = _sandbox_environment(proxy=True)
+    for var in ("http_proxy", "https_proxy", "ALL_PROXY"):
+        assert env[var] == guard_url, f"{var} points at Caido instead of the guard"
+
+    # An unscoped run is unchanged: one port, Caido's own, named by the env.
+    plain_port, plain_exposed = _caido_ports(proxy=True, host_scope=None)
+    assert plain_port == 48080
+    assert plain_exposed == (48080,)
+    assert _sandbox_environment(proxy=True)["http_proxy"] == "http://127.0.0.1:48080"

@@ -10,6 +10,7 @@ from typing import cast
 
 from strix.config import apply_config_override
 from strix.config.settings import DEFAULT_MAX_TURNS
+from strix.core.inputs import restore_allowed_hosts
 from strix.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
 from strix.interface.scan_setup import attach_workspace_mount, build_targets_info
 from strix.interface.update_check import self_update
@@ -598,11 +599,14 @@ def load_resume_state(args: argparse.Namespace) -> None:
     if persisted_scan_mode and args.scan_mode == "deep":
         args.scan_mode = persisted_scan_mode
     # A resumed run keeps the host scope it was started with: dropping it would
-    # widen the run between the two invocations without anyone asking.
+    # widen the run between the two invocations without anyone asking. Both
+    # stored spellings are accepted, including the empty list the bare flag
+    # records, because a scope supplied as "a.com,b.com" and one supplied as
+    # the flag alone must both come back as the same scope.
     if getattr(args, "allowed_hosts", None) is None:
-        persisted_hosts = state.get("allowed_hosts")
-        if isinstance(persisted_hosts, list):
-            args.allowed_hosts = [str(host) for host in persisted_hosts]
+        restored_hosts = restore_allowed_hosts(state)
+        if restored_hosts is not None:
+            args.allowed_hosts = restored_hosts
     agents_path = runtime_state_dir(run_dir) / "agents.json"
     if not agents_path.exists():
         raise ResumeError(

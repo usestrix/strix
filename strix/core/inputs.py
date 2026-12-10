@@ -233,6 +233,32 @@ ALLOWED_HOSTS_ENV = "STRIX_ALLOWED_HOSTS"
 DERIVE_FROM_TARGETS = "targets"
 
 
+def normalize_allowed_hosts(value: object) -> list[str] | None:
+    """The one stored form of a host allowlist: ``None``, ``[]``, or hosts.
+
+    ``None`` means the run enforces no scope. An empty list is the bare
+    ``--allowed-hosts`` flag, which means "the hosts of this run's targets". A
+    list of hosts is an explicit scope. The command line hands this in as a
+    string and ``run.json`` round-trips it, so both spellings are folded here
+    rather than at each call site.
+    """
+    if value is None:
+        return None
+    raw = value if isinstance(value, (list, tuple)) else str(value).split(",")
+    return [str(item).strip() for item in raw if str(item).strip()]
+
+
+def restore_allowed_hosts(state: dict[str, Any]) -> list[str] | None:
+    """The scope a resumed run should enforce, from its recorded run.json.
+
+    A record written before this field existed has none, which leaves the
+    resume exactly as it was.
+    """
+    if "allowed_hosts" not in state:
+        return None
+    return normalize_allowed_hosts(state.get("allowed_hosts"))
+
+
 def build_host_scope(scan_config: dict[str, Any]) -> HostScope | None:
     """The host scope this run enforces, or ``None`` when it was not asked for.
 
@@ -249,10 +275,9 @@ def build_host_scope(scan_config: dict[str, Any]) -> HostScope | None:
     requested: object = scan_config.get("allowed_hosts")
     if requested is None:
         requested = os.environ.get(ALLOWED_HOSTS_ENV) or None
-    if requested is None:
+    entries = normalize_allowed_hosts(requested)
+    if entries is None:
         return None
-    raw = requested if isinstance(requested, (list, tuple)) else str(requested).split(",")
-    entries = [str(item).strip() for item in raw if str(item).strip()]
     if not entries or entries == [DERIVE_FROM_TARGETS]:
         # Only targets that name a host to test authorize a host. A repository,
         # a local tree and an API spec file are code, not an endpoint: a spec's

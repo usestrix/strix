@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agents.sandbox.entries import BaseEntry, LocalDir
-from agents.sandbox.manifest import Environment, Manifest
+from agents.sandbox.manifest import EnvEntry, Environment, EnvValue, Manifest
 
 from strix.config import load_settings
 from strix.runtime.backends import backend_supports_bind_mounts, get_backend
@@ -84,13 +84,40 @@ def _caido_ports(*, proxy: bool, host_scope: HostScope | None) -> tuple[int, tup
     return caido_port, (_CONTAINER_CAIDO_PORT, caido_port)
 
 
-def _proxy_env(caido_url: str, *, enabled: bool) -> dict[str, str]:
+def _container_proxy_url() -> str:
+    """The URL the sandbox's proxy environment must name.
+
+    Always the guard's port. With no host scope nothing listens in front of
+    Caido and the guard is not started, so that port is Caido's own and the
+    value is unchanged. With a scope the guard owns the port and Caido moves to
+    ``PRIVATE_CAIDO_PORT`` behind it, so naming Caido here would route the
+    sandbox's HTTP(S) traffic around the guard entirely.
+    """
+    return f"http://127.0.0.1:{_CONTAINER_CAIDO_PORT}"
+
+
+def _sandbox_environment(*, proxy: bool) -> dict[str, str | EnvValue | EnvEntry]:
+    """The environment every sandbox process starts with.
+
+    ``http_proxy`` and friends name the guard's port, never Caido's: a scoped
+    run's HTTP(S) traffic has to pass the destination check, and naming Caido's
+    private port here would hand the sandbox a route around it.
+    """
+    return {
+        "PYTHONUNBUFFERED": "1",
+        "HOST_GATEWAY": "host.docker.internal",
+        **_host_identity_env(),
+        **_proxy_env(_container_proxy_url(), enabled=proxy),
+    }
+
+
+def _proxy_env(proxy_url: str, *, enabled: bool) -> dict[str, str]:
     if not enabled:
         return {_DISABLE_PROXY_ENV: "1"}
     return {
-        "http_proxy": caido_url,
-        "https_proxy": caido_url,
-        "ALL_PROXY": caido_url,
+        "http_proxy": proxy_url,
+        "https_proxy": proxy_url,
+        "ALL_PROXY": proxy_url,
         "NO_PROXY": "localhost,127.0.0.1",
     }
 
@@ -417,17 +444,13 @@ async def create_or_reuse(
     # agent-browser CDP daemon's localhost traffic from looping back
     # through Caido.
     caido_port, exposed_ports = _caido_ports(proxy=proxy, host_scope=host_scope)
+    # Caido's own address inside the container. With a scope it is the private
+    # port behind the guard, so it serves bootstrap and guest login only: the
+    # proxy environment points at the guard (see ``_sandbox_environment``).
     container_caido_url = f"http://127.0.0.1:{caido_port}"
     manifest = Manifest(
         entries=entries,
-        environment=Environment(
-            value={
-                "PYTHONUNBUFFERED": "1",
-                "HOST_GATEWAY": "host.docker.internal",
-                **_host_identity_env(),
-                **_proxy_env(container_caido_url, enabled=proxy),
-            },
-        ),
+        environment=Environment(value=_sandbox_environment(proxy=proxy)),
     )
 
     logger.info(

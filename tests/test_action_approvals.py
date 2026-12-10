@@ -32,6 +32,7 @@ from strix.core.action_approvals import (
     build_execution_facts,
 )
 from strix.core.agents import AgentCoordinator
+from strix.core.host_scope import HostScope
 from strix.tools.mcp.agent_tools import call_mcp
 from strix.tools.proxy import caido_api
 from strix.tools.proxy import tools as proxy_tools
@@ -1655,7 +1656,6 @@ async def test_judge_retries_when_provider_suggests_it(monkeypatch: pytest.Monke
 @pytest.mark.asyncio
 async def test_a_run_with_a_host_scope_tells_the_judge_it_is_enforced() -> None:
     """The positive case: the state says enforcement is on, and the judge sees it."""
-    from strix.core.host_scope import HostScope
 
     requests: list[dict[str, Any]] = []
 

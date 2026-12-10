@@ -265,6 +265,7 @@ def prepare_run(args: argparse.Namespace) -> None:
     args.run_name = args.resume or generate_run_name(args.targets_info)
 
     if args.resume:
+        _persist_resumed_allowed_hosts(args)
         return
 
     for target_info in args.targets_info:
@@ -330,7 +331,32 @@ def telemetry_start(args: argparse.Namespace) -> None:
     scarf.start(**kwargs)
 
 
+def _persist_resumed_allowed_hosts(args: argparse.Namespace) -> None:
+    """Keep the run record's host scope equal to what this resume enforces.
+
+    A resume skips :func:`_persist_run_record`, so without this an explicit
+    ``--allowed-hosts`` given on ``--resume`` would reach the sandbox and then be
+    forgotten: the next resume, with no flag and no environment value, would
+    rebuild no scope at all. Only the scope field is rewritten; every other
+    recorded field is left as the earlier run wrote it.
+    """
+    from strix.core.inputs import normalize_allowed_hosts
+    from strix.report.writer import read_run_record, write_run_record
+
+    run_dir = run_dir_for(args.run_name)
+    try:
+        run_record = read_run_record(run_dir)
+    except (RuntimeError, TypeError):
+        return
+    effective_hosts = normalize_allowed_hosts(getattr(args, "allowed_hosts", None))
+    if run_record.get("allowed_hosts") == effective_hosts:
+        return
+    run_record["allowed_hosts"] = effective_hosts
+    write_run_record(run_dir, run_record)
+
+
 def _persist_run_record(args: argparse.Namespace) -> None:
+    from strix.core.inputs import normalize_allowed_hosts
     from strix.report.writer import write_run_record
 
     run_dir = run_dir_for(args.run_name)
@@ -359,6 +385,9 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "scope_mode": args.scope_mode,
         "diff_base": args.diff_base,
         # Persisted so --resume enforces the same host scope the run started with.
-        "allowed_hosts": getattr(args, "allowed_hosts", None),
+        # Normalized so a resumed run reads back the same scope it was started
+        # with, whether it came in as "a.com,b.com", as a list, or as the bare
+        # flag (which records the empty list: "derive from the targets").
+        "allowed_hosts": normalize_allowed_hosts(getattr(args, "allowed_hosts", None)),
     }
     write_run_record(run_dir, run_record)
