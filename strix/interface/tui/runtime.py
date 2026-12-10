@@ -38,6 +38,7 @@ from strix.interface.tui.sidecar import (
 )
 from strix.interface.utils import read_workspace_files
 from strix.report.state import ReportState, set_global_report_state
+from strix.report.usage import unpriced_budget_warning
 from strix.telemetry import report_error, set_scan_phase
 from strix.utils.resource_paths import get_strix_resource_path
 
@@ -121,6 +122,11 @@ class GoTuiRuntime:
             "resume_instruction": self.args.user_explicit_instruction or "",
             "workspace_mount": getattr(self.args, "workspace_mount", None) or "",
             "workspace_subdir": getattr(self.args, "workspace_subdir", None) or "",
+            # The TUI builds its own scan config, so a field the CLI sets has to
+            # be set here too or the run record differs by entry point.
+            "budget_warning": unpriced_budget_warning(
+                load_settings().llm.model, getattr(self.args, "max_budget_usd", None)
+            ),
         }
         self.report_state = ReportState(self.scan_config["run_name"])
         self.report_state.hydrate_from_run_dir()
