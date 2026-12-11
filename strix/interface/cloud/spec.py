@@ -11,7 +11,8 @@ from argparse import SUPPRESS
 from dataclasses import dataclass
 
 
-CONTAINER_SCAN_PATH = "/containers/images/{imageId}/scans"
+CONTAINER_IMAGES_PATH = "/containers/images"
+CONTAINER_SCAN_PATH = CONTAINER_IMAGES_PATH + "/{imageId}/scans"
 
 
 @dataclass(frozen=True)
@@ -117,10 +118,12 @@ _GIT_TOKEN_BODY = (
 
 SPEC: dict[str, dict[str, Cmd]] = {
     "containers": {
+        "images list": Cmd("GET", CONTAINER_IMAGES_PATH, "List tracked container images."),
         "scan": Cmd(
             "POST",
             CONTAINER_SCAN_PATH,
-            "Scan an image in a connected container registry.",
+            "Scan a tracked container image by ID or repository name. "
+            "If you omit --tag and --digest, Strix uses the stored tag or digest.",
             body=(
                 P("digest", help="Scan this exact image digest."),
                 P("tag", help="Resolve and scan this image tag."),
