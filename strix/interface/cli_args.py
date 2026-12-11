@@ -17,6 +17,7 @@ from strix.interface.utils import (
     check_mountable_dir,
     collect_local_sources,
     resolve_workspace_files,
+    restore_staged_api_specs,
     validate_config_file,
 )
 from strix.report.runs import list_run_summaries
@@ -549,6 +550,13 @@ def load_resume_state(args: argparse.Namespace) -> None:
     if not getattr(args, "user_instruction", None):
         args.user_instruction = state.get("user_instruction") or None
     args.local_sources = collect_local_sources(args.targets_info)
+    # A fresh run stages its API specs into the run's own directory; the resume
+    # path has to place those staged copies again or the sandbox gets nothing
+    # while the targets still point at /workspace/api-specs.
+    try:
+        args.local_sources.extend(restore_staged_api_specs(args.targets_info, args.resume))
+    except ValueError as exc:
+        raise ResumeError(f"--resume {args.resume}: {exc}") from exc
     # Remount the workspace the run was started with. The user already confirmed
     # this directory, so the target mount guard does not apply to it; it only has
     # to still be there.
