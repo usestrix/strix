@@ -323,6 +323,66 @@ async def test_unknown_tool_calls_are_returned_to_the_model(
 
 
 @pytest.mark.asyncio
+async def test_a_sub_agent_model_runs_a_child_at_the_effort_it_was_given(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    _patch_engine_scaffold(monkeypatch, tmp_path, {})
+    llm = cast("Any", runner).load_settings().llm
+    llm.effort_models = ["openai/low", "openai/high"]
+    llm.api_type = llm.api_base = None
+    spawned: list[dict[str, Any]] = []
+
+    async def _start_child_agent(**kwargs: Any) -> dict[str, Any]:
+        spawned.append(kwargs)
+        return {"success": True}
+
+    async def _spawn_then_stop(*_args: Any, **kwargs: Any) -> None:
+        spawn = kwargs["context"]["spawn_child_agent"]
+        await spawn(name="Recon", effort=2)
+        await spawn(name="Recon twin", effort=2, model="openai/twin")
+        with pytest.raises(ValueError, match="not one of the sub-agent models"):
+            await spawn(name="Recon", effort=2, model="openai/other")
+        raise _make_rate_limit_error()
+
+    monkeypatch.setattr(runner, "start_child_agent", _start_child_agent)
+    monkeypatch.setattr(runner, "run_agent_loop", _spawn_then_stop)
+
+    await runner.run_strix_scan(
+        scan_config={"targets": [], "scan_mode": "deep"},
+        scan_id="scan-subagent-models",
+        image="img",
+        coordinator=AgentCoordinator(),
+        subagent_models=["openai/twin"],
+    )
+
+    assert [(call["model"], call["effort"]) for call in spawned] == [
+        ("openai/high", 2),
+        ("openai/twin", 2),
+    ]
+    assert set(spawned[0]["child_models"]) == {"openai/low", "openai/high", "openai/twin"}
+
+
+@pytest.mark.asyncio
+async def test_a_sub_agent_model_on_another_provider_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    _patch_engine_scaffold(monkeypatch, tmp_path, {})
+    llm = cast("Any", runner).load_settings().llm
+    llm.api_type = llm.api_base = None
+
+    with pytest.raises(ValueError, match="anthropic/claude-x is on a different provider"):
+        await runner.run_strix_scan(
+            scan_config={"targets": [], "scan_mode": "deep"},
+            scan_id="scan-subagent-models",
+            image="img",
+            coordinator=AgentCoordinator(),
+            subagent_models=["anthropic/claude-x"],
+        )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("effort_models", "effort_levels", "models", "built"),
     [
