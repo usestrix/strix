@@ -14,6 +14,7 @@ from typing import Any
 
 from agents import RunContextWrapper, function_tool
 
+from strix.tools.caller import caller_identity
 from strix.tools.nullish import clean_optional
 
 
@@ -27,21 +28,6 @@ _DEFAULT_CONTENT_PREVIEW_CHARS = 280
 _NOTE_ID_GENERATION_ATTEMPTS = 1024
 
 _notes_path: Path | None = None
-
-
-def _caller_identity(ctx: RunContextWrapper) -> tuple[str | None, str | None]:
-    """Return the (agent_id, agent_name) of the agent invoking this tool."""
-    inner = ctx.context if isinstance(ctx.context, dict) else {}
-    raw_agent_id = inner.get("agent_id")
-    agent_id = raw_agent_id if isinstance(raw_agent_id, str) else None
-    agent_name: str | None = None
-    coordinator = inner.get("coordinator")
-    if agent_id is not None and coordinator is not None:
-        names = getattr(coordinator, "names", {})
-        if isinstance(names, dict):
-            raw_agent_name = names.get(agent_id)
-            agent_name = raw_agent_name if isinstance(raw_agent_name, str) else None
-    return agent_id, agent_name
 
 
 def _generate_note_id() -> str | None:
@@ -380,7 +366,7 @@ async def create_note(
         category: One of the categories above. Default ``"general"``.
         tags: Optional free-form tags.
     """
-    agent_id, agent_name = _caller_identity(ctx)
+    agent_id, agent_name = caller_identity(ctx)
     return json.dumps(
         await asyncio.to_thread(
             _create_note_impl, title, content, category, tags, agent_id, agent_name
@@ -419,7 +405,7 @@ async def list_notes(
         include_content: When False (default) entries have a preview;
             when True the full ``content`` is included.
     """
-    caller_agent_id, _ = _caller_identity(ctx)
+    caller_agent_id, _ = caller_identity(ctx)
     return json.dumps(
         await asyncio.to_thread(
             _list_notes_impl,
@@ -441,7 +427,7 @@ async def get_note(ctx: RunContextWrapper, note_id: str) -> str:
     Args:
         note_id: Note id from ``create_note`` or a ``list_notes`` entry.
     """
-    caller_agent_id, _ = _caller_identity(ctx)
+    caller_agent_id, _ = caller_identity(ctx)
     return json.dumps(
         await asyncio.to_thread(_get_note_impl, note_id, caller_agent_id),
         ensure_ascii=False,

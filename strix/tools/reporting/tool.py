@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from agents import RunContextWrapper, function_tool
 
+from strix.tools.caller import caller_identity
 from strix.tools.nullish import clean_optional
 from strix.tools.proxy.tools import existing_request_ids
 
@@ -984,21 +985,6 @@ async def _do_create(
         }
 
 
-def _caller_identity(ctx: RunContextWrapper) -> tuple[str | None, str | None]:
-    """Return the (agent_id, agent_name) of the agent invoking this tool."""
-    inner = ctx.context if isinstance(ctx.context, dict) else {}
-    raw_agent_id = inner.get("agent_id")
-    agent_id = raw_agent_id if isinstance(raw_agent_id, str) else None
-    agent_name: str | None = None
-    coordinator = inner.get("coordinator")
-    if agent_id is not None and coordinator is not None:
-        names = getattr(coordinator, "names", {})
-        if isinstance(names, dict):
-            raw_agent_name = names.get(agent_id)
-            agent_name = raw_agent_name if isinstance(raw_agent_name, str) else None
-    return agent_id, agent_name
-
-
 @function_tool(timeout=180, strict_mode=False)
 async def create_vulnerability_report(
     ctx: RunContextWrapper,
@@ -1448,7 +1434,7 @@ async def create_vulnerability_report(
             default=str,
         )
 
-    agent_id, agent_name = _caller_identity(ctx)
+    agent_id, agent_name = caller_identity(ctx)
 
     result = await _do_create(
         title=title,
@@ -1638,7 +1624,7 @@ async def update_vulnerability_report(
             default=str,
         )
 
-    agent_id, agent_name = _caller_identity(ctx)
+    agent_id, agent_name = caller_identity(ctx)
     result = await asyncio.to_thread(
         _do_update,
         report_id=report_id,
@@ -1681,7 +1667,7 @@ async def delete_vulnerability_report(
         delete_reason: What disproved the finding, in one or two
             sentences.
     """
-    agent_id, agent_name = _caller_identity(ctx)
+    agent_id, agent_name = caller_identity(ctx)
     result = await asyncio.to_thread(
         _do_delete,
         report_id=report_id,
@@ -2301,7 +2287,7 @@ async def create_dependency_report(
             this text next to the adjusted score, so an adjustment
             without it is discarded.
     """
-    agent_id, agent_name = _caller_identity(ctx)
+    agent_id, agent_name = caller_identity(ctx)
 
     result = await _do_create_dependency(
         title=title,
@@ -2580,7 +2566,7 @@ async def list_reports(
         include_details: When False (default) entries are compact; when
             True full report bodies are returned.
     """
-    caller_agent_id, _ = _caller_identity(ctx)
+    caller_agent_id, _ = caller_identity(ctx)
     return json.dumps(
         await _run_report_reader(
             _do_list_reports,
@@ -2612,7 +2598,7 @@ async def get_report(ctx: RunContextWrapper, report_id: str) -> str:
             ``create_vulnerability_report`` / ``create_dependency_report``
             response (format ``vuln-NNNN``).
     """
-    caller_agent_id, _ = _caller_identity(ctx)
+    caller_agent_id, _ = caller_identity(ctx)
     return json.dumps(
         await _run_report_reader(_do_get_report, report_id, caller_agent_id),
         ensure_ascii=False,

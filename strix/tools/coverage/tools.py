@@ -27,6 +27,8 @@ from typing import Any
 
 from agents import RunContextWrapper, function_tool
 
+from strix.tools.caller import caller_identity
+
 
 logger = logging.getLogger(__name__)
 
@@ -46,21 +48,6 @@ VALID_OUTCOMES: tuple[str, ...] = (
 )
 
 _OUTCOMES_REQUIRING_EVIDENCE = frozenset({"ruled_out", "not_applicable", "needs_follow_up"})
-
-
-def _caller_identity(ctx: RunContextWrapper) -> tuple[str | None, str | None]:
-    """Return the (agent_id, agent_name) of the agent invoking this tool."""
-    inner = ctx.context if isinstance(ctx.context, dict) else {}
-    raw_agent_id = inner.get("agent_id")
-    agent_id = raw_agent_id if isinstance(raw_agent_id, str) else None
-    agent_name: str | None = None
-    coordinator = inner.get("coordinator")
-    if agent_id is not None and coordinator is not None:
-        names = getattr(coordinator, "names", {})
-        if isinstance(names, dict):
-            raw_agent_name = names.get(agent_id)
-            agent_name = raw_agent_name if isinstance(raw_agent_name, str) else None
-    return agent_id, agent_name
 
 
 def _generate_entry_id() -> str | None:
@@ -436,7 +423,7 @@ async def record_coverage(
             otherwise. Keep it to a sentence or two — name the control,
             the test performed, or the missing piece.
     """
-    agent_id, agent_name = _caller_identity(ctx)
+    agent_id, agent_name = caller_identity(ctx)
     result = await asyncio.to_thread(
         _record_impl,
         surface=surface,
@@ -491,7 +478,7 @@ async def update_coverage(
             changed, not just what you concluded — the reader needs to
             know why this closed differently the second time.
     """
-    agent_id, agent_name = _caller_identity(ctx)
+    agent_id, agent_name = caller_identity(ctx)
     result = await asyncio.to_thread(
         _update_impl,
         entry_id=entry_id,
@@ -528,7 +515,7 @@ async def list_coverage(
         surface: Optional case-insensitive substring filter on the
             surface name.
     """
-    caller_agent_id, _ = _caller_identity(ctx)
+    caller_agent_id, _ = caller_identity(ctx)
     result = await asyncio.to_thread(
         _list_impl, outcome=outcome, surface=surface, caller_agent_id=caller_agent_id
     )
