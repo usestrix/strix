@@ -316,6 +316,24 @@ def attach_workspace_mount(args: argparse.Namespace) -> None:
     args.local_sources = local_sources
 
 
+def build_scan_config(args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        "scan_id": args.run_name,
+        "targets": args.targets_info,
+        "user_instructions": args.instruction or "",
+        "run_name": args.run_name,
+        "diff_scope": getattr(args, "diff_scope", {"active": False}),
+        "scan_mode": getattr(args, "scan_mode", "deep"),
+        "non_interactive": bool(getattr(args, "non_interactive", False)),
+        "local_sources": getattr(args, "local_sources", None) or [],
+        "workspace_files": getattr(args, "workspace_files", None) or [],
+        "scope_mode": getattr(args, "scope_mode", "auto"),
+        "skills": list(getattr(args, "skills", None) or []),
+        "diff_base": getattr(args, "diff_base", None),
+        "resume_instruction": getattr(args, "user_explicit_instruction", None) or "",
+    }
+
+
 def telemetry_start(args: argparse.Namespace) -> None:
     model = load_settings().llm.model
     kwargs = {
