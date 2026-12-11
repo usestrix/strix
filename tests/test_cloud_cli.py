@@ -643,6 +643,9 @@ def test_container_scan_wait_and_gate(
         if path == "/vulnerabilities":
             assert kwargs["query"] == {"finding_type": "dependency", "limit": 1}
             return FakeResponse(payload={"vulnerabilities": []})
+        if path == "/scans":
+            assert kwargs["query"] == {"limit": 1}
+            return FakeResponse(payload={"scans": []})
         if method == "POST":
             return FakeResponse(202, {"scan": {"id": "snapshot-1"}, "scan_id": "scan-1"})
         if path == "/scans/scan-1":
@@ -671,8 +674,10 @@ def test_container_scan_wait_and_gate(
     monkeypatch.setattr(http, "request", fake_request)
     monkeypatch.setattr(runner, "_WAIT_POLL_S", 0)
     assert cloud.run_cloud([*_IMAGE_SCAN_ARGS, "--wait", "--fail-on", "high", "--json"]) == expected
-    assert calls[:4] == [
+    assert calls[:6] == [
         ("GET", "/vulnerabilities"),
+        ("GET", "/scans"),
+        ("GET", _IMAGE_SCAN_PATH),
         ("POST", _IMAGE_SCAN_PATH),
         ("GET", "/scans/scan-1"),
         ("GET", "/scans/scan-1"),
@@ -702,6 +707,25 @@ def test_container_scan_gate_rejects_missing_scope_before_launch(
     assert cloud.run_cloud([*_IMAGE_SCAN_ARGS, "--wait", "--fail-on", "high", "--json"]) == 4
 
 
+@pytest.mark.parametrize(
+    ("denied_path", "missing_scope"),
+    [("/scans", "scans:read"), (_IMAGE_SCAN_PATH, "containers:read")],
+)
+def test_container_scan_gate_probes_token_reads_before_launch(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any, denied_path: str, missing_scope: str
+) -> None:
+    def fake_request(method: str, path: str, **_kwargs: Any) -> FakeResponse:
+        assert method == "GET"
+        if path == denied_path:
+            return FakeResponse(403, {"detail": "Forbidden"})
+        assert path in {"/vulnerabilities", "/scans", _IMAGE_SCAN_PATH}
+        return FakeResponse(payload={})
+
+    monkeypatch.setattr(http, "request", fake_request)
+    assert cloud.run_cloud([*_IMAGE_SCAN_ARGS, "--wait", "--fail-on", "high", "--json"]) == 4
+    assert missing_scope in json.loads(capsys.readouterr().out)["error"]
+
+
 def test_container_scan_gate_times_out_with_the_scan_id(
     monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:
@@ -710,6 +734,8 @@ def test_container_scan_gate_times_out_with_the_scan_id(
             return FakeResponse(payload={"vulnerabilities": []})
         if method == "POST":
             return FakeResponse(202, {"scan_id": "scan-1"})
+        if path in {"/scans", _IMAGE_SCAN_PATH}:
+            return FakeResponse(payload={"scans": []})
         assert path == "/scans/scan-1"
         return FakeResponse(payload={"status": "running"})
 

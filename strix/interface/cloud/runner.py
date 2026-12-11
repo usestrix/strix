@@ -349,7 +349,7 @@ def _execute(  # noqa: PLR0912, PLR0915
     if fail_on is not None:
         if not args.wait:
             raise http.CloudError("--fail-on requires --wait.", exit_code=http.EXIT_USAGE)
-        check_gate_scopes(token)
+        check_gate_scopes(path, token=token)
     audit_export = _audit_export_format(cmd, query)
     output_path = getattr(args, "output", None)
     explicit_json = bool(getattr(args, "json", False))

@@ -13,16 +13,25 @@ def _fields(value: object) -> dict[str, Any]:
     return cast("dict[str, Any]", value) if isinstance(value, dict) else {}
 
 
-def check_gate_scopes(token: str | None) -> None:
+def check_gate_scopes(path: str, *, token: str | None) -> None:
     if token or os.environ.get("STRIX_API_TOKEN"):
-        http.check(
-            http.request(
-                "GET",
+        probes: tuple[tuple[str, dict[str, Any] | None, str], ...] = (
+            (
                 "/vulnerabilities",
-                query={"finding_type": "dependency", "limit": 1},
-                token=token,
-            )
+                {"finding_type": "dependency", "limit": 1},
+                "vulnerabilities:read and dependencies:read",
+            ),
+            ("/scans", {"limit": 1}, "scans:read"),
+            (path, None, "containers:read"),
         )
+        for read_path, query, required_scopes in probes:
+            response = http.request("GET", read_path, query=query, token=token)
+            if response.status_code == 403:
+                raise http.CloudError(
+                    f"The container scan gate requires these scopes: {required_scopes}.",
+                    exit_code=http.EXIT_AUTH,
+                )
+            http.check(response)
         return
 
     session = _fields(http.check(http.request("GET", "/cli/session", token=token)))
