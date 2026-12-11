@@ -910,11 +910,8 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                     )
                     input_data = []
                     continue
-            if (
-                compactions < _MAX_COMPACTIONS_PER_CYCLE
-                and session is not None
-                and is_context_overflow(exc)
-            ):
+            overflow = is_context_overflow(exc)
+            if overflow and session is not None and compactions < _MAX_COMPACTIONS_PER_CYCLE:
                 try:
                     compacted = await _compact_session(agent, session, run_config, force=True)
                 except Exception:
@@ -940,7 +937,21 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                     resume_epoch=epoch,
                     operator_pause=True,
                 ) from exc
-            if model_retries < _MAX_TRANSIENT_MODEL_RETRIES and _is_transient_model_error(exc):
+            if overflow and (session is None or compactions >= _MAX_COMPACTIONS_PER_CYCLE):
+                # The provider rejected the request for its size and there is nothing
+                # left that could shrink it: no session to compact, or this cycle's
+                # compactions are spent and it still overflows. Replaying it unchanged
+                # cannot succeed, so skip the transient backoff and fail the agent now.
+                # A compaction attempt that merely failed (e.g. a flaky summary call)
+                # still goes through the replay below, which compacts again first.
+                logger.warning(
+                    "context overflow for %s cannot be compacted further "
+                    "(%d compaction(s) this cycle, session=%s); not replaying it",
+                    agent_id,
+                    compactions,
+                    session is not None,
+                )
+            elif model_retries < _MAX_TRANSIENT_MODEL_RETRIES and _is_transient_model_error(exc):
                 model_retries += 1
                 delay = _transient_model_retry_delay(model_retries)
                 logger.warning(
