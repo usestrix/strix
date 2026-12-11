@@ -11,6 +11,9 @@ from argparse import SUPPRESS
 from dataclasses import dataclass
 
 
+CONTAINER_SCAN_PATH = "/containers/images/{imageId}/scans"
+
+
 @dataclass(frozen=True)
 class P:
     """One command parameter.
@@ -113,6 +116,19 @@ _GIT_TOKEN_BODY = (
 
 
 SPEC: dict[str, dict[str, Cmd]] = {
+    "containers": {
+        "scan": Cmd(
+            "POST",
+            CONTAINER_SCAN_PATH,
+            "Scan an image in a connected container registry.",
+            body=(
+                P("digest", help="Scan this exact image digest."),
+                P("tag", help="Resolve and scan this image tag."),
+                P("platform", help="Image platform, for example linux/amd64."),
+            ),
+            wait_path="/scans/{id}",
+        ),
+    },
     "scans": {
         "list": Cmd(
             "GET",
@@ -1138,6 +1154,7 @@ DEFAULT_VERBS: dict[str, str] = {
 
 
 GROUP_HELP: dict[str, str] = {
+    "containers": "Scan container images from connected registries",
     "scans": "Start, watch, and manage scans",
     "vulns": "Triage and remediate vulnerabilities",
     "domains": "Manage domain assets and test users",

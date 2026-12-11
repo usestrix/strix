@@ -28,9 +28,11 @@ from rich.markup import escape
 import strix.interface.cloud.http as http  # noqa: PLR0402
 from strix.interface.cloud.arguments import CloudArgumentParser
 from strix.interface.cloud.billing import run_topup
+from strix.interface.cloud.container_scan import check_gate_scopes, scan_verdict
 from strix.interface.cloud.render import emit, json_mode
 from strix.interface.cloud.source_scan import LocalSourceScan
-from strix.interface.cloud.spec import DEFAULT_VERBS, SPEC, Cmd, P
+from strix.interface.cloud.spec import CONTAINER_SCAN_PATH, DEFAULT_VERBS, SPEC, Cmd, P
+from strix.interface.finding_gate import FAIL_ON_SEVERITIES
 from strix.interface.terminal_text import sanitize_terminal_text
 from strix.interface.url_safety import is_safe_web_url
 
@@ -343,6 +345,11 @@ def _execute(  # noqa: PLR0912, PLR0915
 ) -> int:
     if cmd.path == "/billing/topup":
         return run_topup(console, args, body, as_json=as_json, token=token)
+    fail_on: str | None = getattr(args, "fail_on", None)
+    if fail_on is not None:
+        if not args.wait:
+            raise http.CloudError("--fail-on requires --wait.", exit_code=http.EXIT_USAGE)
+        check_gate_scopes(token)
     audit_export = _audit_export_format(cmd, query)
     output_path = getattr(args, "output", None)
     explicit_json = bool(getattr(args, "json", False))
@@ -433,6 +440,7 @@ def _execute(  # noqa: PLR0912, PLR0915
         ):
             raise _ambiguous_scan_launch_error(exc, idempotency_key) from exc
         raise
+    created = result
     if getattr(args, "wait", False):
         wait_timeout = cast("float", getattr(args, "wait_timeout", _DEFAULT_WAIT_TIMEOUT_S))
         try:
@@ -457,6 +465,12 @@ def _execute(  # noqa: PLR0912, PLR0915
             raise _wait_status_error(result, interrupted=True) from None
         except http.CloudError as exc:
             raise _wait_status_error(result, error=exc) from exc
+    exit_code = http.EXIT_OK
+    if fail_on is not None:
+        scan_id = _created_id(created)
+        if scan_id is None:
+            raise http.CloudError("the platform response did not include the scan ID.")
+        exit_code = scan_verdict(result, scan_id, path, fail_on=fail_on, token=token)
     result = source_workflow.wrap_result(result, args)
     if cmd.link:
         return _handoff_link(console, cmd, args, result, as_json=as_json)
@@ -481,7 +495,7 @@ def _execute(  # noqa: PLR0912, PLR0915
         view=f"{cmd.method} {cmd.path}",
         warning=_one_time_secret_warning(cmd, args, result),
     )
-    return http.EXIT_OK
+    return exit_code
 
 
 def _set_default_scan_engagement(body: dict[str, Any], *, has_local_source: bool = False) -> None:
@@ -644,20 +658,7 @@ def _build_parser(group: str, verb_label: str, cmd: Cmd) -> argparse.ArgumentPar
             action="store_true",
             help="Do not open the browser. Print the URL only.",
         )
-    if cmd.wait_path or cmd.wait_self:
-        parser.add_argument(
-            "--wait", action="store_true", help="Wait until the operation reaches a final state."
-        )
-        parser.add_argument(
-            "--wait-timeout",
-            type=_positive_seconds,
-            default=float(_DEFAULT_WAIT_TIMEOUT_S),
-            metavar="SECONDS",
-            help=(
-                "Maximum total time to wait before returning an error "
-                f"(default: {_DEFAULT_WAIT_TIMEOUT_S})."
-            ),
-        )
+    _add_wait_options(parser, cmd)
     if cmd.path == "/billing/topup":
         payment_mode = parser.add_mutually_exclusive_group()
         payment_mode.add_argument(
@@ -752,6 +753,31 @@ def _add_idempotency_option(parser: argparse.ArgumentParser, cmd: Cmd) -> None:
             "generated when omitted; never reuse a key for a different request."
         ),
     )
+
+
+def _add_wait_options(parser: argparse.ArgumentParser, cmd: Cmd) -> None:
+    if not (cmd.wait_path or cmd.wait_self):
+        return
+    parser.add_argument(
+        "--wait", action="store_true", help="Wait until the operation reaches a final state."
+    )
+    parser.add_argument(
+        "--wait-timeout",
+        type=_positive_seconds,
+        default=float(_DEFAULT_WAIT_TIMEOUT_S),
+        metavar="SECONDS",
+        help=(
+            "Maximum total time to wait before returning an error "
+            f"(default: {_DEFAULT_WAIT_TIMEOUT_S})."
+        ),
+    )
+    if cmd.path == CONTAINER_SCAN_PATH:
+        parser.add_argument(
+            "--fail-on",
+            type=str.lower,
+            choices=FAIL_ON_SEVERITIES,
+            help="With --wait, exit 3 on findings at or above this severity.",
+        )
 
 
 def _wait_status_error(

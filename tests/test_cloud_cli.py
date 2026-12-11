@@ -567,6 +567,166 @@ def test_wait_polls_until_the_status_is_final(monkeypatch: pytest.MonkeyPatch) -
     assert next(statuses, None) is None
 
 
+_IMAGE_SCAN_PATH = "/containers/images/image-1/scans"
+_IMAGE_SCAN_ARGS = ["containers", "scan", "image-1"]
+
+
+def test_container_scan_posts_version_and_returns_scan_id(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    def fake_request(method: str, path: str, **kwargs: Any) -> FakeResponse:
+        assert (method, path) == ("POST", _IMAGE_SCAN_PATH)
+        assert kwargs["body"] == {
+            "digest": "sha256:digest",
+            "tag": "build",
+            "platform": "linux/arm64",
+        }
+        assert kwargs["idempotency_key"] is None
+        return FakeResponse(202, {"scan": {"id": "snapshot-1"}, "scan_id": "scan-1"})
+
+    monkeypatch.setattr(http, "request", fake_request)
+    assert (
+        cloud.run_cloud(
+            [
+                *_IMAGE_SCAN_ARGS,
+                "--digest",
+                "sha256:digest",
+                "--tag",
+                "build",
+                "--platform",
+                "linux/arm64",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["scan_id"] == "scan-1"
+
+
+def test_container_scan_fail_on_requires_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unexpected_request(*_args: Any, **_kwargs: Any) -> FakeResponse:
+        pytest.fail("invalid arguments must not make API requests")
+
+    monkeypatch.setattr(http, "request", unexpected_request)
+    assert cloud.run_cloud([*_IMAGE_SCAN_ARGS, "--fail-on", "high", "--json"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("status", "severity", "inventory_complete", "stop_reason", "expected"),
+    [
+        ("completed", None, True, None, 0),
+        ("completed", "medium", True, None, 0),
+        ("completed", "high", True, None, 3),
+        ("completed", "critical", True, None, 3),
+        ("completed", "unknown", True, None, 3),
+        ("completed", None, False, None, 1),
+        ("completed", None, True, "budget_exceeded", 1),
+        ("completed", None, True, "rate_limited", 1),
+        ("failed", None, True, None, 1),
+        ("cancelled", None, True, None, 1),
+    ],
+)
+def test_container_scan_wait_and_gate(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: Any,
+    status: str,
+    severity: str | None,
+    inventory_complete: bool,
+    stop_reason: str | None,
+    expected: int,
+) -> None:
+    polls = iter(["running", status])
+    calls = []
+
+    def fake_request(method: str, path: str, **kwargs: Any) -> FakeResponse:
+        calls.append((method, path))
+        if path == "/vulnerabilities":
+            assert kwargs["query"] == {"finding_type": "dependency", "limit": 1}
+            return FakeResponse(payload={"vulnerabilities": []})
+        if method == "POST":
+            return FakeResponse(202, {"scan": {"id": "snapshot-1"}, "scan_id": "scan-1"})
+        if path == "/scans/scan-1":
+            return FakeResponse(
+                payload={
+                    "id": "scan-1",
+                    "status": next(polls),
+                    "vulnerabilities": [{"severity": severity}] if severity else [],
+                }
+            )
+        assert path == _IMAGE_SCAN_PATH
+        return FakeResponse(
+            payload={
+                "scans": [
+                    {"agent_scan_id": "other-scan", "status": "failed"},
+                    {
+                        "agent_scan_id": "scan-1",
+                        "status": status,
+                        "inventory_complete": inventory_complete,
+                        "stop_reason": stop_reason,
+                    },
+                ]
+            }
+        )
+
+    monkeypatch.setattr(http, "request", fake_request)
+    monkeypatch.setattr(runner, "_WAIT_POLL_S", 0)
+    assert cloud.run_cloud([*_IMAGE_SCAN_ARGS, "--wait", "--fail-on", "high", "--json"]) == expected
+    assert calls[:4] == [
+        ("GET", "/vulnerabilities"),
+        ("POST", _IMAGE_SCAN_PATH),
+        ("GET", "/scans/scan-1"),
+        ("GET", "/scans/scan-1"),
+    ]
+    payload = json.loads(capsys.readouterr().out)
+    if expected in {0, 3}:
+        assert payload["status"] == "completed"
+    else:
+        assert "scan-1" in payload["error"]
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_container_scan_gate_rejects_missing_scope_before_launch(
+    monkeypatch: pytest.MonkeyPatch, override: bool
+) -> None:
+    if not override:
+        monkeypatch.delenv("STRIX_API_TOKEN")
+
+    def fake_request(method: str, path: str, **_kwargs: Any) -> FakeResponse:
+        if override:
+            assert (method, path) == ("GET", "/vulnerabilities")
+            return FakeResponse(403, {"detail": "Missing dependencies:read scope"})
+        assert (method, path) == ("GET", "/cli/session")
+        return FakeResponse(payload={"scopes": ["scans:read", "containers:read"]})
+
+    monkeypatch.setattr(http, "request", fake_request)
+    assert cloud.run_cloud([*_IMAGE_SCAN_ARGS, "--wait", "--fail-on", "high", "--json"]) == 4
+
+
+def test_container_scan_gate_times_out_with_the_scan_id(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    def fake_request(method: str, path: str, **_kwargs: Any) -> FakeResponse:
+        if path == "/vulnerabilities":
+            return FakeResponse(payload={"vulnerabilities": []})
+        if method == "POST":
+            return FakeResponse(202, {"scan_id": "scan-1"})
+        assert path == "/scans/scan-1"
+        return FakeResponse(payload={"status": "running"})
+
+    monotonic = iter([0.0, 2.0])
+    monkeypatch.setattr(http, "request", fake_request)
+    monkeypatch.setattr("strix.interface.cloud.runner.time.monotonic", lambda: next(monotonic, 2.0))
+    assert (
+        cloud.run_cloud(
+            [*_IMAGE_SCAN_ARGS, "--wait", "--wait-timeout", "1", "--fail-on", "high", "--json"]
+        )
+        == 1
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["operation_id"] == "scan-1"
+    assert "wait timed out" in payload["error"]
+
+
 def test_wait_failure_keeps_the_created_operation_id(
     monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:
