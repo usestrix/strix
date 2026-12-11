@@ -919,49 +919,16 @@ def build_strix_agent(
     )
 
 
-def make_child_factory(
-    *,
-    scan_mode: str = "deep",
-    is_whitebox: bool = False,
-    is_diff_scoped: bool = False,
-    interactive: bool = False,
-    parallel_tool_calls: bool = False,
-    chat_completions_tools: bool = False,
-    strict_tool_schemas: bool = True,
-    system_prompt_context: dict[str, Any] | None = None,
-    supports_images: bool = True,
-    report_tool: Tool = create_vulnerability_report,
-    coverage_tools: bool = True,
-    proxy_tools: bool = True,
-    select_tools: Callable[..., Sequence[Tool]] | None = None,
-    effort_levels: int = 0,
-) -> Any:
+def make_child_factory(**run_kwargs: Any) -> Any:
     """Return the runner-owned builder used by ``spawn_child_agent``.
 
     Run-level arguments (``scan_mode``, ``is_whitebox``, etc.) are
     captured in a closure so each child inherits scan-level configuration
-    without the graph tool knowing about runner internals.
+    without the graph tool knowing about runner internals. They are the
+    keyword arguments of ``build_strix_agent``.
     """
 
     def _factory(*, name: str, skills: list[str]) -> SandboxAgent[Any]:
-        return build_strix_agent(
-            name=name,
-            skills=skills,
-            is_root=False,
-            scan_mode=scan_mode,
-            is_whitebox=is_whitebox,
-            is_diff_scoped=is_diff_scoped,
-            interactive=interactive,
-            parallel_tool_calls=parallel_tool_calls,
-            chat_completions_tools=chat_completions_tools,
-            strict_tool_schemas=strict_tool_schemas,
-            system_prompt_context=system_prompt_context,
-            supports_images=supports_images,
-            report_tool=report_tool,
-            coverage_tools=coverage_tools,
-            proxy_tools=proxy_tools,
-            select_tools=select_tools,
-            effort_levels=effort_levels,
-        )
+        return build_strix_agent(name=name, skills=skills, is_root=False, **run_kwargs)
 
     return _factory
