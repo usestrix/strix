@@ -623,11 +623,12 @@ func (m Model) sidebarLayout() (targetsHeight, statsHeight, vulnHeight, mcpHeigh
 		mcpHeight = m.panelHeight(panelMcp, min(10, len(m.snapshot.Connections)+4))
 	}
 	agentHeight = m.panelHeight(panelAgents, 5)
+	used := func() int { return m.viewerHeight() + statsHeight + vulnHeight + mcpHeight + agentHeight }
 	for _, p := range []struct {
 		h     *int
 		floor int
 	}{{&statsHeight, 4}, {&mcpHeight, 5}, {&vulnHeight, 5}} {
-		over := m.viewerHeight() + statsHeight + vulnHeight + mcpHeight + agentHeight - m.height
+		over := used() - m.height
 		if over <= 0 {
 			break
 		}
@@ -636,14 +637,14 @@ func (m Model) sidebarLayout() (targetsHeight, statsHeight, vulnHeight, mcpHeigh
 		}
 	}
 	for _, h := range []*int{&mcpHeight, &vulnHeight, &statsHeight} {
-		if m.viewerHeight()+statsHeight+vulnHeight+mcpHeight+agentHeight <= m.height {
+		if used() <= m.height {
 			break
 		}
 		if *h > 1 {
 			*h = 1
 		}
 	}
-	spare := max(0, m.height-m.viewerHeight()-statsHeight-vulnHeight-mcpHeight-agentHeight)
+	spare := max(0, m.height-used())
 	// The box needs its border and two rows: the header and a target or the
 	// count of hidden ones. A zoomed panel keeps the whole sidebar.
 	if targets := m.targetsView(m.sidebarInnerWidth(), maxTargetRows); targets != "" && m.zoomedPanel == panelNone {
