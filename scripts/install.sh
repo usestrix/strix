@@ -74,10 +74,13 @@ INSTALL_DIR=$HOME/.strix/bin
 mkdir -p "$INSTALL_DIR"
 
 if [ -z "$requested_version" ]; then
-    specific_version=$(curl -s "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
-    if [[ $? -ne 0 || -z "$specific_version" ]]; then
-        echo -e "${RED}Failed to fetch version information${NC}"
-        exit 1
+    if specific_version=$(curl -fsS "https://api.github.com/repos/$REPO/releases/latest" |
+        sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p') && [[ -n "$specific_version" ]]; then
+        :
+    else
+        lookup_status=$?
+        echo -e "${RED}Failed to fetch version information${NC}" >&2
+        exit "$lookup_status"
     fi
 else
     specific_version=$requested_version
