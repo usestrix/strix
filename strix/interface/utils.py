@@ -1243,7 +1243,7 @@ def read_target_list_file(path_str: str) -> list[str]:
     try:
         targets = [
             target
-            for line in path.read_text(encoding="utf-8").splitlines()
+            for line in path.read_text(encoding="utf-8-sig").splitlines()
             if (target := line.strip()) and not target.startswith("#")
         ]
     except UnicodeDecodeError as e:
