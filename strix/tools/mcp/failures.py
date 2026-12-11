@@ -114,7 +114,8 @@ def _from_status(
 def _from_sdk_message(message: str) -> FailureInfo | None:
     match = _HTTP_ERROR_RE.search(message)
     if match:
-        return _from_status(int(match.group(1)))
+        status = int(match.group(1))
+        return _from_status(status, f"HTTP {status}")
     if _SDK_TIMEOUT_MESSAGE in message:
         return FailureInfo("timeout", reason="request timed out")
     if any(marker in message for marker in _SDK_TRANSPORT_MESSAGES):
