@@ -1,0 +1,42 @@
+---
+title: "Obscurify.ai"
+description: "Configure Strix with Obscurify.ai's OpenAI-compatible API"
+---
+
+[Obscurify.ai](https://obscurify.ai) is an OpenAI-compatible API for open-weight models, including cybersecurity-tuned and uncensored ones, with sign-up by account code instead of email.
+
+<Note>
+Use Strix only on targets you are authorized to test. Obscurify.ai's [terms](https://obscurify.ai/terms) prohibit unauthorized access and malware development.
+</Note>
+
+## Setup
+
+```bash
+export STRIX_LLM="openai/orca/orcacyber-glm-5.3-flash"
+export LLM_API_KEY="sk-obs1_..."
+export LLM_API_BASE="https://obscurify.ai/v1"
+export STRIX_API_TYPE="chat_completions"
+
+# LiteLLM has no price for these ids
+export STRIX_LLM_INPUT_COST_PER_MTOK=0.94
+export STRIX_LLM_OUTPUT_COST_PER_MTOK=1.87
+```
+
+Create an account and key at [obscurify.ai/signup](https://obscurify.ai/signup), add credit, then click **Show API Key** on the account page.
+
+## Available Models
+
+Keep the maker prefix of the model id after `openai/`. The full list is at [obscurify.ai/v1/models](https://obscurify.ai/v1/models).
+
+| Model | Configuration | Plan |
+|-------|---------------|------|
+| OrcaCyber GLM 5.3 Flash | `openai/orca/orcacyber-glm-5.3-flash` | Pay As You Go |
+| OrcaCyber MiniMax M3.1 Flash | `openai/orca/orcacyber-minimax-m3.1-flash` | Pay As You Go |
+| GLM 5.3 Flash Uncensored | `openai/z-ai/glm-5.3-flash-uncensored` | Pro |
+
+All listed models support tool calling.
+
+## Notes
+
+- Strix agents resend a large context every turn. A quick-mode scan of a small app can use millions of input tokens, so set `--max-budget`.
+- A 403 `model_not_on_plan` error means the model needs a higher plan; a 402 means the balance is empty.
