@@ -100,6 +100,8 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         "skills": list(getattr(args, "skills", None) or []),
         "diff_base": getattr(args, "diff_base", None),
         "resume_instruction": getattr(args, "user_explicit_instruction", None) or "",
+        # A resume that re-resolves the scope sends this to the restored agents.
+        "resume_scope_instruction": getattr(args, "resume_scope_instruction", None) or "",
     }
 
     report_state = ReportState(args.run_name)

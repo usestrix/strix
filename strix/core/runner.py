@@ -38,7 +38,7 @@ from strix.core.action_approvals import (
     ApprovalEventSink,
     build_execution_facts,
 )
-from strix.core.agents import AgentCoordinator, BudgetPolicy
+from strix.core.agents import TERMINAL_STATUSES, AgentCoordinator, BudgetPolicy
 from strix.core.execution import (
     respawn_subagents,
     run_agent_loop,
@@ -232,6 +232,63 @@ def _effort_model(models: Sequence[str], effort: int | None) -> str:
     if effort is None or effort not in range(1, len(models) + 1):
         raise ValueError(f"effort must be a whole number from 1 to {len(models)}")
     return models[effort - 1]
+
+
+async def deliver_resume_scope(
+    coordinator: AgentCoordinator,
+    scan_config: dict[str, Any],
+    *,
+    root_id: str | None = None,
+) -> int:
+    """Send a resumed run's re-resolved scope to every agent still holding the old one.
+
+    The notice is internal, not a user message: ``AgentCoordinator.send`` reads a
+    ``from: user`` message as the operator speaking, and on a budget-paused scan
+    that lifts the pause and extends the limit. Changing the scope must not buy
+    more model spend, so this goes out as a system notice, the same shape the
+    budget and stall notices use, which still queues and wakes the agent.
+
+    The root gets it even when its saved status is terminal: this resume runs its
+    loop anyway, headless with an empty first input and interactive parked, so a
+    skipped notice leaves it replaying the old task or waiting for a message that
+    never comes. A finished sub-agent has no session here to write to, and an
+    interactive resume reopens it later, so it is left to ``respawn_subagents``,
+    which stages the same notice into the session it opens.
+
+    Returns how many agents accepted the message.
+    """
+    instruction = str(scan_config.get("resume_scope_instruction") or "").strip()
+    if not instruction:
+        return 0
+    message = {
+        "from": "system",
+        "type": "scope_change",
+        "priority": "high",
+        "content": instruction,
+    }
+    delivered = 0
+    deferred = 0
+    for agent_id, status in list(coordinator.statuses.items()):
+        if agent_id == root_id:
+            if status in TERMINAL_STATUSES:
+                # Where the root is about to be, not a claim that it is working:
+                # a terminal status makes send() drop a message nothing would read.
+                await coordinator.set_status(agent_id, "waiting")
+        elif status in TERMINAL_STATUSES:
+            # Nothing to do here: an interactive resume respawns these children
+            # parked, and the respawn stages the notice in each session before
+            # its first follow-up. A headless resume leaves them finished.
+            deferred += 1
+            continue
+        if await coordinator.send(agent_id, dict(message)):
+            delivered += 1
+    if delivered or deferred:
+        logger.info(
+            "Resume: scope delivered to %d agent(s), deferred to the respawn for %d child(ren)",
+            delivered,
+            deferred,
+        )
+    return delivered
 
 
 async def run_strix_scan(
@@ -737,6 +794,14 @@ async def run_strix_scan(
                 event_sink=event_sink,
                 hooks=hooks,
                 child_models=child_models,
+                deferred_notice={
+                    "from": "system",
+                    "type": "scope_change",
+                    "priority": "high",
+                    "content": str(scan_config.get("resume_scope_instruction") or ""),
+                }
+                if str(scan_config.get("resume_scope_instruction") or "").strip()
+                else None,
             )
 
         initial_input: Any = [] if is_resume else root_task
@@ -746,6 +811,11 @@ async def run_strix_scan(
         # passed on the resume CLI would otherwise be silently ignored.
         # Inject it as a fresh user message in root's SDK session; the
         # next run cycle will replay it with the rest of the session.
+        # A resume that names --scope-mode/--diff-base re-resolves the scope, but
+        # the restored agents replay the task they were saved with, so the new
+        # base, file list and restrictions only reach them if they are sent.
+        await deliver_resume_scope(coordinator, scan_config, root_id=root_id)
+
         resume_instruction = str(scan_config.get("resume_instruction") or "").strip()
         if is_resume and resume_instruction:
             await coordinator.send(

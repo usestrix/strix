@@ -490,7 +490,16 @@ async def respawn_subagents(
     event_sink: StreamEventSink | None = None,
     hooks: RunHooks[dict[str, Any]] | None = None,
     child_models: Mapping[str, tuple[Any, RunConfig, dict[str, Any]]] | None = None,
+    deferred_notice: dict[str, Any] | None = None,
 ) -> None:
+    """Reopen the sub-agents a saved run left behind.
+
+    ``deferred_notice`` is held for a parked child and written into its session
+    by the drain that precedes its next cycle, so a resumed run's re-resolved
+    scope is the last instruction the child replays, even when messages queued
+    before the resume are still waiting. It is not sent: a parked child stays
+    parked and spends nothing.
+    """
     async with coordinator._lock:
         agents_snapshot = [
             (aid, status, dict(coordinator.metadata.get(aid, {})))
@@ -557,6 +566,7 @@ async def respawn_subagents(
                 skills=child_skills,
                 initial_input=[],
                 start_parked=start_parked,
+                staged_notice=deferred_notice if start_parked else None,
                 event_sink=event_sink,
                 hooks=hooks,
                 child_context=child_context,
@@ -1219,6 +1229,7 @@ async def _start_child_runner(
     skills: list[str],
     initial_input: Any,
     start_parked: bool = False,
+    staged_notice: dict[str, Any] | None = None,
     event_sink: StreamEventSink | None = None,
     hooks: RunHooks[dict[str, Any]] | None = None,
     child_context: dict[str, Any] | None = None,
@@ -1228,6 +1239,10 @@ async def _start_child_runner(
     await coordinator.attach_runtime(
         child_id, session=session, resumable=interactive, model=_run_config_model(run_config)
     )
+    if staged_notice is not None:
+        # Held, not written: the drain before this child's next cycle appends it
+        # after anything queued before the resume, and nothing wakes it here.
+        await coordinator.defer_notice(child_id, dict(staged_notice))
 
     child_ctx: dict[str, Any] = dict(parent_ctx)
     child_ctx["agent_id"] = child_id

@@ -877,6 +877,17 @@ def _truncate_file_list(
     return files[:max_files], True
 
 
+#: Handed to a resumed run's agents when a resume widens the scope to the whole
+#: repository: they replay the task they were saved with, which carries the old
+#: base, file list and restrictions, so the change has to be said out loud.
+FULL_SCOPE_RESUME_NOTICE = (
+    "Scope change: this run now covers the full repository. The earlier "
+    "diff-scope restriction no longer applies, so the previous base reference, "
+    "changed-file list and review-only limits are withdrawn. Analyse any part "
+    "of the source in the workspace."
+)
+
+
 def build_diff_scope_instruction(scopes: list[RepoDiffScope]) -> str:
     lines = [
         "The user is requesting a review of a Pull Request.",

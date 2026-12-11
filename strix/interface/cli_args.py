@@ -6,7 +6,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from strix.config import apply_config_override
 from strix.config.settings import DEFAULT_MAX_TURNS
@@ -14,8 +14,10 @@ from strix.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
 from strix.interface.scan_setup import attach_workspace_mount, build_targets_info
 from strix.interface.update_check import self_update
 from strix.interface.utils import (
+    FULL_SCOPE_RESUME_NOTICE,
     check_mountable_dir,
     collect_local_sources,
+    resolve_diff_scope_context,
     resolve_workspace_files,
     validate_config_file,
 )
@@ -25,6 +27,10 @@ from strix.skills import SKILLS_DIR_ENV, env_skill_dirs, validate_requested_skil
 
 # Severities ``--fail-on`` accepts, most severe first.
 FAIL_ON_SEVERITIES = ("critical", "high", "medium", "low", "info")
+
+# What ``--scope-mode`` accepts. ``auto`` is also its default, so any other
+# value on a resume is the user asking for a scope rather than leaving it be.
+SCOPE_MODES = ("auto", "diff", "full")
 
 
 def get_version() -> str:
@@ -245,7 +251,7 @@ Strix Cloud:
     parser.add_argument(
         "--scope-mode",
         type=str,
-        choices=["auto", "diff", "full"],
+        choices=list(SCOPE_MODES),
         default="auto",
         help=(
             "Scope mode for code targets: "
@@ -343,6 +349,7 @@ Strix Cloud:
     args.local_sources = []
     args.diff_scope = {"active": False}
     args.run_name = None
+    args.resume_scope_instruction = None
 
     if args.config:
         apply_config_override(validate_config_file(args.config))
@@ -577,8 +584,7 @@ def load_resume_state(args: argparse.Namespace) -> None:
                 f"is missing. Restore it before resuming, or start a fresh run."
             )
         attach_workspace_mount(args)
-    if state.get("diff_scope"):
-        args.diff_scope = state.get("diff_scope")
+    _restore_resume_scope(args, state)
     persisted_scan_mode = state.get("scan_mode")
     if persisted_scan_mode and args.scan_mode == "deep":
         args.scan_mode = persisted_scan_mode
@@ -590,3 +596,86 @@ def load_resume_state(args: argparse.Namespace) -> None:
             f"there's nothing to resume from. Pick a fresh --run-name "
             f"or remove --resume to start over with the same targets."
         )
+
+
+def _restore_resume_scope(args: argparse.Namespace, state: dict[str, Any]) -> None:
+    """Carry a run's scope across a resume, or resolve the one the user asks for.
+
+    A resume normally keeps the scope the run started with, so the stored
+    ``diff_scope`` and the ``scope_mode``/``diff_base`` that produced it come
+    back together: the record would otherwise state one scope mode next to the
+    other's diff scope, which is what made ``run.json`` and ``coverage.json``
+    contradict themselves.
+
+    ``--scope-mode`` and ``--diff-base`` are not ignored any more. ``auto`` is
+    the default, so any other mode is an explicit request, and a base ref only
+    means something to a diff scope, so naming one asks for that scope. The
+    request is resolved against the restored sources here, before launch, and a
+    scope that cannot be resolved stops the resume instead of running wide.
+    """
+    stored_diff_scope = state.get("diff_scope")
+    requested = args.scope_mode != "auto" or args.diff_base is not None
+    if not requested:
+        if isinstance(stored_diff_scope, dict):
+            args.diff_scope = stored_diff_scope
+        stored_mode = state.get("scope_mode")
+        if stored_mode not in SCOPE_MODES and isinstance(stored_diff_scope, dict):
+            stored_mode = stored_diff_scope.get("mode")
+        if stored_mode in SCOPE_MODES:
+            args.scope_mode = stored_mode
+        if args.diff_base is None:
+            args.diff_base = state.get("diff_base")
+        return
+
+    scope_mode = "diff" if args.scope_mode == "auto" else args.scope_mode
+    try:
+        resolved = resolve_diff_scope_context(
+            local_sources=args.local_sources,
+            scope_mode=scope_mode,
+            diff_base=args.diff_base,
+            non_interactive=bool(args.non_interactive),
+        )
+    except ValueError as exc:
+        raise ResumeError(
+            f"--resume {args.resume}: cannot apply --scope-mode {scope_mode}: {exc}"
+        ) from exc
+
+    # An explicit diff scope restricts the resumed agents to the listed changes.
+    # A restored source with no Git history cannot be given a diff, so accepting
+    # the partial result would narrow the run's scope to the other sources and
+    # leave this one silently unscanned while run.json says the run covers it.
+    skipped_non_git = list(resolved.metadata.get("skipped_non_git_sources") or [])
+    if scope_mode == "diff" and skipped_non_git:
+        sources = ", ".join(skipped_non_git)
+        raise ResumeError(
+            f"--resume {args.resume}: cannot apply --scope-mode diff: no diff can be "
+            f"resolved for {sources} (not a Git repository). Use --scope-mode full "
+            f"to scan every restored source again."
+        )
+
+    args.diff_scope = resolved.metadata
+    args.scope_mode = scope_mode
+    args.instruction = _resumed_instruction(args, state, resolved.instruction_block)
+    # The restored agents replay the task they were saved with, so recording the
+    # new scope is not enough: this text is delivered to them before the run
+    # continues. A diff scope carries its own preamble; a full one needs the
+    # withdrawal of the old restrictions said out loud.
+    args.resume_scope_instruction = resolved.instruction_block or FULL_SCOPE_RESUME_NOTICE
+
+
+def _resumed_instruction(
+    args: argparse.Namespace, state: dict[str, Any], block: str | None
+) -> str | None:
+    """The resumed run's instruction, carrying only the scope preamble it needs.
+
+    The stored ``instruction`` already had the old preamble prepended to it, so
+    the text to re-wrap is the user's own words: a new instruction given on this
+    resume, else the run's recorded ``user_instruction``. A record old enough to
+    predate that field keeps its instruction as it was.
+    """
+    base = cast("str | None", args.user_explicit_instruction or state.get("user_instruction"))
+    if base is None:
+        return cast("str | None", args.instruction)
+    if not block:
+        return base
+    return f"{block}\n\n{base}" if base else block

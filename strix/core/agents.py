@@ -53,6 +53,9 @@ class AgentRuntime:
     resumable: bool = True
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     mailbox: list[dict[str, Any]] = field(default_factory=list)
+    # Notices held back until the mailbox is drained, so they land after
+    # whatever was queued before them instead of ahead of it.
+    deferred_notices: list[dict[str, Any]] = field(default_factory=list)
     user_wake_required: bool = False
 
 
@@ -588,6 +591,26 @@ class AgentCoordinator:
                 except TimeoutError:
                     return False
 
+    async def defer_notice(self, agent_id: str, message: dict[str, Any]) -> None:
+        """Hold a notice until the agent's mailbox is drained, then append it last.
+
+        For a notice that has to be in the agent's history before its next turn
+        but must not start one: a resumed run's re-resolved scope, held for a
+        child whose loop respawns parked and is only woken by a later follow-up.
+
+        It cannot go into the session now. A resumed child can wake holding
+        messages queued before the resume, and the drain that precedes its next
+        cycle appends those after anything already written, which would leave an
+        older instruction as the last thing it replays. Held here, it is written
+        in the same drain, after them and in their order.
+
+        Nothing here touches the agent's status, mailbox, pending count or wake
+        flag, so a parked agent stays parked and spends nothing.
+        """
+        async with self._lock:
+            runtime = self.runtimes.setdefault(agent_id, AgentRuntime())
+            runtime.deferred_notices.append(dict(message))
+
     async def consume_pending(
         self,
         agent_id: str,
@@ -599,12 +622,16 @@ class AgentCoordinator:
             runtime = self.runtimes.setdefault(agent_id, AgentRuntime())
             queued = list(runtime.mailbox)
             runtime.mailbox.clear()
+            deferred = list(runtime.deferred_notices)
+            runtime.deferred_notices.clear()
             count = max(self.pending_counts.get(agent_id, 0), len(queued))
             self.pending_counts[agent_id] = 0
             session = runtime.session
-        if count <= 0:
+        if count <= 0 and not deferred:
             return 0, []
-        items = [self._message_to_session_item(m) for m in queued]
+        # Deferred notices go last: an agent follows the instruction it replayed
+        # most recently, and these describe the state the run is in now.
+        items = [self._message_to_session_item(m) for m in [*queued, *deferred]]
         if items:
             if session is None:
                 logger.warning(
@@ -749,6 +776,13 @@ class AgentCoordinator:
                     for aid, runtime in self.runtimes.items()
                     if runtime.mailbox
                 },
+                # A parked child may never drain before the run is saved and
+                # exits, and the notice exists nowhere else.
+                "deferred_notices": {
+                    aid: [dict(m) for m in runtime.deferred_notices]
+                    for aid, runtime in self.runtimes.items()
+                    if runtime.deferred_notices
+                },
                 "errors": dict(self.errors),
                 "budget_stopped": self._budget_stopped,
                 "reserve_stopped": self._reserve_stopped,
@@ -776,6 +810,12 @@ class AgentCoordinator:
                     if isinstance(msgs, list):
                         runtime = self.runtimes.setdefault(aid, AgentRuntime())
                         runtime.mailbox = [dict(m) for m in msgs if isinstance(m, dict)]
+            deferred = snap.get("deferred_notices", {})
+            if isinstance(deferred, dict):
+                for aid, notices in deferred.items():
+                    if isinstance(notices, list):
+                        runtime = self.runtimes.setdefault(aid, AgentRuntime())
+                        runtime.deferred_notices = [dict(m) for m in notices if isinstance(m, dict)]
             self._budget_stopped = bool(snap.get("budget_stopped", False))
             self._reserve_stopped = bool(snap.get("reserve_stopped", False))
             self._budget_paused = bool(snap.get("budget_paused", False))
