@@ -7,6 +7,7 @@ import importlib
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+import anyio
 import httpx
 import pytest
 from agents.exceptions import UserError
@@ -55,10 +56,41 @@ def _http_error(status: int, *, retry_after: str | None = None) -> httpx.HTTPSta
         (httpx.ConnectError("disconnected"), "transport"),
         (McpError(ErrorData(code=-1, message="bad response")), "protocol"),
         (UserError("Failed to call tool: HTTP error 403"), "permission"),
+        (UserError("Failed to call tool 'x' on MCP server 'y': Connection timeout."), "timeout"),
+        (UserError("Failed to call tool 'x' on MCP server 'y': Connection lost."), "transport"),
+        (UserError("Failed to call tool 'x' on MCP server 'y': Request failed."), "transport"),
+        (TimeoutError(), "timeout"),
+        (ConnectionResetError("reset"), "transport"),
+        (anyio.ClosedResourceError(), "transport"),
+        (anyio.BrokenResourceError(), "transport"),
     ],
 )
 def test_classifies_failures(exc: BaseException, kind: str) -> None:
     assert classify(exc).kind == kind
+
+
+def test_classifies_chained_causes() -> None:
+    try:
+        try:
+            raise _http_error(429)
+        except httpx.HTTPStatusError as cause:
+            raise RuntimeError("wrapped") from cause
+    except RuntimeError as error:
+        info = classify(error)
+
+    assert info.kind == "rate_limit"
+    assert info.status == 429
+
+
+def test_unclassified_failure_keeps_only_type_names() -> None:
+    error = BaseExceptionGroup(
+        "group secret-group", [RuntimeError("secret-message"), KeyError("secret-key")]
+    )
+
+    info = classify(error)
+
+    assert info.kind == "unknown"
+    assert info.reason == "unclassified KeyError,RuntimeError"
 
 
 def test_classifies_nested_exception_groups_by_specificity() -> None:
