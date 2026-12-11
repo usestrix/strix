@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 import webbrowser
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote
@@ -23,14 +23,25 @@ from uuid import uuid4
 
 import requests
 from rich.console import Console
+from rich.live import Live
 from rich.markup import escape
+from rich.text import Text
 
 import strix.interface.cloud.http as http  # noqa: PLR0402
 from strix.interface.cloud.arguments import CloudArgumentParser
 from strix.interface.cloud.billing import run_topup
+from strix.interface.cloud.container_scan import (
+    check_gate_scopes,
+    check_launch,
+    image_scan_path,
+    resolve_image,
+    resolved_image_summary,
+    scan_verdict,
+)
 from strix.interface.cloud.render import emit, json_mode
 from strix.interface.cloud.source_scan import LocalSourceScan
-from strix.interface.cloud.spec import DEFAULT_VERBS, SPEC, Cmd, P
+from strix.interface.cloud.spec import CONTAINER_SCAN_PATH, DEFAULT_VERBS, SPEC, Cmd, P
+from strix.interface.finding_gate import FAIL_ON_SEVERITIES
 from strix.interface.terminal_text import sanitize_terminal_text
 from strix.interface.url_safety import is_safe_web_url
 
@@ -343,6 +354,19 @@ def _execute(  # noqa: PLR0912, PLR0915
 ) -> int:
     if cmd.path == "/billing/topup":
         return run_topup(console, args, body, as_json=as_json, token=token)
+    fail_on: str | None = getattr(args, "fail_on", None)
+    if fail_on is not None and not args.wait:
+        raise http.CloudError("--fail-on requires --wait.", exit_code=http.EXIT_USAGE)
+    container_scan = cmd.path == CONTAINER_SCAN_PATH
+    image_id = ""
+    image: dict[str, Any] = {}
+    if container_scan:
+        image_id, image = resolve_image(args.image_id, token=token)
+        path = image_scan_path(image_id)
+    if fail_on is not None:
+        check_gate_scopes(path, token=token)
+    if container_scan and not as_json and not (body.get("tag") or body.get("digest")):
+        console.print("No tag or digest specified. Strix uses the stored tag or digest.")
     audit_export = _audit_export_format(cmd, query)
     output_path = getattr(args, "output", None)
     explicit_json = bool(getattr(args, "json", False))
@@ -418,7 +442,12 @@ def _execute(  # noqa: PLR0912, PLR0915
             json_metadata=binary_json_metadata,
         )
     try:
-        result = _validated_operation_result(http.check(response), cmd)
+        launch_result = (
+            check_launch(response, image_id, image, body, token=token)
+            if container_scan
+            else http.check(response)
+        )
+        result = _validated_operation_result(launch_result, cmd)
     except BaseException as exc:
         source_workflow.handle_response_failure(
             exc,
@@ -433,30 +462,39 @@ def _execute(  # noqa: PLR0912, PLR0915
         ):
             raise _ambiguous_scan_launch_error(exc, idempotency_key) from exc
         raise
+    created = result
+    if container_scan and (summary := resolved_image_summary(created)):
+        summary_console = Console(stderr=True) if as_json else console
+        summary_console.print(sanitize_terminal_text(summary), markup=False)
     if getattr(args, "wait", False):
         wait_timeout = cast("float", getattr(args, "wait_timeout", _DEFAULT_WAIT_TIMEOUT_S))
+        progress_console = Console(stderr=True)
         try:
             if cmd.wait_self:
                 result = _poll(
-                    console,
+                    progress_console,
                     path,
                     token=token,
-                    as_json=as_json,
                     wait_timeout=wait_timeout,
                 )
             elif cmd.wait_path:
                 result = _wait(
-                    console,
+                    progress_console,
                     cmd,
                     result,
                     token=token,
-                    as_json=as_json,
                     wait_timeout=wait_timeout,
                 )
         except KeyboardInterrupt:
             raise _wait_status_error(result, interrupted=True) from None
         except http.CloudError as exc:
             raise _wait_status_error(result, error=exc) from exc
+    exit_code = http.EXIT_OK
+    if fail_on is not None:
+        scan_id = _created_id(created)
+        if scan_id is None:
+            raise http.CloudError("the platform response did not include the scan ID.")
+        exit_code = scan_verdict(result, scan_id, path, fail_on=fail_on, token=token)
     result = source_workflow.wrap_result(result, args)
     if cmd.link:
         return _handoff_link(console, cmd, args, result, as_json=as_json)
@@ -481,7 +519,7 @@ def _execute(  # noqa: PLR0912, PLR0915
         view=f"{cmd.method} {cmd.path}",
         warning=_one_time_secret_warning(cmd, args, result),
     )
-    return http.EXIT_OK
+    return exit_code
 
 
 def _set_default_scan_engagement(body: dict[str, Any], *, has_local_source: bool = False) -> None:
@@ -584,7 +622,8 @@ def _merge_extra_body(body: dict[str, Any], extra_body: dict[str, Any]) -> None:
 def _build_parser(group: str, verb_label: str, cmd: Cmd) -> argparse.ArgumentParser:
     parser = CloudArgumentParser(prog=f"strix cloud {group} {verb_label}", description=cmd.help)
     for name in _PLACEHOLDER.findall(cmd.path):
-        parser.add_argument(_dest(name), metavar=_metavar(name))
+        metavar = "IMAGE_ID_OR_NAME" if cmd.path == CONTAINER_SCAN_PATH else _metavar(name)
+        parser.add_argument(_dest(name), metavar=metavar)
     for param in cmd.query:
         _add_option(parser, param, required=param.required)
     for param in cmd.body:
@@ -644,20 +683,7 @@ def _build_parser(group: str, verb_label: str, cmd: Cmd) -> argparse.ArgumentPar
             action="store_true",
             help="Do not open the browser. Print the URL only.",
         )
-    if cmd.wait_path or cmd.wait_self:
-        parser.add_argument(
-            "--wait", action="store_true", help="Wait until the operation reaches a final state."
-        )
-        parser.add_argument(
-            "--wait-timeout",
-            type=_positive_seconds,
-            default=float(_DEFAULT_WAIT_TIMEOUT_S),
-            metavar="SECONDS",
-            help=(
-                "Maximum total time to wait before returning an error "
-                f"(default: {_DEFAULT_WAIT_TIMEOUT_S})."
-            ),
-        )
+    _add_wait_options(parser, cmd)
     if cmd.path == "/billing/topup":
         payment_mode = parser.add_mutually_exclusive_group()
         payment_mode.add_argument(
@@ -752,6 +778,31 @@ def _add_idempotency_option(parser: argparse.ArgumentParser, cmd: Cmd) -> None:
             "generated when omitted; never reuse a key for a different request."
         ),
     )
+
+
+def _add_wait_options(parser: argparse.ArgumentParser, cmd: Cmd) -> None:
+    if not (cmd.wait_path or cmd.wait_self):
+        return
+    parser.add_argument(
+        "--wait", action="store_true", help="Wait until the operation reaches a final state."
+    )
+    parser.add_argument(
+        "--wait-timeout",
+        type=_positive_seconds,
+        default=float(_DEFAULT_WAIT_TIMEOUT_S),
+        metavar="SECONDS",
+        help=(
+            "Maximum total time to wait before returning an error "
+            f"(default: {_DEFAULT_WAIT_TIMEOUT_S})."
+        ),
+    )
+    if cmd.path == CONTAINER_SCAN_PATH:
+        parser.add_argument(
+            "--fail-on",
+            type=str.lower,
+            choices=FAIL_ON_SEVERITIES,
+            help="With --wait, exit 3 on findings at or above this severity.",
+        )
 
 
 def _wait_status_error(
@@ -1079,7 +1130,6 @@ def _wait(
     created: Any,
     *,
     token: str | None,
-    as_json: bool,
     wait_timeout: float,
 ) -> Any:
     item_id = _created_id(created)
@@ -1090,15 +1140,13 @@ def _wait(
             "cannot wait because the platform response did not include an operation ID."
         )
     path = cmd.wait_path.replace("{id}", str(item_id))
-    if not as_json:
-        console.print(
-            f"[dim]Waiting for {escape(sanitize_terminal_text(item_id))} to reach a final state…[/]"
-        )
+    console.print(
+        f"[dim]Waiting for {escape(sanitize_terminal_text(item_id))} to reach a final state…[/]"
+    )
     return _poll(
         console,
         path,
         token=token,
-        as_json=as_json,
         wait_timeout=wait_timeout,
     )
 
@@ -1108,25 +1156,42 @@ def _poll(
     path: str,
     *,
     token: str | None,
-    as_json: bool,
     wait_timeout: float,
 ) -> Any:
     """Poll a GET path until its status is final. Returns the last response."""
-    deadline = time.monotonic() + wait_timeout
-    while True:
-        current: Any = http.check(http.request("GET", path, token=token))
-        fields = cast("dict[str, Any]", current) if isinstance(current, dict) else {}
-        status = str(fields.get("status", ""))
-        if status.lower() in _TERMINAL_STATUSES:
-            return fields if isinstance(current, dict) else current
-        if not as_json:
-            console.print(
-                f"[dim]  status: {escape(sanitize_terminal_text(status or 'unknown'))}[/]"
-            )
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise http.CloudError(
-                f"wait timed out after {wait_timeout:g} seconds; the remote operation is still "
-                "running. Re-run its get command to check the status."
-            )
-        time.sleep(min(_WAIT_POLL_S, remaining))
+    start = time.monotonic()
+    previous_status = None
+    live = (
+        Live(console=console, auto_refresh=False, redirect_stdout=False, redirect_stderr=False)
+        if console.is_interactive
+        else None
+    )
+    with live if live is not None else nullcontext():
+        while True:
+            current: Any = http.check(http.request("GET", path, token=token))
+            fields = cast("dict[str, Any]", current) if isinstance(current, dict) else {}
+            status = str(fields.get("status") or "unknown").lower()
+            elapsed = time.monotonic() - start
+            if live is not None or status != previous_status:
+                minutes, seconds = divmod(int(elapsed), 60)
+                duration = f"{minutes}m {seconds}s" if minutes else f"{seconds}s"
+                line = Text(
+                    f"  status: {sanitize_terminal_text(status)} · {duration}",
+                    style="dim",
+                    no_wrap=True,
+                    overflow="ellipsis",
+                )
+                if live is not None:
+                    live.update(line, refresh=True)
+                else:
+                    console.print(line)
+                previous_status = status
+            if status in _TERMINAL_STATUSES:
+                return fields if isinstance(current, dict) else current
+            remaining = wait_timeout - elapsed
+            if remaining <= 0:
+                raise http.CloudError(
+                    f"wait timed out after {wait_timeout:g} seconds; the remote operation is still "
+                    "running. Re-run its get command to check the status."
+                )
+            time.sleep(min(_WAIT_POLL_S, remaining))

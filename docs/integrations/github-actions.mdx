@@ -66,3 +66,39 @@ Use `quick` mode for PRs to keep feedback fast. Schedule `deep` scans nightly.
 <Note>
 For pull_request workflows, Strix automatically uses changed-files diff-scope in CI/headless runs. If diff resolution fails, ensure full history is fetched (`fetch-depth: 0`) or set `--diff-base`.
 </Note>
+
+## Gate a container image release with Strix Cloud
+
+After you push the image to a connected registry, run this step before you promote it.
+Run `strix cloud containers images list` to find the ID of the tracked image.
+Set `STRIX_IMAGE_ID` to that ID. The same ID identifies the image across builds.
+Set `IMAGE_DIGEST` to the digest from the push to scan that exact build.
+
+You can also pass the repository name shown in the list if it matches one image.
+Listing images and looking up names require `containers:read`. If you omit both
+`--tag` and `--digest`, Strix uses the stored tag, or the stored digest if there is no tag.
+
+```yaml
+- name: Scan the pushed image
+  env:
+    STRIX_API_TOKEN: ${{ secrets.STRIX_API_TOKEN }}
+    STRIX_IMAGE_ID: ${{ vars.STRIX_IMAGE_ID }}
+    IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+  run: |
+    strix cloud containers scan "$STRIX_IMAGE_ID" --digest "$IMAGE_DIGEST" \
+      --wait --wait-timeout 3600 --fail-on high
+```
+
+Install the Strix CLI before this step. The API token needs `containers:write` to
+start the scan and `scans:read`, `containers:read`, `dependencies:read`, and
+`vulnerabilities:read` to verify the result.
+
+With `--fail-on high`, exit code `0` means the scan completed without blocking
+findings, `3` means high, critical, or unknown-severity findings blocked the
+release, and `1` means the scan failed, timed out, or could not be verified.
+If the registry denies pull access, the command exits `1`. Strix authentication
+and authorization errors exit `4`. Without `--wait`, the command queues the scan
+and returns its ID.
+
+Wait progress goes to standard error. In CI, Strix reports only status changes,
+so standard output remains available for JSON results.

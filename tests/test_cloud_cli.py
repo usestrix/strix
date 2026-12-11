@@ -567,6 +567,346 @@ def test_wait_polls_until_the_status_is_final(monkeypatch: pytest.MonkeyPatch) -
     assert next(statuses, None) is None
 
 
+_IMAGE_ID = "15ae3311-d284-4674-bb8d-07f66f29f444"
+_IMAGES_PATH = "/containers/images"
+_IMAGE_SCAN_PATH = f"{_IMAGES_PATH}/{_IMAGE_ID}/scans"
+_IMAGE_SCAN_ARGS = ["containers", "scan", _IMAGE_ID]
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_container_images_list(monkeypatch: pytest.MonkeyPatch, capsys: Any, as_json: bool) -> None:
+    payload = {
+        "images": [
+            {
+                "id": _IMAGE_ID,
+                "name": "team/service",
+                "latest_tag": "v2",
+                "latest_digest": "sha256:abc",
+            },
+        ],
+    }
+
+    def fake_request(method: str, path: str, **_kwargs: Any) -> FakeResponse:
+        assert (method, path) == ("GET", _IMAGES_PATH)
+        return FakeResponse(payload=payload)
+
+    monkeypatch.setattr(http, "request", fake_request)
+    if not as_json:
+        monkeypatch.setattr(runner, "json_mode", lambda **_kwargs: False)
+    assert cloud.run_cloud(["containers", "images", "list"]) == 0
+    output = capsys.readouterr().out
+    if as_json:
+        assert json.loads(output) == payload
+    else:
+        assert _IMAGE_ID in output
+        assert "team/service" in output
+        assert "v2" in output
+        assert "sha256:abc" not in output
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_container_scan_by_name_reports_resolved_image_before_wait(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any, as_json: bool
+) -> None:
+    reference = "registry.example.com/team/service:v2"
+
+    def fake_request(method: str, path: str, **kwargs: Any) -> FakeResponse:
+        if (method, path) == ("GET", _IMAGES_PATH):
+            return FakeResponse(payload={"images": [{"id": _IMAGE_ID, "name": "team/service"}]})
+        if (method, path) == ("GET", "/scans/scan-1"):
+            return FakeResponse(payload={"status": "completed"})
+        assert (method, path) == ("POST", _IMAGE_SCAN_PATH)
+        assert kwargs["body"] == {}
+        return FakeResponse(
+            202,
+            {
+                "scan_id": "scan-1",
+                "scan": {"requested_reference": reference, "resolved_digest": "sha256:abc"},
+            },
+        )
+
+    monkeypatch.setattr(http, "request", fake_request)
+    monkeypatch.setattr(runner, "json_mode", lambda **_kwargs: as_json)
+    assert cloud.run_cloud(["containers", "scan", "team/service", "--wait"]) == 0
+    captured = capsys.readouterr()
+    if as_json:
+        assert json.loads(captured.out) == {"status": "completed"}
+        output = captured.err
+    else:
+        output = captured.out
+        assert "Strix uses the stored tag or digest." in output
+        assert "Waiting for scan-1" in captured.err
+    assert reference in output
+    assert "sha256:abc" in output
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_cloud_wait_progress_stays_off_stdout(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any, terminal: bool
+) -> None:
+    statuses = iter(["queued", "running", "running", "completed"])
+    clock = iter([0.0, 0.0, 15.0, 30.0, 45.0])
+
+    def fake_request(method: str, path: str, **_kwargs: Any) -> FakeResponse:
+        if method == "POST":
+            return FakeResponse(202, {"id": "scan-1"})
+        assert path == "/scans/scan-1"
+        return FakeResponse(payload={"status": next(statuses)})
+
+    def make_console(*, stderr: bool = False) -> Console:
+        return Console(stderr=stderr, force_terminal=terminal, color_system=None, width=80)
+
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setattr(http, "request", fake_request)
+    monkeypatch.setattr(runner, "Console", make_console)
+    monkeypatch.setattr("strix.interface.cloud.runner.time.monotonic", lambda: next(clock, 45.0))
+    monkeypatch.setattr("strix.interface.cloud.runner.time.sleep", lambda _seconds: None)
+    assert cloud.run_cloud(["scans", "start", "--domain-ids", "d1", "--wait", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {"status": "completed"}
+    assert "status: queued · 0s" in captured.err
+    assert "status: running · 15s" in captured.err
+    if terminal:
+        assert "\r" in captured.err
+        assert "status: running · 30s" in captured.err
+        assert "status: completed · 45s\n" in captured.err
+    else:
+        assert "\r" not in captured.err
+        assert captured.err.count("status: running") == 1
+        assert captured.err.endswith("status: completed · 45s\n")
+
+
+@pytest.mark.parametrize(
+    ("count", "error"), [(0, "No tracked container image matches"), (2, "Multiple images match")]
+)
+def test_container_scan_requires_unique_repository_name(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any, count: int, error: str
+) -> None:
+    def fake_request(method: str, path: str, **_kwargs: Any) -> FakeResponse:
+        assert (method, path) == ("GET", _IMAGES_PATH)
+        return FakeResponse(payload={"images": [{"id": _IMAGE_ID, "name": "team/service"}] * count})
+
+    monkeypatch.setattr(http, "request", fake_request)
+    assert cloud.run_cloud(["containers", "scan", "team/service", "--json"]) == 1
+    output = json.loads(capsys.readouterr().out)
+    assert error in output["error"]
+    assert "containers images list" in output["next_step"]
+
+
+@pytest.mark.parametrize(
+    ("status", "payload", "code"),
+    [
+        (403, {"detail": "The registry refused access to the registry token endpoint."}, 1),
+        (403, {"detail": "Forbidden"}, 4),
+        (403, {"detail": "Insufficient scope", "code": "insufficient_scope"}, 4),
+        (401, {"detail": "Unauthorized"}, 4),
+    ],
+)
+def test_container_scan_distinguishes_registry_and_strix_auth(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any, status: int, payload: dict[str, str], code: int
+) -> None:
+    def fake_request(method: str, path: str, **_kwargs: Any) -> FakeResponse:
+        if (method, path) == ("POST", _IMAGE_SCAN_PATH):
+            return FakeResponse(status, payload)
+        assert code == 1
+        assert (method, path) == ("GET", f"{_IMAGES_PATH}/{_IMAGE_ID}")
+        return FakeResponse(
+            payload={
+                "image": {"name": "team/service", "latest_tag": "v2"},
+                "registry": {"registry_url": "registry.example.com"},
+            }
+        )
+
+    monkeypatch.setattr(http, "request", fake_request)
+    assert cloud.run_cloud([*_IMAGE_SCAN_ARGS, "--tag", "v3", "--json"]) == code
+    output = json.loads(capsys.readouterr().out)
+    assert payload["detail"] in output["error"]
+    if code == 1:
+        assert "registry.example.com/team/service:v3" in output["error"]
+
+
+def test_container_scan_posts_version_and_returns_scan_id(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    def fake_request(method: str, path: str, **kwargs: Any) -> FakeResponse:
+        assert (method, path) == ("POST", _IMAGE_SCAN_PATH)
+        assert kwargs["body"] == {
+            "digest": "sha256:digest",
+            "tag": "build",
+            "platform": "linux/arm64",
+        }
+        assert kwargs["idempotency_key"] is None
+        return FakeResponse(202, {"scan": {"id": "snapshot-1"}, "scan_id": "scan-1"})
+
+    monkeypatch.setattr(http, "request", fake_request)
+    assert (
+        cloud.run_cloud(
+            [
+                *_IMAGE_SCAN_ARGS,
+                "--digest",
+                "sha256:digest",
+                "--tag",
+                "build",
+                "--platform",
+                "linux/arm64",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["scan_id"] == "scan-1"
+
+
+def test_container_scan_fail_on_requires_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unexpected_request(*_args: Any, **_kwargs: Any) -> FakeResponse:
+        pytest.fail("invalid arguments must not make API requests")
+
+    monkeypatch.setattr(http, "request", unexpected_request)
+    assert cloud.run_cloud([*_IMAGE_SCAN_ARGS, "--fail-on", "high", "--json"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("status", "severity", "inventory_complete", "stop_reason", "expected"),
+    [
+        ("completed", None, True, None, 0),
+        ("completed", "medium", True, None, 0),
+        ("completed", "high", True, None, 3),
+        ("completed", "critical", True, None, 3),
+        ("completed", "unknown", True, None, 3),
+        ("completed", None, False, None, 1),
+        ("completed", None, True, "budget_exceeded", 1),
+        ("completed", None, True, "rate_limited", 1),
+        ("failed", None, True, None, 1),
+        ("cancelled", None, True, None, 1),
+    ],
+)
+def test_container_scan_wait_and_gate(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: Any,
+    status: str,
+    severity: str | None,
+    inventory_complete: bool,
+    stop_reason: str | None,
+    expected: int,
+) -> None:
+    polls = iter(["running", status])
+    calls = []
+
+    def fake_request(method: str, path: str, **kwargs: Any) -> FakeResponse:
+        calls.append((method, path))
+        if path == "/vulnerabilities":
+            assert kwargs["query"] == {"finding_type": "dependency", "limit": 1}
+            return FakeResponse(payload={"vulnerabilities": []})
+        if path == "/scans":
+            assert kwargs["query"] == {"limit": 1}
+            return FakeResponse(payload={"scans": []})
+        if method == "POST":
+            return FakeResponse(202, {"scan": {"id": "snapshot-1"}, "scan_id": "scan-1"})
+        if path == "/scans/scan-1":
+            return FakeResponse(
+                payload={
+                    "id": "scan-1",
+                    "status": next(polls),
+                    "vulnerabilities": [{"severity": severity}] if severity else [],
+                }
+            )
+        assert path == _IMAGE_SCAN_PATH
+        return FakeResponse(
+            payload={
+                "scans": [
+                    {"agent_scan_id": "other-scan", "status": "failed"},
+                    {
+                        "agent_scan_id": "scan-1",
+                        "status": status,
+                        "inventory_complete": inventory_complete,
+                        "stop_reason": stop_reason,
+                    },
+                ]
+            }
+        )
+
+    monkeypatch.setattr(http, "request", fake_request)
+    monkeypatch.setattr(runner, "_WAIT_POLL_S", 0)
+    assert cloud.run_cloud([*_IMAGE_SCAN_ARGS, "--wait", "--fail-on", "high", "--json"]) == expected
+    assert calls[:6] == [
+        ("GET", "/vulnerabilities"),
+        ("GET", "/scans"),
+        ("GET", _IMAGE_SCAN_PATH),
+        ("POST", _IMAGE_SCAN_PATH),
+        ("GET", "/scans/scan-1"),
+        ("GET", "/scans/scan-1"),
+    ]
+    payload = json.loads(capsys.readouterr().out)
+    if expected in {0, 3}:
+        assert payload["status"] == "completed"
+    else:
+        assert "scan-1" in payload["error"]
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_container_scan_gate_rejects_missing_scope_before_launch(
+    monkeypatch: pytest.MonkeyPatch, override: bool
+) -> None:
+    if not override:
+        monkeypatch.delenv("STRIX_API_TOKEN")
+
+    def fake_request(method: str, path: str, **_kwargs: Any) -> FakeResponse:
+        if override:
+            assert (method, path) == ("GET", "/vulnerabilities")
+            return FakeResponse(403, {"detail": "Missing dependencies:read scope"})
+        assert (method, path) == ("GET", "/cli/session")
+        return FakeResponse(payload={"scopes": ["scans:read", "containers:read"]})
+
+    monkeypatch.setattr(http, "request", fake_request)
+    assert cloud.run_cloud([*_IMAGE_SCAN_ARGS, "--wait", "--fail-on", "high", "--json"]) == 4
+
+
+@pytest.mark.parametrize(
+    ("denied_path", "missing_scope"),
+    [("/scans", "scans:read"), (_IMAGE_SCAN_PATH, "containers:read")],
+)
+def test_container_scan_gate_probes_token_reads_before_launch(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any, denied_path: str, missing_scope: str
+) -> None:
+    def fake_request(method: str, path: str, **_kwargs: Any) -> FakeResponse:
+        assert method == "GET"
+        if path == denied_path:
+            return FakeResponse(403, {"detail": "Forbidden"})
+        assert path in {"/vulnerabilities", "/scans", _IMAGE_SCAN_PATH}
+        return FakeResponse(payload={})
+
+    monkeypatch.setattr(http, "request", fake_request)
+    assert cloud.run_cloud([*_IMAGE_SCAN_ARGS, "--wait", "--fail-on", "high", "--json"]) == 4
+    assert missing_scope in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_container_scan_gate_times_out_with_the_scan_id(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    def fake_request(method: str, path: str, **_kwargs: Any) -> FakeResponse:
+        if path == "/vulnerabilities":
+            return FakeResponse(payload={"vulnerabilities": []})
+        if method == "POST":
+            return FakeResponse(202, {"scan_id": "scan-1"})
+        if path in {"/scans", _IMAGE_SCAN_PATH}:
+            return FakeResponse(payload={"scans": []})
+        assert path == "/scans/scan-1"
+        return FakeResponse(payload={"status": "running"})
+
+    monotonic = iter([0.0, 2.0])
+    monkeypatch.setattr(http, "request", fake_request)
+    monkeypatch.setattr("strix.interface.cloud.runner.time.monotonic", lambda: next(monotonic, 2.0))
+    assert (
+        cloud.run_cloud(
+            [*_IMAGE_SCAN_ARGS, "--wait", "--wait-timeout", "1", "--fail-on", "high", "--json"]
+        )
+        == 1
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["operation_id"] == "scan-1"
+    assert "wait timed out" in payload["error"]
+
+
 def test_wait_failure_keeps_the_created_operation_id(
     monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:
