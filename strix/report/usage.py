@@ -17,6 +17,33 @@ logger = logging.getLogger(__name__)
 Prices = tuple[float | None, float | None, float | None]
 
 
+UNPRICED_BUDGET_WARNING = (
+    "the cost of {model} cannot be priced locally, so --max-budget {budget:g} can only bind "
+    "if the provider reports a cost per request. Set STRIX_LLM_INPUT_COST_PER_MTOK and "
+    "STRIX_LLM_OUTPUT_COST_PER_MTOK (plus the cached rate) to price this model, or the cap "
+    "stays inert and the run reports $0.00."
+)
+
+
+def unpriced_budget_warning(model: str | None, max_budget_usd: float | None) -> str | None:
+    """The warning a run needs when its dollar cap has nothing to count, or ``None``.
+
+    A budget is only enforced against a running cost. For a proxied model whose
+    alias LiteLLM has no price for, with no per-mtok prices configured, that
+    cost stays at zero until the provider reports one, so the cap silently does
+    nothing. Silence is the harm: the run reports $0.00 as if it were free.
+    """
+    if not max_budget_usd:
+        return None
+    if _configured_prices()[1] is not None:
+        return None
+    if resolve_litellm_model(model or ""):
+        return None
+    return UNPRICED_BUDGET_WARNING.format(
+        model=model or "the configured model", budget=max_budget_usd
+    )
+
+
 def _configured_prices() -> tuple[str | None, Prices | None]:
     llm = load_settings().llm
     prices = (llm.input_cost_per_mtok, llm.output_cost_per_mtok, llm.cached_input_cost_per_mtok)
