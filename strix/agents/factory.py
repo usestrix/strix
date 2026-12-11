@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import inspect
 import json
@@ -678,6 +679,22 @@ def _without_coverage_step(tool: FunctionTool) -> FunctionTool:
     return dataclasses.replace(tool, description=description)
 
 
+def _with_effort_scale(tool: FunctionTool, levels: int) -> FunctionTool:
+    """Require ``effort`` from 1 to ``levels``, or drop it when the scan has no scale."""
+    schema = copy.deepcopy(tool.params_json_schema)
+    required = [name for name in schema.get("required", []) if name != "effort"]
+    effort = schema["properties"].pop("effort")
+    if levels:
+        schema["properties"]["effort"] = {
+            "type": "integer",
+            "enum": list(range(1, levels + 1)),
+            "description": effort["description"],
+        }
+        required.append("effort")
+    schema["required"] = required
+    return dataclasses.replace(tool, params_json_schema=schema)
+
+
 _PROXY_TOOLS: tuple[Tool, ...] = (
     list_requests,
     view_request,
@@ -797,6 +814,7 @@ def build_strix_agent(
     coverage_tools: bool = True,
     proxy_tools: bool = True,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
+    effort_levels: int = 0,
 ) -> SandboxAgent[Any]:
     """Build a SandboxAgent for either root or child use.
 
@@ -818,6 +836,9 @@ def build_strix_agent(
             rules for them.
         select_tools: Called with ``is_root``, the agent's ``skills`` and its
             default ``tools``; returns the tools to build it with instead.
+        effort_levels: When above zero, ``create_agent`` requires an effort
+            from 1 to this number for each child it spawns; otherwise it
+            takes none. Root and child agents get the same value.
     """
     if instructions_override is not None:
         instructions = instructions_override
@@ -848,6 +869,8 @@ def build_strix_agent(
             finish_tool = _without_coverage_step(finish_scan)
     if not proxy_tools:
         base_tools = [t for t in base_tools if t not in _PROXY_TOOLS]
+    spawn_tool = _with_effort_scale(create_agent, effort_levels)
+    base_tools = [spawn_tool if t is create_agent else t for t in base_tools]
     if is_root:
         tools: list[Tool] = [*base_tools, *agent_tools, finish_tool]
     else:
@@ -911,6 +934,7 @@ def make_child_factory(
     coverage_tools: bool = True,
     proxy_tools: bool = True,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
+    effort_levels: int = 0,
 ) -> Any:
     """Return the runner-owned builder used by ``spawn_child_agent``.
 
@@ -937,6 +961,7 @@ def make_child_factory(
             coverage_tools=coverage_tools,
             proxy_tools=proxy_tools,
             select_tools=select_tools,
+            effort_levels=effort_levels,
         )
 
     return _factory

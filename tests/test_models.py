@@ -59,10 +59,53 @@ def test_claude_routes_reject_strict_tool_schemas(model_name: str) -> None:
 
 @pytest.mark.parametrize(
     "model_name",
-    ["openai/gpt-5.4", "gpt-5.4", "gemini/gemini-3.1-pro-preview", "deepseek/deepseek-v4"],
+    ["openai/gpt-5.4", "gpt-5.4", "gemini/gemini-3.1-pro-preview"],
 )
 def test_other_routes_keep_strict_tool_schemas(model_name: str) -> None:
     assert supports_strict_tool_schemas(model_name)
+
+
+@pytest.mark.parametrize(
+    ("model_name", "api_base"),
+    [
+        ("DeepSeek-V4-Flash", "https://example-resource.openai.azure.com/openai/v1"),
+        ("scan-primary", "https://example-resource.openai.azure.com/openai/v1"),
+        ("deepseek-v4-flash", "https://example.services.ai.azure.com/models"),
+        ("azure/DeepSeek-V4-Flash", None),
+        ("azure/scan-primary", None),
+        ("litellm/azure/DeepSeek-V4-Flash", None),
+        ("any-llm/azure_ai/deepseek-v4", None),
+    ],
+)
+def test_azure_routes_reject_strict_tool_schemas(model_name: str, api_base: str | None) -> None:
+    assert not supports_strict_tool_schemas(model_name, api_base)
+
+
+@pytest.mark.parametrize(
+    ("model_name", "api_base"),
+    [
+        ("DeepSeek-V4-Flash", None),
+        ("deepseek/deepseek-v4", "https://openrouter.ai/api/v1"),
+        ("openrouter/deepseek/deepseek-v4-flash", "https://openrouter.ai/api/v1"),
+        ("vercel_ai_gateway/deepseek/deepseek-v4-flash", "https://ai-gateway.vercel.sh/v1"),
+        ("litellm/deepseek/deepseek-v4", None),
+        ("any-llm/deepseek/deepseek-chat", None),
+    ],
+)
+def test_deepseek_routes_reject_strict_tool_schemas(model_name: str, api_base: str | None) -> None:
+    assert not supports_strict_tool_schemas(model_name, api_base)
+
+
+@pytest.mark.parametrize(
+    ("model_name", "api_base"),
+    [
+        ("openrouter/openai/gpt-5.4", "https://openrouter.ai/api/v1"),
+        ("vercel_ai_gateway/openai/gpt-5.4", "https://ai-gateway.vercel.sh/v1"),
+        ("gpt-5.4", "https://api.openai.com/v1"),
+    ],
+)
+def test_non_azure_routes_keep_strict_tool_schemas(model_name: str, api_base: str | None) -> None:
+    assert supports_strict_tool_schemas(model_name, api_base)
 
 
 @pytest.mark.parametrize(
