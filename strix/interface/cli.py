@@ -39,6 +39,35 @@ def _resolve_sandbox_image() -> str:
     return image
 
 
+def build_headless_scan_config(args: Any) -> dict[str, Any]:
+    """The scan configuration a headless run hands to ``run_strix_scan``.
+
+    The working directory is carried here because the root agent's task is built
+    from this dict: ``build_root_task`` reads ``workspace_mount`` and
+    ``workspace_subdir`` to say where the user's directory is mounted. A resumed
+    run restores both onto ``args`` and mounts the directory, so leaving them out
+    made the agent read that no working directory was provided while its sandbox
+    had one.
+    """
+    return {
+        "scan_id": args.run_name,
+        "targets": args.targets_info,
+        "user_instructions": args.instruction or "",
+        "run_name": args.run_name,
+        "diff_scope": getattr(args, "diff_scope", {"active": False}),
+        "scan_mode": getattr(args, "scan_mode", "deep"),
+        "non_interactive": bool(getattr(args, "non_interactive", False)),
+        "local_sources": getattr(args, "local_sources", None) or [],
+        "workspace_files": getattr(args, "workspace_files", None) or [],
+        "workspace_mount": getattr(args, "workspace_mount", None) or "",
+        "workspace_subdir": getattr(args, "workspace_subdir", None) or "",
+        "scope_mode": getattr(args, "scope_mode", "auto"),
+        "skills": list(getattr(args, "skills", None) or []),
+        "diff_base": getattr(args, "diff_base", None),
+        "resume_instruction": getattr(args, "user_explicit_instruction", None) or "",
+    }
+
+
 async def run_cli(args: Any) -> None:  # noqa: PLR0915
     console = Console()
 
@@ -84,23 +113,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
     console.print(startup_panel)
     console.print()
 
-    scan_mode = getattr(args, "scan_mode", "deep")
-
-    scan_config: dict[str, Any] = {
-        "scan_id": args.run_name,
-        "targets": args.targets_info,
-        "user_instructions": args.instruction or "",
-        "run_name": args.run_name,
-        "diff_scope": getattr(args, "diff_scope", {"active": False}),
-        "scan_mode": scan_mode,
-        "non_interactive": bool(getattr(args, "non_interactive", False)),
-        "local_sources": getattr(args, "local_sources", None) or [],
-        "workspace_files": getattr(args, "workspace_files", None) or [],
-        "scope_mode": getattr(args, "scope_mode", "auto"),
-        "skills": list(getattr(args, "skills", None) or []),
-        "diff_base": getattr(args, "diff_base", None),
-        "resume_instruction": getattr(args, "user_explicit_instruction", None) or "",
-    }
+    scan_config = build_headless_scan_config(args)
 
     report_state = ReportState(args.run_name)
     report_state.hydrate_from_run_dir()
