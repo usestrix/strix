@@ -15,6 +15,7 @@ from rich.text import Text
 from strix.config import load_settings
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.agents import AgentCoordinator
+from strix.core.inputs import normalize_allowed_hosts
 from strix.core.runner import run_strix_scan
 from strix.report.state import ReportState, set_global_report_state
 from strix.runtime import session_manager
@@ -99,6 +100,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         "scope_mode": getattr(args, "scope_mode", "auto"),
         "skills": list(getattr(args, "skills", None) or []),
         "diff_base": getattr(args, "diff_base", None),
+        "allowed_hosts": normalize_allowed_hosts(getattr(args, "allowed_hosts", None)),
         "resume_instruction": getattr(args, "user_explicit_instruction", None) or "",
     }
 

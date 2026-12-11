@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import json
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 from strix.config import load_settings, persist_current
 from strix.core.agents import AgentCoordinator
 from strix.core.hooks import BudgetExceededError
+from strix.core.inputs import normalize_allowed_hosts
 from strix.core.runner import run_strix_scan
 from strix.interface.scan_setup import (
     build_targets_info,
@@ -80,6 +82,35 @@ def _open_output_sink() -> TextIO:
     return Path(os.devnull).open("a", buffering=1, encoding="utf-8")
 
 
+def build_interactive_scan_config(args: argparse.Namespace) -> dict[str, Any]:
+    """The scan configuration an interactive run hands to ``run_strix_scan``.
+
+    It carries the same fields the headless path builds, including the host
+    allowlist: an interactive scan started with ``--allowed-hosts`` enforces the
+    same scope as a headless one, and one started without it stays unscoped.
+    """
+    return {
+        "scan_id": args.run_name,
+        "targets": args.targets_info,
+        "user_instructions": args.instruction or "",
+        "run_name": args.run_name,
+        "diff_scope": args.diff_scope,
+        "scan_mode": args.scan_mode,
+        "non_interactive": False,
+        "local_sources": args.local_sources or [],
+        "workspace_files": getattr(args, "workspace_files", None) or [],
+        "scope_mode": args.scope_mode,
+        "skills": list(getattr(args, "skills", None) or []),
+        "diff_base": args.diff_base,
+        "resume_instruction": args.user_explicit_instruction or "",
+        "workspace_mount": getattr(args, "workspace_mount", None) or "",
+        "workspace_subdir": getattr(args, "workspace_subdir", None) or "",
+        # Both spellings the flag can produce: a comma-separated string and the
+        # bare flag's empty string, which means "derive from the targets".
+        "allowed_hosts": normalize_allowed_hosts(getattr(args, "allowed_hosts", None)),
+    }
+
+
 class GoTuiRuntime:
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
@@ -105,23 +136,7 @@ class GoTuiRuntime:
         self.server = TuiBackendServer(self.controller)
 
     def init_run_state(self) -> None:
-        self.scan_config = {
-            "scan_id": self.args.run_name,
-            "targets": self.args.targets_info,
-            "user_instructions": self.args.instruction or "",
-            "run_name": self.args.run_name,
-            "diff_scope": self.args.diff_scope,
-            "scan_mode": self.args.scan_mode,
-            "non_interactive": False,
-            "local_sources": self.args.local_sources or [],
-            "workspace_files": getattr(self.args, "workspace_files", None) or [],
-            "scope_mode": self.args.scope_mode,
-            "skills": list(getattr(self.args, "skills", None) or []),
-            "diff_base": self.args.diff_base,
-            "resume_instruction": self.args.user_explicit_instruction or "",
-            "workspace_mount": getattr(self.args, "workspace_mount", None) or "",
-            "workspace_subdir": getattr(self.args, "workspace_subdir", None) or "",
-        }
+        self.scan_config = build_interactive_scan_config(self.args)
         self.report_state = ReportState(self.scan_config["run_name"])
         self.report_state.hydrate_from_run_dir()
         self.report_state.set_scan_config(self.scan_config)
