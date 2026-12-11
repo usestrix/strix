@@ -262,3 +262,36 @@ def test_a_root_that_worked_alone_is_held_to_the_rule() -> None:
 
     silent = [gap for gap in doc["gaps"] if gap["kind"] == "agent_recorded_no_coverage"]
     assert [gap["agent_name"] for gap in silent] == ["Root Agent"]
+
+
+def test_agent_whose_entry_was_updated_by_another_is_not_reported_silent() -> None:
+    """Resolving another agent's row must not erase that agent's coverage."""
+    updated = _entry(
+        outcome="ruled_out",
+        agent_id="agent-2",
+        agent_name="followup-tester",
+        history=[
+            {
+                "outcome": "needs_follow_up",
+                "recorded_at": "2026-07-02 10:00:00 UTC",
+                "evidence": "No credentials to test.",
+                "agent_name": "authz-tester",
+                "agent_id": "agent-1",
+            }
+        ],
+    )
+    graph = {
+        "statuses": {"agent-1": "completed", "agent-2": "completed"},
+        "names": {"agent-1": "authz-tester", "agent-2": "followup-tester"},
+        "metadata": {},
+    }
+
+    doc = build_coverage_document(
+        run_record={"status": "completed"},
+        entries=[updated],
+        agent_graph=graph,
+        vulnerability_reports=[],
+    )
+
+    silent = [gap for gap in doc["gaps"] if gap["kind"] == "agent_recorded_no_coverage"]
+    assert silent == []

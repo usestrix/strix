@@ -278,6 +278,16 @@ def _silent_agent_gaps(
     section. A root that ran alone tested alone, and is held to the rule.
     """
     recorded_ids = {str(entry.get("agent_id")) for entry in entries if entry.get("agent_id")}
+    # An update moves the entry to the agent that changed it; the agents whose
+    # earlier conclusions it superseded did record coverage and are kept in history.
+    for entry in entries:
+        history = entry.get("history")
+        if isinstance(history, list):
+            recorded_ids.update(
+                str(previous["agent_id"])
+                for previous in history
+                if isinstance(previous, dict) and previous.get("agent_id")
+            )
     delegated = len(agents) > 1
     gaps: list[dict[str, Any]] = []
     for agent in agents:
