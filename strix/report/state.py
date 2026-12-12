@@ -166,7 +166,8 @@ def _git_head(repo_path: str) -> tuple[str | None, str | None]:
             result = subprocess.run(  # noqa: S603
                 ["git", "-C", str(path), *args],  # noqa: S607
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
                 timeout=5,
             )

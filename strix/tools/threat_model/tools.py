@@ -63,7 +63,8 @@ def _git(repo: Path, args: list[str]) -> str | None:
         result = subprocess.run(  # noqa: S603
             ["git", "-C", str(repo), *args],  # noqa: S607
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
             timeout=_GIT_TIMEOUT_SECONDS,
         )
