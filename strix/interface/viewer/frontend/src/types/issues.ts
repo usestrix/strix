@@ -2,24 +2,6 @@ export type VulnerabilitySeverity = "critical" | "high" | "medium" | "low";
 export type VulnerabilityStatus = "open" | "in_progress" | "snoozed" | "fixed" | "ignored";
 export type FixEffort = "trivial" | "low" | "medium" | "high";
 
-export const ACTIVE_STATUSES: VulnerabilityStatus[] = ["open", "in_progress", "snoozed"];
-export const RESOLVED_STATUSES: VulnerabilityStatus[] = ["fixed", "ignored"];
-
-// Statuses worth retesting in a "retest all" — everything except ignored
-// (fixed issues are still re-verified; ignored issues are intentionally skipped).
-export const RETESTABLE_STATUSES: VulnerabilityStatus[] = ["open", "in_progress", "snoozed", "fixed"];
-
-export const ALL_STATUSES: VulnerabilityStatus[] = ["open", "in_progress", "snoozed", "fixed", "ignored"];
-
-export interface StatusCounts {
-  all: number;
-  open: number;
-  in_progress: number;
-  snoozed: number;
-  fixed: number;
-  ignored: number;
-}
-
 export interface StatusMeta {
   label: string;
   color: string;
@@ -143,30 +125,6 @@ export interface Vulnerability {
   fix_pr_url?: string | null;
 }
 
-export interface VulnerabilityFilters {
-  scan_id?: string;
-  severity?: VulnerabilitySeverity;
-  status?: VulnerabilityStatus;
-  search?: string;
-  sortBy?: "cvss" | "created_at";
-  sortOrder?: "asc" | "desc";
-  domain_id?: string;
-  repository_id?: string;
-}
-
-export interface VulnerabilityAction {
-  type: "status_change" | "generate_report" | "create_ticket";
-  notes?: string;
-  verification?: string;
-  reason?: string;
-  explanation?: string;
-  report_type?: string;
-  system?: string;
-  priority?: string;
-  assignee?: string;
-  timestamp: string;
-}
-
 export const SEVERITY_COLORS: Record<VulnerabilitySeverity, string> = {
   critical: "bg-red-500/20 text-red-500 border-red-500/30",
   high: "bg-orange-500/20 text-orange-500 border-orange-500/30",
@@ -174,24 +132,8 @@ export const SEVERITY_COLORS: Record<VulnerabilitySeverity, string> = {
   low: "bg-blue-500/20 text-blue-500 border-blue-500/30",
 };
 
-export const STATUS_COLORS: Record<VulnerabilityStatus, string> = {
-  open: STATUS_META.open.color,
-  in_progress: STATUS_META.in_progress.color,
-  snoozed: STATUS_META.snoozed.color,
-  fixed: STATUS_META.fixed.color,
-  ignored: STATUS_META.ignored.color,
-};
-
 export function isSeverityOverridden(
   v: Pick<Vulnerability, "original_severity" | "severity">
 ): boolean {
   return v.original_severity != null && v.original_severity !== v.severity;
-}
-
-export function formatCvssLabel(cvss: number | null): string {
-  if (cvss === null) return "N/A";
-  if (cvss >= 9.0) return "Critical";
-  if (cvss >= 7.0) return "High";
-  if (cvss >= 4.0) return "Medium";
-  return "Low";
 }

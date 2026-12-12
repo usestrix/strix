@@ -224,12 +224,6 @@ class TuiLiveView:
         elif item_type == "tool_call_output_item":
             self._record_tool_output(agent_id, item)
 
-    def events_for_agent(self, agent_id: str) -> list[dict[str, Any]]:
-        return [event for event in self.events if event.get("agent_id") == agent_id]
-
-    def has_events_for_agent(self, agent_id: str) -> bool:
-        return any(event.get("agent_id") == agent_id for event in self.events)
-
     def _ingest_raw_response_event(self, agent_id: str, data: Any) -> None:
         data_type = getattr(data, "type", "")
         if data_type == "response.output_text.delta":

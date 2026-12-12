@@ -89,21 +89,6 @@ async def _new_client() -> Client:
     return client
 
 
-async def get_client() -> Client:
-    """Return the shared Caido client, creating it under a lock if needed.
-
-    The lock prevents two concurrent callers from each building a client and
-    racing ``connect()`` on the same transport ("Transport is already
-    connected").
-    """
-    async with _CLIENT_LOCK:
-        client = _CLIENT_CACHE.get("default")
-        if client is None:
-            client = await _new_client()
-            _CLIENT_CACHE["default"] = client
-        return client
-
-
 async def call_with_client[T](fn: Callable[[Client], Awaitable[T]]) -> T:
     """Run ``fn`` against the shared client, serialized through ``_CLIENT_LOCK``.
 
@@ -117,14 +102,6 @@ async def call_with_client[T](fn: Callable[[Client], Awaitable[T]]) -> T:
             client = await _new_client()
             _CLIENT_CACHE["default"] = client
         return await fn(client)
-
-
-async def close_client() -> None:
-    async with _CLIENT_LOCK:
-        client = _CLIENT_CACHE.pop("default", None)
-    if client is None:
-        return
-    await client.aclose()
 
 
 async def list_requests_with_client(
@@ -756,8 +733,6 @@ __all__ = [
     "SitemapDepth",
     "SortBy",
     "SortOrder",
-    "close_client",
-    "get_client",
     "list_requests",
     "list_sitemap",
     "repeat_request",
