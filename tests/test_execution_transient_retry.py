@@ -18,6 +18,7 @@ from openai import (
 from strix.config import codex
 from strix.core import execution
 from strix.core.agents import AgentCoordinator
+from strix.llm import compaction
 
 
 def _request() -> httpx.Request:
@@ -99,9 +100,14 @@ def test_client_errors_are_transient() -> None:
 
 
 class _FakeStream:
-    def __init__(self, exc: BaseException | None = None) -> None:
+    def __init__(
+        self,
+        exc: BaseException | None = None,
+        replay: list[dict[str, Any]] | None = None,
+    ) -> None:
         self._exc = exc
         self._events: list[Any] = []
+        self._replay = replay or []
         self.run_loop_exception: BaseException | None = None
 
     async def stream_events(self) -> Any:
@@ -109,6 +115,37 @@ class _FakeStream:
             raise self._exc
         for event in self._events:
             yield event
+
+    def to_input_list(self) -> list[dict[str, Any]]:
+        return list(self._replay)
+
+
+class _FakeSession:
+    session_id = "fake"
+    session_settings = None
+
+    def __init__(self, items: list[dict[str, Any]]) -> None:
+        self._items = list(items)
+
+    async def get_items(self, limit: int | None = None) -> list[dict[str, Any]]:
+        return list(self._items) if limit is None else list(self._items[-limit:])
+
+    async def add_items(self, items: list[dict[str, Any]]) -> None:
+        self._items.extend(items)
+
+    async def clear_session(self) -> None:
+        self._items = []
+
+    async def pop_item(self) -> dict[str, Any] | None:
+        return self._items.pop() if self._items else None
+
+
+def _overflow_error() -> BadRequestError:
+    return BadRequestError(
+        "context_length_exceeded: maximum context length exceeded",
+        response=httpx.Response(400, request=_request()),
+        body=None,
+    )
 
 
 def _patch_fast_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -252,3 +289,117 @@ async def test_run_cycle_strips_images_on_image_rejection(
     assert result is streams[1]
     assert attempts == 2
     assert strips == 1
+
+
+@pytest.mark.asyncio
+async def test_overflow_compaction_salvages_stream_turns_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Turns the SDK has not committed yet must be in the session before
+    # forced compaction rewrites it, or recovery throws that work away.
+    session = _FakeSession([{"role": "user", "content": "task"}])
+    seen_at_compaction: list[dict[str, Any]] = []
+
+    async def _compact(_agent: Any, sess: Any, _config: Any, *, force: bool) -> bool:
+        if not force:
+            return False
+        seen_at_compaction.extend(await sess.get_items())
+        return True
+
+    monkeypatch.setattr(execution, "_compact_session", _compact)
+    streams = [
+        _FakeStream(
+            exc=_overflow_error(),
+            replay=[{"role": "assistant", "content": "recon finding"}],
+        ),
+        _FakeStream(),
+    ]
+    result, attempts, _coordinator = await _run_once(monkeypatch, streams, session=session)
+
+    assert result is streams[1]
+    assert attempts == 2
+    assert {"role": "assistant", "content": "recon finding"} in seen_at_compaction
+    assert {"role": "assistant", "content": "recon finding"} in await session.get_items()
+
+
+@pytest.mark.asyncio
+async def test_overflow_retries_compaction_after_transient_summary_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A brief summary-call error must not fail the agent: retry compaction
+    # (never the unchanged oversized turn) and then continue.
+    session = _FakeSession([{"role": "user", "content": "task"}])
+    force_calls = {"n": 0}
+
+    async def _compact(_agent: Any, _sess: Any, _config: Any, *, force: bool) -> bool:
+        if not force:
+            return False
+        force_calls["n"] += 1
+        if force_calls["n"] == 1:
+            raise compaction.CompactionSummaryError("summary call failed") from (
+                InternalServerError(
+                    "boom", response=httpx.Response(500, request=_request()), body=None
+                )
+            )
+        return True
+
+    monkeypatch.setattr(execution, "_compact_session", _compact)
+    streams = [_FakeStream(exc=_overflow_error()), _FakeStream()]
+    result, attempts, _coordinator = await _run_once(monkeypatch, streams, session=session)
+
+    assert result is streams[1]
+    # The oversized turn ran once before compaction; it is only re-run
+    # after compaction succeeded.
+    assert attempts == 2
+    assert force_calls["n"] == 2
+
+
+@pytest.mark.asyncio
+async def test_overflow_summary_retries_are_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _FakeSession([{"role": "user", "content": "task"}])
+    force_calls = {"n": 0}
+
+    async def _compact(_agent: Any, _sess: Any, _config: Any, *, force: bool) -> bool:
+        if not force:
+            return False
+        force_calls["n"] += 1
+        raise compaction.CompactionSummaryError("summary call failed") from (
+            APIConnectionError(request=_request())
+        )
+
+    monkeypatch.setattr(execution, "_compact_session", _compact)
+    streams = [_FakeStream(exc=_overflow_error())]
+    with pytest.raises(BadRequestError):
+        await _run_once(monkeypatch, streams, session=session)
+
+    assert force_calls["n"] == execution._MAX_COMPACTION_SUMMARY_RETRIES + 1
+
+
+@pytest.mark.asyncio
+async def test_overflow_does_not_retry_permanent_summary_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _FakeSession([{"role": "user", "content": "task"}])
+    force_calls = {"n": 0}
+
+    async def _compact(_agent: Any, _sess: Any, _config: Any, *, force: bool) -> bool:
+        if not force:
+            return False
+        force_calls["n"] += 1
+        raise compaction.CompactionSummaryError("summary call failed") from ValueError("bad key")
+
+    monkeypatch.setattr(execution, "_compact_session", _compact)
+    streams = [
+        _FakeStream(
+            exc=_overflow_error(),
+            replay=[{"role": "assistant", "content": "recon finding"}],
+        )
+    ]
+    with pytest.raises(BadRequestError):
+        await _run_once(monkeypatch, streams, session=session)
+
+    assert force_calls["n"] == 1
+    # Even when recovery fails, the salvaged turns stay in the session.
+    assert {"role": "assistant", "content": "recon finding"} in await session.get_items()

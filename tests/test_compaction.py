@@ -342,7 +342,11 @@ async def test_summary_request_fits_when_room_is_below_old_floor(
 
 
 @pytest.mark.asyncio
-async def test_maybe_compact_skips_when_summary_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_maybe_compact_raises_when_summary_call_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A summary-call error is distinguishable from a no-op compaction so
+    # overflow recovery can retry it; history is left untouched either way.
     _patch_budget(monkeypatch, keep_tokens=30, window=4_000)
 
     class BoomModel:
@@ -357,7 +361,9 @@ async def test_maybe_compact_skips_when_summary_fails(monkeypatch: pytest.Monkey
     session = FakeSession(_turns(12))
     before = await session.get_items()
 
-    assert await compaction.maybe_compact(session, model="m", force=True) is False
+    with pytest.raises(compaction.CompactionSummaryError) as excinfo:
+        await compaction.maybe_compact(session, model="m", force=True)
+    assert isinstance(excinfo.value.__cause__, RuntimeError)
     assert await session.get_items() == before
 
 

@@ -32,6 +32,16 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
+class CompactionSummaryError(Exception):
+    """The compaction summary call itself failed; history is unchanged.
+
+    Distinguished from a no-op compaction (nothing to summarise, cut-off
+    summary, ...) so overflow recovery can retry a transient summary-call
+    failure instead of failing the agent. The original error is the cause.
+    """
+
+
 _CHECKPOINT_TAG = "<conversation-checkpoint>"
 _TOOL_OUTPUT_MAX_CHARS = 2_000
 _MIN_ITEMS_TO_COMPACT = 6
@@ -332,9 +342,8 @@ async def _summarize(
                 prompt=None,
             )
         )
-    except Exception:
-        logger.exception("compaction summary call failed for model %s", model)
-        return None
+    except Exception as exc:
+        raise CompactionSummaryError(f"compaction summary call failed for model {model}") from exc
     output_tokens = getattr(getattr(response, "usage", None), "output_tokens", None)
     if max_tokens > 0 and isinstance(output_tokens, int) and output_tokens >= max_tokens:
         # Reply stopped at the token cap: the summary is cut off mid-section
@@ -364,7 +373,9 @@ async def maybe_compact(
     """Compact ``session`` if it is near the model's context window.
 
     Returns ``True`` when the session was rewritten. ``force`` skips the size
-    check (used after a provider context-overflow error).
+    check (used after a provider context-overflow error). Raises
+    :class:`CompactionSummaryError` when the summary call itself fails, so
+    callers can tell a retryable failure from a no-op ``False``.
     """
     context = load_settings().context
     if not context.auto_compact and not force:
