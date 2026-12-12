@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from strix.report import writer
 from strix.report.writer import (
     atomic_write_text,
     read_run_record,
@@ -238,6 +239,27 @@ def test_write_executive_report_writes_markdown(tmp_path: Path) -> None:
     content = (tmp_path / "penetration_test_report.md").read_text(encoding="utf-8")
     assert "# Security Penetration Test Report" in content
     assert "Scan complete. No critical issues." in content
+
+
+def test_write_executive_report_keeps_previous_report_if_rendering_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report_path = tmp_path / "penetration_test_report.md"
+    previous_report = b"# Previous report\n\nFull previous summary.\n"
+    report_path.write_bytes(previous_report)
+    translate = writer.t
+
+    def fail_to_translate_timestamp_label(key: str) -> str:
+        if key == "report.generated":
+            raise RuntimeError("could not render generated label")
+        return translate(key)
+
+    monkeypatch.setattr(writer, "t", fail_to_translate_timestamp_label)
+
+    with pytest.raises(RuntimeError, match="could not render generated label"):
+        write_executive_report(tmp_path, "New summary.")
+
+    assert report_path.read_bytes() == previous_report
 
 
 def test_render_vulnerability_md_surfaces_calibration_metadata() -> None:
