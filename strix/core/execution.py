@@ -43,7 +43,7 @@ from strix.core.sessions import (
     strip_all_images_from_session,
 )
 from strix.llm import request_log
-from strix.llm.compaction import is_context_overflow, maybe_compact
+from strix.llm.compaction import CompactionSummaryError, is_context_overflow, maybe_compact
 from strix.skills import skill_turn_limit
 
 
@@ -77,6 +77,9 @@ _IMAGE_REJECTION = re.compile(
     re.IGNORECASE,
 )
 _MAX_COMPACTIONS_PER_CYCLE = 2
+# Retries of the compaction summary call itself after a transient failure
+# during overflow recovery; the oversized turn is never replayed meanwhile.
+_MAX_COMPACTION_SUMMARY_RETRIES = 3
 
 
 @cache
@@ -186,6 +189,10 @@ def _is_image_rejection(exc: BaseException) -> bool:
 def _is_transient_model_error(exc: BaseException) -> bool:
     if codex.is_content_guardrail_error(exc):
         return False
+    if is_context_overflow(exc):
+        # Replaying the same oversized request cannot succeed; compaction
+        # recovery (or failure) is the only useful path.
+        return False
     if isinstance(
         exc, APITimeoutError | APIConnectionError | TimeoutError | ConnectionError | OSError
     ):
@@ -206,22 +213,70 @@ async def _salvage_stream_to_session(
     pre_run_items: list[Any],
     stream: Any,
     agent_id: str,
-) -> None:
-    """Persist a crashed run's full history so a revived agent loses no context."""
+) -> bool:
+    """Persist a crashed run's full history so a revived agent loses no context.
+
+    Returns ``True`` when the session now holds the salvaged history (or
+    there was nothing new to salvage), ``False`` when salvaging failed.
+    """
     if stream is None:
-        return
+        return True
     try:
         replay = list(stream.to_input_list())
     except Exception:
         logger.exception("could not build salvage history for %s", agent_id)
-        return
+        return False
     desired = list(pre_run_items) + replay
     if len(desired) <= len(pre_run_items):
-        return
+        return True
     try:
         await replace_session_items(session, desired)
     except Exception:
         logger.exception("salvaging crashed run history failed for %s", agent_id)
+        return False
+    return True
+
+
+async def _compact_after_overflow(
+    agent: Any, session: Session, run_config: RunConfig, agent_id: str
+) -> bool:
+    """Force-compact after a context overflow, retrying transient summary errors.
+
+    Only the summary call is retried, with backoff: the unchanged oversized
+    turn is never replayed, and a brief provider error while compacting does
+    not fail the whole agent. A permanent summary error, or exhausting the
+    retries, returns ``False`` like any other failed compaction.
+    """
+    summary_retries = 0
+    while True:
+        try:
+            return await _compact_session(agent, session, run_config, force=True)
+        except CompactionSummaryError as summary_exc:
+            cause = summary_exc.__cause__ or summary_exc
+            if summary_retries >= _MAX_COMPACTION_SUMMARY_RETRIES or not (
+                _is_transient_model_error(cause)
+            ):
+                logger.warning(
+                    "overflow compaction summary failed for %s; not retrying: %r",
+                    agent_id,
+                    cause,
+                )
+                return False
+            summary_retries += 1
+            delay = _transient_model_retry_delay(summary_retries)
+            logger.warning(
+                "transient compaction summary error for %s; retrying compaction "
+                "(attempt %d/%d, backoff %.1fs): %r",
+                agent_id,
+                summary_retries,
+                _MAX_COMPACTION_SUMMARY_RETRIES,
+                delay,
+                cause,
+            )
+            await asyncio.sleep(delay)
+        except Exception:
+            logger.exception("overflow compaction recovery failed for %s", agent_id)
+            return False
 
 
 async def _seed_and_prepare_first_input(
@@ -819,6 +874,7 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
     while True:
         stream: Any = None
         pre_run_items: list[Any] = []
+        stream_salvaged = False
         try:
             await coordinator.mark_running(agent_id)
             if session is not None:
@@ -915,11 +971,13 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                 and session is not None
                 and is_context_overflow(exc)
             ):
-                try:
-                    compacted = await _compact_session(agent, session, run_config, force=True)
-                except Exception:
-                    logger.exception("overflow compaction recovery failed for %s", agent_id)
-                    compacted = False
+                # Salvage the running stream's uncommitted turns first, or
+                # forced compaction rewrites only the saved session and
+                # recovery throws away the work the agent just did.
+                stream_salvaged = await _salvage_stream_to_session(
+                    session, pre_run_items, stream, agent_id
+                )
+                compacted = await _compact_after_overflow(agent, session, run_config, agent_id)
                 if compacted:
                     compactions += 1
                     logger.info(
@@ -957,7 +1015,7 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                 if session is not None:
                     input_data = []
                 continue
-            if session is not None:
+            if session is not None and not stream_salvaged:
                 await _salvage_stream_to_session(session, pre_run_items, stream, agent_id)
             if isinstance(exc, ProviderRefusalError):
                 logger.warning("agent %s refused by the model provider: %s", agent_id, exc)

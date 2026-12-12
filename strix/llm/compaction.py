@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from agents.model_settings import ModelSettings
 from agents.models.interface import ModelProvider, ModelTracing
+from openai import APIStatusError
 from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 
 from strix.config import load_settings
@@ -30,6 +31,16 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+class CompactionSummaryError(Exception):
+    """The compaction summary call itself failed; history is unchanged.
+
+    Distinguished from a no-op compaction (nothing to summarise, cut-off
+    summary, ...) so overflow recovery can retry a transient summary-call
+    failure instead of failing the agent. The original error is the cause.
+    """
+
 
 _CHECKPOINT_TAG = "<conversation-checkpoint>"
 _TOOL_OUTPUT_MAX_CHARS = 2_000
@@ -78,14 +89,16 @@ def _overflow_error_types() -> tuple[type[BaseException], type[BaseException]]:
 def is_context_overflow(exc: BaseException) -> bool:
     """Whether ``exc`` is a model context-window-overflow error.
 
-    LiteLLM types most providers' overflow as ContextWindowExceededError, but its
-    OpenRouter branch raises a plain BadRequestError, so for that we fall back to
-    matching the provider message.
+    LiteLLM types most providers' overflow as ContextWindowExceededError, but
+    its OpenRouter branch raises a plain BadRequestError, and the native
+    OpenAI route raises ``openai.BadRequestError`` (LiteLLM's class is the
+    subclass, so it does not match the parent). For those untyped 400/413
+    status errors we fall back to matching the provider message.
     """
-    context_window_exceeded, bad_request = _overflow_error_types()
+    context_window_exceeded, _bad_request = _overflow_error_types()
     if isinstance(exc, context_window_exceeded):
         return True
-    if isinstance(exc, bad_request):
+    if isinstance(exc, APIStatusError) and exc.status_code in (400, 413):
         msg = str(exc).lower()
         if any(x in msg for x in _OVERFLOW_EXCLUSIONS):
             return False
@@ -329,8 +342,17 @@ async def _summarize(
                 prompt=None,
             )
         )
-    except Exception:
-        logger.exception("compaction summary call failed for model %s", model)
+    except Exception as exc:
+        raise CompactionSummaryError(f"compaction summary call failed for model {model}") from exc
+    output_tokens = getattr(getattr(response, "usage", None), "output_tokens", None)
+    if max_tokens > 0 and isinstance(output_tokens, int) and output_tokens >= max_tokens:
+        # Reply stopped at the token cap: the summary is cut off mid-section
+        # and must not replace the history it was meant to preserve.
+        logger.warning(
+            "compaction summary for %s hit the %d-token cap; keeping history",
+            model,
+            max_tokens,
+        )
         return None
     content = _extract_text(response).strip()
     if not content:
@@ -351,7 +373,9 @@ async def maybe_compact(
     """Compact ``session`` if it is near the model's context window.
 
     Returns ``True`` when the session was rewritten. ``force`` skips the size
-    check (used after a provider context-overflow error).
+    check (used after a provider context-overflow error). Raises
+    :class:`CompactionSummaryError` when the summary call itself fails, so
+    callers can tell a retryable failure from a no-op ``False``.
     """
     context = load_settings().context
     if not context.auto_compact and not force:

@@ -5,8 +5,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
 from litellm.exceptions import BadRequestError, ContextWindowExceededError, RateLimitError
+from openai import APIStatusError
+from openai import BadRequestError as OpenAIBadRequestError
 from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 
 from strix.config import ContextSettings
@@ -111,6 +114,37 @@ def test_is_context_overflow_ignores_rate_limit_shaped_bad_request() -> None:
     assert not compaction.is_context_overflow(unrelated)
 
 
+def _openai_error(status: int, message: str) -> APIStatusError:
+    request = httpx.Request("POST", "https://api.openai.com/v1/responses")
+    response = httpx.Response(status, request=request)
+    if status == 400:
+        return OpenAIBadRequestError(message, response=response, body=None)
+    return APIStatusError(message, response=response, body=None)
+
+
+def test_is_context_overflow_matches_native_openai_bad_request() -> None:
+    # Native OpenAI route raises openai.BadRequestError, not LiteLLM's subclass.
+    overflow = _openai_error(
+        400,
+        "This model's maximum context length is 128000 tokens (context_length_exceeded)",
+    )
+    assert compaction.is_context_overflow(overflow)
+    assert not compaction.is_context_overflow(_openai_error(400, "Invalid value for 'temperature'"))
+    assert not compaction.is_context_overflow(
+        _openai_error(400, "Rate limit exceeded: context length quota")
+    )
+
+
+def test_is_context_overflow_matches_413_status_error() -> None:
+    assert compaction.is_context_overflow(
+        _openai_error(413, "Request entity too large: prompt is too long")
+    )
+    # A 5xx mentioning context is a server error, not a typed overflow.
+    assert not compaction.is_context_overflow(
+        _openai_error(500, "context length exceeded upstream")
+    )
+
+
 def test_select_split_never_orphans_tool_output(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(compaction, "count_tokens", lambda _m, t: len(t))
     items = _turns(10)
@@ -154,22 +188,25 @@ def _patch_budget(monkeypatch: pytest.MonkeyPatch, *, keep_tokens: int, window: 
     monkeypatch.setattr(compaction, "load_settings", lambda: settings)
 
 
-def _model_response(text: str) -> Any:
+def _model_response(text: str, output_tokens: int = 0) -> Any:
     chunk = ResponseOutputText(annotations=[], text=text, type="output_text")
     message = ResponseOutputMessage(
         id="msg", content=[chunk], role="assistant", status="completed", type="message"
     )
-    return SimpleNamespace(output=[message])
+    return SimpleNamespace(output=[message], usage=SimpleNamespace(output_tokens=output_tokens))
 
 
 def _patch_summary(
-    monkeypatch: pytest.MonkeyPatch, text: str, captured: dict[str, Any] | None = None
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    captured: dict[str, Any] | None = None,
+    output_tokens: int = 0,
 ) -> None:
     class FakeModel:
         async def get_response(self, **kwargs: Any) -> Any:
             if captured is not None:
                 captured.update(kwargs)
-            return _model_response(text)
+            return _model_response(text, output_tokens)
 
     class FakeProvider:
         def get_model(self, model_name: str | None) -> Any:
@@ -305,7 +342,11 @@ async def test_summary_request_fits_when_room_is_below_old_floor(
 
 
 @pytest.mark.asyncio
-async def test_maybe_compact_skips_when_summary_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_maybe_compact_raises_when_summary_call_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A summary-call error is distinguishable from a no-op compaction so
+    # overflow recovery can retry it; history is left untouched either way.
     _patch_budget(monkeypatch, keep_tokens=30, window=4_000)
 
     class BoomModel:
@@ -317,6 +358,24 @@ async def test_maybe_compact_skips_when_summary_fails(monkeypatch: pytest.Monkey
             return BoomModel()
 
     monkeypatch.setattr(compaction, "StrixProvider", BoomProvider)
+    session = FakeSession(_turns(12))
+    before = await session.get_items()
+
+    with pytest.raises(compaction.CompactionSummaryError) as excinfo:
+        await compaction.maybe_compact(session, model="m", force=True)
+    assert isinstance(excinfo.value.__cause__, RuntimeError)
+    assert await session.get_items() == before
+
+
+@pytest.mark.asyncio
+async def test_maybe_compact_skips_when_summary_hit_token_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # summary_max_tokens is 64 in _patch_budget; a reply using all 64 was
+    # cut off, so it must not replace the history.
+    _patch_budget(monkeypatch, keep_tokens=30, window=4_000)
+    monkeypatch.setattr(compaction, "output_limit", lambda _m: 1_000)
+    _patch_summary(monkeypatch, "CUT OFF SUMMARY", output_tokens=64)
     session = FakeSession(_turns(12))
     before = await session.get_items()
 
