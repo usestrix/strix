@@ -86,16 +86,52 @@ def _local_directory(target: str) -> Path | None:
     return resolved if resolved.is_dir() else None
 
 
+_GIT_REMOTE_SCHEMES = frozenset({"ssh", "git", "git+ssh"})
+_SCP_WITH_USER_RE = re.compile(r"^[^@/\s:]+@(?P<host>[^:/\s\\]+):(?P<path>(?!\d+(?:/|$))[^\s\\]+)$")
+_SCP_DOTTED_HOST_RE = re.compile(
+    r"^(?P<host>[^:/\s\\]+\.[^:/\s\\]+):(?P<path>(?!\d+(?:/|$))[^\s\\]*/[^\s\\]+)$"
+)
+_SCP_GIT_SUFFIX_RE = re.compile(r"^(?P<host>[^:/\s\\]+):(?P<path>(?!\d+(?:/|$))[^\s\\]+\.git/?)$")
+
+
+def _match_scp_git_remote(candidate: str) -> re.Match[str] | None:
+    if "://" in candidate:
+        return None
+    return (
+        _SCP_WITH_USER_RE.match(candidate)
+        or _SCP_DOTTED_HOST_RE.match(candidate)
+        or _SCP_GIT_SUFFIX_RE.match(candidate)
+    )
+
+
+def _remote_candidate(target: str) -> str:
+    """Rewrite recognized SSH/git remote spellings into a URL for authority/path parsing."""
+    candidate = target.strip()
+    if "://" in candidate:
+        scheme, rest = candidate.split("://", 1)
+        if scheme.lower() in _GIT_REMOTE_SCHEMES:
+            return f"https://{rest}"
+        return candidate
+    scp_style = _match_scp_git_remote(candidate)
+    if scp_style:
+        return f"https://{scp_style['host']}/{scp_style['path'].lstrip('/')}"
+    return f"//{candidate}"
+
+
 def _remote_authority(target: str) -> str:
     """The ``host[:port]`` a remote target lives on, or "" if it has none."""
-    candidate = target if "://" in target else f"//{target}"
-    parts = urlsplit(candidate)
+    candidate = _remote_candidate(target)
+    try:
+        parts = urlsplit(candidate)
+        port = parts.port
+    except ValueError:
+        return ""
     host = (parts.hostname or "").lower()
     if not host:
         return ""
     scheme = (parts.scheme or "https").lower()
-    port = str(parts.port) if parts.port else _DEFAULT_PORTS.get(scheme, "")
-    return f"{host}:{port}" if port else host
+    resolved_port = str(port) if port else _DEFAULT_PORTS.get(scheme, "")
+    return f"{host}:{resolved_port}" if resolved_port else host
 
 
 def _normalize_remote_target(target: str) -> str:
@@ -103,8 +139,7 @@ def _normalize_remote_target(target: str) -> str:
     authority = _remote_authority(target)
     if not authority:
         return re.sub(r"\s+", " ", target.lower()).strip()
-    candidate = target if "://" in target else f"//{target}"
-    path = urlsplit(candidate).path.rstrip("/")
+    path = urlsplit(_remote_candidate(target)).path.rstrip("/")
     return f"{authority}{path}"
 
 
