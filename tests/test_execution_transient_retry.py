@@ -79,6 +79,15 @@ def test_content_guardrail_is_not_retried() -> None:
     assert execution._is_transient_model_error(guardrail) is False
 
 
+def test_context_overflow_is_not_replayed_as_transient() -> None:
+    overflow = BadRequestError(
+        "context_length_exceeded: maximum context length exceeded",
+        response=httpx.Response(400, request=_request()),
+        body=None,
+    )
+    assert execution._is_transient_model_error(overflow) is False
+
+
 def test_client_errors_are_transient() -> None:
     bad_request = BadRequestError(
         "bad", response=httpx.Response(400, request=_request()), body=None

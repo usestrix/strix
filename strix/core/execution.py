@@ -186,6 +186,10 @@ def _is_image_rejection(exc: BaseException) -> bool:
 def _is_transient_model_error(exc: BaseException) -> bool:
     if codex.is_content_guardrail_error(exc):
         return False
+    if is_context_overflow(exc):
+        # Replaying the same oversized request cannot succeed; compaction
+        # recovery (or failure) is the only useful path.
+        return False
     if isinstance(
         exc, APITimeoutError | APIConnectionError | TimeoutError | ConnectionError | OSError
     ):
