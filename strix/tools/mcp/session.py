@@ -635,10 +635,11 @@ class SupervisedMcpSession:
 
     def _log_retry(self, failure: FailureInfo, attempt: int, delay: float) -> None:
         logger.warning(
-            "MCP connection %r retryable failure kind=%s status=%s attempt=%d delay=%.2f",
+            "MCP connection %r retryable failure kind=%s status=%s reason=%s attempt=%d delay=%.2f",
             self._name,
             failure.kind,
             failure.status,
+            failure.reason,
             attempt,
             delay,
         )
@@ -652,10 +653,11 @@ class SupervisedMcpSession:
         cooldown = 30.0 * (2 ** (self._quarantine_count - 1))
         self._unavailable_until = time.monotonic() + cooldown
         logger.warning(
-            "MCP connection %r quarantined kind=%s status=%s attempt=%d delay=%.2f",
+            "MCP connection %r quarantined kind=%s status=%s reason=%s attempt=%d delay=%.2f",
             self._name,
             failure.kind,
             failure.status,
+            failure.reason,
             attempt,
             cooldown,
         )
@@ -818,11 +820,13 @@ class SupervisedMcpSession:
             remaining = max(0.0, self._unavailable_until - time.monotonic())
             return (
                 f"MCP connection {self._name!r} is temporarily unavailable "
-                f"(kind={self._last_failure.kind}, status={self._last_failure.status}); "
+                f"(kind={self._last_failure.kind}, status={self._last_failure.status}, "
+                f"reason={self._last_failure.reason}); "
                 f"retrying in about {remaining:.0f} seconds."
             )
         return (
             f"MCP connection {self._name!r} is unavailable "
-            f"(kind={self._last_failure.kind}, status={self._last_failure.status}); "
+            f"(kind={self._last_failure.kind}, status={self._last_failure.status}, "
+            f"reason={self._last_failure.reason}); "
             "it will not be retried."
         )
