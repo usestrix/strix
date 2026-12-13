@@ -1,7 +1,7 @@
 """Tie sandbox processes to the agent that started them.
 
 Every agent shares one sandbox, and a server started in the background outlives
-the command that launched it. Commands are therefore tagged with the agent's id
+the command that launched it. Commands therefore run with the agent's id
 in their environment, which children inherit even after detaching, so the
 processes of a sub-agent that has ended can be found and stopped.
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import shlex
 from typing import Any
 
 
@@ -46,12 +47,17 @@ def _valid_agent_id(agent_id: Any) -> bool:
 
 
 def tag_command(cmd: str, shell: Any, agent_id: Any) -> str:
-    """Prefix ``cmd`` so its processes carry ``agent_id`` in their environment."""
+    """Rerun ``cmd`` in a shell that carries ``agent_id`` in its environment.
+
+    The tag has to be set before the shell starts: ``/proc/<pid>/environ`` shows
+    the environment a process was started with, so a variable exported inside
+    the shell would be missing from the shell itself and from its subshells.
+    """
     if not _valid_agent_id(agent_id) or not isinstance(shell, str):
         return cmd
     if shell.rsplit("/", 1)[-1] not in _POSIX_SHELLS:
         return cmd
-    return f"export {AGENT_ID_ENV}={agent_id}\n{cmd}"
+    return f"exec env {AGENT_ID_ENV}={agent_id} {shlex.quote(shell)} -c {shlex.quote(cmd)}"
 
 
 async def reap_agent_processes(session: Any, agent_id: Any) -> int | None:
