@@ -1219,12 +1219,19 @@ async def reap_stopped_agents(
     """Stop the sandbox processes of sub-agents that were stopped while parked.
 
     A parked sub-agent stays parked when it is stopped, so its own run loop
-    never gets to clean up after it.
+    never gets to clean up after it. One that is running again, or has a message
+    waiting that will wake it, keeps its processes.
     """
     if coordinator.is_shutting_down:
         return
     async with coordinator._lock:
-        children = [aid for aid in agent_ids if coordinator.parent_of.get(aid) is not None]
+        children = [
+            aid
+            for aid in agent_ids
+            if coordinator.parent_of.get(aid) is not None
+            and coordinator.statuses.get(aid) not in ACTIVE_STATUSES
+            and not coordinator.pending_counts.get(aid)
+        ]
     session = context.get("sandbox_session")
     await asyncio.gather(*(reap_agent_processes(session, aid) for aid in children))
 

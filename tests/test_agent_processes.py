@@ -232,3 +232,17 @@ async def test_stopping_a_parked_child_reaps_it() -> None:
     await stop_agent.on_invoke_tool(ctx, json.dumps({"target_agent_id": "child"}))
     assert len(session.calls) == 1
     assert f"{AGENT_ID_ENV}=child" in session.calls[0]
+
+
+@pytest.mark.parametrize("woken_by", ["status", "message"])
+@pytest.mark.asyncio
+async def test_a_stopped_child_that_was_woken_again_keeps_its_processes(woken_by: str) -> None:
+    coordinator, context, session = await _ended_child("stopped")
+    if woken_by == "status":
+        await coordinator.set_status("child", "running")
+    else:
+        coordinator.pending_counts["child"] = 1
+
+    await execution.reap_stopped_agents(coordinator, context, ["child"])
+
+    assert session.calls == []
