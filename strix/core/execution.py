@@ -24,6 +24,8 @@ from openai import (
 
 from strix.config import codex
 from strix.config.models import provider_quota_pause
+from strix.core.agent_processes import KEEP_PROCESSES_KEY, reap_agent_processes
+from strix.core.agents import ACTIVE_STATUSES
 from strix.core.hooks import (
     SUBAGENT_TURN_LIMITS_KEY,
     TURN_LIMIT_KEY,
@@ -332,6 +334,7 @@ async def _run_agent_loop(
 
     if not interactive:
         return result
+    await _reap_ended_child(coordinator, context, agent_id)
 
     while True:
         timeout = await _plain_waiting_timeout(coordinator, agent_id)
@@ -391,6 +394,7 @@ async def _run_agent_loop(
                 event_sink=event_sink,
                 hooks=hooks,
             )
+        await _reap_ended_child(coordinator, context, agent_id)
 
 
 async def spawn_child_agent(
@@ -1187,6 +1191,26 @@ async def _notify_root_on_budget_reserve(coordinator: AgentCoordinator) -> None:
     await coordinator.send(root, _reserve_notice(coordinator.root_finish_tool))
 
 
+async def _reap_ended_child(
+    coordinator: AgentCoordinator,
+    context: dict[str, Any],
+    agent_id: str,
+) -> None:
+    """Stop what a sub-agent left running in the sandbox once it is no longer active.
+
+    Scan teardown removes the whole sandbox, and the root's processes live as
+    long as the scan, so neither is handled here.
+    """
+    if coordinator.is_shutting_down or context.get("parent_id") is None:
+        return
+    if context.get(KEEP_PROCESSES_KEY):
+        return
+    status = await _agent_status(coordinator, agent_id)
+    if status is None or status in ACTIVE_STATUSES:
+        return
+    await reap_agent_processes(context.get("sandbox_session"), agent_id)
+
+
 async def _notify_parent_on_exit(
     coordinator: AgentCoordinator,
     agent_id: str,
@@ -1267,6 +1291,7 @@ async def _start_child_runner(
         finally:
             if not coordinator.is_shutting_down:
                 await _notify_parent_on_exit(coordinator, child_id)
+                await _reap_ended_child(coordinator, child_ctx, child_id)
 
     task_handle = asyncio.create_task(_child_loop(), name=f"agent-{name}-{child_id}")
     await coordinator.attach_runtime(child_id, task=task_handle)
