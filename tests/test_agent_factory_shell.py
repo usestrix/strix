@@ -158,7 +158,7 @@ def test_wrap_exec_command_describes_the_yield_cap() -> None:
 
     assert wrapped.description.startswith("Runs a command. The wait for output is capped at 30 s")
     assert "cannot be read later" in wrapped.description
-    assert "kill the PID when done" in wrapped.description
+    assert "stop the PID and any child processes when done" in wrapped.description
     assert "tty=true" in wrapped.description
 
 
@@ -175,8 +175,8 @@ async def test_wrap_exec_command_flags_a_running_non_tty_process() -> None:
         "Process running with session ID 7\nOutput:\n"
         "Note: yield_time_ms=90000 was capped at 30000 (30 s). this non-TTY process cannot be "
         "polled and its later output is lost. Wait for it to finish or stop it before rerunning "
-        "in the background (`cmd > /tmp/out.log 2>&1 & echo $!`, then read the log and kill the "
-        "PID when done) or with tty=true.\n"
+        "in the background (`cmd > /tmp/out.log 2>&1 & echo $!`, then read the log and stop the "
+        "PID and any child processes when done) or with tty=true.\n"
     )
 
 
