@@ -22,6 +22,7 @@ from strix.agents.prompt import render_system_prompt
 from strix.config import load_settings
 from strix.config.tool_call_arguments import describe_malformed_arguments
 from strix.core.action_approvals import check_action, separate_tool_timeout
+from strix.core.agent_processes import tag_command
 from strix.tools.agents_graph.tools import (
     agent_finish,
     create_agent,
@@ -532,6 +533,11 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
             blocked = await check_action(ctx, "exec_command", cast("dict[str, Any]", parsed))
             if blocked is not None:
                 return blocked
+            if isinstance(parsed.get("cmd"), str):
+                context = getattr(ctx, "context", None)
+                agent_id = context.get("agent_id") if isinstance(context, dict) else None
+                tagged = {**parsed, "cmd": tag_command(parsed["cmd"], parsed["shell"], agent_id)}
+                raw_input = json.dumps(tagged)
         try:
             result = await invoke_tool(ctx, raw_input)
         except ValidationError as exc:
