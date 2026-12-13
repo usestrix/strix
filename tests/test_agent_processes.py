@@ -98,6 +98,12 @@ async def test_exec_command_is_tagged_with_the_calling_agent() -> None:
 
     await wrapped.on_invoke_tool(ctx, json.dumps({"cmd": "echo hi"}))
 
+    sent = json.loads(captured["raw_input"])
+    assert sent["cmd"] == f"exec env {AGENT_ID_ENV}=a1b2c3d4 bash -lc 'echo hi'"
+    assert sent["login"] is False
+
+    await wrapped.on_invoke_tool(ctx, json.dumps({"cmd": "echo hi", "login": False}))
+
     assert json.loads(captured["raw_input"])["cmd"] == (
         f"exec env {AGENT_ID_ENV}=a1b2c3d4 bash -c 'echo hi'"
     )

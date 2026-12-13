@@ -46,18 +46,21 @@ def _valid_agent_id(agent_id: Any) -> bool:
     return isinstance(agent_id, str) and _AGENT_ID_RE.fullmatch(agent_id) is not None
 
 
-def tag_command(cmd: str, shell: Any, agent_id: Any) -> str:
+def tag_command(cmd: str, shell: Any, agent_id: Any, *, login: bool = False) -> str:
     """Rerun ``cmd`` in a shell that carries ``agent_id`` in its environment.
 
     The tag has to be set before the shell starts: ``/proc/<pid>/environ`` shows
     the environment a process was started with, so a variable exported inside
     the shell would be missing from the shell itself and from its subshells.
+    ``login`` makes that shell a login shell, so the caller can drop it from the
+    shell that launches this one and the profile is still read exactly once.
     """
     if not _valid_agent_id(agent_id) or not isinstance(shell, str):
         return cmd
     if shell.rsplit("/", 1)[-1] not in _POSIX_SHELLS:
         return cmd
-    return f"exec env {AGENT_ID_ENV}={agent_id} {shlex.quote(shell)} -c {shlex.quote(cmd)}"
+    flag = "-lc" if login else "-c"
+    return f"exec env {AGENT_ID_ENV}={agent_id} {shlex.quote(shell)} {flag} {shlex.quote(cmd)}"
 
 
 async def reap_agent_processes(session: Any, agent_id: Any) -> int | None:

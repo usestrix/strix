@@ -536,8 +536,10 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
             if isinstance(parsed.get("cmd"), str):
                 context = getattr(ctx, "context", None)
                 agent_id = context.get("agent_id") if isinstance(context, dict) else None
-                tagged = {**parsed, "cmd": tag_command(parsed["cmd"], parsed["shell"], agent_id)}
-                raw_input = json.dumps(tagged)
+                login = parsed.get("login", True) is not False
+                tagged = tag_command(parsed["cmd"], parsed["shell"], agent_id, login=login)
+                if tagged != parsed["cmd"]:
+                    raw_input = json.dumps({**parsed, "cmd": tagged, "login": False})
         try:
             result = await invoke_tool(ctx, raw_input)
         except ValidationError as exc:
