@@ -57,11 +57,29 @@ def _alive(pid: int) -> bool:
     return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
 
-def test_tag_command_starts_a_posix_shell_carrying_the_agent_id() -> None:
-    assert tag_command("ls", "bash", "a1b2c3d4") == f"exec env {AGENT_ID_ENV}=a1b2c3d4 bash -c ls"
-    assert tag_command("echo 'a b'", "/bin/sh", "a1b2c3d4") == (
-        f"exec env {AGENT_ID_ENV}=a1b2c3d4 /bin/sh -c 'echo '\"'\"'a b'\"'\"''"
+TAG = f"exec env {AGENT_ID_ENV}=a1b2c3d4"
+
+
+def _tool_context(tool_name: str, context: dict[str, Any]) -> ToolContext[Any]:
+    return ToolContext(
+        context=context, tool_name=tool_name, tool_call_id="call-1", tool_arguments="{}"
     )
+
+
+@pytest.mark.parametrize(
+    ("cmd", "shell", "agent_id", "expected"),
+    [
+        ("ls", "bash", "a1b2c3d4", f"{TAG} bash -c ls"),
+        ("echo 'a b'", "/bin/sh", "a1b2c3d4", f"{TAG} /bin/sh -c 'echo '\"'\"'a b'\"'\"''"),
+        ("ls", "python3", "a1b2c3d4", "ls"),
+        ("ls", None, "a1b2c3d4", "ls"),
+        ("ls", "bash", None, "ls"),
+        ("ls", "bash", "", "ls"),
+        ("ls", "bash", "x; rm -rf /", "ls"),
+    ],
+)
+def test_tag_command(cmd: str, shell: Any, agent_id: Any, expected: str) -> None:
+    assert tag_command(cmd, shell, agent_id) == expected
 
 
 def test_a_tagged_command_does_not_run_when_its_workdir_is_missing(tmp_path: Path) -> None:
@@ -77,36 +95,20 @@ def test_a_tagged_command_does_not_run_when_its_workdir_is_missing(tmp_path: Pat
     assert not marker.exists()
 
 
-@pytest.mark.parametrize(
-    ("shell", "agent_id"),
-    [("python3", "a1b2c3d4"), ("bash", None), ("bash", "x; rm -rf /"), ("bash", ""), (None, "a1")],
-)
-def test_tag_command_leaves_other_commands_untouched(shell: Any, agent_id: Any) -> None:
-    assert tag_command("ls", shell, agent_id) == "ls"
-
-
+@pytest.mark.parametrize(("login", "flag"), [(None, "-lc"), (True, "-lc"), (False, "-c")])
 @pytest.mark.asyncio
-async def test_exec_command_is_tagged_with_the_calling_agent() -> None:
+async def test_exec_command_is_tagged_with_the_calling_agent(login: Any, flag: str) -> None:
     captured: dict[str, str] = {}
     wrapped = factory._wrap_exec_command(_capturing_exec_tool(captured))
-    ctx = ToolContext(
-        context={"agent_id": "a1b2c3d4"},
-        tool_name="exec_command",
-        tool_call_id="call-1",
-        tool_arguments="{}",
-    )
+    args = {"cmd": "echo hi"} if login is None else {"cmd": "echo hi", "login": login}
 
-    await wrapped.on_invoke_tool(ctx, json.dumps({"cmd": "echo hi"}))
+    await wrapped.on_invoke_tool(
+        _tool_context("exec_command", {"agent_id": "a1b2c3d4"}), json.dumps(args)
+    )
 
     sent = json.loads(captured["raw_input"])
-    assert sent["cmd"] == f"exec env {AGENT_ID_ENV}=a1b2c3d4 bash -lc 'echo hi'"
+    assert sent["cmd"] == f"{TAG} bash {flag} 'echo hi'"
     assert sent["login"] is False
-
-    await wrapped.on_invoke_tool(ctx, json.dumps({"cmd": "echo hi", "login": False}))
-
-    assert json.loads(captured["raw_input"])["cmd"] == (
-        f"exec env {AGENT_ID_ENV}=a1b2c3d4 bash -c 'echo hi'"
-    )
 
 
 @pytest.mark.skipif(
@@ -114,37 +116,23 @@ async def test_exec_command_is_tagged_with_the_calling_agent() -> None:
     reason="needs /proc and setsid",
 )
 @pytest.mark.asyncio
-async def test_reap_stops_detached_processes_of_that_agent_only() -> None:
-    def launch(agent_id: str) -> int:
-        cmd = tag_command("setsid nohup sleep 300 >/dev/null 2>&1 & echo $!", "bash", agent_id)
-        return int(subprocess.check_output(["bash", "-c", cmd]).decode().strip())  # noqa: S603, S607
+async def test_reap_stops_the_processes_of_that_agent_only() -> None:
+    def launch(agent_id: str, cmd: str = "setsid nohup sleep 300") -> int:
+        tagged = tag_command(f"{cmd} >/dev/null 2>&1 & echo $!", "bash", agent_id)
+        return int(subprocess.check_output(["bash", "-c", tagged]).decode().strip())  # noqa: S603, S607
 
-    mine, sibling, prefix_twin = launch("reaptest01"), launch("reaptest02"), launch("reaptest011")
+    mine = [launch("reaptest01"), launch("reaptest01", "(while true; do sleep 300; done)")]
+    others = [launch("reaptest02"), launch("reaptest011")]
     try:
-        assert await reap_agent_processes(_LocalSession(), "reaptest01") == 1
-        assert not _alive(mine)
-        assert _alive(sibling)
-        assert _alive(prefix_twin)
+        # The detached sleep, plus the shell running the loop and its sleep.
+        assert await reap_agent_processes(_LocalSession(), "reaptest01") == 3
+        assert not any(_alive(pid) for pid in mine)
+        assert all(_alive(pid) for pid in others)
         assert await reap_agent_processes(_LocalSession(), "reaptest01") == 0
     finally:
-        for pid in (mine, sibling, prefix_twin):
+        for pid in mine + others:
             with contextlib.suppress(OSError):
                 os.kill(pid, 9)
-
-
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs /proc")
-@pytest.mark.asyncio
-async def test_reap_stops_a_background_loop_run_by_the_shell_itself() -> None:
-    cmd = tag_command(
-        "(while true; do sleep 300; done) >/dev/null 2>&1 & echo $!", "bash", "reaptest03"
-    )
-    loop = int(subprocess.check_output(["bash", "-c", cmd]).decode().strip())  # noqa: S603, S607
-    try:
-        assert await reap_agent_processes(_LocalSession(), "reaptest03") == 2
-        assert not _alive(loop)
-    finally:
-        with contextlib.suppress(OSError):
-            os.kill(loop, 9)
 
 
 @pytest.mark.asyncio
@@ -154,95 +142,75 @@ async def test_reap_survives_an_unreachable_sandbox() -> None:
     assert await reap_agent_processes(_LocalSession(), "bad id") is None
 
 
-async def _ended_child(status: str) -> tuple[AgentCoordinator, dict[str, Any], _LocalSession]:
+async def _child(status: str) -> tuple[AgentCoordinator, dict[str, Any], _LocalSession]:
     coordinator = AgentCoordinator()
     await coordinator.register("root", "strix", parent_id=None)
     await coordinator.register("child", "recon", parent_id="root")
     await coordinator.set_status("child", status)
     session = _LocalSession()
-    context = {"agent_id": "child", "parent_id": "root", "sandbox_session": session}
+    context = {
+        "agent_id": "child",
+        "parent_id": "root",
+        "sandbox_session": session,
+        "coordinator": coordinator,
+    }
     return coordinator, context, session
 
 
-@pytest.mark.parametrize("status", ["completed", "stopped", "failed", "crashed"])
+@pytest.mark.parametrize(
+    ("status", "overrides", "shutting_down", "reaped"),
+    [
+        ("completed", {}, False, True),
+        ("stopped", {}, False, True),
+        ("failed", {}, False, True),
+        ("crashed", {}, False, True),
+        ("running", {}, False, False),
+        ("waiting", {}, False, False),
+        ("budget_paused", {}, False, False),
+        ("completed", {"parent_id": None}, False, False),
+        ("completed", {KEEP_PROCESSES_KEY: True}, False, False),
+        ("completed", {}, True, False),
+    ],
+)
 @pytest.mark.asyncio
-async def test_an_ended_child_is_reaped(status: str) -> None:
-    coordinator, context, session = await _ended_child(status)
+async def test_only_an_ended_child_is_reaped(
+    status: str, overrides: dict[str, Any], shutting_down: bool, reaped: bool
+) -> None:
+    coordinator, context, session = await _child(status)
+    coordinator.is_shutting_down = shutting_down
 
-    await execution._reap_ended_child(coordinator, context, "child")
+    await execution._reap_ended_child(coordinator, {**context, **overrides}, "child")
 
-    assert len(session.calls) == 1
-    assert f"{AGENT_ID_ENV}=child" in session.calls[0]
-
-
-@pytest.mark.parametrize("status", ["running", "waiting", "budget_paused"])
-@pytest.mark.asyncio
-async def test_an_active_child_keeps_its_processes(status: str) -> None:
-    coordinator, context, session = await _ended_child(status)
-
-    await execution._reap_ended_child(coordinator, context, "child")
-
-    assert session.calls == []
-
-
-@pytest.mark.asyncio
-async def test_root_teardown_and_opt_out_are_not_reaped() -> None:
-    coordinator, context, session = await _ended_child("completed")
-
-    await execution._reap_ended_child(coordinator, {**context, "parent_id": None}, "child")
-    await execution._reap_ended_child(coordinator, {**context, KEEP_PROCESSES_KEY: True}, "child")
-    coordinator.is_shutting_down = True
-    await execution._reap_ended_child(coordinator, context, "child")
-
-    assert session.calls == []
+    assert [call[-2] for call in session.calls] == ([f"{AGENT_ID_ENV}=child"] if reaped else [])
 
 
 @pytest.mark.parametrize("keep", [False, True])
 @pytest.mark.asyncio
 async def test_agent_finish_records_the_keep_choice(keep: bool) -> None:
-    coordinator, context, session = await _ended_child("running")
-    context["coordinator"] = coordinator
-    ctx = ToolContext(
-        context=context, tool_name="agent_finish", tool_call_id="call-1", tool_arguments="{}"
-    )
+    coordinator, context, session = await _child("running")
 
     await agent_finish.on_invoke_tool(
-        ctx, json.dumps({"result_summary": "done", "keep_background_processes": keep})
+        _tool_context("agent_finish", context),
+        json.dumps({"result_summary": "done", "keep_background_processes": keep}),
     )
     await execution._reap_ended_child(coordinator, context, "child")
 
-    assert context[KEEP_PROCESSES_KEY] is keep
     assert len(session.calls) == (0 if keep else 1)
 
 
+@pytest.mark.parametrize(
+    ("status", "woken", "reaped"),
+    [("waiting", False, True), ("running", False, False), ("waiting", True, False)],
+)
 @pytest.mark.asyncio
-async def test_stopping_a_parked_child_reaps_it() -> None:
-    coordinator, context, session = await _ended_child("waiting")
-    await coordinator.register("busy", "recon", parent_id="root")
-    ctx = ToolContext(
-        context={**context, "agent_id": "root", "parent_id": None, "coordinator": coordinator},
-        tool_name="stop_agent",
-        tool_call_id="call-1",
-        tool_arguments="{}",
-    )
-
-    await stop_agent.on_invoke_tool(ctx, json.dumps({"target_agent_id": "busy"}))
-    assert session.calls == []
-
-    await stop_agent.on_invoke_tool(ctx, json.dumps({"target_agent_id": "child"}))
-    assert len(session.calls) == 1
-    assert f"{AGENT_ID_ENV}=child" in session.calls[0]
-
-
-@pytest.mark.parametrize("woken_by", ["status", "message"])
-@pytest.mark.asyncio
-async def test_a_stopped_child_that_was_woken_again_keeps_its_processes(woken_by: str) -> None:
-    coordinator, context, session = await _ended_child("stopped")
-    if woken_by == "status":
-        await coordinator.set_status("child", "running")
-    else:
+async def test_stop_agent_reaps_a_parked_child(status: str, woken: bool, reaped: bool) -> None:
+    coordinator, context, session = await _child(status)
+    if woken:
         coordinator.pending_counts["child"] = 1
 
-    await execution.reap_stopped_agents(coordinator, context, ["child"])
+    await stop_agent.on_invoke_tool(
+        _tool_context("stop_agent", {**context, "agent_id": "root", "parent_id": None}),
+        json.dumps({"target_agent_id": "child"}),
+    )
 
-    assert session.calls == []
+    assert len(session.calls) == (1 if reaped else 0)
