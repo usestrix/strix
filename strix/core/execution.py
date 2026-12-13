@@ -1196,11 +1196,7 @@ async def _reap_ended_child(
     context: dict[str, Any],
     agent_id: str,
 ) -> None:
-    """Stop what a sub-agent left running in the sandbox once it is no longer active.
-
-    Scan teardown removes the whole sandbox, and the root's processes live as
-    long as the scan, so neither is handled here.
-    """
+    """Stop what a sub-agent left running in the sandbox once it is no longer active."""
     if coordinator.is_shutting_down or context.get("parent_id") is None:
         return
     if context.get(KEEP_PROCESSES_KEY):
@@ -1216,11 +1212,9 @@ async def reap_stopped_agents(
     context: dict[str, Any],
     agent_ids: list[str],
 ) -> None:
-    """Stop the sandbox processes of sub-agents that were stopped while parked.
+    """Stop the processes of sub-agents stopped while parked, whose loop never resumes.
 
-    A parked sub-agent stays parked when it is stopped, so its own run loop
-    never gets to clean up after it. One that is running again, or has a message
-    waiting that will wake it, keeps its processes.
+    One that is running again, or has a message waiting to wake it, keeps them.
     """
     if coordinator.is_shutting_down:
         return
