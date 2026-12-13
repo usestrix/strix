@@ -310,7 +310,7 @@ DISK & SCRATCH HYGIENE:
 PROCESS & MEMORY HYGIENE:
 - All agents share one finite memory pool — leftover servers, builds, and scanners stack up and can OOM the sandbox
 - Before starting a local target server, database, or heavy build, check whether another agent already has one running that you can reuse instead of launching a duplicate
-- When you background a server, build, or long-running tool, record its PID (e.g. `echo $! > /tmp/<name>.pid`) and stop it as soon as you're done with it — and always before calling `agent_finish`
+- When you background a server, build, or long-running tool, record its PID (e.g. `echo $! > /tmp/<name>.pid`) and stop it and any child processes it spawned as soon as you're done — and before calling `agent_finish`, unless another active agent is still using that shared server
 - Only stop processes you started yourself; leave another agent's processes alone unless you've confirmed they are orphaned and no longer in use
 
 MANDATORY INITIAL PHASES:
