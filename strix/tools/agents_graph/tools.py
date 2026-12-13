@@ -14,7 +14,7 @@ from agents import RunContextWrapper, function_tool
 
 from strix.core.agent_processes import KEEP_PROCESSES_KEY
 from strix.core.agents import ACTIVE_STATUSES, Status, coordinator_from_context
-from strix.core.execution import notify_parent_on_terminal
+from strix.core.execution import notify_parent_on_terminal, reap_stopped_agents
 from strix.core.hooks import LLM_TURN_KEY
 from strix.report.state import get_global_report_state
 from strix.skills import validate_requested_skills
@@ -855,6 +855,10 @@ async def stop_agent(
         orphaned = [aid for aid in stopped if coordinator.parent_of.get(aid) not in (None, me)]
     for aid in orphaned:
         await notify_parent_on_terminal(coordinator, aid, "stopped")
+
+    # A running agent cleans up as its turn ends; a parked one never runs again.
+    parked = [aid for aid in stopped if statuses.get(aid) in ACTIVE_STATUSES - {"running"}]
+    await reap_stopped_agents(coordinator, inner, parked)
 
     logger.info(
         "stop_agent: target=%s cascade=%s reason=%r",
