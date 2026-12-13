@@ -471,13 +471,15 @@ _EXEC_COMMAND_DESCRIPTION_NOTE = (
     f"The wait for output is capped at {_EXEC_YIELD_CAP_S} s whatever yield_time_ms says. "
     "A non-TTY command still running at the yield cannot be read later (write_stdin fails "
     "on it and its output is lost): run anything longer in the background with its output "
-    "redirected to a file (`cmd > /tmp/out.log 2>&1 &`, then read the log), or start it with "
-    'tty=true and poll with write_stdin(session_id=<id>, chars="").'
+    "redirected to a file (`cmd > /tmp/out.log 2>&1 & echo $!`, then read the log and kill "
+    "the PID when done), or start it with tty=true and poll with "
+    'write_stdin(session_id=<id>, chars="").'
 )
 
 _RUNNING_NON_TTY_NOTICE = (
-    "Note: this non-TTY process cannot be polled and its later output is lost. Rerun it in "
-    "the background (`cmd > /tmp/out.log 2>&1 &`, then read the log) or with tty=true."
+    "Note: this non-TTY process cannot be polled and its later output is lost. Wait for it "
+    "to finish or stop it before rerunning in the background (`cmd > /tmp/out.log 2>&1 & "
+    "echo $!`, then read the log and kill the PID when done) or with tty=true."
 )
 
 _PROCESS_RUNNING_RE = re.compile(r"^Process running with session ID \d+$", re.MULTILINE)
