@@ -25,7 +25,7 @@ from strix.core.agent_processes import (
     tag_command,
 )
 from strix.core.agents import AgentCoordinator
-from strix.tools.agents_graph.tools import agent_finish
+from strix.tools.agents_graph.tools import agent_finish, stop_agent
 from tests.test_agent_factory_shell import _capturing_exec_tool
 
 
@@ -57,9 +57,24 @@ def _alive(pid: int) -> bool:
     return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
 
-def test_tag_command_exports_the_agent_id_for_posix_shells() -> None:
-    assert tag_command("ls", "bash", "a1b2c3d4") == f"export {AGENT_ID_ENV}=a1b2c3d4\nls"
-    assert tag_command("ls", "/bin/sh", "a1b2c3d4").startswith(f"export {AGENT_ID_ENV}=")
+def test_tag_command_starts_a_posix_shell_carrying_the_agent_id() -> None:
+    assert tag_command("ls", "bash", "a1b2c3d4") == f"exec env {AGENT_ID_ENV}=a1b2c3d4 bash -c ls"
+    assert tag_command("echo 'a b'", "/bin/sh", "a1b2c3d4") == (
+        f"exec env {AGENT_ID_ENV}=a1b2c3d4 /bin/sh -c 'echo '\"'\"'a b'\"'\"''"
+    )
+
+
+def test_a_tagged_command_does_not_run_when_its_workdir_is_missing(tmp_path: Path) -> None:
+    marker = tmp_path / "ran"
+    tagged = tag_command(f"echo first\ntouch {marker}", "bash", "a1b2c3d4")
+
+    subprocess.run(  # noqa: S603
+        ["bash", "-c", f"cd {tmp_path}/missing && {tagged}"],  # noqa: S607
+        check=False,
+        capture_output=True,
+    )
+
+    assert not marker.exists()
 
 
 @pytest.mark.parametrize(
@@ -83,7 +98,9 @@ async def test_exec_command_is_tagged_with_the_calling_agent() -> None:
 
     await wrapped.on_invoke_tool(ctx, json.dumps({"cmd": "echo hi"}))
 
-    assert json.loads(captured["raw_input"])["cmd"] == f"export {AGENT_ID_ENV}=a1b2c3d4\necho hi"
+    assert json.loads(captured["raw_input"])["cmd"] == (
+        f"exec env {AGENT_ID_ENV}=a1b2c3d4 bash -c 'echo hi'"
+    )
 
 
 @pytest.mark.skipif(
@@ -107,6 +124,21 @@ async def test_reap_stops_detached_processes_of_that_agent_only() -> None:
         for pid in (mine, sibling, prefix_twin):
             with contextlib.suppress(OSError):
                 os.kill(pid, 9)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs /proc")
+@pytest.mark.asyncio
+async def test_reap_stops_a_background_loop_run_by_the_shell_itself() -> None:
+    cmd = tag_command(
+        "(while true; do sleep 300; done) >/dev/null 2>&1 & echo $!", "bash", "reaptest03"
+    )
+    loop = int(subprocess.check_output(["bash", "-c", cmd]).decode().strip())  # noqa: S603, S607
+    try:
+        assert await reap_agent_processes(_LocalSession(), "reaptest03") == 2
+        assert not _alive(loop)
+    finally:
+        with contextlib.suppress(OSError):
+            os.kill(loop, 9)
 
 
 @pytest.mark.asyncio
@@ -175,3 +207,22 @@ async def test_agent_finish_records_the_keep_choice(keep: bool) -> None:
 
     assert context[KEEP_PROCESSES_KEY] is keep
     assert len(session.calls) == (0 if keep else 1)
+
+
+@pytest.mark.asyncio
+async def test_stopping_a_parked_child_reaps_it() -> None:
+    coordinator, context, session = await _ended_child("waiting")
+    await coordinator.register("busy", "recon", parent_id="root")
+    ctx = ToolContext(
+        context={**context, "agent_id": "root", "parent_id": None, "coordinator": coordinator},
+        tool_name="stop_agent",
+        tool_call_id="call-1",
+        tool_arguments="{}",
+    )
+
+    await stop_agent.on_invoke_tool(ctx, json.dumps({"target_agent_id": "busy"}))
+    assert session.calls == []
+
+    await stop_agent.on_invoke_tool(ctx, json.dumps({"target_agent_id": "child"}))
+    assert len(session.calls) == 1
+    assert f"{AGENT_ID_ENV}=child" in session.calls[0]
