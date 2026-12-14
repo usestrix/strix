@@ -448,10 +448,16 @@ async def differential_traversal_signals(
     *,
     timeout: float = 10.0,
     on_attempt: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    approve: Approve | None = None,
 ) -> list[dict[str, Any]]:
     """Weak (manual-review) signals for URL-construction path traversal. Never a confirmation.
-    One signal per (tool, param) whose `../` vs dot-free-control responses diverge."""
+    One signal per (tool, param) whose `../` vs dot-free-control responses diverge.
+
+    `approve`, if given, gates every payload the same way `probe_tools` does -- this phase
+    sends its own `../` payloads and must not run them once `audit_server`'s sweep has
+    already been refused for a tool."""
     signals: list[dict[str, Any]] = []
+    _approve_token = _approve_var.set(approve)
     segs = "/".join(f"seg{i}" for i in range(_DIFF_DEPTH))
     for tool in tools:
         for param, place in _injection_points(tool):
@@ -503,6 +509,7 @@ async def differential_traversal_signals(
                         ],
                     }
                 )
+    _approve_var.reset(_approve_token)
     return signals
 
 
@@ -557,14 +564,19 @@ async def chain_findings(
     *,
     timeout: float = 10.0,
     on_attempt: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    approve: Approve | None = None,
 ) -> list[dict[str, Any]]:
     """For each confirmed finding that leaked real text, pull out any URL it contains
     (never a credential-shaped value) and try it against OTHER tools' URL/host-shaped
     parameters (never an auth-shaped one), to see whether that exact URL unlocks a
     different response than two independently-wrong control URLs that agree with each
     other -- the same two-control-agreement standard as the traversal signal above.
-    Always a weak signal, never auto-confirmed."""
+    Always a weak signal, never auto-confirmed.
+
+    `approve`, if given, gates every call this phase makes, including the replay of an
+    already-confirmed finding used to re-extract its leaked text."""
     signals: list[dict[str, Any]] = []
+    _approve_token = _approve_var.set(approve)
     for f in findings:
         if f["kind"] not in ("path_traversal", "command_injection", "sql_injection"):
             continue
@@ -610,6 +622,7 @@ async def chain_findings(
                             }
                         )
                         break
+    _approve_var.reset(_approve_token)
     return signals
 
 

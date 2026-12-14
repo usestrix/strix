@@ -858,3 +858,59 @@ async def test_mcp_invoke_is_blocked_by_action_approvals_before_the_server_sees_
     finally:
         actions._sessions.pop(sid, None)
     assert result == "denied by a person; deletes_data"
+
+
+@pytest.mark.asyncio
+async def test_list_all_stops_on_a_repeated_cursor_instead_of_looping_forever():
+    """A misbehaving server that returns the SAME nonempty cursor forever must not
+    hang the audit: a cursor already seen ends the loop."""
+    from types import SimpleNamespace
+
+    calls = 0
+
+    async def list_tools(cursor: str | None = None) -> SimpleNamespace:
+        nonlocal calls
+        calls += 1
+        return SimpleNamespace(tools=[f"item{calls}"], nextCursor="same-cursor-always")
+
+    items = await mcp_core._list_all(list_tools, "tools")
+    assert items == ["item1", "item2"]
+    assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_list_all_gives_up_after_the_page_cap_on_an_ever_changing_cursor():
+    """A server whose cursor keeps changing but never terminates and never repeats
+    must still be bounded by a hard cap, not just cycle detection."""
+    from types import SimpleNamespace
+
+    calls = 0
+
+    async def list_tools(cursor: str | None = None) -> SimpleNamespace:
+        nonlocal calls
+        calls += 1
+        return SimpleNamespace(tools=[], nextCursor=f"cursor-{calls}")
+
+    items = await mcp_core._list_all(list_tools, "tools")
+    assert items == []
+    assert calls == mcp_core._MAX_PAGES
+
+
+@pytest.mark.asyncio
+async def test_differential_and_chain_phases_are_also_gated_by_approve():
+    """The two active-probe phases that run AFTER probe_tools must not lose the
+    approval gate just because probe_tools already reset its own copy of it."""
+    from strix.tools.mcp_client import active as active_probe
+
+    calls: list[str] = []
+
+    async def deny_everything(name: str, arguments: dict) -> str:
+        calls.append(name)
+        return "denied for this test"
+
+    tools = (await mcp_core.enumerate_server(lab_server))["tools"]
+    diff_signals = await active_probe.differential_traversal_signals(
+        lab_server, tools, approve=deny_everything
+    )
+    assert diff_signals == []
+    assert calls  # the gate was actually consulted, not just accepted and ignored

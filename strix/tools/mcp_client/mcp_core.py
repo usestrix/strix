@@ -607,18 +607,29 @@ async def render_prompt(target: Any, name: str, arguments: dict[str, str]) -> di
     }
 
 
+_MAX_PAGES = 1000  # a server returning this many pages is misbehaving, not just large
+
+
 async def _list_all(method: Any, attr: str) -> list[Any]:
     """Call a paginated ``list_*`` method until its cursor is exhausted, and return
     every item across every page (a server with many tools/resources/prompts would
-    otherwise only have its first page audited)."""
+    otherwise only have its first page audited).
+
+    Bounded against a server that repeats or cycles a nonempty cursor instead of ever
+    returning none: a cursor seen before ends the loop immediately (a real server never
+    needs to revisit one), and `_MAX_PAGES` is a hard backstop against cursors that keep
+    changing but never terminate."""
     items: list[Any] = []
+    seen_cursors: set[str] = set()
     cursor: str | None = None
-    while True:
+    for _ in range(_MAX_PAGES):
         res = await method(cursor)
         items += getattr(res, attr)
         cursor = res.nextCursor
-        if not cursor:
+        if not cursor or cursor in seen_cursors:
             return items
+        seen_cursors.add(cursor)
+    return items
 
 
 async def enumerate_server(target: Any) -> dict[str, Any]:
@@ -994,13 +1005,13 @@ async def audit_server(
             )
             # Differential weak signal for URL-construction traversal (never auto-confirmed).
             active_diff_signals = await active_probe.differential_traversal_signals(
-                client, first["tools"]
+                client, first["tools"], approve=approve
             )
             # Cross-tool chaining: does a URL leaked by a confirmed finding unlock a
             # different tool? Weak signal only -- see active.chain_findings docstring.
             if active_findings:
                 active_chain_signals = await active_probe.chain_findings(
-                    client, first["tools"], active_findings, on_attempt=_count
+                    client, first["tools"], active_findings, on_attempt=_count, approve=approve
                 )
 
         second_enumerate_error: str | None = None
