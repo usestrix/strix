@@ -52,6 +52,7 @@ dependencies = [
   # the Intel macOS (macos-x86_64) release build's `uv sync --frozen`.
   "cryptography>=48.0.1,<49",
   "pyyaml>=6.0",
+  "mcp>=1.28.1,<2",  # MCP client/server SDK -- powers the mcp_client audit tool
 ]
 
 [project.scripts]
@@ -249,6 +250,12 @@ ignore = [
 "tests/test_report_pdf.py" = ["S105", "S106"]
 # Fake MCP server matches the SDK's MCPServer signature; its args are unused.
 "tests/test_mcp_client.py" = ["S105", "S106", "ARG002"]
+"tests/test_mcp_client_audit.py" = ["S105", "S106", "ARG001", "ARG002", "ARG005", "PLC0415", "PLW1510", "S603", "N806"]
+"tests/mcp_audit_lab_servers/*.py" = ["S105", "S106", "ARG001", "PLC0415", "PLW1510", "S602", "S603", "S108", "A002", "RUF100", "PTH118", "UP031", "E501"]
+"strix/tools/mcp_client/mcp_core.py" = ["PLC0415", "C408", "S110", "PLR0911", "PLR0912", "PLR0915", "PLR0917", "PLE2502", "PLE2515", "SIM117", "TC003", "PERF401", "E501"]
+"strix/tools/mcp_client/active.py" = ["PLC0415", "C408", "TC003", "ISC004", "RUF005", "PLR0912", "PLR0915", "ARG002", "E501"]
+"strix/tools/mcp_client/judge.py" = ["PLC0415"]
+"strix/tools/mcp_client/mcp_client_actions.py" = ["PLC0415", "E501"]
 # MCP connection request in a test carries a dummy bearer token.
 "tests/test_runner_root_prompt.py" = ["S106"]
 # Stdlib HTTP handler overrides (do_GET/do_POST) and lazy imports that avoid a

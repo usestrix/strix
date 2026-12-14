@@ -40,6 +40,15 @@ from strix.tools.mcp import (
     list_mcps,
     search_mcp_tools,
 )
+from strix.tools.mcp_client import (
+    mcp_audit,
+    mcp_connect,
+    mcp_diff,
+    mcp_disconnect,
+    mcp_enumerate,
+    mcp_invoke,
+    mcp_read_resource,
+)
 from strix.tools.notes.tools import (
     create_note,
     delete_note,
@@ -746,6 +755,13 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     get_mcp_tool_schema,
     describe_mcp,
     call_mcp,
+    mcp_connect,
+    mcp_enumerate,
+    mcp_invoke,
+    mcp_audit,
+    mcp_read_resource,
+    mcp_diff,
+    mcp_disconnect,
     view_agent_graph,
     send_message_to_agent,
     wait_for_agents,

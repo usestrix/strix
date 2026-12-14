@@ -54,6 +54,7 @@ Notable source-aware skills:
 Notable LLM security skills:
 - `llm_applications` (technologies): end-to-end OWASP 2026 LLM01-LLM10 coverage across models, RAG, vectors, agents, tools, outputs, supply chain, and resource controls
 - `llm_prompt_injection` (vulnerabilities): deep direct, indirect, multimodal, memory, and tool-result prompt-injection testing
+- `mcp_tool_poisoning` (vulnerabilities): testing MCP servers for tool-description poisoning, rug-pulls (including mid-session output drift), and indirect injection via tool output/resources, using the `mcp_connect`/`mcp_audit` tools
 
 ---
 
