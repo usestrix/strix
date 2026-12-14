@@ -18,6 +18,11 @@ from agents import RunContextWrapper, function_tool
 
 from strix.core.retest import as_list, as_mapping
 from strix.report.cvss4 import score_cvss4
+from strix.tools.chaining.capabilities import (
+    merge_grants,
+    normalize_grants,
+    unreferenced_request_ids,
+)
 from strix.tools.nullish import clean_optional
 from strix.tools.proxy.tools import existing_request_ids
 
@@ -478,6 +483,12 @@ def _collect_update_changes(  # noqa: PLR0912, PLR0915
     if raw_http_exchange_ids is not None and not http_exchange_errors:
         changes["http_exchange_ids"] = http_exchange_ids or []
 
+    raw_grants = fields.get("grants")
+    grants, grant_errors = normalize_grants(raw_grants)
+    errors.extend(grant_errors)
+    if raw_grants is not None and not grant_errors:
+        changes["grants"] = grants or []
+
     return changes, errors
 
 
@@ -489,6 +500,7 @@ _DYNAMIC_ONLY_UPDATE_FIELDS = (
     "poc_description",
     "poc_script_code",
     "http_exchange_ids",
+    "grants",
 )
 
 # A dependency finding is rated in the context of the codebase that pins it, and
@@ -605,6 +617,51 @@ def _fit_revision_to_class(
     return _rate_dependency_revision(report_id, matched, changes)
 
 
+def _grant_request_id_error(grants: list[dict[str, Any]], exchange_ids: list[str]) -> str | None:
+    """A grant may only point at a request that is part of the finding's evidence."""
+    missing = unreferenced_request_ids(grants, exchange_ids)
+    if not missing:
+        return None
+    return (
+        f"grants reference request ids that are not in http_exchange_ids: {', '.join(missing)}. "
+        "Add the request to http_exchange_ids so it is verified with the evidence."
+    )
+
+
+def _revision_grant_error(
+    report_state: ReportState, report_id: str, changes: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Keep the revised report's grants pointing at its own evidence."""
+    if "grants" not in changes and "http_exchange_ids" not in changes:
+        return None
+    matched = next(
+        (r for r in report_state.get_existing_vulnerabilities() if r.get("id") == report_id),
+        None,
+    )
+    if matched is None:
+        return None
+    grants = [
+        g for raw in as_list(changes.get("grants", matched.get("grants"))) if (g := as_mapping(raw))
+    ]
+    # Grants merged in from a same-root-cause location point at that location's evidence.
+    sources = [changes.get("http_exchange_ids", matched.get("http_exchange_ids"))]
+    sources.extend(
+        loc.get("http_exchange_ids")
+        for raw in as_list(matched.get("affected_locations"))
+        if (loc := as_mapping(raw)) is not None
+    )
+    exchange_ids = [str(i) for source in sources for i in as_list(source)]
+    error = _grant_request_id_error(grants, exchange_ids)
+    if error is None:
+        return None
+    return {
+        "success": False,
+        "error": "Validation failed",
+        "errors": [error],
+        "report_id": report_id,
+    }
+
+
 def _read_revision(
     report_id: str, update_reason: str, fields: dict[str, Any]
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -658,9 +715,11 @@ def _do_update(
             "error": "Report state unavailable - no reports have been filed yet",
         }
 
-    class_error = _fit_revision_to_class(report_state, report_id, changes)
-    if class_error is not None:
-        return class_error
+    revision_error = _fit_revision_to_class(
+        report_state, report_id, changes
+    ) or _revision_grant_error(report_state, report_id, changes)
+    if revision_error is not None:
+        return revision_error
 
     try:
         updated = report_state.update_vulnerability_report(
@@ -884,9 +943,12 @@ def _merge_affected_location(
     where = " ".join(
         str(location[key]) for key in ("method", "endpoint") if location.get(key)
     ) or str(location.get("target") or "another location")
+    merged_fields: dict[str, Any] = {"affected_locations": [*locations, location]}
+    if report_fields.get("grants"):
+        merged_fields["grants"] = merge_grants(existing.get("grants"), report_fields["grants"])
     updated = report_state.update_vulnerability_report(
         report_id,
-        {"affected_locations": [*locations, location]},
+        merged_fields,
         update_reason=" ".join(
             f"Same root cause found at {where}: {dedupe.get('reason', '')}".split()
         )[:500],
@@ -1001,6 +1063,7 @@ async def _do_create(
     fix_verification: str | None = None,
     fix_pr_body: str | None = None,
     cvss4_vector: str | None = None,
+    grants: list[dict[str, Any]] | None = None,
     agent_id: str | None = None,
     agent_name: str | None = None,
 ) -> dict[str, Any]:
@@ -1053,6 +1116,14 @@ async def _do_create(
         http_exchange_ids
     )
     errors.extend(http_exchange_errors)
+    normalized_grants, grant_errors = normalize_grants(grants)
+    errors.extend(grant_errors)
+    if normalized_grants and (
+        grant_id_error := _grant_request_id_error(
+            normalized_grants, normalized_http_exchange_ids or []
+        )
+    ):
+        errors.append(grant_id_error)
 
     if errors:
         return {"success": False, "error": "Validation failed", "errors": errors}
@@ -1114,6 +1185,7 @@ async def _do_create(
             "fix_verification": fix_verification,
             "fix_pr_body": fix_pr_body,
             "http_exchange_ids": normalized_http_exchange_ids,
+            "grants": normalized_grants,
         }
 
         dedupe, existing = await _check_duplicate_of_filed(report_state, candidate)
@@ -1202,6 +1274,7 @@ async def create_vulnerability_report(
     fix_verification: str | None = None,
     fix_pr_body: str | None = None,
     cvss4_vector: str | None = None,
+    grants: list[dict[str, Any]] | None = None,
 ) -> str:
     """File a vulnerability report — one report per fully-verified finding.
 
@@ -1613,6 +1686,18 @@ async def create_vulnerability_report(
             fix (summary + rationale). Prose/markdown only — the code
             change itself belongs in ``code_locations``. Omit for
             black-box findings.
+        grants: Optional. What this confirmed finding gives an attacker
+            for the next step, as a list of ``{capability, role?,
+            request_id?, artifacts?, note?}``. ``capability`` is one of
+            ``identifiers_leaked``, ``credential``, ``session_of_role``,
+            ``cross_user_write``, ``client_script``, ``file_read``,
+            ``ssrf_internal``, ``code_execution``. ``session_of_role``
+            needs ``role`` (e.g. ``admin``) and the ``request_id`` of a
+            captured request made with that session. Every ``request_id``
+            must also be in ``http_exchange_ids``. ``artifacts`` holds up
+            to 10 leaked ids or emails, never secret values: point at the
+            request that carries a secret instead. Omit when the finding
+            gives nothing to build on.
     """
     (
         http_exchange_ids,
@@ -1658,6 +1743,7 @@ async def create_vulnerability_report(
         fix_verification=fix_verification,
         fix_pr_body=fix_pr_body,
         cvss4_vector=cvss4_vector,
+        grants=grants,
         agent_id=agent_id,
         agent_name=agent_name,
     )
@@ -1695,6 +1781,7 @@ async def update_vulnerability_report(
     fix_pr_body: str | None = None,
     contextual_cvss_reasoning: str | None = None,
     cvss4_vector: str | None = None,
+    grants: list[dict[str, Any]] | None = None,
 ) -> str:
     """Revise a vulnerability report that is already filed, keeping its id.
 
@@ -1774,6 +1861,8 @@ async def update_vulnerability_report(
         cvss4_vector: Replacement CVSS 4.0 vector. A revised
             ``cvss_breakdown`` without one drops the old 4.0 rating, so pass
             both when the rating changes.
+        grants: Replacement grants (same shape as on create). Pass an
+            empty list to remove them.
     """
     (
         http_exchange_ids,
@@ -1818,6 +1907,7 @@ async def update_vulnerability_report(
         "fix_pr_body": fix_pr_body,
         "contextual_cvss_reasoning": contextual_cvss_reasoning,
         "cvss4_vector": cvss4_vector,
+        "grants": grants,
     }
     if http_exchange_warning and all(value is None for value in fields.values()):
         return json.dumps(
@@ -2548,6 +2638,7 @@ _REPORT_SUMMARY_FIELDS = (
     "endpoint",
     "method",
     "fix_effort",
+    "grants",
     "agent_name",
     "timestamp",
 )

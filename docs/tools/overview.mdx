@@ -32,5 +32,5 @@ Strix agents use specialized tools to test your applications like a real penetra
 | Notes          | Document findings during the scan        |
 | Reporting      | Generate vulnerability reports with PoCs, rated with CVSS 3.1 (drives severity) and optionally CVSS 4.0 (`cvss4` in `vulnerabilities.json`, SARIF, Markdown, PDF) |
 | Compliance     | Findings mapped by CWE to OWASP Top 10 (2021) and CWE Top 25 (2024) in `compliance.json` and a report section; a mapping, not an audit |
-| Attack Chains  | Root agent links filed findings into end-to-end attacks with their own severity (`attack_chains.json`, "Attack Chains" report section) |
+| Attack Chains  | Root agent links filed findings into end-to-end attacks with their own severity (`attack_chains.json`, "Attack Chains" report section). Findings record what they give the attacker (`grants`: leaked ids, a credential, a session of another role, ...) as the starting point for the next step |
 | Business Logic | `record_invariant` stores a rule of the app (ownership, role gate, server-side value, step order, single use, conservation, unique identity, token binding, session lifecycle, rate limit) and opens one coverage row per way that kind of rule usually breaks; `list_invariants` shows what is still open (`app_model.json`) |

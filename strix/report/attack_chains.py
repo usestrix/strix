@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from strix.core.retest import as_list, as_mapping
+from strix.tools.chaining.capabilities import describe, merge_grants
 
 
 ATTACK_CHAINS_FILENAME = "attack_chains.json"
@@ -88,12 +89,14 @@ def build_attack_chain_document(
     out: list[dict[str, Any]] = []
     for chain in chains:
         links: list[dict[str, Any]] = []
+        grants: list[dict[str, Any]] = []
         for raw_id in as_list(chain.get("report_ids")):
             rid = str(raw_id)
             report = by_id.get(rid)
             if report is None:
                 links.append({"id": rid, "missing": True})
                 continue
+            grants = merge_grants(grants, report.get("grants"))
             links.append(
                 {
                     "id": rid,
@@ -111,6 +114,8 @@ def build_attack_chain_document(
                 "findings": links,
                 # With no surviving linked finding there is nothing to escalate from.
                 "escalates": highest >= 0 and chain_rank > highest,
+                # What the linked findings hand the attacker along the way.
+                **({"grants": grants} if grants else {}),
             }
         )
     order = {name: rank for rank, name in enumerate(CHAIN_SEVERITIES)}
@@ -149,4 +154,8 @@ def render_attack_chains_markdown(document: dict[str, Any]) -> str:
         lines.append("")
         lines.append(f"**Impact:** {chain.get('impact', '')}")
         lines.append("")
+        grants = [g for raw in as_list(chain.get("grants")) if (g := as_mapping(raw))]
+        if grants:
+            lines.append(f"**Attacker gains along the way:** {describe(grants)}")
+            lines.append("")
     return "\n".join(lines).rstrip() + "\n"

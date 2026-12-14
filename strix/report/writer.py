@@ -21,6 +21,7 @@ from strix.core.retest import RETEST_FILENAME, as_list, as_mapping
 from strix.report.attack_chains import ATTACK_CHAINS_FILENAME
 from strix.report.compliance import COMPLIANCE_FILENAME, map_finding, owasp_label
 from strix.report.cvss4 import format_cvss4
+from strix.tools.chaining.capabilities import describe as describe_grants
 
 
 if TYPE_CHECKING:
@@ -394,6 +395,8 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
         metadata.append(("Confidence", str(report["confidence"]).title()))
     if report.get("fix_effort"):
         metadata.append(("Fix Effort", str(report["fix_effort"]).title()))
+    if gains := describe_grants(report.get("grants")):
+        metadata.append(("Attacker Gains", gains))
     for label, value in metadata:
         if value:
             lines.append(f"**{label}:** {md_inline(value)}")
