@@ -11,7 +11,6 @@ import asyncio
 import json
 import logging
 import threading
-import zlib
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
@@ -19,30 +18,23 @@ from urllib.parse import urlsplit
 from agents import RunContextWrapper, function_tool
 
 from strix.core.action_approvals import check_action
-from strix.core.http_diff import HttpResponse
 from strix.core.retest import as_list, as_mapping
 from strix.tools.coverage.tools import caller_identity, record_coverage_entry
-from strix.tools.diff_replay.engine import (
-    CANDIDATE_VERDICTS,
-    CapturedRequest,
-    SentResponse,
-    run_diff_replay,
-)
-from strix.tools.proxy import caido_api
+from strix.tools.diff_replay.engine import CANDIDATE_VERDICTS, run_diff_replay
 from strix.tools.proxy import tools as proxy_tools
+from strix.tools.proxy.replay_transport import CaidoTransport
+
+
+__all__ = ["CaidoTransport", "diff_replay", "get_authz_matrix"]
 
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from caido_sdk_client import Client
-
 
 logger = logging.getLogger(__name__)
 
 AUTHZ_MATRIX_FILENAME = "authz_matrix.json"
-_MAX_BODY_BYTES = 512 * 1024
-_REPLAY_TIMEOUT_SECONDS = 60
 _TOOL_TIMEOUT_SECONDS = 600
 
 _lock = threading.RLock()
@@ -117,90 +109,6 @@ def _store(targets: list[dict[str, Any]]) -> None:
             tmp.replace(_path)
         except OSError:
             logger.exception("could not persist the authz matrix to %s", _path)
-
-
-def _dechunk(body: bytes) -> bytes:
-    out = bytearray()
-    while body:
-        size_line, _, rest = body.partition(b"\r\n")
-        try:
-            size = int(size_line.split(b";")[0].strip() or b"0", 16)
-        except ValueError:
-            return bytes(out) + body  # not chunked after all: keep what is there
-        if size == 0:
-            break
-        out += rest[:size]
-        body = rest[size + 2 :]
-    return bytes(out)
-
-
-def _decode_body(body: bytes, headers: dict[str, str]) -> bytes:
-    """Undo chunked framing and gzip/deflate, capped at 512 KiB."""
-    lowered = {k.lower(): v.lower() for k, v in headers.items()}
-    if "chunked" in lowered.get("transfer-encoding", ""):
-        body = _dechunk(body)
-    encoding = lowered.get("content-encoding", "")
-    if encoding in {"gzip", "x-gzip", "deflate"}:
-        wbits = 47 if "gzip" in encoding else 15  # 47: gzip or zlib header, auto-detected
-        try:
-            return zlib.decompressobj(wbits).decompress(body, _MAX_BODY_BYTES)
-        except zlib.error:
-            return body
-    return body[:_MAX_BODY_BYTES]
-
-
-def _parse_response(raw: bytes | None) -> HttpResponse | None:
-    """Status, headers and decoded body (up to 512 KiB, so JSON stays parseable)."""
-    if not raw:
-        return None
-    head, _, body = raw.partition(b"\r\n\r\n")
-    if not _:
-        head, _, body = raw.partition(b"\n\n")
-    lines = head.decode("iso-8859-1").splitlines()
-    try:
-        status = int(lines[0].split()[1])
-    except (IndexError, ValueError):
-        return None
-    headers: dict[str, str] = {}
-    for line in lines[1:]:
-        name, sep, value = line.partition(":")
-        if sep:
-            headers[name.strip()] = value.strip()
-    return HttpResponse(status, headers, _decode_body(body, headers).decode("utf-8", "replace"))
-
-
-class CaidoTransport:
-    """Fetch captured requests from and replay through the scan's Caido proxy."""
-
-    def __init__(self, client: Client) -> None:
-        self._client = client
-
-    async def fetch(self, request_id: str) -> CapturedRequest | None:
-        async def _fetch(client: Client) -> CapturedRequest | None:
-            result = await caido_api.get_request_with_client(client, request_id, part="request")
-            if result is None or result.request.raw is None:
-                return None
-            raw = result.request.raw.decode("utf-8", errors="replace")
-            components = caido_api.parse_raw_request(raw)
-            url = caido_api.full_url_from_components(result.request, components, {})
-            return CapturedRequest(
-                request_id, components["method"], url, components["headers"], components["body"]
-            )
-
-        return await proxy_tools.call_caido(self._client, _fetch)
-
-    async def send(self, method: str, url: str, headers: dict[str, str], body: str) -> SentResponse:
-        connection, raw = caido_api.build_raw_request(
-            method=method, url=url, headers=headers, body=body
-        )
-        async with asyncio.timeout(_REPLAY_TIMEOUT_SECONDS):
-            replay = await proxy_tools.call_caido(
-                self._client,
-                lambda client: caido_api.replay_send_raw(client, raw=raw, connection=connection),
-            )
-        response = _parse_response(replay.get("response_raw"))
-        error = replay.get("error") or (None if response else f"status {replay.get('status')}")
-        return SentResponse(response, replay.get("request_id"), error)
 
 
 def _record_candidates(ctx: RunContextWrapper[Any], targets: list[dict[str, Any]]) -> list[str]:

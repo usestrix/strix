@@ -22,16 +22,23 @@ in a scan and against a local app in tests.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal, cast
 from urllib.parse import parse_qsl, urlsplit
 
 from strix.core.http_diff import (
     CREDENTIAL_HEADER_RE,
-    HttpResponse,
     classify_access,
     looks_denied,
     volatile_paths,
+)
+from strix.core.replay import (
+    SAFE_METHODS,
+    Budget,
+    CapturedRequest,
+    Replayer,
+    ReplayTransport,
+    SentResponse,
 )
 
 
@@ -39,12 +46,18 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
 
+__all__ = [
+    "ANONYMOUS",
+    "CANDIDATE_VERDICTS",
+    "CapturedRequest",
+    "ReplayTransport",
+    "SentResponse",
+    "run_diff_replay",
+]
+
 ANONYMOUS = "anonymous"
-SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 MAX_REQUESTS = 60
 MAX_UNSAFE_REQUESTS = 20
-# The action check sees the body whole up to this size, like ``repeat_request``.
-_CHECKED_BODY_CHARS = 64 * 1024
 
 Verdict = Literal[
     "other_identity_gets_owner_data",
@@ -59,30 +72,6 @@ Verdict = Literal[
 CANDIDATE_VERDICTS: frozenset[str] = frozenset(
     {"other_identity_gets_owner_data", "same_data_without_login"}
 )
-
-
-@dataclass(frozen=True)
-class CapturedRequest:
-    id: str
-    method: str
-    url: str
-    headers: dict[str, str]
-    body: str
-
-
-@dataclass(frozen=True)
-class SentResponse:
-    response: HttpResponse | None
-    request_id: str | None = None
-    error: str | None = None
-
-
-class ReplayTransport(Protocol):
-    async def fetch(self, request_id: str) -> CapturedRequest | None: ...
-
-    async def send(
-        self, method: str, url: str, headers: dict[str, str], body: str
-    ) -> SentResponse: ...
 
 
 def credential_headers(headers: dict[str, str]) -> dict[str, str]:
@@ -120,66 +109,36 @@ class _Identity:
 
 
 @dataclass
-class _Budget:
-    total: int = 0
-    unsafe: int = 0
-    exhausted: bool = False
-
-    def take(self, *, unsafe: bool) -> bool:
-        if self.total >= MAX_REQUESTS or (unsafe and self.unsafe >= MAX_UNSAFE_REQUESTS):
-            self.exhausted = True
-            return False
-        self.total += 1
-        self.unsafe += int(unsafe)
-        return True
-
-
-@dataclass
 class _Run:
-    transport: ReplayTransport
-    # Called before each replay of an unsafe method; returns a refusal or None.
-    approve: Callable[[dict[str, Any]], Awaitable[str | None]] | None
-    allow_unsafe: bool = False
-    budget: _Budget = field(default_factory=_Budget)
+    """A ``Replayer`` that sends a captured request as a named identity."""
+
+    replayer: Replayer
+
+    @property
+    def budget(self) -> Budget:
+        return self.replayer.budget
+
+    @property
+    def allow_unsafe(self) -> bool:
+        return self.replayer.allow_unsafe
 
     async def fetch(self, request_id: str) -> tuple[CapturedRequest | None, str | None]:
-        try:
-            return await self.transport.fetch(request_id), None
-        except Exception as exc:  # noqa: BLE001 - one bad id must not lose the other results
-            return None, f"could not load request: {type(exc).__name__}: {exc}"[:300]
+        return await self.replayer.fetch(request_id)
 
     async def send(
         self, request: CapturedRequest, headers: dict[str, str], identity: str
     ) -> SentResponse:
-        unsafe = request.method.upper() not in SAFE_METHODS
-        if unsafe and not self.allow_unsafe:
-            return SentResponse(None, error="state-changing method and unsafe replays are off")
-        if not self.budget.take(unsafe=unsafe):
-            return SentResponse(None, error="request budget exhausted")
-        # Ask for plain bodies: compressed ones cannot be compared.
-        headers = {k: v for k, v in headers.items() if k.lower() != "accept-encoding"}
-        if unsafe and self.approve is not None:
-            refusal = await self.approve(
-                {
-                    "method": request.method.upper(),
-                    "url": request.url,
-                    "host": urlsplit(request.url).hostname or "",
-                    "as_identity": identity,
-                    "header_names": list(headers),
-                    "body": request.body[:_CHECKED_BODY_CHARS],
-                    "body_truncated": len(request.body) > _CHECKED_BODY_CHARS,
-                    "purpose": (
-                        f"diff_replay: replay request {request.id} as {identity} to test "
-                        "whether that identity may perform it"
-                    ),
-                }
-            )
-            if refusal is not None:
-                return SentResponse(None, error=f"blocked: {refusal}"[:300])
-        try:
-            return await self.transport.send(request.method, request.url, headers, request.body)
-        except Exception as exc:  # noqa: BLE001 - reported per replay, the run goes on
-            return SentResponse(None, error=f"replay failed: {type(exc).__name__}: {exc}"[:300])
+        return await self.replayer.send(
+            method=request.method,
+            url=request.url,
+            headers=headers,
+            body=request.body,
+            as_identity=identity,
+            purpose=(
+                f"replay request {request.id} as {identity} to test whether that identity "
+                "may perform it"
+            ),
+        )
 
 
 async def _load_identity(run: _Run, raw: str) -> _Identity:
@@ -316,7 +275,15 @@ async def run_diff_replay(
     approve: Callable[[dict[str, Any]], Awaitable[str | None]] | None = None,
 ) -> dict[str, Any]:
     """Diff every request in ``request_ids`` across ``identities``; see the module doc."""
-    run = _Run(transport, approve, allow_unsafe=include_unsafe_methods)
+    run = _Run(
+        Replayer(
+            transport,
+            approve,
+            Budget(MAX_REQUESTS, MAX_UNSAFE_REQUESTS),
+            allow_unsafe=include_unsafe_methods,
+            tool_name="diff_replay",
+        )
+    )
     loaded = [
         await _load_identity(run, raw)
         for raw in dict.fromkeys(i.strip() for i in identities if i.strip())

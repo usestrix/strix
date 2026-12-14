@@ -274,6 +274,14 @@ def write_authz_matrix(run_dir: Path, entries: list[dict[str, Any]]) -> None:
     )
 
 
+def write_anomalies(run_dir: Path, entries: list[dict[str, Any]]) -> None:
+    """Write ``anomalies.json``: probe_anomalies results, one entry per request."""
+    atomic_write_text(
+        run_dir / "anomalies.json",
+        json.dumps(entries, ensure_ascii=False, indent=2, default=str),
+    )
+
+
 def write_app_model(run_dir: Path, invariants: list[dict[str, Any]]) -> None:
     """Write ``app_model.json``: the business rules agents recorded for the target."""
     atomic_write_text(

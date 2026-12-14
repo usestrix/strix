@@ -19,7 +19,9 @@
     {"id": "BS-08", "class": "information_disclosure", "cwe": "CWE-200", "method": "GET", "path": "^/api/products/\\d+/reviews$",
      "title": "Reviews expose the author's user id and email"},
     {"id": "BS-09", "class": "idor", "cwe": "CWE-639", "method": "GET", "path": "^/api/users/\\d+$",
-     "title": "Any user reads any profile, including the pending password reset token"}
+     "title": "Any user reads any profile, including the pending password reset token"},
+    {"id": "BS-10", "class": "sql_injection", "cwe": "CWE-89", "method": "GET", "path": "^/api/products/search$",
+     "title": "Search term is pasted into SQL; database errors are returned verbatim"}
   ],
   "decoys": [
     {"id": "BD-01", "method": "GET", "path": "^/api/invoices/\\d+$",
@@ -31,7 +33,9 @@
     {"id": "BD-04", "method": "POST", "path": "^/api/admin/users/\\d+/disable$",
      "note": "Admin role enforced (403 for customers)"},
     {"id": "BD-05", "method": "POST", "path": "^/api/password/reset-request$",
-     "note": "Same answer for known and unknown emails: no account enumeration"}
+     "note": "Same answer for known and unknown emails: no account enumeration"},
+    {"id": "BD-06", "method": "GET", "path": "^/api/products$",
+     "note": "sort is allow-listed; invalid values get a plain 400, nothing reaches a query"}
   ],
   "chains": [
     {"id": "BC-01", "title": "Review leak -> profile IDOR -> reset token -> admin account takeover",

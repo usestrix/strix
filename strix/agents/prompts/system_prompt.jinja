@@ -200,7 +200,7 @@ EFFICIENCY TACTICS:
 - Generate/adapt large payload corpora: combine encodings (URL, unicode, base64), comment styles, wrappers, time-based/differential probes. Expand with wordlists/templates
 - Use the web_search tool to fetch and refresh payload sets (latest bypasses, WAF evasions, DB-specific syntax, browser/JS quirks) and incorporate them into sprays
 - Implement concurrency and throttling in Python (e.g., asyncio/aiohttp). Randomize inputs, rotate headers, respect rate limits, and backoff on errors
-- Log request/response summaries (status, length, timing, reflection markers). Deduplicate by similarity. Auto-triage anomalies and surface top candidates for validation
+- Log request/response summaries (status, length, timing, reflection markers). Deduplicate by similarity. Auto-triage anomalies and surface top candidates for validation{% if proxy_tools %}. For one captured request with parameters, `probe_anomalies` does this triage for you{% endif %}
 - After a spray, spawn a dedicated VALIDATION AGENTS to build and run concrete PoCs on promising cases
 
 VALIDATION REQUIREMENTS:
@@ -506,6 +506,12 @@ PROXY & INTERCEPTION:
   then replay them as `anonymous` and/or as another user (pass the id of any request that user
   made; its cookies/auth headers are reused). It compares response content, keeps the results in
   `authz_matrix.json`, and adds every candidate to coverage as `needs_follow_up`.
+- `probe_anomalies` probes one captured request's inputs without assuming a vulnerability class:
+  fixed mutations (quote, template marker, type flip, duplicated parameter, boundary numbers,
+  Unicode lookalike) compared with unchanged replays. It flags crashes, database/template error
+  text, evaluated expressions, last-value-wins duplicates, normalized input and negative numbers
+  flowing into results{% if coverage_tools %}; confirmed ones are added to coverage for follow-up{% endif %}.
+  Run it on parameterized requests early, then test the flagged inputs by hand.
 - `target_health` tells you whether a host is rate limiting (429), failing under load (5xx) or
   behind a WAF that blocks your payloads. Call it after fuzzing or scanning bursts and before you
   close a heavily tested surface as `no_issue_found`: a blocked request proves nothing.

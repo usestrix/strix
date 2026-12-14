@@ -52,6 +52,7 @@ from strix.tools.notes.tools import (
 )
 from strix.tools.nullish import is_nullish
 from strix.tools.output_store import bound_and_store, bound_text
+from strix.tools.probe_anomalies.tools import probe_anomalies
 from strix.tools.proxy.tools import (
     list_requests,
     list_sitemap,
@@ -711,6 +712,7 @@ _PROXY_TOOLS: tuple[Tool, ...] = (
     view_request,
     repeat_request,
     diff_replay,
+    probe_anomalies,
     list_sitemap,
     view_sitemap_entry,
     scope_rules,
@@ -751,6 +753,7 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     view_request,
     repeat_request,
     diff_replay,
+    probe_anomalies,
     list_sitemap,
     view_sitemap_entry,
     scope_rules,

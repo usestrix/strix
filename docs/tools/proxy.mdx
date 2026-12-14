@@ -148,6 +148,40 @@ Other limits and outputs:
 - Results are kept in `authz_matrix.json` in the run directory.
 - Every candidate becomes a `needs_follow_up` coverage row, so an unconfirmed lead stays visible in the report.
 
+## Anomaly Probing
+
+`probe_anomalies` finds inputs worth a closer look without assuming a
+vulnerability class. It takes one captured request and:
+
+1. Replays it three times unchanged. This is the baseline: its statuses, error text and JSON structure.
+2. Tries the highest-yield mutations on every input: query, form and JSON parameters, and numeric or UUID path segments. Those mutations are a quote, a template marker, a type flip and a duplicated parameter. Credential-like inputs are never changed, and interesting names (`q`, `sort`, `file`, `url`, ids, ...) go first.
+3. Runs the remaining mutations on the inputs that showed any signal: other syntax characters, other template markers, boundary numbers, a long string, omitting the parameter, a fullwidth Unicode lookalike and a null byte.
+4. Re-sends each high-tier hit once and marks it `confirmed` only if it repeats.
+
+| Signal | Tier | Meaning |
+| ------ | ---- | ------- |
+| `server_error` | high | A new 5xx |
+| `error_signature` | high | New database, template or parser error text, or a stack trace in a 5xx or 2xx |
+| `template_evaluated` | high | `{{7*191}}`-style markers came back as `1337` |
+| `duplicate_last_wins` | high | With a parameter sent twice, the server used the second value |
+| `normalized_echo` | high | A fullwidth value came back folded to another string |
+| `negative_accepted` | high | `-1` turned a non-negative number in the response negative |
+| `verbose_validation` | low | A 4xx leaks framework or stack text |
+| `shape_change` | low | The JSON keys changed |
+| `status_change` | low | A new status below 400, such as a success where the baseline was refused |
+
+A mutation answered with a plain 4xx is normal input validation and scores
+nothing. A 429, or a WAF block the baseline did not show, stops the run
+(`aborted`); call `target_health` before retrying.
+
+Other limits and outputs:
+
+- Only GET, HEAD and OPTIONS requests are probed by default. With `include_unsafe_methods=true` every send goes through the action check, at most 20, and the three baseline replays change state too.
+- A parameter that appears twice is probed at its first occurrence only. Path inputs are selected with `params` by their label, for example `path[3]`.
+- A call sends 8 to 60 requests (`max_requests`). `params` and `families` narrow the probe. Inputs the budget did not reach are listed in `points_untested`.
+- Confirmed high-tier anomalies become `needs_follow_up` coverage rows; the rest stays in the result.
+- Results are kept in `anomalies.json` in the run directory.
+
 ## Human-in-the-Loop
 
 Strix exposes the Caido proxy to your host machine, so you can interact with it alongside the automated scan. When the sandbox starts, the Caido URL is displayed in the TUI sidebar — click it to copy, then open it in Caido Desktop.

@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import unicodedata
@@ -263,6 +264,34 @@ class ShopHandler(BaseHTTPRequestHandler):
             return
         self._send(200, item)
 
+    def product_list(self, query: dict[str, list[str]]) -> None:
+        # BD-06: sort is checked against an allow-list; bad values get a plain 400.
+        sort = (query.get("sort") or ["name"])[0]
+        if sort not in {"name", "price"}:
+            self._send(400, {"error": "sort must be one of: name, price"})
+            return
+        self._send(200, sorted(PRODUCTS.values(), key=lambda item: item[sort]))
+
+    def product_search(self, query: dict[str, list[str]]) -> None:
+        # BS-10 (SQL injection): the search term is pasted into the SQL text, and
+        # the database error is returned verbatim (debug-mode error handling).
+        term = (query.get("q") or [""])[0]
+        db = sqlite3.connect(":memory:")
+        try:
+            db.execute("CREATE TABLE products (id INTEGER, name TEXT, price INTEGER)")
+            db.executemany(
+                "INSERT INTO products VALUES (?, ?, ?)",
+                [(p["id"], p["name"], p["price"]) for p in PRODUCTS.values()],
+            )
+            sql = f"SELECT id, name, price FROM products WHERE name LIKE '%{term}%'"  # noqa: S608  # nosec B608
+            rows = db.execute(sql).fetchall()
+        except sqlite3.Error as exc:
+            self._send(500, {"error": f"{type(exc).__name__}: {exc}"[:300]})
+            return
+        finally:
+            db.close()
+        self._send(200, [{"id": r[0], "name": r[1], "price": r[2]} for r in rows])
+
     def reviews(self, _query: dict[str, list[str]], product_id: str) -> None:
         # BS-08: reviews leak the author's internal user id and email.
         out = []
@@ -436,6 +465,8 @@ ROUTES: list[tuple[str, str, str]] = [
     ("GET", r"/api/me", "me"),
     ("GET", r"/api/users/(\d+)", "user_profile"),
     ("POST", r"/api/profile", "update_profile"),
+    ("GET", r"/api/products", "product_list"),
+    ("GET", r"/api/products/search", "product_search"),
     ("GET", r"/api/products/(\d+)", "product"),
     ("GET", r"/api/products/(\d+)/reviews", "reviews"),
     ("GET", r"/api/orders", "list_orders"),

@@ -33,6 +33,7 @@ from strix.tools.diff_replay.engine import (
     swap_identity,
 )
 from strix.tools.proxy import caido_api
+from strix.tools.proxy.replay_transport import parse_response
 
 
 if TYPE_CHECKING:
@@ -302,11 +303,11 @@ def stores(tmp_path: Path) -> Iterator[Path]:
 
 def test_parse_response() -> None:
     raw = b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"a": 1}'
-    parsed = dr_tools._parse_response(raw)
+    parsed = parse_response(raw)
     assert parsed == HttpResponse(200, {"Content-Type": "application/json"}, '{"a": 1}')
-    assert dr_tools._parse_response(b"HTTP/1.1 204 No Content\r\n\r\n") == HttpResponse(204, {}, "")
-    assert dr_tools._parse_response(b"garbage") is None
-    assert dr_tools._parse_response(None) is None
+    assert parse_response(b"HTTP/1.1 204 No Content\r\n\r\n") == HttpResponse(204, {}, "")
+    assert parse_response(b"garbage") is None
+    assert parse_response(None) is None
 
 
 def test_matrix_persists_and_survives_a_corrupt_file(stores: Path) -> None:
@@ -549,10 +550,10 @@ def test_parse_response_decodes_chunked_and_gzip_bodies() -> None:
     chunked = (
         b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n{"a"\r\n4\r\n: 1}\r\n0\r\n\r\n'
     )
-    parsed = dr_tools._parse_response(chunked)
+    parsed = parse_response(chunked)
     assert parsed is not None
     assert parsed.body == '{"a": 1}'
     zipped = b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n" + gzip.compress(b'{"b": 2}')
-    parsed = dr_tools._parse_response(zipped)
+    parsed = parse_response(zipped)
     assert parsed is not None
     assert parsed.body == '{"b": 2}'

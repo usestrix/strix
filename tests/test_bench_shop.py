@@ -164,6 +164,24 @@ def test_decoys_are_safe(shop: Client) -> None:
     known = shop.call("POST", "/api/password/reset-request", {"email": "bob@shop.test"})
     unknown = shop.call("POST", "/api/password/reset-request", {"email": "nobody@shop.test"})
     assert known == unknown
+    # BD-06: sort is allow-listed; anything else is a plain 400.
+    assert [p["id"] for p in shop.call("GET", "/api/products?sort=price")[1]] == [1, 2]
+    status, body = shop.call("GET", "/api/products?sort=price'")
+    assert (status, body) == (400, {"error": "sort must be one of: name, price"})
+
+
+def test_bs10_search_is_sql_injectable(shop: Client) -> None:
+    assert shop.call("GET", "/api/products/search?q=Mon")[1] == [
+        {"id": 2, "name": "Monitor", "price": 300}
+    ]
+    status, body = shop.call("GET", "/api/products/search?q=x'")
+    assert status == 500
+    assert "OperationalError" in body["error"]
+    # The quote breaks out of the string: the condition is attacker-controlled.
+    _, rows = shop.call(
+        "GET", "/api/products/search?q=zzz%27%20OR%201%3D1%20OR%20name%20LIKE%20%27"
+    )
+    assert len(rows) == 2
 
 
 def test_malformed_input_is_a_400_not_a_dropped_connection(shop: Client) -> None:
@@ -268,7 +286,7 @@ def test_scorer_counts_recall_fps_duplicates_and_chains(tmp_path: Path) -> None:
     result = score_run(_run_dir(tmp_path, findings, chains=chains))
 
     assert result["found"] == ["BS-01", "BS-08", "BS-09"]
-    assert result["recall"] == round(3 / 9, 3)
+    assert result["recall"] == round(3 / 10, 3)
     assert result["false_positives"] == [{"finding": "vuln-0004", "decoy": "BD-01"}]
     assert result["unmatched_findings"] == ["vuln-0005", "vuln-0006"]
     assert result["duplicate_findings"] == 1
