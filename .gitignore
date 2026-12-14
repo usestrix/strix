@@ -76,6 +76,7 @@ tensorboard/
 
 # Agent execution traces
 strix_runs/
+bench_results/
 agent_runs/
 
 # Misc

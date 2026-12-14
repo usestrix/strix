@@ -808,6 +808,8 @@ class ReportState:
                 "diff_base": config.get("diff_base"),
                 "skills": list(config.get("skills") or []),
                 "report_language": config.get("report_language"),
+                # Benchmark variants switch tools off; record it so a run says which.
+                "disabled_tools": list(load_settings().runtime.disabled_tools),
             }
         )
 

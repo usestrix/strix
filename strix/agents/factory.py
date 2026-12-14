@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from strix.agents.prompt import render_system_prompt
 from strix.config import load_settings
 from strix.config.tool_call_arguments import describe_malformed_arguments
+from strix.core.ablation import disabled_tools
 from strix.core.action_approvals import check_action, separate_tool_timeout
 from strix.tools.agents_graph.tools import (
     agent_finish,
@@ -901,6 +902,9 @@ def build_strix_agent(
         tools = [*base_tools, *agent_tools, agent_finish]
     if select_tools is not None:
         tools = list(select_tools(is_root=is_root, skills=list(skills or []), tools=tools))
+    switched_off = disabled_tools()
+    if switched_off:
+        tools = [t for t in tools if t.name not in switched_off]
     _ensure_unique_tool_names(tools)
     tools = [
         _with_bounded_result(_with_strictness(_with_coerced_arguments(tool), strict_tool_schemas))

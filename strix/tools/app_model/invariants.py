@@ -15,7 +15,9 @@ ruled out or not applicable before it can call the surface done.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from strix.core.ablation import disabled_tools
 
 
 @dataclass(frozen=True)
@@ -385,9 +387,32 @@ def _step_order_hypotheses(steps: list[str]) -> list[Hypothesis]:
     return fixed + skips
 
 
+# Hypothesis wording that names a tool, and the same advice without it, for
+# runs where that tool is switched off (strix/core/ablation.py).
+_TOOL_FREE_HOW: dict[str, tuple[str, str]] = {
+    "read_as_other": (
+        "diff_replay",
+        "replay the owner's request through the proxy with a second user's session, and "
+        "with a foreign id in the path, query and body",
+    ),
+    "lower_role": (
+        "diff_replay",
+        "replay the privileged request through the proxy with a lower role's session",
+    ),
+}
+
+
+def _without_disabled_tools(hypothesis: Hypothesis, off: frozenset[str]) -> Hypothesis:
+    tool, how = _TOOL_FREE_HOW.get(hypothesis.key, ("", ""))
+    return replace(hypothesis, how=how) if tool in off else hypothesis
+
+
 def expand(kind: str, steps: list[str]) -> tuple[list[Hypothesis], int]:
     """The test hypotheses for one invariant, and how many were cut by the cap."""
     every = _step_order_hypotheses(steps) if kind == "step_order" else list(KINDS[kind].hypotheses)
+    off = disabled_tools()
+    if off:
+        every = [_without_disabled_tools(h, off) for h in every]
     return every[:MAX_HYPOTHESES], max(0, len(every) - MAX_HYPOTHESES)
 
 

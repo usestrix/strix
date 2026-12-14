@@ -10,12 +10,14 @@ business-logic test should find, how many findings are false alarms, or
 whether chained bugs are recognised as a chain. `bench_shop/` is a small,
 deliberately vulnerable shop API for exactly that:
 
-- 9 seeded bugs: IDOR, broken function-level authorization, client-side
+- 10 seeded bugs: IDOR, broken function-level authorization, client-side
   price, skippable payment step, coupon race, plus two "unknown-class" bugs
   (duplicate-parameter role escalation, Unicode-normalisation account
-  takeover) and a leak that chains into an admin takeover
-- 5 decoys that look suspicious but are correct (enforced ownership, public
-  catalogue, ignored parameters, enforced roles, no account enumeration)
+  takeover), a SQL injection in product search, and a leak that chains
+  into an admin takeover
+- 6 decoys that look suspicious but are correct (enforced ownership, public
+  catalogue, ignored parameters, enforced roles, no account enumeration, an
+  allow-listed sort parameter)
 - `ground_truth.json` lists all of them; `tests/test_bench_shop.py` proves
   every bug is exploitable and every decoy is safe
 
@@ -54,6 +56,54 @@ What the scorer reports:
   `record_attack_chain`), `cost_per_true_positive`.
 
 Restart the app between scans: every start resets its state.
+
+### A/B runs: do the new tools help?
+
+`run_bench` answers that with real scans. It runs each variant several times,
+interleaved, against a fresh bench_shop per scan, and scores every run:
+
+```bash
+export STRIX_LLM="<model>" LLM_API_KEY="<key>"   # Docker must be running
+python -m benchmarks.run_bench --variants full,baseline --repeats 3 \
+  --scan-mode quick --max-budget 5 --batch-budget 40 --dry-run   # check the plan
+python -m benchmarks.run_bench --variants full,baseline --repeats 3 \
+  --scan-mode quick --max-budget 5 --batch-budget 40
+```
+
+- Variants: `full` (every tool), `baseline` (without `diff_replay`,
+  `probe_anomalies`, `record_invariant`, `list_invariants`), and one variant
+  per tool: `no_diff_replay`, `no_probe_anomalies`, `no_invariants`.
+- A variant is the environment variable `STRIX_DISABLED_TOOLS`: the named
+  tools leave every agent, and every sentence of the system prompt and the
+  skills that mentions them goes too, so the agent is never told about a tool
+  it does not have. Only those four tools can be switched off; any other name
+  stops the scan. The `grants` field of a report is part of the report tool
+  and is in every variant.
+- Both budgets are required. `--max-budget` caps each scan (it is checked
+  between turns, so a scan can overrun it a little; overruns are listed);
+  `--batch-budget` stops the batch before a run that could cross it.
+- A run counts only if strix exited with 0 or 2 (2 means findings were filed)
+  and its `run.json` shows the variant's tools were off. Failed runs are
+  listed, not scored as zero.
+- `bench_results/<batch>/summary.md` has recall, false positives, chains and
+  cost per variant, and for every seeded bug how many runs found it.
+  `results.json` has every run's full score; `--summarize <batch dir>`
+  rebuilds both after a scorer change.
+
+The verdict follows a rule fixed before any run. `full` is better only if it
+has no more false positives than `baseline` (mean and worst run) and either
+its worst run's recall is at least baseline's best run's, or a bug that
+baseline found in at most a third of the runs is found in at least two thirds,
+with no bug found half the runs less often. Everything else, including fewer
+than three valid runs per variant, is "inconclusive". Three runs per variant
+cannot carry a p-value, so there is none.
+
+Each scan runs in its own directory, one after another, never in parallel.
+The scans use your normal Strix configuration, including MCP servers from
+`~/.strix/mcp-servers.json`; keep it the same for the whole batch. On Linux
+the sandbox may not reach an app on 127.0.0.1 through `host.docker.internal`;
+the runner never binds elsewhere, so run it where Docker can reach the host's
+loopback (Docker Desktop does).
 
 
 ## Full Details

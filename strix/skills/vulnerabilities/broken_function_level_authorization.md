@@ -1,6 +1,7 @@
 ---
 name: broken-function-level-authorization
 description: BFLA testing for action-level authorization failures across endpoints, admin functions, and API operations
+template: jinja
 ---
 
 # Broken Function Level Authorization (BFLA)
@@ -118,7 +119,9 @@ mutation Promote($id:ID!){
 1. **Build Actor × Action matrix** - Unauth, basic, premium, staff/admin; enumerate actions per role
 2. **Obtain tokens/sessions** - For each role
 3. **Exercise every action** - Across all transports and encodings (JSON, form, multipart), including method overrides
+{% if 'diff_replay' not in disabled_tools -%}
    - With the `diff_replay` tool, replay the admin's captured requests as a lower role: `diff_replay(request_ids=[...], identities=["<id of a request made by the lower role>"], include_unsafe_methods=true)`. State-changing replays go through the action check; prefer reads first, and test writes on objects you created
+{% endif -%}
 4. **Vary headers and selectors** - Org/tenant/project; test behind gateway vs direct-to-service
 5. **Include background flows** - Job creation/finalization, webhooks, queues; confirm re-validation
 

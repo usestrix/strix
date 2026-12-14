@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -216,6 +216,24 @@ class RuntimeSettings(BaseSettings):
     backend: str = Field(default="docker", alias="STRIX_RUNTIME_BACKEND")
     # Max screenshot/image tool outputs kept live per agent context (0 = none).
     max_context_images: int = Field(default=3, ge=0, alias="STRIX_MAX_CONTEXT_IMAGES")
+    # Optional tools left out of every agent, for A/B benchmark runs; see
+    # strix/core/ablation.py for the names that can be switched off.
+    disabled_tools: Annotated[list[str], NoDecode] = Field(
+        default_factory=list, alias="STRIX_DISABLED_TOOLS"
+    )
+
+    @field_validator("disabled_tools", mode="before")
+    @classmethod
+    def _split_disabled_tools(cls, value: object) -> object:
+        """Accept a comma-separated list of tool names."""
+        if value is None:
+            return []
+        if isinstance(value, str):
+            value = value.split(",")
+        if isinstance(value, list):
+            names = cast("list[object]", value)
+            return sorted({n.strip() for n in names if isinstance(n, str) and n.strip()})
+        return value
 
 
 class TelemetrySettings(BaseSettings):

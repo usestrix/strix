@@ -7,6 +7,7 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from strix.core.ablation import disabled_tools
 from strix.skills import get_available_skills, load_skills, skill_search_dirs
 from strix.utils.resource_paths import get_strix_resource_path
 
@@ -153,6 +154,7 @@ def render_system_prompt(
             report_tool=report_tool,
             coverage_tools=coverage_tools,
             proxy_tools=proxy_tools,
+            disabled_tools=disabled_tools(),
             **skill_content,
         )
     except Exception as exc:

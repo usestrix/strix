@@ -1,6 +1,7 @@
 ---
 name: idor
 description: IDOR/BOLA testing for object-level authorization failures and cross-account data access
+template: jinja
 ---
 
 # IDOR
@@ -175,7 +176,9 @@ query IDOR {
 2. **Obtain principals** - At least two: owner and non-owner (plus admin/staff if applicable)
 3. **Collect IDs** - Capture at least one valid object ID per principal from list/search/export endpoints
 4. **Cross-channel testing** - Exercise every action (R/W/D/Export) while swapping IDs, tokens, tenants
+{% if 'diff_replay' not in disabled_tools -%}
    - With the `diff_replay` tool, do the token swap for many reads at once: capture each request as its owner, then `diff_replay(request_ids=[...], identities=["<id of a request made by the other user>", "anonymous"])`. It compares content, not status codes, so 200-with-error and 200-with-your-own-data are told apart. Treat `other_identity_gets_owner_data` as a lead to confirm, not a finding
+{% endif -%}
 5. **Transport variation** - Test across web, mobile, API, GraphQL, WebSocket, gRPC
 6. **Consistency check** - Same rule must hold regardless of transport, content-type, serialization, or gateway
 

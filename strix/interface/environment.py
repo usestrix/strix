@@ -9,6 +9,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from strix.config import IntegrationSettings, codex, load_settings
+from strix.core.ablation import UnknownDisabledToolError, disabled_tools
 from strix.interface.utils import (
     check_docker_connection,
     image_exists,
@@ -38,6 +39,13 @@ def validate_environment() -> None:
     missing_optional_vars = []
 
     settings = load_settings()
+
+    try:
+        disabled_tools()
+    except UnknownDisabledToolError as exc:
+        console.print(f"[red]{exc}[/]")
+        report_error("unknown_disabled_tool")
+        sys.exit(1)
 
     if codex.subscription_model(settings.llm.model):
         if not codex.is_authenticated():
