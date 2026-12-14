@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import TYPE_CHECKING, Any
 
 from agents.models.interface import ModelTracing
@@ -359,6 +360,7 @@ async def check_duplicate(
     if dependency_duplicate is not None:
         return dependency_duplicate
 
+    started = time.monotonic()
     try:
         settings = load_settings()
         dedupe = settings.dedupe
@@ -417,14 +419,18 @@ async def check_duplicate(
         _validate_duplicate_reference(result, existing_reports)
 
         logger.info(
-            "Deduplication check: is_duplicate=%s, confidence=%.2f, reason=%s",
+            "Deduplication check: is_duplicate=%s, confidence=%.2f, elapsed=%.1fs, reason=%s",
             result["is_duplicate"],
             result["confidence"],
+            time.monotonic() - started,
             result["reason"][:100],
         )
 
     except Exception as e:
-        logger.exception("Error during vulnerability deduplication check")
+        logger.exception(
+            "Error during vulnerability deduplication check after %.1fs",
+            time.monotonic() - started,
+        )
         return {
             "is_duplicate": False,
             "duplicate_id": "",

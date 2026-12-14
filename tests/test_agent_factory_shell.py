@@ -13,6 +13,7 @@ from agents.sandbox.capabilities.tools.shell_tool import ExecCommandTool, WriteS
 from agents.tool import CustomTool, FunctionTool
 
 from strix.agents import factory
+from strix.agents.prompt import render_system_prompt
 from strix.config import load_settings
 from strix.config.settings import ActionApprovalSettings
 
@@ -157,6 +158,7 @@ def test_wrap_exec_command_describes_the_yield_cap() -> None:
 
     assert wrapped.description.startswith("Runs a command. The wait for output is capped at 30 s")
     assert "cannot be read later" in wrapped.description
+    assert "stop the PID and any child processes when done" in wrapped.description
     assert "tty=true" in wrapped.description
 
 
@@ -172,8 +174,9 @@ async def test_wrap_exec_command_flags_a_running_non_tty_process() -> None:
         "Chunk ID: abc123\nWall time: 30.0012 seconds\n"
         "Process running with session ID 7\nOutput:\n"
         "Note: yield_time_ms=90000 was capped at 30000 (30 s). this non-TTY process cannot be "
-        "polled and its later output is lost. Rerun it in the background "
-        "(`cmd > /tmp/out.log 2>&1 &`, then read the log) or with tty=true.\n"
+        "polled and its later output is lost. Wait for it to finish or stop it before rerunning "
+        "in the background (`cmd > /tmp/out.log 2>&1 & echo $!`, then read the log and stop the "
+        "PID and any child processes when done) or with tty=true.\n"
     )
 
 
@@ -270,3 +273,13 @@ def test_view_image_is_left_out_for_text_only_models(
 
     view_image = next(tool for tool in filesystem.tools() if tool.name == "view_image")
     assert cast("FunctionTool", view_image).is_enabled is has_view_image
+
+
+@pytest.mark.parametrize("is_root", [True, False])
+@pytest.mark.parametrize("scan_mode", ["quick", "standard", "deep"])
+def test_system_prompt_includes_process_and_memory_hygiene(is_root: bool, scan_mode: str) -> None:
+    prompt = render_system_prompt(scan_mode=scan_mode, is_root=is_root, include_scope=False)
+
+    assert "PROCESS & MEMORY HYGIENE:" in prompt
+    assert "before calling `agent_finish`" in prompt
+    assert "Only stop processes you started yourself" in prompt

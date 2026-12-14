@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import inspect
 import json
@@ -21,6 +22,7 @@ from strix.agents.prompt import render_system_prompt
 from strix.config import load_settings
 from strix.config.tool_call_arguments import describe_malformed_arguments
 from strix.core.action_approvals import check_action, separate_tool_timeout
+from strix.core.agent_processes import tag_command
 from strix.tools.agents_graph.tools import (
     agent_finish,
     create_agent,
@@ -470,13 +472,16 @@ _EXEC_COMMAND_DESCRIPTION_NOTE = (
     f"The wait for output is capped at {_EXEC_YIELD_CAP_S} s whatever yield_time_ms says. "
     "A non-TTY command still running at the yield cannot be read later (write_stdin fails "
     "on it and its output is lost): run anything longer in the background with its output "
-    "redirected to a file (`cmd > /tmp/out.log 2>&1 &`, then read the log), or start it with "
-    'tty=true and poll with write_stdin(session_id=<id>, chars="").'
+    "redirected to a file (`cmd > /tmp/out.log 2>&1 & echo $!`, then read the log and stop "
+    "the PID and any child processes when done), or start it with tty=true and poll with "
+    'write_stdin(session_id=<id>, chars="").'
 )
 
 _RUNNING_NON_TTY_NOTICE = (
-    "Note: this non-TTY process cannot be polled and its later output is lost. Rerun it in "
-    "the background (`cmd > /tmp/out.log 2>&1 &`, then read the log) or with tty=true."
+    "Note: this non-TTY process cannot be polled and its later output is lost. Wait for it "
+    "to finish or stop it before rerunning in the background (`cmd > /tmp/out.log 2>&1 & "
+    "echo $!`, then read the log and stop the PID and any child processes when done) or with "
+    "tty=true."
 )
 
 _PROCESS_RUNNING_RE = re.compile(r"^Process running with session ID \d+$", re.MULTILINE)
@@ -531,6 +536,13 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
             blocked = await check_action(ctx, "exec_command", cast("dict[str, Any]", parsed))
             if blocked is not None:
                 return blocked
+            if isinstance(parsed.get("cmd"), str):
+                context = getattr(ctx, "context", None)
+                agent_id = context.get("agent_id") if isinstance(context, dict) else None
+                login = parsed.get("login", True) is not False
+                tagged = tag_command(parsed["cmd"], parsed["shell"], agent_id, login=login)
+                if tagged != parsed["cmd"]:
+                    raw_input = json.dumps({**parsed, "cmd": tagged, "login": False})
         try:
             result = await invoke_tool(ctx, raw_input)
         except ValidationError as exc:
@@ -678,6 +690,22 @@ def _without_coverage_step(tool: FunctionTool) -> FunctionTool:
     return dataclasses.replace(tool, description=description)
 
 
+def _with_effort_scale(tool: FunctionTool, levels: int) -> FunctionTool:
+    """Require ``effort`` from 1 to ``levels``, or drop it when the scan has no scale."""
+    schema = copy.deepcopy(tool.params_json_schema)
+    required = [name for name in schema.get("required", []) if name != "effort"]
+    effort = schema["properties"].pop("effort")
+    if levels:
+        schema["properties"]["effort"] = {
+            "type": "integer",
+            "enum": list(range(1, levels + 1)),
+            "description": effort["description"],
+        }
+        required.append("effort")
+    schema["required"] = required
+    return dataclasses.replace(tool, params_json_schema=schema)
+
+
 _PROXY_TOOLS: tuple[Tool, ...] = (
     list_requests,
     view_request,
@@ -797,6 +825,7 @@ def build_strix_agent(
     coverage_tools: bool = True,
     proxy_tools: bool = True,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
+    effort_levels: int = 0,
 ) -> SandboxAgent[Any]:
     """Build a SandboxAgent for either root or child use.
 
@@ -818,6 +847,9 @@ def build_strix_agent(
             rules for them.
         select_tools: Called with ``is_root``, the agent's ``skills`` and its
             default ``tools``; returns the tools to build it with instead.
+        effort_levels: When above zero, ``create_agent`` requires an effort
+            from 1 to this number for each child it spawns; otherwise it
+            takes none. Root and child agents get the same value.
     """
     if instructions_override is not None:
         instructions = instructions_override
@@ -848,6 +880,8 @@ def build_strix_agent(
             finish_tool = _without_coverage_step(finish_scan)
     if not proxy_tools:
         base_tools = [t for t in base_tools if t not in _PROXY_TOOLS]
+    spawn_tool = _with_effort_scale(create_agent, effort_levels)
+    base_tools = [spawn_tool if t is create_agent else t for t in base_tools]
     if is_root:
         tools: list[Tool] = [*base_tools, *agent_tools, finish_tool]
     else:
@@ -911,6 +945,7 @@ def make_child_factory(
     coverage_tools: bool = True,
     proxy_tools: bool = True,
     select_tools: Callable[..., Sequence[Tool]] | None = None,
+    effort_levels: int = 0,
 ) -> Any:
     """Return the runner-owned builder used by ``spawn_child_agent``.
 
@@ -937,6 +972,7 @@ def make_child_factory(
             coverage_tools=coverage_tools,
             proxy_tools=proxy_tools,
             select_tools=select_tools,
+            effort_levels=effort_levels,
         )
 
     return _factory
