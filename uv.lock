@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -320,29 +320,30 @@ wheels = [
 
 [[package]]
 name = "caido-sdk-client"
-version = "0.2.0"
+version = "0.3.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "caido-server-auth" },
     { name = "gql", extra = ["aiohttp", "websockets"] },
     { name = "pydantic", version = "2.13.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
     { name = "pydantic", version = "2.14.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
+    { name = "semver" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/62/d7/5381d8d94fec799bec7004decbf33a4c5581a8374941fe784e730e01cf80/caido_sdk_client-0.2.0.tar.gz", hash = "sha256:39988fe07b3fa9c69adbd49662db660d7707d60d9245109b1623def97b39bac8", size = 57436, upload-time = "2026-04-12T22:25:12.084Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/be/31/a852fc2e0728a52dee8bf48bd71f9bb85048f714a8a18256d78920e69910/caido_sdk_client-0.3.2.tar.gz", hash = "sha256:94e7828bf173beda07158043b37985806c20858ee904587bda8ff0cbca628080", size = 79881, upload-time = "2026-10-05T21:54:24.776Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/30/ae/3530caa6a79bafb8049374ca09515686d98532aca73c4fdbd0f6e06de5c9/caido_sdk_client-0.2.0-py3-none-any.whl", hash = "sha256:bc573651681c093ee9663c7924d38d522a89cea60e2ce00d34ba9b02942b1da1", size = 96207, upload-time = "2026-04-12T22:25:11.168Z" },
+    { url = "https://files.pythonhosted.org/packages/43/f5/8a4a1dc8177d514e562a781ec76d7c6a1aae05a66d97284acd7a893461aa/caido_sdk_client-0.3.2-py3-none-any.whl", hash = "sha256:88e07549ef36bd5fc0d57af17c1e4f1ac659bfed63dd24749239582cc1f1c915", size = 131116, upload-time = "2026-10-05T21:54:23.658Z" },
 ]
 
 [[package]]
 name = "caido-server-auth"
-version = "0.1.2"
+version = "0.1.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "gql", extra = ["aiohttp", "websockets"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/69/be/58cc2eaf97f729124b8939a9ea1c1a664b2d96dce0448788df073fca3ac9/caido_server_auth-0.1.2.tar.gz", hash = "sha256:eb2c25e9de15062760b68112f5d8e9ad63eeb1322518b90c1a0119a69a7524a4", size = 6559, upload-time = "2026-03-14T20:41:55.119Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8d/9f/85674f74aa3ac05124c8bcd73315f6b4fdb606c702683baf43229f0b9928/caido_server_auth-0.1.3.tar.gz", hash = "sha256:5eeaa54bd5f8cb840c44afa31cba628aecccc845c9652713ed1028747c31b070", size = 6723, upload-time = "2026-10-05T19:46:10.529Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/76/7b/14d192151bcc3c1624cfb488c59ec03e96c1009d015089d729c1aecd26e9/caido_server_auth-0.1.2-py3-none-any.whl", hash = "sha256:40c6cd3728e24cdff402c4efa5d8f55bf6e6cc73ac0169bdea1ad1e34faff8ff", size = 10197, upload-time = "2026-03-14T20:41:54.091Z" },
+    { url = "https://files.pythonhosted.org/packages/51/bc/5d6d7ab9c42f92319544bf4ddb7c1fc3f2f9808c7b84f88867ea86bf894e/caido_server_auth-0.1.3-py3-none-any.whl", hash = "sha256:9d7d4eac99f9b811d9771b9c856a67229fc1ddad0d887cc16792c1c98f20e7d9", size = 10366, upload-time = "2026-10-05T19:46:09.745Z" },
 ]
 
 [[package]]
@@ -2561,6 +2562,15 @@ wheels = [
 ]
 
 [[package]]
+name = "semver"
+version = "3.2.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/1c/4c/2a055b8b795e8df3c21f72a2a2ba0fb5e3b740d70d271add8738f1c67036/semver-3.2.1.tar.gz", hash = "sha256:0758c6e930eaa92d1fa6522cdfaed9f1d7d960e969e690a9438bbcf87fbe8cde", size = 298720, upload-time = "2026-12-06T07:29:12.889Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3f/13/2c23d0ff6afa5e70478bf372a5e2e6289aafb45d9719c4bdaaf5763d25c1/semver-3.2.1-py3-none-any.whl", hash = "sha256:51f2a9e3d7104549ee62a6e8951a9bcec81d4b9b99b4525b268ce2d42f137278", size = 20346, upload-time = "2026-12-06T07:29:11.247Z" },
+]
+
+[[package]]
 name = "setuptools"
 version = "83.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2672,7 +2682,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "boto3", specifier = ">=1.28.0" },
-    { name = "caido-sdk-client", specifier = ">=0.2.0" },
+    { name = "caido-sdk-client", specifier = ">=0.3.2" },
     { name = "cryptography", specifier = ">=48.0.1,<49" },
     { name = "cvss", specifier = ">=3.2" },
     { name = "docker", specifier = ">=7.1.0" },
