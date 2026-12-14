@@ -21,6 +21,7 @@ from openai import (
     APIError,
     APITimeoutError,
 )
+from openai.types.responses import ResponseCompletedEvent
 
 from strix.config import codex
 from strix.config.models import provider_quota_pause
@@ -167,7 +168,12 @@ def _with_image_scrub(run_config: RunConfig, context: dict[str, Any]) -> RunConf
     return replace(run_config, call_model_input_filter=_scrub)
 
 
+# Consecutive replays of one turn. A completed model response resets the count,
+# so a long run is not ended by provider errors spread across many turns.
 _MAX_TRANSIENT_MODEL_RETRIES = 5
+# Ceiling across the whole cycle, for an error that recurs after every
+# completed response.
+_MAX_TRANSIENT_MODEL_RETRIES_PER_CYCLE = 50
 _TRANSIENT_MODEL_RETRY_BASE_DELAY_S = 2.0
 _TRANSIENT_MODEL_RETRY_MAX_DELAY_S = 90.0
 
@@ -194,6 +200,12 @@ def _is_transient_model_error(exc: BaseException) -> bool:
     if code is not None:
         return code >= 400 and code not in (401, 402, 403, 404)
     return isinstance(exc, APIError)
+
+
+def _is_completed_model_response(event: Any) -> bool:
+    return getattr(event, "type", None) == "raw_response_event" and isinstance(
+        getattr(event, "data", None), ResponseCompletedEvent
+    )
 
 
 def _transient_model_retry_delay(attempt: int) -> float:
@@ -815,6 +827,7 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
     image_strips = 0
     compactions = 0
     model_retries = 0
+    cycle_model_retries = 0
     request_log.set_retry_attempt(0)
     while True:
         stream: Any = None
@@ -847,6 +860,8 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
             try:
                 try:
                     async for event in stream.stream_events():
+                        if model_retries and _is_completed_model_response(event):
+                            model_retries = 0
                         if event_sink is not None:
                             try:
                                 event_sink(agent_id, event)
@@ -940,8 +955,13 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                     resume_epoch=epoch,
                     operator_pause=True,
                 ) from exc
-            if model_retries < _MAX_TRANSIENT_MODEL_RETRIES and _is_transient_model_error(exc):
+            if (
+                model_retries < _MAX_TRANSIENT_MODEL_RETRIES
+                and cycle_model_retries < _MAX_TRANSIENT_MODEL_RETRIES_PER_CYCLE
+                and _is_transient_model_error(exc)
+            ):
                 model_retries += 1
+                cycle_model_retries += 1
                 delay = _transient_model_retry_delay(model_retries)
                 logger.warning(
                     "transient model/provider error for %s; replaying turn "

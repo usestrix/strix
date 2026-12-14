@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
@@ -14,6 +15,7 @@ from openai import (
     InternalServerError,
     RateLimitError,
 )
+from openai.types.responses import ResponseCompletedEvent
 
 from strix.config import codex
 from strix.core import execution
@@ -90,16 +92,25 @@ def test_client_errors_are_transient() -> None:
 
 
 class _FakeStream:
-    def __init__(self, exc: BaseException | None = None) -> None:
+    def __init__(self, exc: BaseException | None = None, events: list[Any] | None = None) -> None:
         self._exc = exc
-        self._events: list[Any] = []
+        self._events: list[Any] = events or []
         self.run_loop_exception: BaseException | None = None
 
     async def stream_events(self) -> Any:
-        if self._exc is not None:
-            raise self._exc
         for event in self._events:
             yield event
+        if self._exc is not None:
+            raise self._exc
+
+
+def _completed_response_event() -> Any:
+    completed = ResponseCompletedEvent.model_construct(type="response.completed")
+    return SimpleNamespace(type="raw_response_event", data=completed)
+
+
+def _fails_after_a_completed_response() -> _FakeStream:
+    return _FakeStream(exc=_midstream_api_error(), events=[_completed_response_event()])
 
 
 def _patch_fast_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,6 +171,30 @@ async def test_run_cycle_gives_up_after_max_retries(
         _FakeStream(exc=_midstream_api_error())
         for _ in range(execution._MAX_TRANSIENT_MODEL_RETRIES + 1)
     ]
+    with pytest.raises(APIError):
+        await _run_once(monkeypatch, streams)
+
+
+@pytest.mark.asyncio
+async def test_run_cycle_resets_retries_after_a_completed_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failures = execution._MAX_TRANSIENT_MODEL_RETRIES * 2
+    streams = [_fails_after_a_completed_response() for _ in range(failures)]
+    streams.append(_FakeStream())
+    result, attempts, _coordinator = await _run_once(monkeypatch, streams)
+
+    assert result is streams[-1]
+    assert attempts == failures + 1
+
+
+@pytest.mark.asyncio
+async def test_run_cycle_caps_retries_across_the_cycle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(execution, "_MAX_TRANSIENT_MODEL_RETRIES_PER_CYCLE", 7)
+    streams = [_fails_after_a_completed_response() for _ in range(8)]
+    streams.append(_FakeStream())
     with pytest.raises(APIError):
         await _run_once(monkeypatch, streams)
 
