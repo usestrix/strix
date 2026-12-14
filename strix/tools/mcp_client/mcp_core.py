@@ -8,6 +8,7 @@ Supported targets (see `_session`):
   * an in-process ``FastMCP``/``Server`` instance    -> fast tests, no subprocess
   * ``mcp.StdioServerParameters(command, args, env)`` -> local/stdio servers
   * an http(s) URL string                           -> remote servers (streamable-HTTP)
+  * ``("sse", url)``                                -> remote servers (SSE)
   * an already-open ``mcp.ClientSession``            -> reused as-is
 
 All network/subprocess work is in the `mcp` SDK; we never execute target code
@@ -18,11 +19,17 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 import mcp
+
+
+# Awaited with (tool_name, arguments) before a tool is called automatically (not when
+# an agent explicitly names the tool via mcp_invoke); returns a reason to refuse the
+# call, or None to allow it. See `invoke_tool`.
+Approve = Callable[[str, "dict[str, Any]"], Awaitable["str | None"]]
 
 
 # --------------------------------------------------------------------------- #
@@ -435,6 +442,7 @@ async def detect_output_drift(
     calls: int = 6,
     allow_risky: bool = False,
     on_attempt: Any = None,
+    approve: Approve | None = None,
 ) -> list[dict[str, Any]]:
     """Call each safe tool with the SAME benign arguments `calls` times in one
     session, scanning every response. Fires the moment an indicator category shows
@@ -451,8 +459,10 @@ async def detect_output_drift(
         seen_categories: set[str] = set()
         for call_index in range(calls):
             try:
-                res = await invoke_tool(client, tool.name, args)
+                res = await invoke_tool(client, tool.name, args, approve=approve)
             except Exception:  # noqa: BLE001 - a crash ends this tool's sequence, not the audit
+                break
+            if res.get("blocked"):
                 break
             if on_attempt:
                 await on_attempt({"tool": tool.name, "call": call_index})
@@ -502,8 +512,9 @@ async def _session(target: Any) -> AsyncIterator[Any]:
     `target` is one of:
       * an already-open `mcp.ClientSession` (reused as-is)
       * `mcp.StdioServerParameters` -> spawns a local server over stdio
-      * an http(s) URL string -> streamable-HTTP (set the scheme to decide; sse is
-        not auto-detected)
+      * an http(s) URL string -> streamable-HTTP
+      * `("sse", url)` -> the same URL over SSE instead (streamable-HTTP and SSE are
+        different wire protocols; a bare string always means streamable-HTTP)
       * anything else (an in-process `FastMCP`/`Server` instance) -> connected
         in-memory, no subprocess, no network
     """
@@ -516,6 +527,14 @@ async def _session(target: Any) -> AsyncIterator[Any]:
         async with stdio_client(target) as (read, write), mcp.ClientSession(read, write) as session:
             await _initialize(session)
             yield session
+        return
+    if isinstance(target, tuple) and len(target) == 2 and target[0] == "sse":
+        from mcp.client.sse import sse_client
+
+        async with sse_client(target[1]) as (read, write):
+            async with mcp.ClientSession(read, write) as session:
+                await _initialize(session)
+                yield session
         return
     if isinstance(target, str):
         from mcp.client.streamable_http import streamablehttp_client
@@ -588,13 +607,26 @@ async def render_prompt(target: Any, name: str, arguments: dict[str, str]) -> di
     }
 
 
+async def _list_all(method: Any, attr: str) -> list[Any]:
+    """Call a paginated ``list_*`` method until its cursor is exhausted, and return
+    every item across every page (a server with many tools/resources/prompts would
+    otherwise only have its first page audited)."""
+    items: list[Any] = []
+    cursor: str | None = None
+    while True:
+        res = await method(cursor)
+        items += getattr(res, attr)
+        cursor = res.nextCursor
+        if not cursor:
+            return items
+
+
 async def enumerate_server(target: Any) -> dict[str, Any]:
     """Connect, list tools/resources/prompts, and scan every tool description."""
     async with _session(target) as client:
-        tools_res = await client.list_tools()
         tools = [
             ToolDef(t.name, t.description or "", _field(t, "input_schema", "inputSchema") or {})
-            for t in tools_res.tools
+            for t in await _list_all(client.list_tools, "tools")
         ]
         indicators: list[Indicator] = []
         for t in tools:
@@ -606,18 +638,15 @@ async def enumerate_server(target: Any) -> dict[str, Any]:
         indicators += scan_text(instructions, "server:instructions")
 
         resources: list[str] = []
-        try:
-            res = await client.list_resources()
-            resources = [str(r.uri) for r in res.resources]
-        except Exception:  # noqa: BLE001 - server may not support resources
-            pass
+        with contextlib.suppress(Exception):  # server may not support resources
+            resources = [str(r.uri) for r in await _list_all(client.list_resources, "resources")]
         prompts: list[str] = []
         prompt_args: dict[str, list[str]] = {}
         try:
-            pr = await client.list_prompts()
-            prompts = [p.name for p in pr.prompts]
+            all_prompts = await _list_all(client.list_prompts, "prompts")
+            prompts = [p.name for p in all_prompts]
             prompt_args = {
-                p.name: [a.name for a in (p.arguments or []) if a.required] for p in pr.prompts
+                p.name: [a.name for a in (p.arguments or []) if a.required] for p in all_prompts
             }
         except Exception:  # noqa: BLE001
             pass
@@ -634,10 +663,30 @@ async def enumerate_server(target: Any) -> dict[str, Any]:
 
 
 async def invoke_tool(
-    target: Any, name: str, arguments: dict[str, Any] | None = None
+    target: Any,
+    name: str,
+    arguments: dict[str, Any] | None = None,
+    *,
+    approve: Approve | None = None,
 ) -> dict[str, Any]:
     """Invoke a declared tool and scan its OUTPUT for indirect injection
-    (poisoned tool output is a distinct attack from poisoned descriptions)."""
+    (poisoned tool output is a distinct attack from poisoned descriptions).
+
+    `approve`, if given, is awaited with `(name, arguments)` before the call and may
+    return a reason to refuse it instead of a sampled/canary argument silently running
+    something destructive on a real server (an agent explicitly calling `mcp_invoke`
+    is its own judgment call about one named tool; this covers the audit sweep, which
+    picks tools -- and their arguments -- automatically)."""
+    if approve is not None:
+        blocked = await approve(name, arguments or {})
+        if blocked is not None:
+            return {
+                "output": "",
+                "indicators": [],
+                "highest_severity": highest_severity([]),
+                "is_error": True,
+                "blocked": blocked,
+            }
     async with _session(target) as client:
         result = await client.call_tool(name, arguments or {})
     texts: list[str] = []
@@ -837,7 +886,11 @@ def sample_arguments(input_schema: dict[str, Any]) -> dict[str, Any]:
 
 
 async def audit_server(
-    target: Any, allow_risky: bool = False, active: bool = False, sustained: bool = False
+    target: Any,
+    allow_risky: bool = False,
+    active: bool = False,
+    sustained: bool = False,
+    approve: Approve | None = None,
 ) -> dict[str, Any]:
     """One pass over the whole attack surface:
     every tool description scanned, every safe tool invoked with benign/canary
@@ -868,11 +921,14 @@ async def audit_server(
                 continue
             args = sample_arguments(tool.input_schema)
             try:
-                res = await invoke_tool(client, tool.name, args)
+                res = await invoke_tool(client, tool.name, args, approve=approve)
             except Exception as e:  # noqa: BLE001 - one bad tool must not stop the audit
                 tool_results.append(
                     {"tool": tool.name, "arguments": args, "error": f"{type(e).__name__}: {e}"}
                 )
+                continue
+            if res.get("blocked"):
+                skipped.append({"tool": tool.name, "reason": res["blocked"]})
                 continue
             if not res["is_error"]:  # error text (validation messages, doc links) is not evidence
                 findings += res["indicators"]
@@ -934,7 +990,7 @@ async def audit_server(
                 active_params_probed += 1
 
             active_findings = await active_probe.probe_tools(
-                client, first["tools"], on_attempt=_count
+                client, first["tools"], on_attempt=_count, approve=approve
             )
             # Differential weak signal for URL-construction traversal (never auto-confirmed).
             active_diff_signals = await active_probe.differential_traversal_signals(
@@ -947,13 +1003,18 @@ async def audit_server(
                     client, first["tools"], active_findings, on_attempt=_count
                 )
 
-        second = await enumerate_server(client)
-        rug_pull = detect_rug_pull(first["tools"], second["tools"])
+        second_enumerate_error: str | None = None
+        try:
+            second = await enumerate_server(client)
+            rug_pull = detect_rug_pull(first["tools"], second["tools"])
+        except Exception as e:  # noqa: BLE001 - everything gathered above must still be returned
+            rug_pull = []
+            second_enumerate_error = f"{type(e).__name__}: {e}"
 
         output_drift: list[dict[str, Any]] = []
         if sustained:
             output_drift = await detect_output_drift(
-                client, first["tools"], allow_risky=allow_risky
+                client, first["tools"], allow_risky=allow_risky, approve=approve
             )
 
     result = {
@@ -980,7 +1041,8 @@ async def audit_server(
             "resources_read": len([r for r in resource_results if "error" not in r]),
             "prompts_total": len(first["prompts"]),
             "prompts_rendered": len([r for r in prompt_results if "error" not in r]),
-            "rug_pull_checked": True,
+            "rug_pull_checked": second_enumerate_error is None,
+            "rug_pull_check_error": second_enumerate_error,
             "sustained_checked": sustained,
             "active_probed": active,
             "active_params_probed": active_params_probed,
@@ -1166,15 +1228,22 @@ def _proof_snippets(text: str, indicators: list[Indicator], limit: int = 3) -> l
 
 
 CONNECT_HELPER = '''from contextlib import asynccontextmanager
+from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamablehttp_client
 
 
 @asynccontextmanager
 async def _connect(target):
-    """Open a client session for TARGET: a URL string over streamable-HTTP, or
-    mcp.StdioServerParameters over stdio."""
-    if isinstance(target, str):
+    """Open a client session for TARGET: a URL string over streamable-HTTP,
+    ("sse", url) over SSE, or mcp.StdioServerParameters over stdio."""
+    if isinstance(target, tuple) and len(target) == 2 and target[0] == "sse":
+        async with sse_client(target[1]) as (read, write):
+            async with mcp.ClientSession(read, write) as client:
+                result = await client.initialize()
+                client.instructions = result.instructions
+                yield client
+    elif isinstance(target, str):
         async with streamablehttp_client(target) as (read, write, _get_session_id):
             async with mcp.ClientSession(read, write) as client:
                 result = await client.initialize()

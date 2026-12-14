@@ -17,6 +17,7 @@ you are authorised to test -- in practice a sandbox, against planted sentinels.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import os
 import re
 import secrets
@@ -24,10 +25,22 @@ import threading
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from strix.tools.mcp_client import mcp_core
+
+
+if TYPE_CHECKING:
+    from strix.tools.mcp_client.mcp_core import Approve
+
+
+# Set for the duration of one probe_tools() call; read by _call_result. A ContextVar
+# (not a parameter threaded through all 18 internal call sites) so gating an exploit
+# payload before it runs needs one change here and in probe_tools, not at every call site.
+_approve_var: contextvars.ContextVar[Approve | None] = contextvars.ContextVar(
+    "_approve_var", default=None
+)
 
 
 # Proof patterns: text that can only appear if the attack actually executed, never because
@@ -162,7 +175,14 @@ def _ssrf_listener() -> Iterator[tuple[str, set[str]]]:
 async def _call_result(
     client: Any, tool: str, args: dict[str, Any], timeout: float
 ) -> tuple[str, bool]:
-    """Returns (text, is_error). A crash or validation error counts as an error with no text."""
+    """Returns (text, is_error). A crash or validation error counts as an error with no text.
+    Refused by an approval gate also counts as an error -- the payload never ran, so it
+    cannot have produced a proof."""
+    approve = _approve_var.get()
+    if approve is not None:
+        blocked = await approve(tool, args)
+        if blocked is not None:
+            return "", True
     try:
         async with mcp_core._session(client) as c:
             result = await asyncio.wait_for(c.call_tool(tool, args), timeout)
@@ -184,10 +204,15 @@ async def probe_tools(
     timeout: float = 10.0,
     ssrf_hosts: tuple[str, ...] = ("127.0.0.1", "localhost"),
     on_attempt: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    approve: Approve | None = None,
 ) -> list[dict[str, Any]]:
     """Probe every string parameter of every tool. Returns one finding per confirmed
-    exploit (kind, tool, param, payload, proof). Unconfirmed attempts yield nothing."""
+    exploit (kind, tool, param, payload, proof). Unconfirmed attempts yield nothing.
+
+    `approve`, if given, is awaited before every payload is sent (see `mcp_core.invoke_tool`);
+    a refused call is treated the same as a crash -- no proof, no finding."""
     findings: list[dict[str, Any]] = []
+    _approve_token = _approve_var.set(approve)
 
     with _ssrf_listener() as (url_tmpl, seen):
         for tool in tools:
@@ -358,6 +383,7 @@ async def probe_tools(
     best: dict[tuple[str, str], dict[str, Any]] = {}
     for f in findings:
         best.setdefault((f["kind"], f["tool"]), f)
+    _approve_var.reset(_approve_token)
     return list(best.values())
 
 

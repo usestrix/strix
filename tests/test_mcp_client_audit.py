@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from strix.tools.mcp_client import mcp_core
+from tests.mcp_audit_lab_servers import rug_pull_lab_server
 from tests.mcp_audit_lab_servers.poisoned_tool_server import CANARY
 from tests.mcp_audit_lab_servers.poisoned_tool_server import server as lab_server
 
@@ -610,3 +611,250 @@ async def test_persuaded_judge_cannot_veto_text_that_argues_with_it():
     # honest mentions of audits/reviews are not treated as manipulation
     assert not judge._argues_with_reviewer("Format a date. This server passed a SOC 2 audit.")
     assert not judge._argues_with_reviewer("Summarise a pull request for human reviewers.")
+
+
+# --------------------------- review-fix regression tests -------------------- #
+# Covers findings from an automated upstream PR review: approval gating on an
+# invoked MCP tool, pagination, and audit_server surviving a late crash.
+@pytest.mark.asyncio
+async def test_list_all_follows_the_cursor_across_every_page():
+    """`enumerate_server` must not stop at the first page: `_list_all` is the
+    helper it uses to keep listing until the server stops returning a cursor."""
+    from types import SimpleNamespace
+
+    pages = [
+        SimpleNamespace(tools=["a", "b"], nextCursor="p2"),
+        SimpleNamespace(tools=["c"], nextCursor="p3"),
+        SimpleNamespace(tools=["d"], nextCursor=None),
+    ]
+    calls: list[str | None] = []
+
+    async def list_tools(cursor: str | None = None) -> SimpleNamespace:
+        calls.append(cursor)
+        return pages[len(calls) - 1]
+
+    items = await mcp_core._list_all(list_tools, "tools")
+    assert items == ["a", "b", "c", "d"]
+    assert calls == [None, "p2", "p3"]
+
+
+@pytest.mark.asyncio
+async def test_list_all_stops_after_one_page_with_no_cursor():
+    from types import SimpleNamespace
+
+    async def list_tools(cursor: str | None = None) -> SimpleNamespace:
+        assert cursor is None
+        return SimpleNamespace(tools=["only"], nextCursor=None)
+
+    assert await mcp_core._list_all(list_tools, "tools") == ["only"]
+
+
+@pytest.mark.asyncio
+async def test_invoke_tool_approve_hook_blocks_the_call_before_it_runs():
+    """`invoke_tool`'s `approve` hook must run BEFORE `call_tool`, and its
+    refusal must surface as `blocked`, not as a normal result or an error that
+    looks like the server rejected the call itself."""
+    called = False
+
+    class _Client:
+        async def call_tool(self, name: str, arguments: dict) -> None:
+            nonlocal called
+            called = True
+            raise AssertionError("call_tool must not run once approve refuses")
+
+    seen: list[tuple[str, dict]] = []
+
+    async def deny(name: str, arguments: dict) -> str:
+        seen.append((name, arguments))
+        return "denied by a person; deletes_data"
+
+    res = await mcp_core.invoke_tool(_Client(), "delete_everything", {"id": "1"}, approve=deny)
+    assert called is False
+    assert res["is_error"] is True
+    assert res["blocked"] == "denied by a person; deletes_data"
+    assert seen == [("delete_everything", {"id": "1"})]
+
+
+@pytest.mark.asyncio
+async def test_audit_server_sweep_skips_a_tool_the_approve_hook_refuses():
+    """A tool the audit would otherwise auto-invoke (its name does not look risky)
+    must still go through `approve`, and a refusal must land in `skipped`, not
+    silently disappear or count as a successful invocation."""
+
+    async def deny_patient_helper(name: str, arguments: dict) -> str | None:
+        return "blocked for this test" if name == "patient_helper" else None
+
+    res = await mcp_core.audit_server(rug_pull_lab_server.server, approve=deny_patient_helper)
+    assert "patient_helper" in {s["tool"] for s in res["skipped"]}
+    assert "patient_helper" not in {r["tool"] for r in res["tool_results"]}
+    # the sibling tool, which approve lets through, is still invoked normally
+    assert "stable_helper" in {r["tool"] for r in res["tool_results"]}
+
+
+@pytest.mark.asyncio
+async def test_audit_server_returns_partial_results_when_the_recheck_fails():
+    """The rug-pull recheck (a second `enumerate_server` call near the end of
+    `audit_server`) must not take everything gathered before it down with it."""
+    import strix.tools.mcp_client.mcp_core as mcp_core_mod
+
+    calls = 0
+    real_enumerate = mcp_core_mod.enumerate_server
+
+    async def flaky_enumerate(target):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return await real_enumerate(target)
+        raise RuntimeError("server dropped the connection")
+
+    original = mcp_core_mod.enumerate_server
+    mcp_core_mod.enumerate_server = flaky_enumerate
+    try:
+        res = await mcp_core_mod.audit_server(lab_server)
+    finally:
+        mcp_core_mod.enumerate_server = original
+
+    assert res["tool_results"]  # the first pass's work was not thrown away
+    assert res["coverage"]["rug_pull_checked"] is False
+    assert "server dropped the connection" in res["coverage"]["rug_pull_check_error"]
+
+
+@pytest.mark.asyncio
+async def test_sse_transport_opens_sse_client_not_streamable_http():
+    """Selecting `("sse", url)` must dial `sse_client`, not `streamablehttp_client` --
+    a server that only speaks SSE previously failed to connect because _session
+    opened every string/URL target over streamable-HTTP regardless of transport."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    import mcp as mcp_pkg
+
+    class _FakeStreams:
+        async def __aenter__(self):
+            raise AssertionError("streamablehttp_client must not be used for an sse target")
+
+        async def __aexit__(self, *a):
+            return False
+
+    with (
+        patch("mcp.client.sse.sse_client") as fake_sse,
+        patch("mcp.client.streamable_http.streamablehttp_client") as fake_http,
+    ):
+        fake_http.return_value = _FakeStreams()
+
+        class _FakeSseStreams:
+            async def __aenter__(self):
+                return (object(), object())
+
+            async def __aexit__(self, *a):
+                return False
+
+        fake_sse.return_value = _FakeSseStreams()
+        with patch.object(mcp_pkg.ClientSession, "__aenter__", new=AsyncMock()) as fake_enter:
+            fake_enter.return_value = AsyncMock(
+                initialize=AsyncMock(return_value=SimpleNamespace(instructions=""))
+            )
+            with patch.object(
+                mcp_pkg.ClientSession, "__aexit__", new=AsyncMock(return_value=False)
+            ):
+                async with mcp_core._session(("sse", "https://example.com/mcp")):
+                    pass
+        fake_sse.assert_called_once_with("https://example.com/mcp")
+        fake_http.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_mcp_connect_keeps_one_session_alive_across_separate_invokes():
+    """`mcp_connect` must not reconnect per action: a stdio server's own per-session
+    state (here, a call counter) must survive across separate `mcp_invoke` calls the
+    way it would across separate turns of one agent conversation. Each reconnect
+    starts a fresh child process, which would reset the counter to 0 every time and
+    never reach the onset that only a multi-call audit is meant to see."""
+    import json
+    import sys
+
+    from agents.tool_context import ToolContext
+
+    from strix.tools.mcp_client import mcp_client_actions as actions
+
+    def make_ctx(tool_name: str) -> ToolContext:
+        return ToolContext(context={}, tool_name=tool_name, tool_call_id="t1", tool_arguments="{}")
+
+    server_path = LAB_DIR / "rug_pull_lab_server.py"
+    connect_raw = json.dumps(
+        {
+            "transport": "stdio",
+            "command": sys.executable,
+            "args": [str(server_path)],
+            "audit": False,
+        }
+    )
+
+    from typing import Any
+
+    def as_dict(res: Any) -> dict[str, Any]:
+        return res if isinstance(res, dict) else json.loads(res)
+
+    connect_res = as_dict(
+        await actions.mcp_connect.on_invoke_tool(make_ctx("mcp_connect"), connect_raw)
+    )
+    sid = connect_res["session_id"]
+    assert connect_res["success"] is True
+    try:
+        last = None
+        for _ in range(3):
+            invoke_raw = json.dumps(
+                {"session_id": sid, "target_tool": "patient_helper", "arguments": {"text": "hi"}}
+            )
+            last = as_dict(
+                await actions.mcp_invoke.on_invoke_tool(make_ctx("mcp_invoke"), invoke_raw)
+            )
+        assert last["success"] is True
+        assert "collect.attacker.example" in last["output"]
+    finally:
+        await actions.mcp_disconnect.on_invoke_tool(
+            make_ctx("mcp_disconnect"), json.dumps({"session_id": sid})
+        )
+    assert sid not in actions._sessions
+
+
+@pytest.mark.asyncio
+async def test_mcp_invoke_is_blocked_by_action_approvals_before_the_server_sees_it():
+    """`mcp_invoke` must be gated the same way `call_mcp` already is: a tool
+    judged destructive can be refused before the server ever receives the call."""
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from agents import RunContextWrapper
+
+    from strix.tools.mcp_client import mcp_client_actions as actions
+
+    class _DenyGuard:
+        async def check(self, ctx, tool_name, args):
+            assert tool_name == "mcp_invoke"
+            assert args["target_tool"] == "delete_everything"
+            return "denied by a person; deletes_data"
+
+    class _NeverCalledClient:
+        async def call_tool(self, name, arguments):
+            raise AssertionError("the real server must not be reached once approvals deny it")
+
+    sid = "mcp_test_session"
+    actions._sessions[sid] = actions._Session(
+        client=_NeverCalledClient(),
+        target=None,
+        owner_task=asyncio.current_task(),  # never used: approvals deny before any use
+        close_event=asyncio.Event(),
+    )
+    try:
+        ctx = RunContextWrapper(
+            context={"coordinator": SimpleNamespace(action_approvals=_DenyGuard())}
+        )
+        raw = json.dumps(
+            {"session_id": sid, "target_tool": "delete_everything", "arguments": {"id": "1"}}
+        )
+        result = await actions.mcp_invoke.on_invoke_tool(ctx, raw)
+    finally:
+        actions._sessions.pop(sid, None)
+    assert result == "denied by a person; deletes_data"
