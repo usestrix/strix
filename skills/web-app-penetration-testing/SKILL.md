@@ -28,12 +28,13 @@ Ask for anything missing rather than guessing.
 
 ```bash
 strix -n -t https://staging.example.com --max-budget 20 \
-  --instruction "Test account: qa@example.com / <password>. In scope: /app/*, /api/*. Do not touch /billing or send email. Focus on access control between the two seeded orgs."
+  --auth-profile ./auth-profiles.yaml \
+  --instruction "In scope: /app/*, /api/*. Do not touch /billing or send email. Focus on access control between the two seeded orgs."
 ```
 
 Notes that matter for web apps specifically:
 
-- **Give it credentials via `--instruction`** (or `--instruction-file` for anything long), including how to log in if the flow is unusual (magic link, SSO, MFA-exempt test user).
+- **Give it credentials via `--auth-profile`** (a YAML file with `name`, `role`, `login_url`, `username`, `password_env`, optional `totp_secret_env`; one profile per role) or `--secret NAME=env:VAR`, never as text in `--instruction`: instruction text goes to the LLM provider, while profile and secret values stay local and agents only see placeholders like `{{secret:admin.password}}`. Describe unusual login flows (magic link, SSO, MFA-exempt test user) in `--instruction`, without the secrets.
 - **Two accounts beat one.** Multi-tenant IDOR and broken-access-control bugs — consistently the highest-impact class in web apps — can only be proven when the agent can attempt cross-account access.
 - **Add the repo for white-box depth** when you have the source: `-t https://github.com/org/app -t https://staging.example.com` (or a local path). Source access materially improves coverage of business-logic and authorization flaws.
 - **Localhost works.** Point at `http://host.docker.internal:3000` (Docker Desktop) so the sandbox can reach a dev server on the host.

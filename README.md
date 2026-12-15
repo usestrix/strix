@@ -240,8 +240,8 @@ strix --target postman://<collection-uuid> --target https://api.your-app.com
 ### Advanced Testing Scenarios
 
 ```bash
-# Grey-box authenticated testing
-strix --target https://your-app.com --instruction "Perform authenticated testing using credentials: user:pass"
+# Grey-box authenticated testing (credentials stay local, see below)
+strix --target https://your-app.com --auth-profile ./auth-profiles.yaml
 
 # Multi-target testing (source code + deployed app)
 strix -t https://github.com/org/app -t https://your-app.com
@@ -251,6 +251,46 @@ strix --target-list ./targets.txt
 ```
 
 See the [CLI reference](https://docs.strix.ai/usage/cli) for every option, including scan modes, diff scope, instruction files, and budgets.
+
+### Authenticated Testing: Credentials Never Reach the Model
+
+Don't write passwords or API keys into `--instruction` or an instruction file: that text is sent to your LLM provider as-is. Give credentials to Strix instead. Agents then only see placeholders such as `{{secret:admin.password}}`, and Strix swaps in the real value locally, by plain string replacement, right before a command runs or a request is sent. Everything that comes back (tool output, reports, `run.json`, logs) is masked again, and a final check scrubs every request to the model.
+
+**Test accounts:** describe them in an auth profile file. Use `*_env` to keep the secrets out of the file:
+
+```yaml
+# auth-profiles.yaml
+profiles:
+  - name: admin
+    role: administrator
+    login_url: https://your-app.com/login
+    username: qa.admin@example.com
+    password_env: STRIX_ADMIN_PASSWORD   # read from the environment
+    totp_secret_env: STRIX_ADMIN_TOTP    # optional, base32 TOTP seed
+  - name: user
+    role: regular user
+    username: qa.user@example.com
+    password_env: STRIX_USER_PASSWORD
+```
+
+```bash
+export STRIX_ADMIN_PASSWORD=... STRIX_ADMIN_TOTP=... STRIX_USER_PASSWORD=...
+strix --target https://your-app.com --auth-profile ./auth-profiles.yaml
+```
+
+Agents receive `{{secret:admin.password}}`, `{{totp:admin}}` (a fresh code each time), `{{secret:<profile>.header.<Name>}}` and `{{secret:<profile>.cookie.<name>}}`. With two or more roles, Strix also tests authorization between them (IDOR, privilege escalation).
+
+**Single secrets** such as API keys: pass them with `--secret NAME=env:VAR` (or `NAME=file:PATH`) and refer to them as `{{secret:NAME}}`:
+
+```bash
+export STAGING_API_KEY=...
+strix --target https://staging.your-app.com --secret api_key=env:STAGING_API_KEY \
+  --instruction "Send the API key {{secret:api_key}} in the X-Api-Key header."
+```
+
+A value written directly on the command line is rejected, so it never ends up in your shell history. Values live in memory only: export the variables again before `--resume`. A registered value that also appears in your instructions is replaced with its placeholder before the scan starts.
+
+> This protects your credentials from the model provider. It is not a defence against an agent that deliberately re-encodes a value, and session tokens the target issues during the test are not masked yet. Use dedicated test accounts. Details: [Auth profiles and secrets](docs/usage/instructions.mdx#secrets).
 
 ### Headless Mode
 

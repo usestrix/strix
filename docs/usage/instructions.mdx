@@ -24,9 +24,12 @@ strix --target https://app.com --instruction-file ./pentest-instructions.md
 ### Authenticated Testing
 
 ```bash
-strix --target https://app.com \
-  --instruction "Login with email: test@example.com, password: TestPass123"
+strix --target https://app.com --auth-profile ./auth-profiles.yaml
 ```
+
+Do not write passwords into instructions: instruction text is sent to the model
+provider. With an [auth profile](#auth-profiles) or [`--secret`](#secrets),
+agents only see placeholders and the values stay on your machine.
 
 ### Focused Scope
 

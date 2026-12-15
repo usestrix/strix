@@ -198,8 +198,8 @@ strix (--target <target> | --target-list <path>) [options]
 # Basic scan
 strix --target https://example.com
 
-# Authenticated testing
-strix --target https://app.com --instruction "Use credentials: user:pass"
+# Authenticated testing (credentials stay out of the prompt)
+strix --target https://app.com --auth-profile ./auth-profiles.yaml
 
 # Focused testing
 strix --target api.example.com --instruction "Focus on IDOR and auth bypass"
