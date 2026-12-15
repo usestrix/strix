@@ -12,6 +12,8 @@ from contextvars import ContextVar
 from pathlib import Path  # noqa: TC003  used at runtime by ``setup_scan_logging``
 from typing import TYPE_CHECKING
 
+from strix.core.secrets_vault import get_vault
+
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -34,6 +36,13 @@ def set_agent_id(agent_id: str | None) -> None:
     the call.
     """
     _AGENT_ID.set(agent_id)
+
+
+class _MaskingFormatter(logging.Formatter):
+    """Formats a record, then masks every stored credential in the line."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return get_vault().mask(super().format(record))
 
 
 class _StrixContextFilter(logging.Filter):
@@ -137,7 +146,7 @@ def _debug_enabled(debug: bool | None) -> bool:
 
 def _stream_handler(debug: bool) -> logging.Handler:
     handler = _CurrentStderrHandler(logging.DEBUG if debug else logging.ERROR)
-    handler.setFormatter(logging.Formatter(_FORMAT, datefmt=_DATEFMT))
+    handler.setFormatter(_MaskingFormatter(_FORMAT, datefmt=_DATEFMT))
     handler.addFilter(_StrixContextFilter())
     handler.addFilter(_StdoutQuietFilter())
     setattr(handler, _STREAM_TAG, True)
@@ -183,7 +192,7 @@ def setup_scan_logging(run_dir: Path, *, debug: bool | None = None) -> Callable[
 
     file_handler = logging.FileHandler(log_path, mode="a", encoding="utf-8")
     file_handler.setLevel(logging.DEBUG)
-    file_handler.setFormatter(logging.Formatter(_FORMAT, datefmt=_DATEFMT))
+    file_handler.setFormatter(_MaskingFormatter(_FORMAT, datefmt=_DATEFMT))
     file_handler.addFilter(_StrixContextFilter())
     setattr(file_handler, _HANDLER_TAG, True)
 

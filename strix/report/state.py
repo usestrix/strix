@@ -13,6 +13,7 @@ from uuid import uuid4
 from strix.config import codex
 from strix.config.loader import load_settings
 from strix.core.paths import run_dir_for, runtime_state_dir
+from strix.core.secrets_vault import get_vault
 from strix.report.coverage import write_coverage
 from strix.report.pricing import resolve_litellm_model
 from strix.report.sarif import write_sarif
@@ -1121,6 +1122,11 @@ class ReportState:
 
     def _sync_llm_usage_record(self) -> None:
         self.run_record["llm_usage"] = self._build_llm_usage_record()
+        # How often the last-line scrub caught a stored credential on its way to
+        # the model (0 when every earlier layer held). Counts, never values.
+        vault = get_vault()
+        if vault:
+            self.run_record["secret_scrub_hits"] = vault.hits.get("model_request", 0)
 
     def _build_llm_usage_record(self) -> dict[str, Any]:
         return self._llm_usage.to_record()

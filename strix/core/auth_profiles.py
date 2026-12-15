@@ -21,10 +21,11 @@ from typing import Any, cast
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from strix.core.secrets_vault import SecretVault, get_vault
+
 
 AUTH_DIR_SANDBOX_PATH = "/workspace/.strix/auth"
 AUTH_PROFILES_SANDBOX_PATH = f"{AUTH_DIR_SANDBOX_PATH}/profiles.json"
-TOTP_HELPER_SANDBOX_PATH = f"{AUTH_DIR_SANDBOX_PATH}/totp.py"
 SESSION_CHECK_SANDBOX_PATH = f"{AUTH_DIR_SANDBOX_PATH}/check_session.py"
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -219,56 +220,15 @@ def summarize_auth_profiles(profiles: list[AuthProfile]) -> list[dict[str, Any]]
     return [profile.summary() for profile in profiles]
 
 
-_TOTP_HELPER = '''\
-"""Print the current TOTP code for an auth profile: python3 totp.py <profile-name>"""
-
-import base64
-import hashlib
-import hmac
-import json
-import struct
-import sys
-import time
-
-PROFILES = "{profiles_path}"
-
-
-def totp(secret: str, period: int = 30, digits: int = 6) -> str:
-    key = base64.b32decode(secret.replace(" ", "").upper() + "=" * (-len(secret) % 8))
-    counter = struct.pack(">Q", int(time.time()) // period)
-    digest = hmac.new(key, counter, hashlib.sha1).digest()
-    offset = digest[-1] & 0x0F
-    code = (struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF) % 10**digits
-    return str(code).zfill(digits)
-
-
-def main() -> None:
-    if len(sys.argv) != 2:
-        sys.exit("usage: python3 totp.py <profile-name>")
-    with open(PROFILES, encoding="utf-8") as handle:
-        profiles = {{entry["name"]: entry for entry in json.load(handle)["profiles"]}}
-    profile = profiles.get(sys.argv[1])
-    if profile is None:
-        sys.exit(f"unknown profile: {{sys.argv[1]}} (known: {{', '.join(sorted(profiles))}})")
-    if not profile.get("totp_secret"):
-        sys.exit(f"profile {{sys.argv[1]}} has no totp_secret")
-    print(totp(profile["totp_secret"]))
-
-
-if __name__ == "__main__":
-    main()
-'''
-
-
 _SESSION_CHECK_HELPER = '''\
 """Tell whether a session for an auth profile is still logged in.
 
 usage: python3 check_session.py <profile-name> [--cookie "k=v; k2=v2"] [--header "Name: value"]...
                                  [--insecure]
 
-Without --cookie/--header the profile's own static cookies and headers are sent.
-Pass the session you are actually using (for example the cookies you got after
-logging in) to check that one. Redirects are not followed: a redirect, 401 or 403
+Pass the session to check with --cookie/--header (for example the cookies you got
+after logging in, or a profile's placeholders, which are filled in before this
+runs). This file holds no credentials. Redirects are not followed: a redirect, 401 or 403
 means the session is gone. Prints AUTHENTICATED or UNAUTHENTICATED with the
 reason; exit code 0, 1, or 2 on usage/network errors.
 """
@@ -331,10 +291,8 @@ def main():
 
     headers = {{}}
     if args.cookie is None and args.header == []:
-        headers.update(profile.get("headers") or {{}})
-        cookies = profile.get("cookies") or {{}}
-        if cookies:
-            headers["Cookie"] = "; ".join(f"{{k}}={{v}}" for k, v in cookies.items())
+        print("pass the session to check with --cookie and/or --header")
+        sys.exit(2)
     if args.cookie:
         headers["Cookie"] = args.cookie
     for raw in args.header:
@@ -374,38 +332,70 @@ def session_check_helper_source(profiles_path: str = AUTH_PROFILES_SANDBOX_PATH)
     return _SESSION_CHECK_HELPER.format(profiles_path=profiles_path)
 
 
+def _slot(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", text)
+
+
+def placeholders(entry: dict[str, Any]) -> dict[str, str]:
+    """What each placeholder of a profile summary stands for, e.g. ``{{secret:a.password}}``."""
+    name = str(entry["name"])
+    out: dict[str, str] = {}
+    if entry.get("has_password"):
+        out[f"{{{{secret:{name}.password}}}}"] = "password"
+    if entry.get("has_totp"):
+        out[f"{{{{totp:{name}}}}}"] = "current TOTP code"
+    for header in cast("list[Any]", entry.get("header_names") or []):
+        out[f"{{{{secret:{name}.header.{_slot(str(header))}}}}}"] = f"{header} header value"
+    for cookie in cast("list[Any]", entry.get("cookie_names") or []):
+        out[f"{{{{secret:{name}.cookie.{_slot(str(cookie))}}}}}"] = f"{cookie} cookie value"
+    return out
+
+
+def register_auth_profiles(profiles: list[AuthProfile], vault: SecretVault | None = None) -> None:
+    """Put every profile secret into the vault, under the names ``placeholders`` lists."""
+    vault = get_vault() if vault is None else vault
+    for profile in profiles:
+        if profile.password:
+            vault.register(f"{profile.name}.password", profile.password, username=profile.username)
+        if profile.totp_secret:
+            vault.register_totp(profile.name, profile.totp_secret)
+        for header, value in profile.headers.items():
+            vault.register(f"{profile.name}.header.{_slot(header)}", value)
+        for cookie, value in profile.cookies.items():
+            vault.register(f"{profile.name}.cookie.{_slot(cookie)}", value)
+
+
 def auth_profile_sandbox_files(profiles: list[AuthProfile]) -> list[dict[str, Any]]:
-    """``extra_files`` entries that place the full profiles in the sandbox."""
-    if not profiles:
+    """``extra_files`` for the sandbox: session-check settings only, never a secret.
+
+    Credentials stay in the host-side vault; agents use placeholders that tools
+    replace right before they send (see :mod:`strix.core.secrets_vault`).
+    """
+    checked = [profile for profile in profiles if profile.session_check_url]
+    if not checked:
         return []
     payload = {
         "profiles": [
-            profile.model_dump(exclude={"password_env", "totp_secret_env"}) for profile in profiles
+            {
+                "name": profile.name,
+                "session_check_url": profile.session_check_url,
+                "session_check_status": profile.session_check_status,
+                "session_check_contains": profile.session_check_contains,
+                "session_check_absent": profile.session_check_absent,
+            }
+            for profile in checked
         ]
     }
-    files: list[dict[str, Any]] = [
+    return [
         {
             "workspace_path": AUTH_PROFILES_SANDBOX_PATH,
             "content": json.dumps(payload, indent=2).encode("utf-8"),
-        }
+        },
+        {
+            "workspace_path": SESSION_CHECK_SANDBOX_PATH,
+            "content": session_check_helper_source().encode("utf-8"),
+        },
     ]
-    if any(profile.totp_secret for profile in profiles):
-        files.append(
-            {
-                "workspace_path": TOTP_HELPER_SANDBOX_PATH,
-                "content": _TOTP_HELPER.format(profiles_path=AUTH_PROFILES_SANDBOX_PATH).encode(
-                    "utf-8"
-                ),
-            }
-        )
-    if any(profile.session_check_url for profile in profiles):
-        files.append(
-            {
-                "workspace_path": SESSION_CHECK_SANDBOX_PATH,
-                "content": session_check_helper_source().encode("utf-8"),
-            }
-        )
-    return files
 
 
 def _profile_lines(entry: dict[str, Any]) -> list[str]:
@@ -450,19 +440,29 @@ def render_auth_profiles_section(summaries: list[Any] | None) -> list[str]:
     for entry in usable:
         lines.extend(_profile_lines(entry))
     lines.append(
-        f"- Secrets for these accounts are in {AUTH_PROFILES_SANDBOX_PATH} "
-        "(JSON, one entry per profile name). Read them from there when you log in "
-        "or script requests; do not copy secrets into notes, reports, or messages."
+        "- You never see these accounts' secrets. Write the placeholder where the value "
+        "goes, in a command (`exec_command`, including `agent-browser fill`), typed input "
+        "(`write_stdin`) or a request (`repeat_request`, `diff_replay`): it is replaced "
+        "with the real value right before it is sent, and masked again in everything you "
+        "read. In a command, put a "
+        "placeholder outside quotes, or join it to a quoted part: "
+        '`--header "Authorization: "{{secret:<profile>.header.Authorization}}`. '
+        "Files written with the file tools are not filled in: pass secrets on the "
+        "command line instead, and do not write them into files or notes. "
+        "Placeholders:"
     )
-    if any(entry.get("has_totp") for entry in usable):
-        lines.append(
-            f"- For a current TOTP code run: python3 {TOTP_HELPER_SANDBOX_PATH} <profile-name>"
+    for entry in usable:
+        lines.extend(
+            f"  {placeholder} ({entry['name']} {meaning})"
+            for placeholder, meaning in placeholders(entry).items()
         )
+    if any(entry.get("has_totp") for entry in usable):
+        lines.append("- Each `{{totp:<profile>}}` is a fresh code at the moment it is sent.")
     checked = [entry["name"] for entry in usable if entry.get("session_check_url")]
     if checked:
         lines.append(
             f"- To confirm a session is still logged in run: python3 {SESSION_CHECK_SANDBOX_PATH} "
-            '<profile-name> [--cookie "<the cookies you are using>"] '
+            '<profile-name> --cookie "<the cookies you are using>" [--header "Name: value"] '
             f"(available for: {', '.join(checked)}). It prints AUTHENTICATED or UNAUTHENTICATED."
         )
     lines.append(

@@ -106,7 +106,7 @@ def test_static_cookie_profile_is_authenticated(tmp_path: Path) -> None:
                 }
             ],
         )
-        result = _run(helper, "user")
+        result = _run(helper, "user", "--cookie", "sid=good")
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.startswith("AUTHENTICATED: user")
 
@@ -124,7 +124,7 @@ def test_login_form_in_body_means_unauthenticated(tmp_path: Path) -> None:
                 }
             ],
         )
-        result = _run(helper, "user")
+        result = _run(helper, "user", "--cookie", "sid=expired")
     assert result.returncode == 1
     assert "UNAUTHENTICATED" in result.stdout
     assert "'Sign in'" in result.stdout
@@ -159,7 +159,7 @@ def test_redirect_and_401_mean_unauthenticated(tmp_path: Path, path: str, reason
             tmp_path,
             [{"name": "user", "cookies": {"sid": "good"}, "session_check_url": f"{base}{path}"}],
         )
-        result = _run(helper, "user")
+        result = _run(helper, "user", "--cookie", "sid=good")
     assert result.returncode == 1
     assert reason in result.stdout
 
@@ -177,7 +177,7 @@ def test_expected_status_is_enforced(tmp_path: Path) -> None:
                 }
             ],
         )
-        result = _run(helper, "user")
+        result = _run(helper, "user", "--cookie", "sid=good")
     assert result.returncode == 1
     assert "status 200, expected 204" in result.stdout
 
@@ -195,7 +195,7 @@ def test_unreachable_target_is_an_error_not_a_verdict(tmp_path: Path) -> None:
         tmp_path,
         [{"name": "user", "cookies": {"sid": "x"}, "session_check_url": "http://127.0.0.1:9/"}],
     )
-    result = _run(helper, "user")
+    result = _run(helper, "user", "--cookie", "sid=x")
     assert result.returncode == 2
     assert result.stdout.startswith("ERROR:")
 

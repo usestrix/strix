@@ -4,20 +4,21 @@ from __future__ import annotations
 
 import json
 import sys
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
 
 from strix.core.auth_profiles import (
     AUTH_PROFILES_SANDBOX_PATH,
-    TOTP_HELPER_SANDBOX_PATH,
+    SESSION_CHECK_SANDBOX_PATH,
     auth_profile_sandbox_files,
     load_auth_profiles,
+    register_auth_profiles,
     render_auth_profiles_section,
     summarize_auth_profiles,
 )
 from strix.core.inputs import build_root_task
+from strix.core.secrets_vault import SecretVault, totp_code
 from strix.interface.cli_args import parse_arguments
 from strix.tools.test_objects import tools as registry
 
@@ -125,8 +126,10 @@ def test_summary_and_rendered_task_contain_no_secrets(
         assert secret not in serialized
     assert "admin (role: administrator; username: qa.admin.01@example.test" in rendered
     assert "headers Authorization" in rendered
-    assert AUTH_PROFILES_SANDBOX_PATH in rendered
-    assert TOTP_HELPER_SANDBOX_PATH in rendered
+    assert AUTH_PROFILES_SANDBOX_PATH not in rendered
+    assert "{{secret:admin.password}}" in rendered
+    assert "{{totp:admin}}" in rendered
+    assert "{{secret:user.header.Authorization}}" in rendered
     assert "Test authorization across them" in rendered
 
 
@@ -138,7 +141,7 @@ def test_single_profile_gets_no_multi_role_hint(tmp_path: Path) -> None:
     rendered = "\n".join(render_auth_profiles_section(summaries))
 
     assert "Test authorization across them" not in rendered
-    assert TOTP_HELPER_SANDBOX_PATH not in rendered
+    assert "{{totp:" not in rendered
 
 
 def test_root_task_lists_auth_profiles() -> None:
@@ -154,38 +157,63 @@ def test_root_task_without_profiles_is_unchanged() -> None:
     assert "Test Accounts" not in build_root_task({"targets": []})
 
 
-def test_sandbox_files_carry_full_profiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_sandbox_files_hold_no_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STRIX_TEST_USER_PW", _USER_PW)
     files = auth_profile_sandbox_files(load_auth_profiles([_write(tmp_path, _TWO_ROLES)]))
 
-    by_path = {entry["workspace_path"]: entry["content"] for entry in files}
-    payload = json.loads(by_path[AUTH_PROFILES_SANDBOX_PATH])
+    placed = b"".join(entry["content"] for entry in files).decode("utf-8")
 
-    assert payload["profiles"][1]["password"] == _USER_PW
-    assert payload["profiles"][1]["headers"] == {"Authorization": "Bearer user-secret-token"}
-    assert "password_env" not in payload["profiles"][1]
-    assert TOTP_HELPER_SANDBOX_PATH in by_path
+    for secret in ("admin-secret-pw", _USER_PW, "user-secret-token", "GEZDGNBV"):
+        assert secret not in placed
+    assert all(entry["workspace_path"] != "/workspace/.strix/auth/totp.py" for entry in files)
+
+
+def test_sandbox_files_only_for_session_checks(tmp_path: Path) -> None:
+    profiles = load_auth_profiles(
+        [
+            _write(
+                tmp_path,
+                "name: a\npassword: pw-a-123456\nsession_check_url: https://app.example.test/me\n",
+            )
+        ]
+    )
+
+    by_path = {
+        entry["workspace_path"]: entry["content"] for entry in auth_profile_sandbox_files(profiles)
+    }
+
+    assert json.loads(by_path[AUTH_PROFILES_SANDBOX_PATH])["profiles"] == [
+        {
+            "name": "a",
+            "session_check_url": "https://app.example.test/me",
+            "session_check_status": None,
+            "session_check_contains": "",
+            "session_check_absent": "",
+        }
+    ]
+    assert SESSION_CHECK_SANDBOX_PATH in by_path
 
 
 def test_no_profiles_means_no_sandbox_files() -> None:
     assert auth_profile_sandbox_files([]) == []
 
 
-def test_totp_helper_matches_rfc_6238_vector(tmp_path: Path) -> None:
-    profiles = load_auth_profiles(
-        [_write(tmp_path, _TWO_ROLES.split("  - name: user", maxsplit=1)[0])]
-    )
-    helper = {
-        entry["workspace_path"]: entry["content"] for entry in auth_profile_sandbox_files(profiles)
-    }[TOTP_HELPER_SANDBOX_PATH].decode("utf-8")
-    namespace: dict[str, object] = {"__name__": "totp_helper"}
-    exec(compile(helper, "totp.py", "exec"), namespace)  # noqa: S102
-    namespace["time"] = SimpleNamespace(time=lambda: 59)
+def test_profiles_register_their_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STRIX_TEST_USER_PW", _USER_PW)
+    vault = SecretVault()
 
-    totp = namespace["totp"]
-    assert callable(totp)
+    register_auth_profiles(load_auth_profiles([_write(tmp_path, _TWO_ROLES)]), vault)
+
+    assert vault.substitute("{{secret:admin.password}}") == "admin-secret-pw"
+    assert vault.substitute("{{secret:user.password}}") == _USER_PW
+    assert vault.substitute("{{secret:user.header.Authorization}}") == "Bearer user-secret-token"
+    assert vault.substitute("{{totp:admin}}") == totp_code("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+    assert vault.mask("seed GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ") == "seed {{secret:admin.totp_seed}}"
+
+
+def test_totp_code_matches_rfc_6238_vector() -> None:
     # RFC 6238 appendix B, SHA-1, T=59: 94287082 (8 digits) -> 287082 (6 digits).
-    assert totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ") == "287082"
+    assert totp_code("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", at=59) == "287082"
 
 
 def test_seeding_registers_profile_accounts(tmp_path: Path) -> None:

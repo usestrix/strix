@@ -6,14 +6,15 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from strix.config import apply_config_override
 from strix.config.settings import DEFAULT_MAX_TURNS
-from strix.core.auth_profiles import load_auth_profiles
+from strix.core.auth_profiles import load_auth_profiles, register_auth_profiles
 from strix.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
 from strix.core.report_language import REPORT_LANGUAGE_ENV, normalize_report_language
 from strix.core.retest import load_retest_source
+from strix.core.secrets_vault import get_vault, register_secret_specs
 from strix.core.traffic import MAX_RATE_LIMIT, MIN_RATE_LIMIT
 from strix.interface.scan_setup import attach_workspace_mount, build_targets_info
 from strix.interface.update_check import self_update
@@ -216,7 +217,21 @@ Strix Cloud:
         "'role', 'login_url', 'username', 'password' (or 'password_env'), 'totp_secret' "
         "(or 'totp_secret_env'), 'headers', 'cookies', and 'notes'. Repeat the option for "
         "more files. Give two or more roles to test authorization between them. Secrets "
-        "are placed only in the sandbox, never in the prompt or run.json.",
+        "never reach the model, the sandbox or run.json: agents see placeholders such as "
+        "{{secret:<name>.password}} that are filled in right before a request or command "
+        "is sent.",
+    )
+
+    parser.add_argument(
+        "--secret",
+        dest="secret",
+        action="append",
+        metavar="NAME=env:VAR",
+        help="A credential agents may use but never see, read from an environment "
+        "variable (NAME=env:VAR) or a file (NAME=file:PATH); repeat for more. Agents "
+        "write {{secret:NAME}} and it is filled in right before a request or command is "
+        "sent. Its value is masked in everything sent to the model, the reports, run.json "
+        "and the logs, including the instruction text.",
     )
 
     parser.add_argument(
@@ -457,8 +472,17 @@ Strix Cloud:
     ]
     try:
         args.auth_profiles = load_auth_profiles(args.auth_profile_paths)
+        register_auth_profiles(args.auth_profiles)
     except ValueError as error:
         parser.error(f"--auth-profile: {error}")
+    try:
+        args.secret_specs = register_secret_specs(getattr(args, "secret", None) or [])
+    except ValueError as error:
+        parser.error(f"--secret: {error}")
+    # A credential typed into the instruction is swapped for its placeholder, so
+    # the agents can still use it without seeing it.
+    if args.instruction:
+        args.instruction = get_vault().mask(args.instruction)
 
     rate_limit = getattr(args, "rate_limit", None)
     if rate_limit is not None and not MIN_RATE_LIMIT <= rate_limit <= MAX_RATE_LIMIT:
@@ -662,8 +686,22 @@ def load_resume_state(args: argparse.Namespace) -> None:
         ]
         try:
             args.auth_profiles = load_auth_profiles(args.auth_profile_paths)
+            register_auth_profiles(args.auth_profiles)
         except ValueError as error:
             raise ResumeError(f"--resume {args.resume}: invalid auth profile: {error}") from error
+    if not getattr(args, "secret_specs", None):
+        try:
+            args.secret_specs = register_secret_specs(
+                [
+                    spec
+                    for spec in cast("list[Any]", state.get("secret_specs") or [])
+                    if isinstance(spec, str)
+                ]
+            )
+        except ValueError as error:
+            raise ResumeError(f"--resume {args.resume}: --secret: {error}") from error
+    if args.instruction:
+        args.instruction = get_vault().mask(args.instruction)
     if getattr(args, "rate_limit", None) is None and isinstance(
         state.get("rate_limit"), int | float
     ):

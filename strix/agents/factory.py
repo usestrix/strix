@@ -24,6 +24,7 @@ from strix.config.tool_call_arguments import describe_malformed_arguments
 from strix.core.ablation import disabled_tools
 from strix.core.action_approvals import check_action, separate_tool_timeout
 from strix.core.agent_processes import tag_command
+from strix.core.secrets_vault import UnknownPlaceholderError, get_vault
 from strix.tools.agents_graph.tools import (
     agent_finish,
     create_agent,
@@ -148,12 +149,19 @@ def _tool_output_limits() -> tuple[int, int]:
 async def _bound_result(result: Any) -> Any:
     if not isinstance(result, str):
         return result
+    # Mask before bounding: the bounded copy spills the full text into the sandbox.
+    result = get_vault().mask(result)
     max_lines, max_bytes = _tool_output_limits()
     return await bound_and_store(result, max_lines=max_lines, max_bytes=max_bytes)
 
 
+def _masked(result: Any) -> Any:
+    """A tool result with stored credentials masked; non-text results pass through."""
+    return get_vault().mask(result) if isinstance(result, str) else result
+
+
 def _format_tool_error(exc: Exception) -> str:
-    message = str(exc) or exc.__class__.__name__
+    message = get_vault().mask(str(exc) or exc.__class__.__name__)
     max_lines, max_bytes = _tool_output_limits()
     return bound_text(message, max_lines=max_lines, max_bytes=max_bytes)
 
@@ -518,6 +526,20 @@ def _annotate_running_non_tty(parsed: dict[str, Any], result: Any) -> Any:
 _WORKDIR_MAX_CHARS = 4096
 
 
+def _with_secrets(cmd: str) -> tuple[str, str]:
+    """``cmd`` with placeholders replaced, or the reason it is refused.
+
+    Placeholders become real values only here, after the action check and only
+    in what reaches the sandbox; the agent's history keeps the placeholders.
+    This must run on the agent's own command, before ``tag_command`` wraps it
+    in another layer of quoting.
+    """
+    try:
+        return get_vault().substitute_shell(cmd), ""
+    except UnknownPlaceholderError as exc:
+        return cmd, f"exec_command: not executed. {exc}"
+
+
 def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
     invoke_tool = separate_tool_timeout(tool)
     tool.description = f"{tool.description.rstrip()} {_EXEC_COMMAND_DESCRIPTION_NOTE}"
@@ -546,9 +568,14 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
                 context = getattr(ctx, "context", None)
                 agent_id = context.get("agent_id") if isinstance(context, dict) else None
                 login = parsed.get("login", True) is not False
-                tagged = tag_command(parsed["cmd"], parsed["shell"], agent_id, login=login)
-                if tagged != parsed["cmd"]:
+                command, refused = _with_secrets(parsed["cmd"])
+                if refused:
+                    return refused
+                tagged = tag_command(command, parsed["shell"], agent_id, login=login)
+                if tagged != command:
                     raw_input = json.dumps({**parsed, "cmd": tagged, "login": False})
+                elif command != parsed["cmd"]:
+                    raw_input = json.dumps({**parsed, "cmd": command})
         try:
             result = await invoke_tool(ctx, raw_input)
         except ValidationError as exc:
@@ -560,10 +587,8 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
                 "(or omitted to use the turn's cwd). "
                 f"Got: {rel!r}."
             )
-        result = with_registration_reminder(result)
-        if isinstance(parsed, dict):
-            return _annotate_running_non_tty(parsed, result)
-        return result
+        result = _masked(with_registration_reminder(result))
+        return _annotate_running_non_tty(parsed, result) if isinstance(parsed, dict) else result
 
     tool.on_invoke_tool = invoke
     return tool
@@ -586,8 +611,16 @@ def _wrap_write_stdin(tool: FunctionTool) -> FunctionTool:
                 blocked = await check_action(ctx, "write_stdin", cast("dict[str, Any]", parsed))
                 if blocked is not None:
                     return blocked
+                # Typed input (a password prompt) gets the raw value, no shell quoting.
+                fields = cast("dict[str, Any]", parsed)
+                try:
+                    raw_input = json.dumps(
+                        {**fields, "chars": get_vault().substitute(fields["chars"])}
+                    )
+                except UnknownPlaceholderError as exc:
+                    return f"write_stdin: not sent. {exc}"
         try:
-            return with_registration_reminder(await invoke_tool(ctx, raw_input))
+            return _masked(with_registration_reminder(await invoke_tool(ctx, raw_input)))
         except ValidationError as exc:
             return _format_validation_error(tool.name, exc)
 

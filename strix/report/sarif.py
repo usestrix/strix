@@ -57,6 +57,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 from strix.core.retest import as_list, as_mapping
+from strix.core.secrets_vault import get_vault
 from strix.report.writer import neutralize_html
 
 
@@ -320,11 +321,13 @@ def write_sarif_report(
     ``findings.sarif`` for CI to upload in place of the last complete snapshot.
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    sarif = build_sarif_report(
-        vulnerability_reports,
-        tool_version=tool_version,
-        repository_context=repository_context,
-        coverage=coverage,
+    sarif = get_vault().mask_data(
+        build_sarif_report(
+            vulnerability_reports,
+            tool_version=tool_version,
+            repository_context=repository_context,
+            coverage=coverage,
+        )
     )
     tmp_path = output_path.with_name(f"{output_path.name}.{os.getpid()}.tmp")
     try:

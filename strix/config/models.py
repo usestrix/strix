@@ -45,6 +45,7 @@ from strix.config.loader import load_settings
 from strix.config.tool_call_arguments import repair_input
 from strix.config.tool_call_ids import TurnCallIdRewriter, dedupe_input
 from strix.config.tool_call_limits import TurnToolCallLimiter
+from strix.core.secrets_vault import get_vault
 from strix.llm import request_log
 from strix.llm.provider_errors import ProviderFailure, classify_provider_failure
 
@@ -343,6 +344,7 @@ class _TurnGuardModel(Model):
         prompt: ResponsePromptParam | None,
     ) -> ModelResponse:
         sanitized = _sanitize_input(input)
+        system_instructions = _scrub_secrets(system_instructions)
         rewriter = TurnCallIdRewriter(sanitized)
         system_instructions, sanitized = _split_cached_prefix(
             system_instructions, sanitized, model_settings
@@ -379,6 +381,7 @@ class _TurnGuardModel(Model):
         prompt: ResponsePromptParam | None,
     ) -> AsyncIterator[TResponseStreamEvent]:
         sanitized = _sanitize_input(input)
+        system_instructions = _scrub_secrets(system_instructions)
         rewriter = TurnCallIdRewriter(sanitized)
         system_instructions, sanitized = _split_cached_prefix(
             system_instructions, sanitized, model_settings
@@ -409,7 +412,24 @@ class _TurnGuardModel(Model):
 
 
 def _sanitize_input(model_input: str | list[TResponseInputItem]) -> str | list[Any]:
-    return repair_input(dedupe_input(model_input))
+    return cast("str | list[Any]", _scrub_secrets(repair_input(dedupe_input(model_input))))
+
+
+def _scrub_secrets(model_input: Any) -> Any:
+    """Mask every stored credential in a model request: the last line of defence.
+
+    Tool results are masked before an agent sees them; a hit here means some
+    path skipped that, so it is counted (``run.json`` ``secret_scrub_hits``)
+    and logged by name, never by value.
+    """
+    vault = get_vault()
+    if not vault:
+        return model_input
+    before = sum(vault.hits.values())
+    scrubbed = vault.mask_data(model_input, count_as="model_request")
+    if sum(vault.hits.values()) > before:
+        logger.warning("Masked a stored credential in a model request; an earlier layer missed it")
+    return scrubbed
 
 
 def _split_cached_prefix(

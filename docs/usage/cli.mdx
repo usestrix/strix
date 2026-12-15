@@ -61,8 +61,15 @@ strix (--target <target> | --target-list <path>) [options]
 <ParamField path="--auth-profile" type="string">
   YAML or JSON file with test accounts for authenticated scans. Repeat the option
   for more files. Give two or more roles to have Strix test authorization between
-  them. Secrets are placed only in the sandbox. See
+  them. Agents see placeholders, never the secrets. See
   [Auth profiles](/usage/instructions#auth-profiles).
+</ParamField>
+
+<ParamField path="--secret" type="string">
+  A credential agents may use without seeing it, as `NAME=env:VARIABLE` or
+  `NAME=file:PATH`. Repeat the option for more. Agents write `{{secret:NAME}}`
+  and Strix fills in the value right before a request or command is sent. See
+  [Secrets](/usage/instructions#secrets).
 </ParamField>
 
 <ParamField path="--rate-limit" type="number">

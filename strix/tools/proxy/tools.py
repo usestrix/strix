@@ -17,6 +17,7 @@ from agents.tool import default_tool_timeout_error_message
 from caido_sdk_client import BaseError
 
 from strix.core.action_approvals import check_action
+from strix.core.secrets_vault import get_vault
 from strix.core.traffic import block_codes, detect_waf, retry_after, tally, verdict
 from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.tools.nullish import clean_optional
@@ -505,6 +506,14 @@ async def repeat_request(
             headers=modified["headers"],
             body=modified["body"],
         )
+        # The action check below judges the request as the agent wrote it, with
+        # placeholders; only the bytes sent carry the stored values.
+        url, headers, body = get_vault().substitute_request(
+            modified["url"], modified["headers"], modified["body"]
+        )
+        _, real_raw = caido_api.build_raw_request(
+            method=modified["method"], url=url, headers=headers, body=body
+        )
         sent_headers = caido_api.parse_raw_request(raw.decode("utf-8"))["headers"]
         body = modified["body"]
         arguments: dict[str, Any] = {
@@ -531,7 +540,7 @@ async def repeat_request(
                 "captured_from": captured_host,
                 "sent_to": str(connection.host or "").lower(),
             }
-        return connection, raw, arguments
+        return connection, real_raw, arguments
 
     try:
         started = asyncio.get_running_loop().time()

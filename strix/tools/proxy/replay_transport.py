@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from strix.core.http_diff import HttpResponse
 from strix.core.replay import CapturedRequest, SentResponse
+from strix.core.secrets_vault import UnknownPlaceholderError, get_vault
 from strix.tools.proxy import caido_api
 from strix.tools.proxy import tools as proxy_tools
 
@@ -95,6 +96,10 @@ class CaidoTransport:
         return await proxy_tools.call_caido(self._client, _fetch)
 
     async def send(self, method: str, url: str, headers: dict[str, str], body: str) -> SentResponse:
+        try:
+            url, headers, body = get_vault().substitute_request(url, headers, body)
+        except UnknownPlaceholderError as exc:
+            return SentResponse(None, None, str(exc))
         connection, raw = caido_api.build_raw_request(
             method=method, url=url, headers=headers, body=body
         )

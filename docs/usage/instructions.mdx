@@ -167,12 +167,12 @@ Each profile needs a `name` and at least one credential: `password` (or
 `role`, `login_url`, `username`, `totp_secret` (or `totp_secret_env`), and
 `notes`.
 
-- Agents see each profile's name, role, username, login URL, and which kinds of
-  credential it has. The secrets are not in the prompt, the scan config, or
-  `run.json`.
-- The full profiles, secrets included, are placed in the sandbox at
-  `/workspace/.strix/auth/profiles.json`. With a TOTP seed, Strix also places
-  `/workspace/.strix/auth/totp.py`, which prints the current code.
+- Agents see each profile's name, role, username, login URL, and a placeholder
+  for each secret: `{{secret:admin.password}}`,
+  `{{secret:api-client.header.Authorization}}`, `{{secret:user.cookie.sid}}`, and
+  `{{totp:admin}}` for a current TOTP code. See [Secrets](#secrets) for how
+  placeholders are filled in and kept out of the model.
+- No secret is placed in the sandbox.
 - Usernames are registered as test objects, so the safety check treats them as
   this test's own accounts.
 - Strix tells the agents that a login redirect, a new 401/403, or a login form
@@ -196,8 +196,9 @@ and agents can check a session before they trust a negative result:
 Strix then places `/workspace/.strix/auth/check_session.py` in the sandbox:
 
 ```bash
-python3 /workspace/.strix/auth/check_session.py user                      # profile's own cookies/headers
-python3 /workspace/.strix/auth/check_session.py user --cookie "sid=abc123"  # the session in use
+python3 /workspace/.strix/auth/check_session.py user --cookie "sid=abc123"   # the session in use
+python3 /workspace/.strix/auth/check_session.py api-client \
+  --header "Authorization: "{{secret:api-client.header.Authorization}}      # a profile's own header
 ```
 
 It prints `AUTHENTICATED` or `UNAUTHENTICATED` with the reason and exits `0`,
@@ -206,3 +207,53 @@ other agent traffic; add `--insecure` for a target with a self-signed
 certificate.
 
 Use only accounts created for testing.
+
+## Secrets
+
+Credentials from auth profiles and from `--secret` never reach the model.
+Agents work with placeholders, and Strix swaps in the value locally, with
+plain string replacement and no model involved:
+
+```bash
+export STAGING_API_KEY=...
+strix --target https://staging.example.com --secret api_key=env:STAGING_API_KEY \
+  --instruction "Use the API key {{secret:api_key}} in the X-Api-Key header."
+```
+
+- **Where a placeholder is filled in:** commands (`exec_command`, including
+  browser automation such as `agent-browser fill`), typed input
+  (`write_stdin`), and requests the proxy tools send (`repeat_request`,
+  `diff_replay`, `probe_anomalies`). The action check and the model's history
+  keep the placeholder. Files the agent writes are not filled in, so scripts take
+  secrets as command-line arguments or environment variables.
+- **Where a value is masked again:** every tool result before the agent reads it,
+  every request to the model (a last check that counts any hit as
+  `secret_scrub_hits` in `run.json`), the reports, `vulnerabilities.json`,
+  `findings.sarif`, `run.json`, and `strix.log`. The raw value becomes its
+  placeholder again; a URL-encoded, JSON-escaped, HTML-escaped, base64, or HTTP
+  Basic form becomes `[masked:NAME]`.
+- **Instructions:** a stored value typed into `--instruction` or
+  `--instruction-file` is replaced with its placeholder before the scan starts.
+  Text you do not register is not masked, so register credentials instead of
+  writing them into the instructions.
+- **Values stay in memory.** `run.json` keeps only `NAME=env:...` or
+  `NAME=file:...`; export the variable again before `--resume`. A literal value
+  on the command line is rejected, so it never lands in shell history.
+- Values shorter than 6 characters work but are not masked, because those few
+  characters would be masked wherever they appear.
+
+- In a command, a placeholder is refused after a backslash, a heredoc (`<<`),
+  `$'...'` or backticks, where Strix cannot tell how the shell would read the
+  value.
+
+<Warning>
+This keeps credentials away from the model provider; it does not stop an agent
+that tries to leak them. Output the value was reshaped into, for example hex,
+reversed, or split across two tool results, is not recognised. Inside the
+sandbox the real value exists while a command runs, and requests sent through
+the proxy keep it in the proxy history. Tokens the target hands out during the
+test, such as session cookies after a login, are not registered and stay
+visible to the agents. A run started before this feature can hold raw secrets
+in its saved history; the model-side check still masks registered values when
+you resume it.
+</Warning>
