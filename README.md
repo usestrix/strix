@@ -178,6 +178,26 @@ Strix identifies, validates, and exploits a wide range of security vulnerabiliti
 - **Infrastructure & Cloud** - Misconfigurations, exposed services, cloud security issues
 - **API Security** - Broken authentication, mass assignment, rate limiting bypass
 
+### Deeper Testing
+
+- **Multi-Identity Authorization Testing** - `diff_replay` replays captured requests as every other identity (and anonymously), compares the response content and flags IDOR/BOLA, with results in `authz_matrix.json`
+- **Anomaly Probing** - `probe_anomalies` mutates each input of a captured request (quotes, template markers, type flips, boundaries, duplicates) against a repeated baseline and keeps only signals that reproduce (`anomalies.json`)
+- **Business-Logic Invariants** - agents record the app's rules (ownership, role gates, step order, single use, ...) and work through the ways each kind of rule usually breaks (`app_model.json`)
+- **Attack Chains** - findings record what they give an attacker (`grants`), and the root agent links them into end-to-end attacks with their own severity (`attack_chains.json`)
+- **Authenticated Multi-Role Scans** - auth profiles per role, session checks and re-login, TOTP, and a secret vault that keeps credentials away from the model ([see below](#authenticated-testing-credentials-never-reach-the-model))
+- **Out-of-Band Testing** - background interactsh helper with tagged callbacks for blind SSRF, XXE and command injection (self-hosted server via `STRIX_OAST_SERVER`)
+- **Gentle on Fragile Targets** - `--rate-limit` ceiling and a `target_health` tool that spots 429s, 5xx and WAF blocks so agents back off
+- **Extra Skills** - CORS, account takeover, and CI/CD pipeline testing
+
+### Reporting
+
+- **Exports** - self-contained `report.html` on every save; `strix report` writes an encrypted PDF or fills your own Word template
+- **Compliance Mapping** - findings mapped by CWE to OWASP Top 10 (2021) and CWE Top 25 (2024) in `compliance.json` and the report
+- **CVSS 4.0** - optional CVSS 4.0 vector next to the CVSS 3.1 rating
+- **Root-Cause Merging** - the same flaw at several endpoints becomes one finding with all affected locations, not many reports
+- **Report Language** - `--report-language German` (or `de`, `fr`, `pt-BR`, ...) writes findings and the summary in that language
+- **Re-Tests** - `--retest` checks the findings of an earlier run and marks each `fixed`, `still_vulnerable`, `not_reproducible` or `inconclusive`
+
 ### Graph of Agents (Multi-Agent Pentesting)
 
 Advanced multi-agent orchestration for comprehensive automated penetration testing:
@@ -292,6 +312,42 @@ A value written directly on the command line is rejected, so it never ends up in
 
 > This protects your credentials from the model provider. It is not a defence against an agent that deliberately re-encodes a value, and session tokens the target issues during the test are not masked yet. Use dedicated test accounts. Details: [Auth profiles and secrets](docs/usage/instructions.mdx#secrets).
 
+### Re-Tests, Rate Limits and Report Language
+
+```bash
+# Re-test the findings of an earlier run after a fix (uses that run's targets)
+strix --retest strix_runs/<run-name>
+
+# Fragile or production system: at most 5 requests per second
+strix --target https://your-app.com --rate-limit 5
+
+# Findings and summary in German
+strix --target https://your-app.com --report-language German
+```
+
+### Reports & Exports
+
+Every run directory under `strix_runs/<run-name>/` holds:
+
+| File | Content |
+| --- | --- |
+| `penetration_test_report.md`, `report.html` | Full report; the HTML is self-contained |
+| `vulnerabilities.json`, `vulnerabilities/*.md` | Findings with PoCs, CVSS 3.1 and optional CVSS 4.0 |
+| `findings.sarif` | SARIF 2.1.0 for code-scanning UIs |
+| `compliance.json` | OWASP Top 10 / CWE Top 25 mapping |
+| `attack_chains.json` | Findings linked into end-to-end attacks |
+| `authz_matrix.json`, `anomalies.json`, `app_model.json` | Results of authorization testing, anomaly probing and business-logic invariants |
+| `retest.json` | Verdicts of a `--retest` run |
+| `run.json` | Run metadata: status, cost, configuration |
+
+```bash
+strix report                                   # latest run as HTML
+strix report my-run --format pdf               # AES-256 encrypted PDF, password printed once
+strix report my-run --format docx --template ./our-template.docx   # fill your own Word template
+```
+
+See [Word templates](docs/usage/docx-templates.mdx) for the fields a template can use.
+
 ### Headless Mode
 
 Run Strix programmatically without interactive UI using the `-n/--non-interactive` flag - perfect for servers and automated jobs. The CLI prints real-time vulnerability findings and the final report before exiting. Exits with non-zero code when vulnerabilities are found.
@@ -404,6 +460,22 @@ Each server's tools are namespaced by `name`, for example `github_list_issues`. 
 - [Moonshot Kimi K3.1 Pro](https://platform.kimi.ai) - `moonshot/kimi-k3.1-pro`
 
 See the [LLM Providers documentation](https://docs.strix.ai/llm-providers/overview) for all supported providers including Vertex AI, Bedrock, Azure, and local models.
+
+## 🧪 Benchmark
+
+`benchmarks/bench_shop` is a small, seeded vulnerable shop with a scorer, so changes to Strix can be measured instead of guessed:
+
+```bash
+python -m benchmarks.bench_shop --port 8088                      # start the app
+python -m benchmarks.bench_shop.scorer strix_runs/<run-name>     # score a scan of it
+
+# A/B comparison: full toolset vs. agents without the newer tools
+python -m benchmarks.run_bench --variants full,baseline --repeats 3 --scan-mode quick --max-budget 4
+```
+
+`STRIX_DISABLED_TOOLS` (any of `diff_replay`, `probe_anomalies`, `record_invariant`, `list_invariants`) turns individual tools off for such comparisons. See [benchmarks/README.md](benchmarks/README.md).
+
+---
 
 ## Documentation
 
