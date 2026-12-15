@@ -12,6 +12,7 @@ from strix.skills import (
     register_skill_dir,
     registered_skill_dirs,
     skill_search_dirs,
+    skill_turn_limit,
     validate_requested_skills,
 )
 from strix.utils.resource_paths import get_strix_resource_path
@@ -66,8 +67,21 @@ def test_registered_dir_adds_new_skill(tmp_path: Path) -> None:
     register_skill_dir(tmp_path)
 
     assert "widget" in get_all_skill_names()
-    assert get_available_skills()["extra"] == [{"name": "widget", "description": ""}]
+    assert get_available_skills()["extra"] == [
+        {"name": "widget", "description": "", "priority": False}
+    ]
     assert load_skills(["widget"]) == {"widget": "widget body"}
+
+
+def test_only_jinja_skills_are_rendered(tmp_path: Path) -> None:
+    body = "{% if supports_images %}\nlook\n{% else %}\nread\n{% endif %}\n"
+    _write_skill(tmp_path, "extra", "plain", body)
+    _write_skill(tmp_path, "extra", "templated", f"---\ntemplate: jinja\n---\n{body}")
+    register_skill_dir(tmp_path)
+
+    assert load_skills(["plain"]) == {"plain": body}
+    assert load_skills(["templated"]) == {"templated": "look\n"}
+    assert load_skills(["templated"], supports_images=False) == {"templated": "read\n"}
 
 
 def test_available_skill_includes_frontmatter_description(tmp_path: Path) -> None:
@@ -80,7 +94,7 @@ def test_available_skill_includes_frontmatter_description(tmp_path: Path) -> Non
     register_skill_dir(tmp_path)
 
     assert get_available_skills()["extra"] == [
-        {"name": "widget", "description": "Useful widget guidance"}
+        {"name": "widget", "description": "Useful widget guidance", "priority": False}
     ]
 
 
@@ -94,7 +108,7 @@ def test_available_skill_supports_colon_in_description(tmp_path: Path) -> None:
     register_skill_dir(tmp_path)
 
     assert get_available_skills()["extra"] == [
-        {"name": "widget", "description": "Useful widget: handles YAML"}
+        {"name": "widget", "description": "Useful widget: handles YAML", "priority": False}
     ]
 
 
@@ -108,7 +122,7 @@ def test_available_skill_normalizes_quoted_description(tmp_path: Path) -> None:
     register_skill_dir(tmp_path)
 
     assert get_available_skills()["extra"] == [
-        {"name": "widget", "description": "Useful: widget guidance"}
+        {"name": "widget", "description": "Useful: widget guidance", "priority": False}
     ]
 
 
@@ -146,7 +160,7 @@ def test_available_skill_supports_block_scalar_trailing_comment(tmp_path: Path) 
     register_skill_dir(tmp_path)
 
     assert get_available_skills()["extra"] == [
-        {"name": "commented", "description": "First line Second line"}
+        {"name": "commented", "description": "First line Second line", "priority": False}
     ]
 
 
@@ -159,7 +173,9 @@ def test_malformed_frontmatter_keeps_skill_body(tmp_path: Path) -> None:
     )
     register_skill_dir(tmp_path)
 
-    assert get_available_skills()["extra"] == [{"name": "broken", "description": ""}]
+    assert get_available_skills()["extra"] == [
+        {"name": "broken", "description": "", "priority": False}
+    ]
     assert load_skills(["extra/broken"]) == {"broken": "broken body"}
 
 
@@ -184,7 +200,9 @@ def test_registered_root_skill_is_discoverable_and_valid(tmp_path: Path) -> None
     register_skill_dir(tmp_path)
 
     assert "widget" in get_all_skill_names()
-    assert get_available_skills()["root"] == [{"name": "widget", "description": ""}]
+    assert get_available_skills()["root"] == [
+        {"name": "widget", "description": "", "priority": False}
+    ]
     assert validate_requested_skills(["widget"]) is None
     assert validate_requested_skills(["root/widget"]) is None
     assert load_skills(["widget"]) == {"widget": "widget body"}
@@ -197,8 +215,12 @@ def test_ambiguous_bare_skill_requires_qualified_name(tmp_path: Path) -> None:
     register_skill_dir(tmp_path)
 
     assert "widget" in get_all_skill_names()
-    assert get_available_skills()["alpha"] == [{"name": "widget", "description": ""}]
-    assert get_available_skills()["beta"] == [{"name": "widget", "description": ""}]
+    assert get_available_skills()["alpha"] == [
+        {"name": "widget", "description": "", "priority": False}
+    ]
+    assert get_available_skills()["beta"] == [
+        {"name": "widget", "description": "", "priority": False}
+    ]
     assert validate_requested_skills(["alpha/widget"]) is None
     assert validate_requested_skills(["beta/widget"]) is None
 
@@ -271,3 +293,16 @@ def test_new_skill_files_load() -> None:
     for name in names:
         key = name.split("/")[-1]
         assert loaded.get(key), f"{name} failed to load"
+
+
+def test_skill_turn_limit_matches_bare_and_qualified_names(tmp_path: Path) -> None:
+    _write_skill(tmp_path, "pr_review", "investigator", "---\nname: investigator\n---\nx")
+    _write_skill(tmp_path, "pr_review", "validator", "---\nname: validator\n---\nx")
+    register_skill_dir(tmp_path)
+    limits = {"pr_review/investigator": 25, "pr_review/validator": 40}
+
+    assert skill_turn_limit(["investigator"], limits) == 25
+    assert skill_turn_limit(["pr_review/validator", "idor"], limits) == 40
+    assert skill_turn_limit(["investigator", "validator"], limits) == 40
+    assert skill_turn_limit(["idor"], limits) is None
+    assert skill_turn_limit(["investigator"], {}) is None

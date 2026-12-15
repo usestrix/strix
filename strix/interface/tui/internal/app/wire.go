@@ -2,10 +2,13 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/usestrix/strix/tui/internal/protocol"
 	"github.com/usestrix/strix/tui/internal/render"
 )
@@ -44,18 +47,24 @@ func (m *Model) handleEnvelope(envelope protocol.Envelope) tea.Cmd {
 		} else {
 			m.input.Placeholder = chatPlaceholder
 		}
-		m.selectedAgent = selectedAgentIndex(m.snapshot.Agents, selectedAgentID)
+		m.selectAgent(selectedAgentIndex(m.snapshot.Agents, selectedAgentID))
 		m.selectedVuln = min(m.selectedVuln, max(0, len(m.snapshot.Vulnerabilities)-1))
 		if m.modal == modalStop && !m.selectedAgentCanStop() {
 			m.closeModal()
 		}
 		m.syncMountPrompt()
+		approvalCmd := m.syncApprovalPrompt()
 		m.ensureAgentVisible()
 		m.ensureVulnerabilityVisible()
 		m.ready = true
 		// resize (not just refresh): status-row visibility changes the chat height.
 		m.resizeViewport()
 		m.resizeVulnerabilityViewport()
+		if title := windowTitle(m.snapshot.Targets); title != m.windowTitle {
+			m.windowTitle = title
+			return tea.Batch(approvalCmd, setTerminalTitle(title))
+		}
+		return approvalCmd
 	case "collection_bootstrap":
 		return m.handleCollectionBootstrap(envelope.Payload)
 	case "collection_delta":
@@ -77,6 +86,9 @@ func (m *Model) handleEnvelope(envelope protocol.Envelope) tea.Cmd {
 			return nil
 		}
 		if !result.OK {
+			if result.Command == "approval.decide" {
+				m.approvalSending = false
+			}
 			if result.Command == "collection.resync" {
 				if collection := m.resyncRequests[envelope.RequestID]; collection != "" {
 					m.resyncRequested[collection] = false
@@ -116,6 +128,26 @@ func (m *Model) handleEnvelope(envelope protocol.Envelope) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// tea.SetWindowTitle only sends OSC 2 (window title); iTerm tabs show the OSC 1
+// icon name, which shells usually set, so send OSC 0 to set both.
+func setTerminalTitle(title string) tea.Cmd {
+	return func() tea.Msg {
+		_, _ = os.Stdout.WriteString(ansi.SetIconNameWindowTitle(title))
+		return nil
+	}
+}
+
+func windowTitle(targets []string) string {
+	switch len(targets) {
+	case 0:
+		return "strix"
+	case 1:
+		return targets[0]
+	default:
+		return fmt.Sprintf("%s +%d", targets[0], len(targets)-1)
+	}
 }
 
 func (m *Model) consumeMessages(messages []protocol.Message, setupMode bool) {
@@ -234,9 +266,7 @@ func (m *Model) handleCollectionBootstrap(payload json.RawMessage) tea.Cmd {
 		return nil
 	}
 	if chunk.Collection == "agents" {
-		selectedAgentID := m.selectedAgentID()
-		m.snapshot.Agents = assembly.agents
-		m.selectedAgent = selectedAgentIndex(m.snapshot.Agents, selectedAgentID)
+		m.replaceAgents(assembly.agents)
 	} else if chunk.Collection == "events" {
 		m.snapshot.Events = assembly.events
 	} else {
@@ -291,7 +321,6 @@ func (m *Model) handleCollectionDelta(payload json.RawMessage) tea.Cmd {
 func (m *Model) applyCollectionOperations(name string, operations []protocol.CollectionOperation) bool {
 	seen := make(map[string]bool, len(operations))
 	if name == "agents" {
-		selectedAgentID := m.selectedAgentID()
 		values := append([]protocol.Agent(nil), m.snapshot.Agents...)
 		positions := make(map[string]int, len(values))
 		for index, agent := range values {
@@ -329,8 +358,7 @@ func (m *Model) applyCollectionOperations(name string, operations []protocol.Col
 				values = append(values, agent)
 			}
 		}
-		m.snapshot.Agents = values
-		m.selectedAgent = selectedAgentIndex(values, selectedAgentID)
+		m.replaceAgents(values)
 		return true
 	}
 	if name == "events" {
@@ -452,14 +480,23 @@ func (m *Model) refreshAfterCollection(name string) tea.Cmd {
 // any agent hits the budget limit, re-armed once no agent is paused.
 func (m *Model) notifyBudgetPause() tea.Cmd {
 	paused := false
+	provider := false
 	for _, agent := range m.snapshot.Agents {
 		if agent.Status == "budget_paused" {
 			paused = true
+			provider = agent.ErrorMessage != ""
 			break
 		}
 	}
 	if paused && !m.budgetPauseNotified {
 		m.budgetPauseNotified = true
+		if provider {
+			return m.showToastFor(
+				"LLM provider account is out of quota or credits — agents paused. "+
+					"Restore it, then send a message to continue, or ctrl-q to quit.",
+				15*time.Second,
+			)
+		}
 		return m.showToastFor(
 			"Budget limit reached — agents paused. Send a message to continue "+
 				"(this extends the budget), or ctrl-q to quit.",

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -13,17 +15,20 @@ from strix.report.dedupe import (
     _prepare_report_for_comparison,
     check_duplicate,
 )
-from strix.report.state import ReportState, set_global_report_state
+from strix.report.state import ReportRollbackError, ReportState, set_global_report_state
+from strix.report.writer import write_run_record
 from strix.tools.finish.tool import finish_scan
 from strix.tools.reporting import tool as reporting_tool
 from strix.tools.reporting.tool import (
     _do_create,
     _do_create_dependency,
+    _do_delete,
     _do_update,
     _normalize_http_exchange_ids,
     _verify_http_exchange_ids,
     create_dependency_report,
     create_vulnerability_report,
+    delete_vulnerability_report,
     update_vulnerability_report,
 )
 
@@ -134,6 +139,66 @@ async def test_create_report_persists_new_fields(report_state: ReportState) -> N
     assert report["confidence"] == "high"
     assert report["severity_change_conditions"] == "A strict CSP would lower the severity."
     assert report["http_exchange_ids"] == ["1042", "1088"]
+
+
+async def test_concurrent_identical_reports_file_once(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _slow_check(_candidate: dict[str, Any], existing: list[dict[str, Any]]) -> Any:
+        await asyncio.sleep(0)
+        return {
+            "is_duplicate": bool(existing),
+            "duplicate_id": existing[0]["id"] if existing else "",
+        }
+
+    monkeypatch.setattr("strix.report.dedupe.check_duplicate", _slow_check)
+
+    def _file(title: str = "Reflected XSS in search") -> Any:
+        return _do_create(
+            title=title,
+            description="q reflects unencoded input.",
+            impact="Session theft.",
+            target="https://app.example.com",
+            technical_analysis="Input interpolated into HTML.",
+            poc_description="1. open /search?q=<payload>",
+            poc_script_code="GET /search?q=<script>alert(1)</script>",
+            remediation_steps="Context-encode output.",
+            evidence="Response echoes the payload verbatim.",
+            assumptions="Assumes a victim opens a crafted link.",
+            counterevidence="No output encoding or CSP observed on this response.",
+            confidence="HIGH",
+            severity_change_conditions="A strict CSP would lower the severity.",
+            fix_effort="LOW",
+            cvss_breakdown=_CVSS,
+            endpoint="/search",
+            method="GET",
+            cve=None,
+            cwe="CWE-79",
+            code_locations=None,
+        )
+
+    results = await asyncio.gather(_file(), _file())
+
+    assert sorted(r["success"] for r in results) == [False, True]
+    assert len(report_state.vulnerability_reports) == 1
+
+    # Two more filings check at the same time instead of queueing.
+    checking = 0
+    most_checking = 0
+
+    async def _counting_check(_candidate: dict[str, Any], _existing: list[dict[str, Any]]) -> Any:
+        nonlocal checking, most_checking
+        checking += 1
+        most_checking = max(most_checking, checking)
+        await asyncio.sleep(0)
+        checking -= 1
+        return {"is_duplicate": False, "duplicate_id": ""}
+
+    monkeypatch.setattr("strix.report.dedupe.check_duplicate", _counting_check)
+    await asyncio.gather(_file("SQL injection in login"), _file("IDOR on invoices"))
+
+    assert most_checking == 2
+    assert len(report_state.vulnerability_reports) == 3
 
 
 def test_create_report_does_not_commit_when_callback_fails(
@@ -332,7 +397,7 @@ async def test_dependency_report_sets_class_and_metadata(report_state: ReportSta
         advisory_cvss=7.2,
         technical_analysis=None,
         fix_effort="trivial",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -353,7 +418,7 @@ async def test_dependency_report_sets_class_and_metadata(report_state: ReportSta
         "package_ecosystem": "npm",
         "manifest_path": "package-lock.json",
         "fixed_version": "4.17.21",
-        "reachability": "imported",
+        "reachability": "not_reachable",
         "reachability_evidence": _DEP_EVIDENCE,
         "contextual_cvss_breakdown": _DEP_CONTEXT,
         "contextual_cvss_score": pytest.approx(7.5, abs=0.05),
@@ -382,7 +447,7 @@ async def test_dependency_report_records_transitive_chain(report_state: ReportSt
         fix_effort="trivial",
         introduced_by="express@4.18.1",
         dependency_path="express@4.18.1 > body-parser@1.20.0 > qs@6.10.2",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -402,6 +467,165 @@ async def test_dependency_report_records_transitive_chain(report_state: ReportSt
         "**Dependency chain:** `express@4.18.1 > body-parser@1.20.0 > qs@6.10.2`"
         in report["evidence"]
     )
+
+
+async def test_dependency_report_persists_code_locations(report_state: ReportState) -> None:
+    """Usage-site locations file onto a dependency finding like any other."""
+    result = await _do_create_dependency(
+        title="CVE-2021-23337 in lodash 4.17.20",
+        description="Command injection via template.",
+        target="repo/package.json",
+        cve="CVE-2021-23337",
+        package_name="lodash",
+        installed_version="4.17.20",
+        impact="Arbitrary command execution.",
+        remediation_steps="Upgrade to 4.17.21.",
+        assumptions="Assumes the template sink is reachable.",
+        package_ecosystem="npm",
+        manifest_path="package-lock.json",
+        fixed_version="4.17.21",
+        cwe="CWE-94",
+        advisory_cvss=7.2,
+        technical_analysis=None,
+        fix_effort="trivial",
+        reachability="reachable",
+        reachability_evidence=_DEP_EVIDENCE,
+        code_locations=[
+            {
+                "file": "src/render.ts",
+                "start_line": 14,
+                "end_line": 14,
+                "snippet": "const merge = require('lodash').merge",
+                "label": "imports the vulnerable package",
+            }
+        ],
+        contextual_cvss_breakdown=_DEP_CONTEXT,
+        contextual_cvss_reasoning=_DEP_REASONING,
+    )
+    assert result["success"] is True
+    locs = report_state.vulnerability_reports[0]["code_locations"]
+    assert locs[0]["file"] == "src/render.ts"
+    assert locs[0]["label"] == "imports the vulnerable package"
+
+
+async def test_dependency_report_fix_locations_require_verification(
+    report_state: ReportState,
+) -> None:
+    """A location proposing a fix still requires fix_verification."""
+    result = await _do_create_dependency(
+        title="CVE-2021-23337 in lodash 4.17.20",
+        description="Command injection via template.",
+        target="repo/package.json",
+        cve="CVE-2021-23337",
+        package_name="lodash",
+        installed_version="4.17.20",
+        impact="Arbitrary command execution.",
+        remediation_steps="Upgrade to 4.17.21.",
+        assumptions="Assumes the template sink is reachable.",
+        package_ecosystem="npm",
+        manifest_path="package-lock.json",
+        fixed_version="4.17.21",
+        cwe="CWE-94",
+        advisory_cvss=7.2,
+        technical_analysis=None,
+        fix_effort="trivial",
+        reachability="not_reachable",
+        reachability_evidence=_DEP_EVIDENCE,
+        code_locations=[
+            {
+                "file": "package-lock.json",
+                "start_line": 10,
+                "end_line": 10,
+                "fix_before": '"lodash": "4.17.20"',
+                "fix_after": '"lodash": "4.17.21"',
+            }
+        ],
+        contextual_cvss_breakdown=_DEP_CONTEXT,
+        contextual_cvss_reasoning=_DEP_REASONING,
+    )
+    assert result["success"] is False
+    assert any("fix_verification" in e for e in result["errors"])
+    assert not report_state.vulnerability_reports
+
+
+async def test_dependency_report_fix_locations_persist_with_verification(
+    report_state: ReportState,
+) -> None:
+    """A fix-pair location files when fix_verification is supplied, and both
+    fields persist on the stored report."""
+    result = await _do_create_dependency(
+        title="CVE-2021-23337 in lodash 4.17.20",
+        description="Command injection via template.",
+        target="repo/package.json",
+        cve="CVE-2021-23337",
+        package_name="lodash",
+        installed_version="4.17.20",
+        impact="Arbitrary command execution.",
+        remediation_steps="Upgrade to 4.17.21.",
+        assumptions="Assumes the template sink is reachable.",
+        package_ecosystem="npm",
+        manifest_path="package-lock.json",
+        fixed_version="4.17.21",
+        cwe="CWE-94",
+        advisory_cvss=7.2,
+        technical_analysis=None,
+        fix_effort="trivial",
+        reachability="not_reachable",
+        reachability_evidence=_DEP_EVIDENCE,
+        code_locations=[
+            {
+                "file": "package-lock.json",
+                "start_line": 10,
+                "end_line": 10,
+                "fix_before": '"lodash": "4.17.20"',
+                "fix_after": '"lodash": "4.17.21"',
+            }
+        ],
+        fix_verification="Bump verified: lockfile parses and the sink is unreachable.",
+        contextual_cvss_breakdown=_DEP_CONTEXT,
+        contextual_cvss_reasoning=_DEP_REASONING,
+    )
+    assert result["success"] is True
+    report = report_state.vulnerability_reports[0]
+    loc = report["code_locations"][0]
+    assert loc["fix_before"] == '"lodash": "4.17.20"'
+    assert loc["fix_after"] == '"lodash": "4.17.21"'
+    assert report["fix_verification"] == (
+        "Bump verified: lockfile parses and the sink is unreachable."
+    )
+
+
+async def test_dependency_report_rejects_unusable_locations(
+    report_state: ReportState,
+) -> None:
+    """A supplied list that normalizes to nothing errors instead of filing
+    silently without the requested usage evidence."""
+    result = await _do_create_dependency(
+        title="CVE-2021-23337 in lodash 4.17.20",
+        description="Command injection via template.",
+        target="repo/package.json",
+        cve="CVE-2021-23337",
+        package_name="lodash",
+        installed_version="4.17.20",
+        impact="Arbitrary command execution.",
+        remediation_steps="Upgrade to 4.17.21.",
+        assumptions="Assumes the template sink is reachable.",
+        package_ecosystem="npm",
+        manifest_path="package-lock.json",
+        fixed_version="4.17.21",
+        cwe="CWE-94",
+        advisory_cvss=7.2,
+        technical_analysis=None,
+        fix_effort="trivial",
+        reachability="not_reachable",
+        reachability_evidence=_DEP_EVIDENCE,
+        code_locations=[{"file": "/abs/path.ts", "snippet": "require('lodash')"}],
+        contextual_cvss_breakdown=_DEP_CONTEXT,
+        contextual_cvss_reasoning=_DEP_REASONING,
+    )
+    assert result["success"] is False
+    assert any("dropped as unusable" in e for e in result["errors"])
+    assert not report_state.vulnerability_reports
 
 
 async def test_dependency_report_omits_blank_chain_fields(report_state: ReportState) -> None:
@@ -424,7 +648,7 @@ async def test_dependency_report_omits_blank_chain_fields(report_state: ReportSt
         fix_effort="trivial",
         introduced_by="  ",
         dependency_path=None,
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -455,7 +679,7 @@ async def test_dependency_report_with_no_contextual_impact_is_info(
         advisory_cvss=0.0,
         technical_analysis=None,
         fix_effort="low",
-        reachability="not_imported",
+        reachability="not_applicable",
         reachability_evidence="No file imports the package.",
         contextual_cvss_breakdown={**_DEP_CONTEXT, "availability": "N"},
         contextual_cvss_reasoning="No application code imports the package.",
@@ -486,7 +710,7 @@ async def test_dependency_report_records_reachability(report_state: ReportState)
         advisory_cvss=7.2,
         technical_analysis=None,
         fix_effort="low",
-        reachability="vulnerable_symbol_used",
+        reachability="reachable",
         reachability_evidence="src/render.ts:14 calls `_.template()`.",
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -494,13 +718,12 @@ async def test_dependency_report_records_reachability(report_state: ReportState)
 
     assert result["success"] is True
     report = report_state.vulnerability_reports[0]
-    assert report["dependency_metadata"]["reachability"] == "vulnerable_symbol_used"
+    assert report["dependency_metadata"]["reachability"] == "reachable"
     assert (
         report["dependency_metadata"]["reachability_evidence"]
         == "src/render.ts:14 calls `_.template()`."
     )
     assert "**Usage analysis:**" in report["evidence"]
-    assert "not a proof of exploitability or of safety" in report["evidence"]
     # The level must never influence the rating — that comes from the contextual
     # breakdown, or from advisory_cvss when no breakdown applies.
     assert report["severity"] == "high"
@@ -526,7 +749,7 @@ async def test_dependency_report_rejects_reachability_without_evidence(
         advisory_cvss=5.0,
         technical_analysis=None,
         fix_effort="low",
-        reachability="not_imported",
+        reachability="not_applicable",
     )
 
     assert result["success"] is False
@@ -563,7 +786,7 @@ async def test_dependency_report_rejects_unknown_reachability_level(
     assert not report_state.vulnerability_reports
 
 
-async def test_dependency_report_records_unknown_reachability(report_state: ReportState) -> None:
+async def test_dependency_report_requires_a_reachability_verdict(report_state: ReportState) -> None:
     result = await _do_create_dependency(
         title="CVE-2024-0001 in sample 1.0.0",
         description="Published advisory affects the pinned version.",
@@ -586,10 +809,9 @@ async def test_dependency_report_records_unknown_reachability(report_state: Repo
         contextual_cvss_reasoning=_DEP_REASONING,
     )
 
-    assert result["success"] is True, result
-    metadata = report_state.vulnerability_reports[0]["dependency_metadata"]
-    assert metadata["reachability"] == "unknown"
-    assert metadata["reachability_evidence"] == "Grep for the package found no import."
+    assert result["success"] is False, result
+    assert any("reachability is required" in e for e in result["errors"])
+    assert not report_state.vulnerability_reports
 
 
 async def test_dependency_report_requires_advisory_cvss(report_state: ReportState) -> None:
@@ -666,7 +888,7 @@ async def test_dependency_report_dedupe_candidate_includes_dependency_metadata(
         advisory_cvss=0.0,
         technical_analysis=None,
         fix_effort="low",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -685,7 +907,7 @@ async def test_dependency_report_dedupe_candidate_includes_dependency_metadata(
             "package_ecosystem": "npm",
             "manifest_path": "package-lock.json",
             "fixed_version": "1.0.1",
-            "reachability": "imported",
+            "reachability": "not_reachable",
             "reachability_evidence": _DEP_EVIDENCE,
             "contextual_cvss_breakdown": _DEP_CONTEXT,
             "contextual_cvss_score": pytest.approx(7.5, abs=0.05),
@@ -1082,11 +1304,25 @@ def test_tool_descriptions_include_formatting_guidance() -> None:
 
     finish_desc = finish_scan.description
     assert "markdown" in finish_desc.lower()
-    assert "# Executive Summary" in finish_desc
+    assert "section body" in finish_desc.lower()
+    assert "do not start a field with a heading" in finish_desc.lower()
+    example = finish_desc.split("Example (abbreviated", 1)[1]
+    heading_lines = [line for line in example.splitlines() if re.match(r"^\s*#{1,6}\s", line)]
+    assert heading_lines == []
 
     dep_desc = create_dependency_report.description
     assert "cve" in dep_desc.lower()
     assert "reachab" in dep_desc.lower()
+
+
+def test_git_blame_hint_is_a_trailing_note() -> None:
+    desc = create_vulnerability_report.description
+    assert desc.count("blame") == 1
+    tail = desc[desc.index("Nice to have:") :]
+    assert "git blame" in tail
+    assert "technical_analysis" in tail
+    assert "Example" not in tail
+    assert "blame" not in update_vulnerability_report.description
 
 
 def test_vuln_tool_exposes_new_params() -> None:
@@ -1205,7 +1441,7 @@ async def test_dependency_report_computes_contextual_cvss(
         cwe="CWE-94",
         fix_effort="trivial",
         manifest_path="package-lock.json",
-        reachability="vulnerable_symbol_used",
+        reachability="reachable",
         reachability_evidence="scripts/import.py:88 calls `_.template()`.",
         contextual_cvss_breakdown=_CONTEXTUAL_BREAKDOWN,
         contextual_cvss_reasoning="Only scripts/import.py reaches the sink.",
@@ -1245,7 +1481,7 @@ async def test_dependency_report_requires_contextual_breakdown(
         cwe="CWE-94",
         fix_effort="trivial",
         manifest_path="package-lock.json",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
     )
     assert result["success"] is False
@@ -1464,7 +1700,7 @@ async def test_http_exchange_ids_must_exist_in_current_proxy_project(
     assert warning is None
 
 
-async def test_http_exchange_ids_are_dropped_when_proxy_cannot_be_queried(
+async def test_http_exchange_ids_are_kept_when_proxy_cannot_be_queried(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def existing_request_ids(
@@ -1480,11 +1716,10 @@ async def test_http_exchange_ids_are_dropped_when_proxy_cannot_be_queried(
         ["1042", "1042", "1088"],
     )
 
-    assert request_ids is None
+    assert request_ids == ["1042", "1088"]
     assert errors == []
     assert warning is not None
-    assert "not stored" in warning
-    assert "update_vulnerability_report" in warning
+    assert "without verification" in warning
 
 
 async def test_create_reports_persistence_failure_as_tool_error(
@@ -1503,7 +1738,7 @@ async def test_create_reports_persistence_failure_as_tool_error(
     assert report_state.vulnerability_reports == []
 
 
-async def test_evidence_only_update_reports_proxy_outage_as_retryable(
+async def test_evidence_only_update_keeps_ids_when_proxy_cannot_be_queried(
     report_state: ReportState,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1536,11 +1771,11 @@ async def test_evidence_only_update_reports_proxy_outage_as_retryable(
     )
     result = json.loads(raw)
 
-    assert result["success"] is False
-    assert "No fields to update" not in result["error"]
-    assert "update_vulnerability_report" in result["error"]
+    assert result["success"] is True
+    assert "without verification" in result["warning"]
     assert result["report_id"] == "vuln-0009"
-    assert report_state.vulnerability_reports[0] == original
+    assert report_state.vulnerability_reports[0]["http_exchange_ids"] == ["204"]
+    assert report_state.vulnerability_reports[0] != original
 
 
 def test_update_reports_persistence_failure_as_tool_error(report_state: ReportState) -> None:
@@ -1966,3 +2201,270 @@ def test_update_refuses_code_locations_it_cannot_use(report_state: ReportState) 
 
     assert result["success"] is False
     assert any("start_line" in error for error in result["errors"])
+
+
+def _seed_saved_report(report_state: ReportState) -> Path:
+    """The weak report, written to disk the way a filed finding is."""
+    _seed_weak_report(report_state)
+    report_state._saved_vuln_ids.clear()
+    report_state.save_run_data()
+    run_dir = report_state._run_dir
+    assert run_dir is not None
+    md_path = run_dir / "vulnerabilities" / "vuln-0009.md"
+    assert md_path.exists()
+    return run_dir
+
+
+def test_delete_withdraws_a_disproved_report_and_its_artifacts(
+    report_state: ReportState,
+) -> None:
+    """A deleted finding leaves the run's state and every rendered artifact."""
+    run_dir = _seed_saved_report(report_state)
+    persisted: list[dict[str, Any]] = []
+    report_state.vulnerability_deleted_callback = persisted.append
+
+    result = _do_delete(
+        report_id="vuln-0009",
+        delete_reason="The cross-tenant read came from the harness reusing the victim's session.",
+        agent_id="aaaa1111",
+        agent_name="Recon Agent",
+    )
+
+    assert result["success"] is True
+    assert result["action"] == "deleted"
+    assert result["report_id"] == "vuln-0009"
+    assert result["title"].startswith("Directus 11.5.1")
+    assert report_state.vulnerability_reports == []
+    assert not (run_dir / "vulnerabilities" / "vuln-0009.md").exists()
+    assert json.loads((run_dir / "vulnerabilities.json").read_text(encoding="utf-8")) == []
+    assert "vuln-0009" not in (run_dir / "vulnerabilities.csv").read_text(encoding="utf-8")
+
+    assert len(persisted) == 1
+    assert persisted[0]["id"] == "vuln-0009"
+    assert persisted[0]["agent_id"] == "aaaa1111", "the callback sees the finding as filed"
+    deletion = persisted[0]["deletion"]
+    assert deletion["agent_id"] == "aaaa1111"
+    assert deletion["agent_name"] == "Recon Agent"
+    assert deletion["filed_by_agent_id"] == "aaaa1111"
+    assert deletion["reason"].startswith("The cross-tenant read")
+
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    history = run["deleted_vulnerability_reports"]
+    assert [entry["id"] for entry in history] == ["vuln-0009"]
+    assert history[0]["severity"] == "medium"
+    assert history[0]["deleted_at"]
+
+
+def test_delete_never_reissues_the_withdrawn_id(report_state: ReportState) -> None:
+    """The next finding must not inherit a deleted report's id, file or history."""
+    _seed_saved_report(report_state)
+    assert report_state.delete_vulnerability_report(
+        "vuln-0009", delete_reason="Disproved.", deleted_by_agent_id="aaaa1111"
+    )
+
+    new_id = report_state.add_vulnerability_report(title="A real finding", severity="high")
+
+    assert new_id == "vuln-0010"
+    assert [r["id"] for r in report_state.vulnerability_reports] == ["vuln-0010"]
+
+
+def _assert_report_still_filed(
+    report_state: ReportState, run_dir: Path, original: dict[str, Any]
+) -> None:
+    """The report is in memory and in every artifact exactly as it was filed."""
+    assert report_state.vulnerability_reports == [original]
+    assert "vuln-0009" in report_state._saved_vuln_ids
+    assert (run_dir / "vulnerabilities" / "vuln-0009.md").exists()
+    indexed = json.loads((run_dir / "vulnerabilities.json").read_text(encoding="utf-8"))
+    assert [r["id"] for r in indexed] == ["vuln-0009"]
+    assert "vuln-0009" in (run_dir / "vulnerabilities.csv").read_text(encoding="utf-8")
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert "deleted_vulnerability_reports" not in run
+    assert "deleted_vulnerability_reports" not in report_state.run_record
+    assert report_state._next_report_id() == "vuln-0010"
+
+
+def test_any_agent_in_the_run_may_delete_a_report(report_state: ReportState) -> None:
+    """Agents in a run share one trust boundary: a report another agent filed can be
+    withdrawn once disproved, and the history keeps both identities apart."""
+    run_dir = _seed_saved_report(report_state)
+    calls: list[dict[str, Any]] = []
+    report_state.vulnerability_deleted_callback = calls.append
+
+    result = _do_delete(
+        report_id="vuln-0009",
+        delete_reason="Disproved.",
+        agent_id="834f79fb",
+        agent_name="Validation Agent",
+    )
+
+    assert result["success"] is True
+    assert report_state.vulnerability_reports == []
+    assert [c["id"] for c in calls] == ["vuln-0009"]
+    assert not (run_dir / "vulnerabilities" / "vuln-0009.md").exists()
+    (deletion,) = report_state.run_record["deleted_vulnerability_reports"]
+    assert deletion["filed_by_agent_id"] == "aaaa1111"
+    assert deletion["agent_id"] == "834f79fb"
+    assert deletion["agent_name"] == "Validation Agent"
+
+
+def test_delete_reports_persistence_failure_and_keeps_the_report(
+    report_state: ReportState,
+) -> None:
+    """Persistence refused after the local indexes were rewritten: they are rewritten back."""
+    run_dir = _seed_saved_report(report_state)
+    original = dict(report_state.vulnerability_reports[0])
+
+    def fail_persistence(_report: dict[str, Any]) -> None:
+        assert report_state.vulnerability_reports == [], "indexes are rewritten first"
+        raise RuntimeError("persistence failed")
+
+    report_state.vulnerability_deleted_callback = fail_persistence
+
+    result = _do_delete(report_id="vuln-0009", delete_reason="Disproved.", agent_id="aaaa1111")
+
+    assert result["success"] is False
+    assert "persistence failed" in result["error"]
+    assert "still on file" in result["error"]
+    _assert_report_still_filed(report_state, run_dir, original)
+
+
+def test_delete_reports_an_artifact_write_failure_and_keeps_the_report(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disk that cannot take the rewritten run record is a failed deletion, not a
+    success with stale artifacts; persistence is never told about it."""
+    run_dir = _seed_saved_report(report_state)
+    original = dict(report_state.vulnerability_reports[0])
+    calls: list[dict[str, Any]] = []
+    report_state.vulnerability_deleted_callback = calls.append
+    attempts = 0
+
+    def write_run_record_once_failing(run_dir_: Path, record: dict[str, Any]) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise OSError(28, "No space left on device")
+        (run_dir_ / "run.json").write_text(json.dumps(record), encoding="utf-8")
+
+    monkeypatch.setattr("strix.report.state.write_run_record", write_run_record_once_failing)
+
+    result = _do_delete(report_id="vuln-0009", delete_reason="Disproved.", agent_id="aaaa1111")
+
+    assert result["success"] is False
+    assert "No space left on device" in result["error"]
+    assert "still on file" in result["error"]
+    assert calls == []
+    assert attempts == 2, "the run record is written back after the failed rewrite"
+    _assert_report_still_filed(report_state, run_dir, original)
+
+
+def test_delete_reports_when_the_rollback_itself_cannot_be_written(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disk that stays full: memory is restored, the caller is told the indexes
+    may be stale, and the next save rewrites them."""
+    run_dir = _seed_saved_report(report_state)
+    original = dict(report_state.vulnerability_reports[0])
+    calls: list[dict[str, Any]] = []
+    report_state.vulnerability_deleted_callback = calls.append
+    disk_full = True
+
+    def write_run_record_while_disk_full(run_dir_: Path, record: dict[str, Any]) -> None:
+        if disk_full:
+            raise OSError(28, "No space left on device")
+        write_run_record(run_dir_, record)
+
+    monkeypatch.setattr("strix.report.state.write_run_record", write_run_record_while_disk_full)
+
+    with pytest.raises(ReportRollbackError) as excinfo:
+        report_state.delete_vulnerability_report(
+            "vuln-0009", delete_reason="Disproved.", deleted_by_agent_id="aaaa1111"
+        )
+
+    assert isinstance(excinfo.value.cause, OSError)
+    assert calls == []
+    assert report_state.vulnerability_reports == [original]
+    assert "vuln-0009" in report_state._saved_vuln_ids
+    assert "deleted_vulnerability_reports" not in report_state.run_record
+
+    result = _do_delete(report_id="vuln-0009", delete_reason="Disproved.", agent_id="aaaa1111")
+    assert result["success"] is False
+    assert "No space left on device" in result["error"]
+    assert "may be stale" in result["error"]
+
+    disk_full = False
+    report_state.save_run_data()
+    _assert_report_still_filed(report_state, run_dir, original)
+
+
+def test_delete_can_be_retried_after_persistence_recovers(report_state: ReportState) -> None:
+    run_dir = _seed_saved_report(report_state)
+    outcomes = iter([RuntimeError("persistence failed"), None])
+
+    def flaky_persistence(_report: dict[str, Any]) -> None:
+        outcome = next(outcomes)
+        if outcome is not None:
+            raise outcome
+
+    report_state.vulnerability_deleted_callback = flaky_persistence
+
+    first = _do_delete(report_id="vuln-0009", delete_reason="Disproved.", agent_id="aaaa1111")
+    second = _do_delete(report_id="vuln-0009", delete_reason="Disproved.", agent_id="aaaa1111")
+
+    assert first["success"] is False
+    assert second["success"] is True
+    assert report_state.vulnerability_reports == []
+    assert not (run_dir / "vulnerabilities" / "vuln-0009.md").exists()
+    assert json.loads((run_dir / "vulnerabilities.json").read_text(encoding="utf-8")) == []
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert [e["id"] for e in run["deleted_vulnerability_reports"]] == ["vuln-0009"]
+
+
+@pytest.mark.parametrize(
+    ("report_id", "delete_reason", "expected"),
+    [
+        ("  ", "reason", "report_id cannot be empty"),
+        ("vuln-0009", "   ", "delete_reason cannot be empty"),
+        ("vuln-0404", "reason", "not found"),
+    ],
+)
+def test_delete_rejects_a_call_it_cannot_act_on(
+    report_state: ReportState,
+    report_id: str,
+    delete_reason: str,
+    expected: str,
+) -> None:
+    _seed_weak_report(report_state)
+    calls: list[dict[str, Any]] = []
+    report_state.vulnerability_deleted_callback = calls.append
+
+    result = _do_delete(report_id=report_id, delete_reason=delete_reason, agent_id="aaaa1111")
+
+    assert result["success"] is False
+    assert expected in result["error"]
+    assert len(report_state.vulnerability_reports) == 1
+    assert calls == [], "nothing reaches persistence for a call that is refused"
+
+
+async def test_delete_tool_carries_the_caller_identity(report_state: ReportState) -> None:
+    _seed_saved_report(report_state)
+    coordinator = type("Coordinator", (), {"names": {"aaaa1111": "Recon Agent"}})()
+    ctx = ToolContext(
+        context={"agent_id": "aaaa1111", "coordinator": coordinator},
+        tool_name="delete_vulnerability_report",
+        tool_call_id="call-1",
+        tool_arguments="{}",
+    )
+
+    raw = await delete_vulnerability_report.on_invoke_tool(
+        ctx,
+        json.dumps({"report_id": "vuln-0009", "delete_reason": "Disproved on re-test."}),
+    )
+    result = json.loads(raw)
+
+    assert result["success"] is True
+    history = report_state.run_record["deleted_vulnerability_reports"]
+    assert history[0]["agent_id"] == "aaaa1111"
+    assert history[0]["agent_name"] == "Recon Agent"
+    assert "update_vulnerability_report" in delete_vulnerability_report.description
