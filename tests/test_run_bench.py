@@ -182,6 +182,7 @@ def test_variant_env_sets_only_the_switch_and_model() -> None:
         "PATH": "/bin",
         "STRIX_DISABLED_TOOLS": ",".join(VARIANTS["baseline"]),
         "STRIX_LLM": "test/model",
+        "STRIX_RUN_RECORD_TIMINGS": "true",
     }
     assert _config().env("full", {})["STRIX_DISABLED_TOOLS"] == ""
     assert set(VARIANTS["baseline"]) == ABLATABLE_TOOLS
@@ -429,3 +430,96 @@ def test_unequal_valid_runs_are_inconclusive() -> None:
     base = _stats(3, {"A": 0}, (0.1, 0.1, 0.1), (0.0, 0))
     full = _stats(4, {"A": 4}, (0.3, 0.3, 0.3), (0.0, 0))
     assert verdict(full, base) == "inconclusive: the variants have different numbers of valid runs"
+
+
+# -- tool use --------------------------------------------------------------------------
+
+
+class ToolUsingScan(FakeScan):
+    """The full variant calls diff_replay twice and gets a result; nothing else."""
+
+    def __init__(self, record_calls: bool = True) -> None:
+        super().__init__()
+        self.record_calls = record_calls
+
+    def __call__(self, target_url: str, env: dict[str, str], cwd: Path) -> int:
+        code = super().__call__(target_url, env, cwd)
+        run_dir = next((cwd / "strix_runs").glob("*"))
+        record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        full = not env["STRIX_DISABLED_TOOLS"]
+        if self.record_calls:
+            calls = ["diff_replay", "diff_replay", "list_requests"] if full else ["list_requests"]
+            record["tool_calls"] = [{"tool": name, "duration_ms": 5} for name in calls]
+        (run_dir / "run.json").write_text(json.dumps(record), encoding="utf-8")
+        if full:
+            matrix = [{"request_id": "7", "verdict": "other_identity_gets_owner_data"}]
+            (run_dir / "authz_matrix.json").write_text(json.dumps(matrix), encoding="utf-8")
+        return code
+
+
+def test_the_summary_shows_which_tools_the_agents_used(tmp_path: Path) -> None:
+    batch = run_batch(_config(), tmp_path, ToolUsingScan(), base_env={})
+    assert batch["runs"][0]["tool_use"] == {
+        "calls": {
+            "diff_replay": 2,
+            "list_invariants": 0,
+            "probe_anomalies": 0,
+            "record_invariant": 0,
+        },
+        "results": {"diff_replay": 1, "probe_anomalies": 0, "record_invariant": 0},
+    }
+    summary = write_results(tmp_path, batch)
+    full = summary["variants"]["full"]["tool_use"]
+    assert full["runs_recorded"] == 3
+    assert full["tools"]["diff_replay"] == {
+        "runs_called": 3,
+        "calls_mean": 2,
+        "runs_with_results": 3,
+    }
+    assert full["tools"]["probe_anomalies"]["runs_called"] == 0
+    assert summary["variants"]["baseline"]["tool_use"]["tools"] == {}
+    assert summary["tool_use_note"].startswith(
+        "called in fewer than half of the full runs: "
+        "list_invariants, probe_anomalies, record_invariant"
+    )
+    markdown = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "| diff_replay | 3/3 (2), 3/3 | off |" in markdown
+    assert "| list_invariants | 0/3 (0), - | off |" in markdown
+    assert "Note: called in fewer than half" in markdown
+
+
+def test_without_recorded_calls_only_artifacts_count(tmp_path: Path) -> None:
+    batch = run_batch(_config(repeats=1), tmp_path, ToolUsingScan(record_calls=False), base_env={})
+    summary = write_results(tmp_path, batch)
+    full = summary["variants"]["full"]["tool_use"]
+    assert full["runs_recorded"] == 0
+    assert full["tools"]["diff_replay"] == {
+        "runs_called": None,
+        "calls_mean": None,
+        "runs_with_results": 1,
+    }
+    assert summary["tool_use_note"] == "tool calls were not recorded; artifacts only"
+    assert "| diff_replay | ?, 1/1 | off |" in (tmp_path / "summary.md").read_text(encoding="utf-8")
+
+
+def test_mixed_recording_counts_calls_out_of_the_recorded_runs(tmp_path: Path) -> None:
+    class Mixed(ToolUsingScan):
+        def __call__(self, target_url: str, env: dict[str, str], cwd: Path) -> int:
+            self.record_calls = cwd.name != "full-2"
+            return super().__call__(target_url, env, cwd)
+
+    batch = run_batch(_config(variants=("full",)), tmp_path, Mixed(), base_env={})
+    summary = write_results(tmp_path, batch)
+    use = summary["variants"]["full"]["tool_use"]
+    assert use["runs_recorded"] == 2
+    assert use["tools"]["diff_replay"]["runs_with_results"] == 3
+    assert "| diff_replay | 2/2 (2), 3/3 |" in (tmp_path / "summary.md").read_text(encoding="utf-8")
+
+
+def test_old_batches_without_tool_use_still_summarize(tmp_path: Path) -> None:
+    batch = run_batch(_config(repeats=1), tmp_path, FakeScan(), base_env={})
+    for run in batch["runs"]:
+        run.pop("tool_use", None)
+    write_results(tmp_path, batch)
+    summary = resummarize(tmp_path)
+    assert summary["tool_use_note"] == "tool calls were not recorded; artifacts only"

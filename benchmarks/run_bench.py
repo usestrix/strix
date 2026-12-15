@@ -29,6 +29,7 @@ import signal
 import subprocess  # nosec B404
 import sys
 import threading
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -82,6 +83,8 @@ class BatchConfig:
     def env(self, variant: str, base: dict[str, str] | None = None) -> dict[str, str]:
         env = dict(os.environ if base is None else base)
         env["STRIX_DISABLED_TOOLS"] = ",".join(VARIANTS[variant])
+        # Lists every tool call in run.json, so the summary can show tool use.
+        env["STRIX_RUN_RECORD_TIMINGS"] = "true"
         if self.model:
             env["STRIX_LLM"] = self.model
         return env
@@ -193,13 +196,44 @@ def _run_dir(cwd: Path) -> Path | None:
     return runs[0] if len(runs) == 1 else None
 
 
-def _recorded_tools(run_dir: Path) -> list[str] | None:
+def _read_json(path: Path) -> Any:
     try:
-        record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def _recorded_tools(run_dir: Path) -> list[str] | None:
+    record = _read_json(run_dir / "run.json")
     tools = record.get("disabled_tools") if isinstance(record, dict) else None
     return sorted(str(t) for t in tools) if isinstance(tools, list) else None
+
+
+# What each switchable tool leaves in the run directory when it produced results.
+_TOOL_ARTIFACTS: dict[str, str] = {
+    "diff_replay": "authz_matrix.json",
+    "probe_anomalies": "anomalies.json",
+    "record_invariant": "app_model.json",
+}
+
+
+def tool_use(run_dir: Path) -> dict[str, Any]:
+    """How often the agents called each switchable tool, and what the tools left.
+
+    ``calls`` is None when run.json has no tool-call list (a strix run without
+    STRIX_RUN_RECORD_TIMINGS); the artifact counts are there either way.
+    """
+    record = _read_json(run_dir / "run.json")
+    raw = record.get("tool_calls") if isinstance(record, dict) else None
+    calls: dict[str, int] | None = None
+    if isinstance(raw, list):
+        counted = Counter(c.get("tool") for c in raw if isinstance(c, dict))
+        calls = {tool: counted[tool] for tool in sorted(ABLATABLE_TOOLS)}
+    results = {}
+    for tool, filename in _TOOL_ARTIFACTS.items():
+        entries = _read_json(run_dir / filename)
+        results[tool] = len(entries) if isinstance(entries, list) else 0
+    return {"calls": calls, "results": results}
 
 
 def evaluate_run(
@@ -217,7 +251,7 @@ def evaluate_run(
     if run_dir is None:
         return {**entry, "valid": False, "reason": "no single strix run directory"}
     score = score_run(run_dir)
-    entry |= {"run_dir": str(run_dir), "score": score}
+    entry |= {"run_dir": str(run_dir), "score": score, "tool_use": tool_use(run_dir)}
     reason = ""
     if exit_code not in OK_EXIT_CODES:
         reason = "stopped at the scan timeout" if exit_code == -1 else f"strix exited {exit_code}"
@@ -282,7 +316,44 @@ def _variant_stats(runs: list[dict[str, Any]], bug_ids: list[str]) -> dict[str, 
         "chains_recorded": sum(
             any(c.get("recorded_as_chain") for c in s.get("chains") or []) for s in scores
         ),
+        "tool_use": _tool_use_stats(runs),
     }
+
+
+def _tool_use_stats(runs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Per switchable tool: runs that called it, mean calls, runs it left results in."""
+    off = set(runs[0].get("disabled_tools") or [])
+    uses = [r.get("tool_use") or {} for r in runs]
+    recorded = [u["calls"] for u in uses if isinstance(u.get("calls"), dict)]
+    stats: dict[str, Any] = {}
+    for tool in sorted(ABLATABLE_TOOLS - off):
+        counts = [c.get(tool, 0) for c in recorded]
+        stats[tool] = {
+            "runs_called": sum(n > 0 for n in counts) if recorded else None,
+            "calls_mean": round(mean(counts), 1) if recorded else None,
+            "runs_with_results": sum((u.get("results") or {}).get(tool, 0) > 0 for u in uses),
+        }
+    return {"runs_recorded": len(recorded), "tools": stats}
+
+
+def tool_use_note(full: dict[str, Any] | None) -> str:
+    """Which new tools the full variant barely used: no gain is then no verdict on them."""
+    if not full:
+        return ""
+    use = full["tool_use"]
+    if not use["runs_recorded"]:
+        return "tool calls were not recorded; artifacts only"
+    rare = sorted(
+        tool
+        for tool, s in use["tools"].items()
+        if s["runs_called"] is not None and s["runs_called"] * 2 < use["runs_recorded"]
+    )
+    if not rare:
+        return ""
+    return (
+        f"called in fewer than half of the full runs: {', '.join(rare)}. "
+        "Little difference then says more about the prompt than about the tools."
+    )
 
 
 def verdict(full: dict[str, Any] | None, baseline: dict[str, Any] | None) -> str:
@@ -344,6 +415,7 @@ def summarize(batch: dict[str, Any]) -> dict[str, Any]:
         ],
         "over_budget_runs": [r["run"] for r in batch["runs"] if r.get("over_budget")],
         "verdict": verdict(stats.get("full"), stats.get("baseline")),
+        "tool_use_note": tool_use_note(stats.get("full")),
     }
 
 
@@ -377,12 +449,37 @@ def render_markdown(batch: dict[str, Any], summary: dict[str, Any]) -> str:
             + " |"
             for bug in sorted(stats[names[0]]["hits"])
         ]
+        lines += [
+            "",
+            "Tool use: runs that called it (mean calls), runs it got results in.",
+            "Calls count only runs that recorded them, failed calls included.",
+            "",
+            "| tool | " + " | ".join(names) + " |",
+            "|---|" + "---|" * len(names),
+        ]
+        lines += [
+            f"| {tool} | " + " | ".join(_tool_cell(stats[v], tool) for v in names) + " |"
+            for tool in sorted(ABLATABLE_TOOLS)
+        ]
+        if summary.get("tool_use_note"):
+            lines += ["", f"Note: {summary['tool_use_note']}"]
     if summary["invalid_runs"]:
         lines += ["", "Runs not counted:", ""]
         lines += [f"- {r['run']}: {r['reason']}" for r in summary["invalid_runs"]]
     if summary["over_budget_runs"]:
         lines += ["", f"Over the per-run budget: {', '.join(summary['over_budget_runs'])}"]
     return "\n".join(lines) + "\n"
+
+
+def _tool_cell(stats: dict[str, Any], tool: str) -> str:
+    use = stats["tool_use"]["tools"].get(tool)
+    if use is None:
+        return "off"
+    recorded = stats["tool_use"]["runs_recorded"]
+    # Calls are counted only in runs that recorded them; results in every run.
+    called = f"{use['runs_called']}/{recorded} ({use['calls_mean']})" if recorded else "?"
+    results = f"{use['runs_with_results']}/{stats['runs']}" if tool in _TOOL_ARTIFACTS else "-"
+    return f"{called}, {results}"
 
 
 def write_results(batch_dir: Path, batch: dict[str, Any]) -> dict[str, Any]:

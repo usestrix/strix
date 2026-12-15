@@ -89,6 +89,13 @@ python -m benchmarks.run_bench --variants full,baseline --repeats 3 \
   cost per variant, and for every seeded bug how many runs found it.
   `results.json` has every run's full score; `--summarize <batch dir>`
   rebuilds both after a scorer change.
+- Tool use: every scan runs with `STRIX_RUN_RECORD_TIMINGS=true`, so
+  `run.json` lists each tool call. The summary shows, per variant, in how
+  many runs each switchable tool was called, how often on average, and in how
+  many runs it produced results (`authz_matrix.json`, `anomalies.json`,
+  `app_model.json`). If `full` shows no gain while the new tools were called
+  in fewer than half of its runs, the summary says so: that points at the
+  prompt, not at the tools.
 
 The verdict follows a rule fixed before any run. `full` is better only if it
 has no more false positives than `baseline` (mean and worst run) and either
