@@ -25,6 +25,7 @@ def _wire_runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
         action_approvals=ActionApprovalSettings(),
         llm=types.SimpleNamespace(
             model="openai/gpt-4o",
+            api_base=None,
             effort_models=[],
             reasoning_effort="high",
             force_required_tool_choice=False,
@@ -33,7 +34,6 @@ def _wire_runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
             prompt_cache=True,
             extra_headers=None,
             extra_body=None,
-            api_base=None,
         ),
         runtime=types.SimpleNamespace(max_context_images=3),
         telemetry=types.SimpleNamespace(run_record_timings=False),
