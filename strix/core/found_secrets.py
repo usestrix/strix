@@ -45,6 +45,25 @@ _HIGH_CONFIDENCE: tuple[tuple[str, re.Pattern[str], int], ...] = (
     ("slack_token", re.compile(r"\bxox[abposr]-[0-9]{6,}-[A-Za-z0-9-]{10,}"), 0),
     ("stripe_live_key", re.compile(r"\b(?:sk|rk)_live_[A-Za-z0-9]{24,}"), 0),
     ("llm_api_key", re.compile(r"\bsk-(?:ant|proj)-[A-Za-z0-9_-]{20,}"), 0),
+    # The password inside a database or broker URL; user and host stay readable.
+    (
+        "db_password",
+        re.compile(
+            r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver)"
+            r"://[^\s:/@'\"]{0,128}:([^\s@/'\"]{6,256})@[^\s'\"]"
+        ),
+        1,
+    ),
+    # Token and session signing keys in configuration: whoever holds one can
+    # forge any user's session.
+    (
+        "signing_secret",
+        re.compile(
+            r"(?i:jwt[_-]?secret|jwt[_-]?key|secret[_-]?key[_-]?base|session[_-]?secret|"
+            r"cookie[_-]?secret|token[_-]?secret)[\"']?\s*[=:]\s*[\"']([^\"'\s\\]{8,256})[\"']"
+        ),
+        1,
+    ),
 )
 
 # A private key cut off by output bounding: a header and its base64 body with
@@ -66,6 +85,13 @@ _ASSIGNMENT = re.compile(
     r"(?<![A-Za-z0-9_])((?:export\s+)?[A-Z0-9_]{0,64}"
     r"(?:PASSWORD|PASSWD|SECRET|API_KEY|APIKEY|ACCESS_KEY|TOKEN|PRIVATE_KEY)[A-Z0-9_]{0,64}"
     r"[\"']?)(\s*=\s*|:\s*(?=[\"'])|:(?=[^\s\"']))([\"']?)([^\s\"'\\]{8,})"
+)
+# Report-only: a quoted value under a credential key in JSON, JS or YAML
+# ("apiKey": "...", password: '...'). Unquoted lower-case values are left alone.
+_QUOTED_CREDENTIAL = re.compile(
+    r"((?i:[\"']?(?:password|passwd|pwd|secret|client[_-]?secret|api[_-]?key|apikey|"
+    r"access[_-]?token|auth[_-]?token|private[_-]?key)[\"']?)\s*[:=]\s*)"
+    r"([\"'])([^\"'\\\s]{8,512})\2"
 )
 _FOUND_PLACEHOLDER = re.compile(
     r"\{\{secret:(found\.[A-Za-z0-9_.-]+)\}\}|\[masked:(found\.[A-Za-z0-9_.-]+)\]"
@@ -92,6 +118,46 @@ def describe(kind: str, value: str) -> str:
     return f"{partial(value)} ({kind}, {fingerprint(value)})"
 
 
+# Placeholder and default values from docs and sample configs. Vaulting one
+# would mask every later occurrence of a common word ("password", "postgres")
+# in all output, so they stay visible; the model can still try them.
+_PLACEHOLDER_WORDS = (
+    "password",
+    "passwd",
+    "changeme",
+    "change_me",
+    "change-me",
+    "example",
+    "your",
+    "secret",
+    "placeholder",
+    "dummy",
+    "sample",
+    "xxxx",
+    "redacted",
+    "masked",
+)
+_PLACEHOLDER_MARKERS = ("${", "{{", "<", "%s", "%(", "****", "...")
+_DEFAULT_VALUES = frozenset(
+    {"postgres", "root", "admin", "user", "pass", "test", "mysql", "guest", "redis"}
+)
+
+
+# Kinds captured from free-form config values rather than a vendor key format.
+_CONFIG_VALUE_KINDS = frozenset({"db_password", "signing_secret"})
+
+
+def _is_placeholder(value: str) -> bool:
+    lowered = value.lower()
+    return (
+        len(value) < 8
+        or lowered in _DEFAULT_VALUES
+        or any(word in lowered for word in _PLACEHOLDER_WORDS)
+        or any(marker in value for marker in _PLACEHOLDER_MARKERS)
+        or len(set(lowered)) < 4
+    )
+
+
 def capture(text: str) -> str:
     """Vault every high-confidence secret in tool output; return the output with
     a one-line note for each secret seen for the first time.
@@ -107,6 +173,8 @@ def capture(text: str) -> str:
     for kind, pattern, group in _HIGH_CONFIDENCE:
         for match in pattern.finditer(text):
             value = match.group(group)
+            if kind in _CONFIG_VALUE_KINDS and _is_placeholder(value):
+                continue  # a captured config value that is only a placeholder
             name, is_new = vault.register_found(kind, value, describe(kind, value), limit=MAX_FOUND)
             if name is None:
                 text = text.replace(value, f"[redacted {kind}: {fingerprint(value)}]")
@@ -144,7 +212,15 @@ def redact_for_report(text: str) -> str:
             return match.group(0)
         return f"{key}{sep}{quote}[redacted, {len(value)} chars]"
 
-    return _ASSIGNMENT.sub(assignment, text)
+    text = _ASSIGNMENT.sub(assignment, text)
+
+    def quoted(match: re.Match[str]) -> str:
+        key, quote, value = match.groups()
+        if value.startswith(("{{", "[masked", "[redacted", "$", "<", "%")):
+            return match.group(0)
+        return f"{key}{quote}[redacted, {len(value)} chars]{quote}"
+
+    return _QUOTED_CREDENTIAL.sub(quoted, text)
 
 
 def redact_data_for_report(data: Any) -> Any:

@@ -218,3 +218,50 @@ def test_slack_doc_placeholders_are_not_vaulted(vault: SecretVault) -> None:
     capture("export SLACK_BOT=xoxb-your-token-here-please")
 
     assert vault.names() == []
+
+
+def test_a_database_url_keeps_user_and_host_but_vaults_the_password(vault: SecretVault) -> None:
+    shown = vault.mask(capture("DATABASE_URL=postgres://shop:Pg-s3cret-42@db.internal:5432/shop"))
+
+    assert "Pg-s3cret-42" not in shown
+    assert "postgres://shop:{{secret:found.db_password.1}}@db.internal:5432/shop" in shown
+
+
+def test_a_signing_secret_in_config_is_vaulted(vault: SecretVault) -> None:
+    shown = vault.mask(capture('module.exports = { jwtSecret: "s3cr3t-signing-key" }'))
+
+    assert "s3cr3t-signing-key" not in shown
+    assert "found.signing_secret.1" in shown
+
+
+def test_reports_redact_quoted_credentials_but_not_payloads() -> None:
+    text = (
+        '{"apiKey": "live_9f8e7d6c5b4a", "password": "\' OR 1=1--", '
+        '"pwd": "short", user: \'admin\'}'
+    )
+
+    report = redact_for_report(text)
+
+    assert "live_9f8e7d6c5b4a" not in report
+    assert '"apiKey": "[redacted, 17 chars]"' in report
+    assert "' OR 1=1--" in report
+    assert '"pwd": "short"' in report
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "DATABASE_URL=postgres://user:password@localhost:5432/app",
+        "postgres://postgres:postgres@db:5432/postgres and more text",
+        'config = { jwtSecret: "your-jwt-secret-here", other: 1 }',
+        "REDIS_URL=redis://:${REDIS_PASSWORD}@cache:6379/0",
+    ],
+)
+def test_placeholder_values_in_sample_configs_stay_visible(vault: SecretVault, text: str) -> None:
+    assert vault.mask(capture(text)) == text
+
+
+def test_a_redis_url_without_a_user_is_captured(vault: SecretVault) -> None:
+    shown = vault.mask(capture("REDIS_URL=redis://:Rd7-kQ2m-x9Lp@cache:6379/0"))
+
+    assert "Rd7-kQ2m-x9Lp" not in shown

@@ -140,6 +140,8 @@ _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
         "xpath injection",
     ),
     "race_conditions": ("race condition", "toctou"),
+    "web_cache_poisoning": ("cache poisoning", "cache deception", "web cache"),
+    "websocket_security": ("websocket", "cswsh", "socket.io"),
     "rce": ("rce", "remote code execution", "code execution", "command injection"),
     "semantic_confusion": (
         "semantic confusion",
