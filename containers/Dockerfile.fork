@@ -1,0 +1,104 @@
+# Fork sandbox image: the upstream Strix sandbox plus a thin layer of extra tools.
+#
+# Everything in the upstream image stays (FROM it, pinned by digest), and
+# containers/fork-check.sh fails the build if any upstream tool goes missing.
+# Every addition comes from the signed Kali archive, a release verified by
+# SHA256, or a fixed git commit. Nothing is fetched from a moving branch.
+#
+# Build: docker build -f containers/Dockerfile.fork -t strix-sandbox:fork .
+
+ARG BASE_IMAGE=ghcr.io/usestrix/strix-sandbox:1.4.2@sha256:3f1bf575830745935d8102aadcf70de66e4c3df174ecc375c715c51bf81ca719
+FROM ${BASE_IMAGE}
+LABEL org.opencontainers.image.source="https://github.com/jakobkretz/strix-fork" \
+      org.opencontainers.image.description="Strix sandbox (fork): upstream image plus wordlists, cracking and metadata tools"
+
+USER root
+
+# Extra tools from the signed Kali archive:
+# - libimage-exiftool-perl: file metadata (version checked by fork-check.sh:
+#   >= 13.54 fixes CVE-2026-3102 and CVE-2026-7580; it parses target files)
+# - john: John the Ripper jumbo, including the *2john extractors
+# - hashcat + pocl-opencl-icd: GPU cracking, with a CPU OpenCL fallback
+# - wordlists: rockyou
+# - seclists: trimmed below to the lists a web test uses
+# - testssl.sh: TLS configuration checks
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        libimage-exiftool-perl john hashcat pocl-opencl-icd ocl-icd-libopencl1 \
+        wordlists seclists testssl.sh; \
+    # Keep the web, API, DNS, fuzzing, username, credential and payload lists.
+    # Drop what is dangerous to ship (web shells are live malicious code, zip
+    # bombs), what rockyou already covers (leaked dumps, 10M-entry password
+    # lists), and bulk with no use in a web test (user agents, dictionaries).
+    cd /usr/share/seclists; \
+    rm -rf Web-Shells IOCs Payloads/Zip-Bombs Fuzzing/User-Agents Miscellaneous \
+           Passwords/Leaked-Databases Passwords/Wikipedia Passwords/openwall.net-all.txt \
+           Passwords/darkc0de.txt Passwords/Common-Credentials/Pwdb_top-10000000.txt \
+           Passwords/Common-Credentials/xato-net-10-million-passwords.txt \
+           Discovery/DNS/FUZZSUBS_CYFARE_1.txt Discovery/DNS/FUZZSUBS_CYFARE_2.txt \
+           Usernames/xato-net-10-million-usernames.txt; \
+    cd /; \
+    if [ -f /usr/share/wordlists/rockyou.txt.gz ]; then gunzip /usr/share/wordlists/rockyou.txt.gz; fi; \
+    # NVIDIA OpenCL ICD: the NVIDIA Container Toolkit mounts the driver library
+    # when the sandbox runs with STRIX_SANDBOX_GPU=nvidia; without a GPU the
+    # loader skips it and pocl serves the CPU.
+    mkdir -p /etc/OpenCL/vendors; \
+    echo "libnvidia-opencl.so.1" > /etc/OpenCL/vendors/nvidia.icd; \
+    # Debian ships the testssl.sh script as "testssl"; keep the upstream name too.
+    if ! command -v testssl.sh >/dev/null; then ln -s "$(command -v testssl)" /usr/local/bin/testssl.sh; fi; \
+    # apt may have upgraded nmap as a dependency; restore upstream's raw-socket caps.
+    setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip "$(command -v nmap)"; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*
+
+# trufflehog: replace the upstream curl|sh install with a checksum-verified
+# release, and never let it self-update or verify secrets against live APIs.
+ARG TRUFFLEHOG_VERSION=3.99.2
+ARG TRUFFLEHOG_SHA256_AMD64=3c7b0d1dc4278294269bfdd7594bca8bb28c78da0a4a06ad202ded37b48deca4
+ARG TRUFFLEHOG_SHA256_ARM64=929b81efffca752eafd58bf6f17bf725d354f338636a7bbbee65c086d2f9ddf3
+RUN set -eux; \
+    case "$(uname -m)" in \
+        x86_64) arch=amd64; sum="${TRUFFLEHOG_SHA256_AMD64}" ;; \
+        aarch64|arm64) arch=arm64; sum="${TRUFFLEHOG_SHA256_ARM64}" ;; \
+        *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/trufflehog.tgz \
+        "https://github.com/trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}/trufflehog_${TRUFFLEHOG_VERSION}_linux_${arch}.tar.gz"; \
+    echo "${sum}  /tmp/trufflehog.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/trufflehog.tgz -C /tmp trufflehog; \
+    install -m 0755 /tmp/trufflehog /usr/local/lib/trufflehog-bin; \
+    rm -f /tmp/trufflehog.tgz /tmp/trufflehog /home/pentester/.local/bin/trufflehog; \
+    printf '%s\n' \
+        '#!/bin/sh' \
+        '# Strix fork: found secrets stay local, and the binary stays the reviewed one.' \
+        'exec /usr/local/lib/trufflehog-bin "$@" --no-verification --no-update' \
+        > /usr/local/bin/trufflehog; \
+    chmod 0755 /usr/local/bin/trufflehog
+
+# Pin the helper repositories the upstream image clones from their default
+# branch to the reviewed commits.
+ARG JS_SNOOPER_COMMIT=932704cbce1a04ebe89a558f395a6e474e01b15b
+ARG JSNIPER_COMMIT=65d0b508dc88e6de3dfe6ac60e6d89eca22be686
+ARG JWT_TOOL_COMMIT=3bc7407cf2222d6a821dcc19c776e5a1b1cb9a9b
+USER pentester
+WORKDIR /home/pentester/tools
+RUN set -eux; \
+    pin() { \
+        dir="$1"; url="$2"; commit="$3"; \
+        rm -rf "${dir}"; \
+        git init -q "${dir}"; \
+        git -C "${dir}" fetch -q --depth 1 "${url}" "${commit}"; \
+        git -C "${dir}" checkout -q FETCH_HEAD; \
+        test "$(git -C "${dir}" rev-parse HEAD)" = "${commit}"; \
+    }; \
+    pin JS-Snooper https://github.com/aravind0x7/JS-Snooper.git "${JS_SNOOPER_COMMIT}"; \
+    pin jsniper.sh https://github.com/xchopath/jsniper.sh.git "${JSNIPER_COMMIT}"; \
+    pin jwt_tool https://github.com/ticarpi/jwt_tool.git "${JWT_TOOL_COMMIT}"; \
+    chmod +x JS-Snooper/js_snooper.sh jsniper.sh/jsniper.sh jwt_tool/jwt_tool.py; \
+    /app/.venv/bin/pip install --no-cache-dir -r jwt_tool/requirements.txt
+
+COPY --chown=pentester:pentester containers/fork-check.sh /home/pentester/tools/fork-check.sh
+RUN bash -lc /home/pentester/tools/fork-check.sh
+
+WORKDIR /workspace

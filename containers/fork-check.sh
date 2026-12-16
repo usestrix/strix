@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Build-time check for the fork sandbox image (containers/Dockerfile.fork).
+# Fails the build when an upstream tool went missing, a fork addition is
+# absent, or a tool that parses target files is older than its last fix.
+set -euo pipefail
+
+missing=0
+need() {
+    if ! command -v "$1" >/dev/null 2>&1; then
+        echo "MISSING: $1" >&2
+        missing=1
+    fi
+}
+
+# Upstream sandbox tools (containers/Dockerfile): the fork must keep all of them.
+for tool in nmap ncat sqlmap nuclei subfinder naabu ffuf httpx katana gospider \
+    interactsh-client vulnx govulncheck gitleaks trufflehog trivy opengrep bandit \
+    retire eslint jshint js-beautify ast-grep tree-sitter wapiti arjun dirsearch \
+    wafw00f jwt_tool caido-cli chromium agent-browser jq rg python3 node uv \
+    ndiff dig whois gdb sg pipx curl git; do
+    need "$tool"
+done
+for path in /home/pentester/tools/JS-Snooper/js_snooper.sh \
+    /home/pentester/tools/jsniper.sh/jsniper.sh /usr/local/bin/docker-entrypoint.sh; do
+    [ -x "$path" ] || { echo "MISSING: $path" >&2; missing=1; }
+done
+for path in /opt/opengrep-rules /home/pentester/.tree-sitter/parsers \
+    /app/certs/ca.crt /app/certs/ca.p12; do
+    [ -e "$path" ] || { echo "MISSING: $path" >&2; missing=1; }
+done
+
+getcap "$(command -v nmap)" | grep -q cap_net_raw || {
+    echo "nmap lost its raw-socket capabilities" >&2
+    missing=1
+}
+
+# Fork additions.
+for tool in exiftool john zip2john keepass2john pdf2john hashcat testssl.sh; do
+    need "$tool"
+done
+for path in /usr/share/wordlists/rockyou.txt \
+    /usr/share/seclists/Discovery/Web-Content/common.txt \
+    /usr/share/seclists/Discovery/Web-Content/raft-medium-directories.txt \
+    /usr/share/seclists/Discovery/DNS/subdomains-top1million-5000.txt \
+    /usr/share/seclists/Usernames/top-usernames-shortlist.txt \
+    /usr/share/seclists/Passwords/Common-Credentials; do
+    [ -e "$path" ] || { echo "MISSING: $path" >&2; missing=1; }
+done
+
+# exiftool parses files taken from targets: 13.54 fixes CVE-2026-3102/-7580.
+exif_version="$(exiftool -ver)"
+if ! python3 -c 'import sys; v = tuple(int(p) for p in sys.argv[1].split(".")[:2]); sys.exit(v < (13, 54))' "$exif_version"; then
+    echo "exiftool ${exif_version} is older than 13.54" >&2
+    missing=1
+fi
+
+# trufflehog must be the wrapper that never verifies found secrets online.
+grep -q -- "--no-verification --no-update" "$(command -v trufflehog)" || {
+    echo "trufflehog is not the no-verification wrapper" >&2
+    missing=1
+}
+
+for banned in /usr/share/seclists/Web-Shells /usr/share/seclists/Payloads/Zip-Bombs; do
+    if [ -e "$banned" ]; then echo "$banned must not ship" >&2; missing=1; fi
+done
+
+if [ "$missing" -ne 0 ]; then
+    exit 1
+fi
+echo "fork sandbox check passed (exiftool ${exif_version}, $(du -sh /usr/share/seclists | cut -f1) seclists)"

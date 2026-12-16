@@ -263,8 +263,12 @@ When remote vars are set, Strix dual-writes telemetry to both local JSONL and th
 
 ## Docker Configuration
 
-<ParamField path="STRIX_IMAGE" default="ghcr.io/usestrix/strix-sandbox:1.4.2" type="string">
-  Docker image to use for the sandbox container.
+<ParamField path="STRIX_IMAGE" default="ghcr.io/jakobkretz/strix-sandbox:1.4.2-fork.1" type="string">
+  Docker image to use for the sandbox container. The fork image is the upstream `ghcr.io/usestrix/strix-sandbox:1.4.2` plus SecLists, rockyou, exiftool, John the Ripper (jumbo), hashcat and testssl.sh, with trufflehog pinned to a verified release that never verifies found secrets online (`containers/Dockerfile.fork`).
+</ParamField>
+
+<ParamField path="STRIX_SANDBOX_GPU" type="string">
+  Set to `nvidia` to hand the host's NVIDIA GPUs to the sandbox for hashcat. Needs the NVIDIA driver and the NVIDIA Container Toolkit on the Docker host (on WSL2: the Windows NVIDIA driver plus the toolkit inside WSL). Without the toolkit the sandbox starts on the CPU and logs a warning. AMD and Intel GPUs: pass `/dev/dri` (and `/dev/kfd` for AMD) through `STRIX_DOCKER_SANDBOX_DEVICES`.
 </ParamField>
 
 <ParamField path="DOCKER_HOST" type="string">

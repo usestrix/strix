@@ -42,7 +42,10 @@ from agents.sandbox.session.sandbox_session import SandboxSession
 from agents.sandbox.types import ExposedPortEndpoint
 from docker import errors as docker_errors  # type: ignore[import-untyped, unused-ignore]
 from docker.models.containers import Container  # type: ignore[import-untyped, unused-ignore]
-from docker.types import LogConfig  # type: ignore[import-untyped, unused-ignore]
+from docker.types import (
+    DeviceRequest,  # type: ignore[import-untyped, unused-ignore]
+    LogConfig,  # type: ignore[import-untyped, unused-ignore]
+)
 from docker.types import Mount as DockerSDKMount  # type: ignore[import-untyped, unused-ignore]
 from docker.utils import parse_repository_tag  # type: ignore[import-untyped, unused-ignore]
 from requests.exceptions import RequestException
@@ -91,6 +94,59 @@ def _apply_sandbox_devices(create_kwargs: dict[str, Any]) -> None:
         if spec not in existing and path not in existing:
             existing.append(spec)
     create_kwargs["devices"] = existing
+
+
+_SANDBOX_GPU_ENV = "STRIX_SANDBOX_GPU"
+
+
+def _nvidia_device_request(docker_client: Any) -> Any | None:
+    """The device request the engine can serve for NVIDIA GPUs, or None.
+
+    A registered ``nvidia`` runtime (``nvidia-ctk runtime configure``) serves
+    the classic GPU request; an engine that only discovered CDI devices needs
+    the CDI driver with the device id instead.
+    """
+    try:
+        info = docker_client.info()
+    except (docker_errors.DockerException, RequestException):
+        return None
+    if "nvidia" in (info.get("Runtimes") or {}):
+        return DeviceRequest(count=-1, capabilities=[["gpu", "compute", "utility"]])
+    cdi_ids = [
+        str(device.get("ID", ""))
+        for device in info.get("DiscoveredDevices") or []
+        if str(device.get("ID", "")).startswith("nvidia.com/gpu")
+    ]
+    if cdi_ids:
+        wanted = "nvidia.com/gpu=all" if "nvidia.com/gpu=all" in cdi_ids else cdi_ids[0]
+        return DeviceRequest(driver="cdi", device_ids=[wanted])
+    return None
+
+
+def _apply_sandbox_gpu(create_kwargs: dict[str, Any], docker_client: Any) -> None:
+    """Hand the host's NVIDIA GPUs to the sandbox when ``STRIX_SANDBOX_GPU=nvidia``.
+
+    Opt-in, for hashcat. AMD and Intel GPUs go through
+    ``STRIX_DOCKER_SANDBOX_DEVICES`` (``/dev/dri``, ``/dev/kfd``). Without the
+    NVIDIA Container Toolkit the sandbox starts on the CPU with a warning
+    instead of failing the scan.
+    """
+    mode = os.environ.get(_SANDBOX_GPU_ENV, "").strip().lower()
+    if not mode:
+        return
+    if mode != "nvidia":
+        logger.warning("%s=%s is not supported; use 'nvidia'", _SANDBOX_GPU_ENV, mode)
+        return
+    request = _nvidia_device_request(docker_client)
+    if request is None:
+        logger.warning(
+            "%s=nvidia, but the Docker engine has no NVIDIA Container Toolkit "
+            "(install it and run `nvidia-ctk runtime configure --runtime=docker`); "
+            "the sandbox runs without a GPU",
+            _SANDBOX_GPU_ENV,
+        )
+        return
+    create_kwargs["device_requests"] = [*(create_kwargs.get("device_requests") or []), request]
 
 
 def _apply_resource_limits(create_kwargs: dict[str, Any]) -> None:
@@ -261,6 +317,7 @@ class StrixDockerSandboxClient(DockerSandboxClient):
 
         _apply_sandbox_network(create_kwargs)
         _apply_sandbox_devices(create_kwargs)
+        _apply_sandbox_gpu(create_kwargs, self.docker_client)
         _apply_resource_limits(create_kwargs)
         _apply_log_limits(create_kwargs)
         _apply_run_labels(create_kwargs)
