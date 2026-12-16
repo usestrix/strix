@@ -154,7 +154,7 @@ def host_and_port(url: str) -> tuple[str, int | None]:
 
 def _target_rules(targets: Any) -> list[ScopeRule]:
     rules: list[ScopeRule] = []
-    for raw in targets or []:
+    for raw in cast("list[object]", targets or []):
         if not isinstance(raw, dict):
             continue
         target = cast("dict[str, Any]", raw)
