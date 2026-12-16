@@ -31,9 +31,15 @@ def test_no_findings_never_fail() -> None:
     assert not cli_main.findings_fail_build([], "info")
 
 
-@pytest.mark.parametrize("severity", ["critical", "high", "medium", "low", "info", "none"])
-def test_without_threshold_any_finding_fails(severity: str) -> None:
+@pytest.mark.parametrize("severity", ["critical", "high", "medium", "low", "unknown", None])
+def test_without_threshold_any_vulnerability_fails(severity: str | None) -> None:
     assert cli_main.findings_fail_build(_reports(severity), None)
+
+
+@pytest.mark.parametrize("severity", ["info", "none", " INFO "])
+def test_without_threshold_informational_findings_do_not_fail(severity: str) -> None:
+    assert not cli_main.findings_fail_build(_reports(severity), None)
+    assert cli_main.findings_fail_build(_reports(severity, "low"), None)
 
 
 @pytest.mark.parametrize(

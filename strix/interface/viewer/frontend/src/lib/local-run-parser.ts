@@ -35,13 +35,14 @@ export interface ParsedRunSummary {
   recommendations: string | null;
 }
 
-const KNOWN_SEVERITIES: VulnerabilitySeverity[] = ["critical", "high", "medium", "low"];
+const KNOWN_SEVERITIES: VulnerabilitySeverity[] = ["critical", "high", "medium", "low", "info"];
 
 function coerceSeverity(raw: unknown): VulnerabilitySeverity {
   const s = String(raw ?? "").toLowerCase().trim();
   if ((KNOWN_SEVERITIES as string[]).includes(s)) return s as VulnerabilitySeverity;
-  // The app's severity type has no "info"/"informational" bucket; fold those
-  // (and anything unrecognized) into "low" so the shared UI renders cleanly.
+  // "informational" is the long spelling of "info"; showing it as low would rate
+  // an unproven finding (e.g. a dependency CVE) as a vulnerability.
+  if (s === "informational" || s === "none") return "info";
   return "low";
 }
 
@@ -319,6 +320,7 @@ export function severityCounts(
     high: 0,
     medium: 0,
     low: 0,
+    info: 0,
   };
   for (const v of vulns) counts[v.severity] += 1;
   return counts;

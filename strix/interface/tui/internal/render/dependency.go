@@ -30,7 +30,7 @@ func renderDependencyReport(args map[string]any, result any) string {
 			lipgloss.NewStyle().Bold(true).Foreground(SeverityColor(sev)).Render(strings.ToUpper(sev)))
 	}
 	if score, ok := NumericValue(args["advisory_cvss"]); ok {
-		b.WriteString("\n\n" + Bold(Field).Render("Advisory CVSS: ") +
+		b.WriteString("\n\n" + Bold(Field).Render("Advisory CVSS (reference): ") +
 			lipgloss.NewStyle().Bold(true).Foreground(CVSSColor(score)).Render(StringValue(args["advisory_cvss"])))
 	}
 	field("CVE", StringValue(args["cve"]))

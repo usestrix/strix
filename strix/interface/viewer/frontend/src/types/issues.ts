@@ -1,4 +1,4 @@
-export type VulnerabilitySeverity = "critical" | "high" | "medium" | "low";
+export type VulnerabilitySeverity = "critical" | "high" | "medium" | "low" | "info";
 export type VulnerabilityStatus = "open" | "in_progress" | "snoozed" | "fixed" | "ignored";
 export type FixEffort = "trivial" | "low" | "medium" | "high";
 
@@ -172,6 +172,7 @@ export const SEVERITY_COLORS: Record<VulnerabilitySeverity, string> = {
   high: "bg-orange-500/20 text-orange-500 border-orange-500/30",
   medium: "bg-yellow-500/20 text-yellow-500 border-yellow-500/30",
   low: "bg-blue-500/20 text-blue-500 border-blue-500/30",
+  info: "bg-gray-500/20 text-gray-400 border-gray-500/30",
 };
 
 export const STATUS_COLORS: Record<VulnerabilityStatus, string> = {

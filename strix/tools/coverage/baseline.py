@@ -55,7 +55,10 @@ BASELINE_CHECKS: tuple[tuple[str, str], ...] = (
         "Client libraries and exposed dependency manifests. Run retire on the downloaded "
         "JavaScript, fingerprint server components (nuclei technology templates, headers, "
         "error pages), and look for exposed package.json, lock files or similar manifests. "
-        "File known CVEs with create_dependency_report.",
+        "File every known CVE with create_dependency_report (it is informational until "
+        "proven); test only CVEs that are reachable here and not denial of service, with a "
+        "few safe requests against in-scope hosts (never a third-party CDN), and file a "
+        "working exploit with create_vulnerability_report.",
     ),
     (
         "baseline: misconfiguration and exposure scan",

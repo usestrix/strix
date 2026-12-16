@@ -289,15 +289,21 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
 def findings_fail_build(reports: list[dict[str, Any]], fail_on: str | None) -> bool:
     """Whether headless findings should exit 2 under the ``--fail-on`` threshold.
 
-    With no threshold any finding fails. Otherwise a finding fails when its
-    severity is at or above the threshold. A severity outside the known scale
-    fails too, so a gate never passes on a value it cannot rank. ``none`` is a
-    known level below ``info`` and only fails without a threshold.
+    With no threshold any vulnerability fails; informational findings
+    (``info``/``none``, e.g. a dependency CVE nobody proved exploitable) do
+    not, because they are no proof of a vulnerability. ``--fail-on info``
+    gates on them explicitly. Otherwise a finding fails when its severity is
+    at or above the threshold. A severity outside the known scale fails too,
+    so a gate never passes on a value it cannot rank. ``none`` never fails a
+    threshold.
     """
     if not reports:
         return False
     if fail_on is None:
-        return True
+        return any(
+            str(report.get("severity") or "").strip().lower() not in {"info", "none"}
+            for report in reports
+        )
     threshold = FAIL_ON_SEVERITIES.index(fail_on)
     for report in reports:
         severity = str(report.get("severity") or "").strip().lower()

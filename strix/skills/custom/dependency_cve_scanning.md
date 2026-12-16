@@ -1,6 +1,6 @@
 ---
 name: dependency-cve-scanning
-description: Supply-chain / SCA playbook — scan repository lockfiles for known dependency CVEs and report them with create_dependency_report (no dynamic PoC required)
+description: Supply-chain / SCA playbook — find known dependency CVEs, file them as informational with create_dependency_report, and prove the reachable ones with a safe exploit
 ---
 
 # Dependency / Supply-Chain CVE Scanning (SCA)
@@ -10,7 +10,10 @@ Use this skill on white-box / repository scans to make sure a repository pinning
 discovered and then silently dropped because it cannot be dynamically exploited.
 
 Known-CVE dependency findings are a first-class deliverable. Report each one with
-the dedicated `create_dependency_report` tool.
+the dedicated `create_dependency_report` tool. A matched version proves exposure,
+not a vulnerability, so the tool files it as **informational** (severity `info`,
+no score of its own) with the advisory score as published reference. A CVE only
+gets a real rating when you demonstrate it (see "Proving a CVE" below).
 
 ## Why this skill exists
 
@@ -207,13 +210,27 @@ either filed with a verdict or named in the summary as not analyzed.
 
 ### Reachability is a verdict on the code path, not on severity
 
-Do NOT suppress or downgrade a known CVE because its vulnerable code path is
-not reached. Report it with its verdict, set `advisory_cvss` from the
-advisory, put what the analysis proved in `reachability_evidence`, and use
-`assumptions` for anything softer. If you *can* actually trigger the
-vulnerable path or chain it into a dynamic exploit, additionally report that
-as a normal dynamic finding with `create_vulnerability_report` (the standalone
-CVE stays in its own `create_dependency_report`).
+Do NOT suppress a known CVE because its vulnerable code path is not reached.
+Report it with its verdict, set `advisory_cvss` from the advisory, put what the
+analysis proved in `reachability_evidence`, and use `assumptions` for anything
+softer. In black-box testing (no source code; the package was seen in a served
+bundle, a version banner or a leaked manifest) use `undetermined` and cite what
+you observed.
+
+### Proving a CVE
+
+Attempt exploitation only when the vulnerable function is plausibly reachable
+from an in-scope entry point: a `reachable` trace, or the affected feature is
+visibly exposed (the vulnerable parser takes uploads, the JWT library verifies
+the session token). Test only in-scope hosts, never a third-party CDN that
+serves the library. Use a safe, non-destructive check: a version or behavior
+oracle, a reflection, a read-only file, an out-of-band callback. Never test
+denial-of-service, ReDoS or resource-exhaustion CVEs. Stop after about three
+requests or variants per CVE. When it works, file the proof with
+`create_vulnerability_report` (same `cve`, its CVSS vector and rationale): that
+finding carries the real rating and is linked to the dependency record, which
+stays as the inventory entry with the upgrade path. When it does not, note the
+attempt in `assumptions`.
 
 ## Reporting
 
@@ -256,20 +273,16 @@ findings and rejects empty PoC fields):
   installed/affected version, fixed version, lockfile path, and the relevant
   trivy output excerpt.
 - **Always set `advisory_cvss` to the published advisory base score (0.0–10.0).**
-  It is the published reference, and it rates the finding whenever you give no
-  contextual breakdown: read it off the advisory (`CVSS` in trivy output, or the
-  NVD/GHSA page) and pass the real value. The tool rejects a call that omits it,
-  because guessing a score both inflates low CVEs and deflates critical ones.
+  It is shown as the published reference: read it off the advisory (`CVSS` in
+  trivy output, or the NVD/GHSA page) and pass the real value. The tool rejects
+  a call that omits it.
 - Set `cwe` to the most specific `CWE-NNN` when the advisory names one.
-- Do NOT cap severity at LOW just because there is no dynamic reproduction — use
-  the advisory score.
 - Set `reachability` + `reachability_evidence` from the usage analysis above —
   the tool rejects a report without a verdict or without evidence; use
   `assumptions` for anything softer (confidence, caveats, analysis limits).
-- **Always set `contextual_cvss_breakdown` + `contextual_cvss_reasoning`.** Every
-  dependency finding carries a contextual rating of the CVE in this codebase
-  (see below). Start from the published metrics and change only what your
-  evidence proves.
+- `contextual_cvss_breakdown` + `contextual_cvss_reasoning` are optional: send
+  them when a source-to-sink trace gives you something to rate (see below). They
+  are shown as the potential rating and never set the severity.
 - Set every other field the report accepts when the information exists:
   `package`, `ecosystem`, `installed_version`, `fixed_version`, `manifest_path`,
   `introduced_by` for a transitive package, `dependency_path`, `cwe`,
@@ -279,13 +292,13 @@ findings and rejects empty PoC fields):
 ### Contextual CVSS
 
 The published score rates the CVE in the abstract. `contextual_cvss_breakdown`
-rates it **here**, in this codebase, and every dependency report must carry
-one. It is the same 8-metric CVSS v3.1 object as a
+rates its potential **here**, in this codebase, for prioritization. It is the
+same 8-metric CVSS v3.1 object as a
 normal finding's `cvss_breakdown` (`attack_vector`, `attack_complexity`,
 `privileges_required`, `user_interaction`, `scope`, `confidentiality`,
 `integrity`, `availability`). You never pass a score: the contextual score and
-vector are computed from the breakdown, and when you provide one it determines
-the finding's severity. `advisory_cvss` stays the published reference.
+vector are computed from the breakdown and shown as the potential rating.
+`advisory_cvss` stays the published reference.
 
 Start from the advisory's own published metrics and change only what your
 evidence proves is different in this codebase:
@@ -309,12 +322,8 @@ come from what the source requires; `attack_complexity` comes from the
 preconditions the hops enforce; `confidentiality`, `integrity`, and
 `availability` come from the data and privileges available at the sink.
 
-When you have no source-to-sink trace, still rate the finding: copy the
-published metrics, change only the metrics the usage level itself proves, and
-say so in the reasoning. For example, for a `not_applicable` package that the
-build still ships, keep the published metrics and lower `confidentiality`,
-`integrity`, and `availability` to `N`, because no code path reaches the
-vulnerable symbol. Never invent a hop you did not read.
+When you have no source-to-sink trace, skip the breakdown. Never invent a hop
+you did not read.
 
 `contextual_cvss_reasoning` is required with the breakdown. Write two to four
 sentences that another engineer can check without opening the repository. Name
@@ -342,14 +351,13 @@ hallucinate a CVE id.
   `create_dependency_report`.
 - Do not report a finding without a verified CVE id.
 - Do not batch multiple CVEs into one report.
-- Do not omit `advisory_cvss` — the tool rejects it, and it rates every finding
-  that carries no contextual breakdown.
+- Do not omit `advisory_cvss` — the tool rejects it.
 - Do not silently drop a known CVE because it lacks a dynamic PoC — that is the
   exact failure this skill prevents.
-- Do not downgrade advisory severity for lack of dynamic reproduction.
+- Do not skip filing a CVE because it is "only informational": every matched
+  CVE is filed.
+- Do not actively test denial-of-service, ReDoS or resource-exhaustion CVEs.
 - Do not claim a `reachability` verdict the evidence does not prove, and do
   not file a CVE whose analysis you did not finish — report the gap instead.
-- Do not send a report without `contextual_cvss_breakdown` and
-  `contextual_cvss_reasoning` — the reader rates and ranks the finding with them.
 - Do not use the contextual breakdown to quietly de-rate a CVE you could not
   analyze. State the limit of the analysis in the reasoning instead.

@@ -396,9 +396,11 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
     metadata.extend(cvss_ratings(report))
     advisory_cvss = dep_meta.get("advisory_cvss")
     if advisory_cvss is not None and advisory_cvss != cvss:
-        metadata.append(("Advisory CVSS", advisory_cvss))
+        metadata.append(("Advisory CVSS (reference, not demonstrated)", advisory_cvss))
     if dep_meta.get("contextual_cvss_vector"):
-        metadata.append(("Contextual CVSS Vector", dep_meta["contextual_cvss_vector"]))
+        metadata.append(("Potential CVSS Vector", dep_meta["contextual_cvss_vector"]))
+    if proven := dep_meta.get("demonstrated_by"):
+        metadata.append(("Exploitation Demonstrated In", ", ".join(map(str, proven))))
     if owasp := owasp_label(map_finding(report)["owasp_top10_2021"]):
         metadata.append(("OWASP Top 10 (2021)", owasp))
     if report.get("confidence"):
@@ -453,7 +455,7 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
         lines.append("")
 
     if dep_meta.get("contextual_cvss_reasoning"):
-        lines.append("## Contextual CVSS\n")
+        lines.append("## Potential CVSS\n")
         lines.append(str(dep_meta["contextual_cvss_reasoning"]))
         lines.append("")
 

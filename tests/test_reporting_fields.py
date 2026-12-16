@@ -13,6 +13,7 @@ from agents.tool_context import ToolContext
 from strix.report.cvss_rating import set_cvss_version
 from strix.report.dedupe import (
     _check_dependency_duplicate,
+    _identity_conflict,
     _prepare_report_for_comparison,
     check_duplicate,
 )
@@ -430,7 +431,9 @@ async def test_dependency_report_sets_class_and_metadata(report_state: ReportSta
     report = report_state.vulnerability_reports[0]
     assert report["finding_class"] == "dependency_cve"
     assert report["cve"] == "CVE-2021-23337"
-    assert report["severity"] == "high"
+    # A matching version proves no vulnerability: informational, no own score.
+    assert report["severity"] == "info"
+    assert report.get("cvss") is None
     assert report["evidence"].startswith(
         "**Advisory evidence:** `CVE-2021-23337` applies to `lodash` "
         "at installed version `4.17.20`. The advisory is fixed in `4.17.21`."
@@ -713,7 +716,7 @@ async def test_dependency_report_with_no_contextual_impact_is_info(
     assert result["severity"] == "info"
     report = report_state.vulnerability_reports[0]
     assert report["severity"] == "info"
-    assert report["cvss"] == 0.0
+    assert report.get("cvss") is None
 
 
 async def test_dependency_report_records_reachability(report_state: ReportState) -> None:
@@ -748,9 +751,8 @@ async def test_dependency_report_records_reachability(report_state: ReportState)
         == "src/render.ts:14 calls `_.template()`."
     )
     assert "**Usage analysis:**" in report["evidence"]
-    # The level must never influence the rating — that comes from the contextual
-    # breakdown, or from advisory_cvss when no breakdown applies.
-    assert report["severity"] == "high"
+    # Reachable code is not a demonstrated exploit: still informational.
+    assert report["severity"] == "info"
 
 
 async def test_dependency_report_rejects_reachability_without_evidence(
@@ -1478,14 +1480,13 @@ async def test_dependency_report_computes_contextual_cvss(
     assert metadata["contextual_cvss_vector"] == ("CVSS:3.1/AV:L/AC:H/PR:H/UI:N/S:U/C:L/I:L/A:N")
     assert metadata["contextual_cvss_score"] == pytest.approx(3.0, abs=0.05)
     assert metadata["contextual_cvss_reasoning"] == "Only scripts/import.py reaches the sink."
-    # The contextual rating determines the finding's score/severity, exactly
-    # like a normal finding's cvss_breakdown.
-    assert report["cvss"] == metadata["contextual_cvss_score"]
-    assert report["severity"] == "low"
+    # The contextual rating is the potential rating only; it never rates the finding.
+    assert report.get("cvss") is None
+    assert report["severity"] == "info"
 
 
 @pytest.mark.asyncio
-async def test_dependency_report_requires_contextual_breakdown(
+async def test_dependency_report_takes_no_contextual_breakdown_in_black_box(
     report_state: ReportState,
 ) -> None:
     result = await _do_create_dependency(
@@ -1505,12 +1506,13 @@ async def test_dependency_report_requires_contextual_breakdown(
         cwe="CWE-94",
         fix_effort="trivial",
         manifest_path="package-lock.json",
-        reachability="not_reachable",
-        reachability_evidence=_DEP_EVIDENCE,
+        reachability="undetermined",
+        reachability_evidence="retire.js matched lodash 4.17.20 in /main.js.",
     )
-    assert result["success"] is False
-    assert any("contextual_cvss_breakdown is required" in error for error in result["errors"])
-    assert report_state.vulnerability_reports == []
+    assert result["success"] is True, result
+    report = report_state.vulnerability_reports[0]
+    assert report["severity"] == "info"
+    assert "contextual_cvss_score" not in report["dependency_metadata"]
 
 
 @pytest.mark.asyncio
@@ -2073,9 +2075,8 @@ def test_update_re_rates_a_dependency_finding_through_its_contextual_cvss(
     )
 
     assert result["success"] is True
-    assert result["severity"] == "critical"
-    assert dependency_report["severity"] == "critical"
-    assert dependency_report["cvss"] == 9.8
+    # The revised breakdown is the potential rating; the severity stays as filed.
+    assert dependency_report["severity"] == "medium"
     assert "cvss_breakdown" not in dependency_report
     assert "contextual_cvss_reasoning" not in dependency_report
     metadata = dependency_report["dependency_metadata"]
@@ -2089,8 +2090,7 @@ def test_update_re_rates_a_dependency_finding_through_its_contextual_cvss(
     assert metadata["contextual_cvss_reasoning"].startswith("routes/upload.ts:88")
     assert dependency_report["finding_class"] == "dependency_cve"
     history = dependency_report["update_history"]
-    assert history[-1]["previous_severity"] == "medium"
-    assert set(history[-1]["fields"]) == {"cvss", "dependency_metadata", "severity"}
+    assert set(history[-1]["fields"]) == {"dependency_metadata"}
 
 
 def test_update_wants_the_reasoning_behind_a_dependency_re_rating(
@@ -2636,3 +2636,110 @@ async def test_dependency_findings_get_an_upgrade_recommendation(
     )
     assert result["success"], result
     assert report_state.vulnerability_reports[0]["remediation_summary"] == expected
+
+
+async def test_a_proven_dependency_cve_is_linked_from_its_informational_record(
+    report_state: ReportState,
+) -> None:
+    dependency_report = _seed_dependency_report(report_state)
+    dependency_report["cve"] = "CVE-2025-30352"
+
+    result = await _create_with(
+        report_state, title="Exploited CVE-2025-30352", cve="CVE-2025-30352"
+    )
+
+    assert result["success"] is True, result
+    assert result["related_dependency_ids"] == [dependency_report["id"]]
+    assert dependency_report["dependency_metadata"]["demonstrated_by"] == [result["report_id"]]
+    assert dependency_report["dependency_metadata"]["package_name"] == "directus"
+
+
+def test_a_dynamic_finding_is_never_a_duplicate_of_a_dependency_record() -> None:
+    dynamic = {"cve": "CVE-2025-30352", "endpoint": "/upload"}
+    dependency = {"cve": "CVE-2025-30352", "dependency_metadata": {"package_name": "x"}}
+    assert _identity_conflict(dynamic, dependency, location=False) == (
+        "different finding class: dynamic vs dependency_cve"
+    )
+    assert _identity_conflict(dependency, dict(dependency), location=False) is None
+
+
+@pytest.mark.usefixtures("report_state")
+async def test_undetermined_reachability_is_only_for_black_box() -> None:
+    result = await _do_create_dependency(
+        title="CVE-2021-23337 in lodash 4.17.20",
+        description="Command injection via template.",
+        target="repo/package.json",
+        cve="CVE-2021-23337",
+        package_name="lodash",
+        installed_version="4.17.20",
+        impact="Arbitrary command execution.",
+        remediation_steps="Upgrade to 4.17.21.",
+        assumptions="Source available.",
+        package_ecosystem="npm",
+        advisory_cvss=7.2,
+        technical_analysis=None,
+        manifest_path="package-lock.json",
+        fixed_version="4.17.21",
+        cwe=None,
+        fix_effort="trivial",
+        reachability="undetermined",
+        reachability_evidence="Not traced.",
+        code_locations=[
+            {"file": "package-lock.json", "start_line": 3, "end_line": 3, "snippet": "lodash"}
+        ],
+    )
+    assert result["success"] is False
+    assert any("'undetermined' is only for black-box" in e for e in result["errors"])
+
+
+async def test_an_exploit_filed_first_is_linked_when_the_dependency_record_follows(
+    report_state: ReportState,
+) -> None:
+    proof = await _create_with(report_state, title="Exploited lodash", cve="CVE-2021-23337")
+    assert proof["success"] is True, proof
+
+    result = await _do_create_dependency(
+        title="CVE-2021-23337 in lodash 4.17.20",
+        description="Command injection via template.",
+        target="https://app.example.com",
+        cve="CVE-2021-23337",
+        package_name="lodash",
+        installed_version="4.17.20",
+        impact="Arbitrary command execution.",
+        remediation_steps="Upgrade to 4.17.21.",
+        assumptions="Version read from the served bundle.",
+        package_ecosystem="npm",
+        advisory_cvss=7.2,
+        technical_analysis=None,
+        manifest_path="package-lock.json",
+        fixed_version="4.17.21",
+        cwe=None,
+        fix_effort="trivial",
+        reachability="undetermined",
+        reachability_evidence="Seen in /main.js banner lodash 4.17.20; no source code.",
+        code_locations=None,
+    )
+
+    assert result["success"] is True, result
+    assert result["severity"] == "info"
+    assert result["demonstrated_by"] == [proof["report_id"]]
+
+
+async def test_a_failed_back_link_never_fails_a_stored_finding(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _broken(*_args: object, **_kwargs: object) -> list[str]:
+        raise RuntimeError("legacy metadata")
+
+    monkeypatch.setattr(reporting_tool, "_link_dependency_records", _broken)
+    result = await _create_with(report_state, cve="CVE-2021-23337")
+
+    assert result["success"] is True, result
+    assert "related_dependency_ids" not in result
+    assert len(report_state.vulnerability_reports) == 1
+
+
+def test_contextual_reasoning_without_a_breakdown_is_rejected() -> None:
+    errors = reporting_tool._validate_contextual_cvss(None, "It is reachable.")
+    assert errors
+    assert reporting_tool._validate_contextual_cvss(None, None) == []

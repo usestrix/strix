@@ -709,13 +709,14 @@ def _rate_dependency_revision(
     matched: dict[str, Any],
     changes: dict[str, Any],
 ) -> dict[str, Any] | None:
-    """Turn a replacement ``cvss_breakdown`` into the contextual rating of a dependency.
+    """Turn a replacement ``cvss_breakdown`` into the potential rating of a dependency.
 
-    A dependency record keeps its rating as ``cvss``/``severity`` plus the
-    contextual breakdown, vector and reasoning inside ``dependency_metadata``.
-    The package identity in that metadata is copied over untouched. A new
-    breakdown needs its own reasoning. The reasoning alone can be corrected
-    when the record already carries the breakdown it explains.
+    A dependency record stays informational; its optional potential rating
+    (breakdown, vector, reasoning) lives inside ``dependency_metadata`` and
+    never sets ``cvss``/``severity``. The package identity in that metadata is
+    copied over untouched. A new breakdown needs its own reasoning. The
+    reasoning alone can be corrected when the record already carries the
+    breakdown it explains.
     """
     breakdown = changes.pop("cvss_breakdown", None)
     reasoning = changes.pop("contextual_cvss_reasoning", None)
@@ -728,8 +729,8 @@ def _rate_dependency_revision(
             "success": False,
             "error": "Validation failed",
             "errors": [
-                "cvss_breakdown is required: this dependency finding carries no "
-                "contextual rating yet, so contextual_cvss_reasoning has nothing to explain"
+                "cvss_breakdown is required: this dependency finding carries no potential "
+                "rating yet; pass cvss_breakdown together with contextual_cvss_reasoning"
             ],
             "report_id": report_id,
         }
@@ -746,10 +747,8 @@ def _rate_dependency_revision(
         }
 
     if breakdown is not None:
-        score, severity, vector = _calculate_cvss(breakdown)
-        # The contextual 3.1 rating is the dependency finding's rating.
-        changes["cvss"] = score
-        changes["severity"] = severity
+        # The potential rating stays metadata; the finding remains informational.
+        score, _, vector = _calculate_cvss(breakdown)
         metadata["contextual_cvss_breakdown"] = breakdown
         metadata["contextual_cvss_score"] = score
         metadata["contextual_cvss_vector"] = vector
@@ -768,8 +767,8 @@ def _fit_revision_to_class(
     A finding keeps its class and the metadata that belongs to it. Writing an
     exploit onto a dependency record would leave it carrying a package pin next
     to a request against an endpoint, so the proof belongs in its own dynamic
-    finding instead. A dependency finding is still re-rated, through the
-    contextual CVSS it was filed with.
+    finding instead. A dependency finding stays informational; only its
+    optional potential (contextual) rating can be revised.
     """
     matched = next(
         (r for r in report_state.get_existing_vulnerabilities() if r.get("id") == report_id),
@@ -1418,7 +1417,73 @@ async def _do_create(
         hint = _grants_hint(cwe, title, normalized_grants)
         if hint:
             created["grants_hint"] = hint
+        linked = _link_dependency_records_safely(report_state, report_id, cve, agent_id, agent_name)
+        if linked:
+            created["related_dependency_ids"] = linked
         return created
+
+
+def _dynamic_findings_for_cve(report_state: ReportState, cve: str | None) -> list[str]:
+    wanted = (cve or "").strip().upper()
+    if not wanted:
+        return []
+    return [
+        str(record["id"])
+        for record in report_state.get_existing_vulnerabilities()
+        if _finding_class_of(record) == "dynamic"
+        and str(record.get("cve") or "").strip().upper() == wanted
+    ]
+
+
+def _link_dependency_records_safely(
+    report_state: ReportState,
+    report_id: str,
+    cve: str | None,
+    agent_id: str | None,
+    agent_name: str | None,
+) -> list[str]:
+    try:
+        return _link_dependency_records(report_state, report_id, cve, agent_id, agent_name)
+    except Exception:
+        # The finding is stored; a failed back-link must not make the agent refile it.
+        logger.exception("could not link dependency records to %s", report_id)
+        return []
+
+
+def _link_dependency_records(
+    report_state: ReportState,
+    report_id: str,
+    cve: str | None,
+    agent_id: Any,
+    agent_name: Any,
+) -> list[str]:
+    """Point informational dependency records of this CVE at the finding that proves it.
+
+    The dependency record keeps the package, version and upgrade path; the new
+    dynamic finding carries the exploit and the real rating.
+    """
+    wanted = (cve or "").strip().upper()
+    if not wanted:
+        return []
+    linked: list[str] = []
+    for record in report_state.get_existing_vulnerabilities():
+        if _finding_class_of(record) != "dependency_cve":
+            continue
+        if str(record.get("cve") or "").strip().upper() != wanted:
+            continue
+        metadata = dict(record.get("dependency_metadata") or {})
+        proven = [i for i in metadata.get("demonstrated_by") or [] if isinstance(i, str)]
+        if report_id not in proven:
+            metadata["demonstrated_by"] = [*proven, report_id]
+            report_state.update_vulnerability_report(
+                record["id"],
+                {"dependency_metadata": metadata},
+                update_reason=f"Exploitation demonstrated in finding {report_id}",
+                updated_by_agent_id=agent_id if isinstance(agent_id, str) else None,
+                updated_by_agent_name=agent_name if isinstance(agent_name, str) else None,
+            )
+        linked.append(str(record["id"]))
+    return linked
 
 
 def _caller_identity(ctx: RunContextWrapper) -> tuple[str | None, str | None]:
@@ -2054,9 +2119,9 @@ async def update_vulnerability_report(
       severity are recalculated from it, and it needs a full
       ``cvss_rationale`` with it. Pass ``cvss_rationale`` alone to correct
       only the reasons for the vector already on file. On a
-      dependency finding it replaces the contextual rating and needs
-      ``contextual_cvss_reasoning`` with it. Pass the reasoning alone to
-      correct only the explanation of the rating already on file.
+      dependency finding it replaces the potential rating (the finding stays
+      informational) and needs ``contextual_cvss_reasoning`` with it. Pass
+      the reasoning alone to correct only the explanation on file.
     - A dependency finding never carries ``endpoint``, ``method`` or a PoC.
       File a proven exploit of the package as its own report.
     - A field that only explains another field is dropped when the field
@@ -2222,25 +2287,10 @@ async def delete_vulnerability_report(
     return json.dumps(result, ensure_ascii=False, default=str)
 
 
-_DEP_SEVERITY_FROM_CVSS = {
-    (9.0, 10.0): "critical",
-    (7.0, 9.0): "high",
-    (4.0, 7.0): "medium",
-    (0.0, 4.0): "low",
-}
+# Unproven dependency CVEs are informational; the advisory score is reference only.
+DEPENDENCY_SEVERITY = "info"
 
-
-def _dependency_severity(advisory_cvss: float | None) -> tuple[float, str]:
-    if advisory_cvss is None:
-        return 0.0, "info"
-    score = max(0.0, min(10.0, advisory_cvss))
-    for (lo, hi), label in _DEP_SEVERITY_FROM_CVSS.items():
-        if lo <= score < hi or (hi == 10.0 and score == 10.0):
-            return score, label
-    return score, "none"
-
-
-_VALID_REACHABILITY = frozenset({"reachable", "not_reachable", "not_applicable"})
+_VALID_REACHABILITY = frozenset({"reachable", "not_reachable", "not_applicable", "undetermined"})
 
 
 def _validate_manifest_path(manifest_path: str | None) -> str | None:
@@ -2271,25 +2321,23 @@ def _validate_contextual_cvss(
 ) -> list[str]:
     errors: list[str] = []
     if not breakdown:
-        errors.append(
-            "contextual_cvss_breakdown is required: rate the CVE in this codebase with "
-            "all 8 CVSS v3.1 metrics (attack_vector, attack_complexity, "
-            "privileges_required, user_interaction, scope, confidentiality, integrity, "
-            "availability). When your trace does not change the published rating, repeat "
-            "the advisory's own metrics and adjust only what the usage level proves - a "
-            "package the code never imports is normally N on all three impact metrics."
-        )
-    else:
-        for name, valid in _CVSS_VALID.items():
-            value = breakdown.get(name)
-            if value not in valid:
-                errors.append(
-                    f"Invalid contextual_cvss_breakdown {name}: {value}. Must be one of: {valid}"
-                )
+        # Optional: an unproven dependency CVE is informational either way.
+        if (reasoning or "").strip():
+            errors.append(
+                "contextual_cvss_reasoning explains a contextual_cvss_breakdown: pass both, "
+                "or neither"
+            )
+        return errors
+    for name, valid in _CVSS_VALID.items():
+        value = breakdown.get(name)
+        if value not in valid:
+            errors.append(
+                f"Invalid contextual_cvss_breakdown {name}: {value}. Must be one of: {valid}"
+            )
     if not (reasoning or "").strip():
         errors.append(
-            "contextual_cvss_reasoning is required: state what you observed in this "
-            "codebase that justifies the contextual rating. A contextual score with "
+            "contextual_cvss_reasoning is required with contextual_cvss_breakdown: state "
+            "what you observed that justifies the potential rating. A contextual score with "
             "no reasoning is not shown."
         )
     return errors
@@ -2299,9 +2347,9 @@ def _validate_advisory_cvss(advisory_cvss: float | None) -> str | None:
     if advisory_cvss is None:
         return (
             "advisory_cvss is required: read the published advisory base score "
-            "(0.0-10.0) off the advisory (trivy CVSS / NVD / GHSA). It is the "
-            "published reference the finding is rated against — do not omit it "
-            "or the finding cannot be rated."
+            "(0.0-10.0) off the advisory (trivy CVSS / NVD / GHSA). It is shown as "
+            "the published reference next to the informational finding - do not omit "
+            "or guess it."
         )
     if not 0.0 <= advisory_cvss <= 10.0:
         return f"advisory_cvss must be between 0.0 and 10.0, got {advisory_cvss}"
@@ -2309,21 +2357,19 @@ def _validate_advisory_cvss(advisory_cvss: float | None) -> str | None:
 
 
 def _resolve_dependency_rating(
-    advisory_cvss: float | None,
     contextual_cvss_breakdown: dict[str, str] | None,
-) -> tuple[float | None, str, float | None, str | None]:
-    """Rate the finding.
+) -> tuple[float | None, str | None]:
+    """The optional potential (contextual) score and vector of a dependency CVE.
 
-    A contextual breakdown works exactly like a normal finding's
-    ``cvss_breakdown``: the agent supplies the 8 metrics as observed in this
-    codebase and the score/vector are computed from them. When provided it
-    rates the finding; the advisory score stays as the published reference.
+    A dependency finding is informational: a matching version proves no
+    vulnerability. Neither this rating nor the advisory score rates it; both
+    stay as reference. A demonstrated exploit is filed as its own finding with
+    ``create_vulnerability_report``, which carries the real rating.
     """
-    if contextual_cvss_breakdown:
-        score, severity, vector = _calculate_cvss(contextual_cvss_breakdown)
-        return score, severity, score, vector
-    score, severity = _dependency_severity(advisory_cvss)
-    return score, severity, None, None
+    if not contextual_cvss_breakdown:
+        return None, None
+    score, _, vector = _calculate_cvss(contextual_cvss_breakdown)
+    return score, vector
 
 
 def _build_dependency_metadata(
@@ -2388,6 +2434,9 @@ _REACHABILITY_EVIDENCE_LABELS = {
     "not_applicable": (
         "the advisory does not apply here: the vulnerable package is not loaded, "
         "or the installed copy is not affected"
+    ),
+    "undetermined": (
+        "black-box: no source to trace; the package was observed from outside the application"
     ),
 }
 
@@ -2507,12 +2556,18 @@ async def _do_create_dependency(  # noqa: PLR0912, PLR0915
     reachability = (reachability or "").strip().lower()
     if not reachability:
         errors.append(
-            "reachability is required: 'reachable', 'not_reachable' or 'not_applicable'. "
-            "There is no 'unknown': finish the usage analysis for this CVE before filing it."
+            "reachability is required: 'reachable', 'not_reachable' or 'not_applicable', or "
+            "'undetermined' in black-box testing where there is no source to trace. With "
+            "source code there is no 'unknown': finish the usage analysis before filing."
         )
     elif reachability not in _VALID_REACHABILITY:
         errors.append(
             f"Invalid reachability: {reachability!r}. Must be one of: {sorted(_VALID_REACHABILITY)}"
+        )
+    elif reachability == "undetermined" and parsed_locations:
+        errors.append(
+            "reachability 'undetermined' is only for black-box findings without source code; "
+            "with code_locations, finish the usage analysis and give its verdict."
         )
     elif not (reachability_evidence or "").strip():
         errors.append(
@@ -2531,10 +2586,9 @@ async def _do_create_dependency(  # noqa: PLR0912, PLR0915
     if errors:
         return {"success": False, "error": "Validation failed", "errors": errors}
 
+    severity = DEPENDENCY_SEVERITY
     try:
-        cvss_score, severity, contextual_score, contextual_vector = _resolve_dependency_rating(
-            advisory_cvss, contextual_cvss_breakdown
-        )
+        contextual_score, contextual_vector = _resolve_dependency_rating(contextual_cvss_breakdown)
     except ValueError as exc:
         return {"success": False, "error": "Validation failed", "errors": [str(exc)]}
     dependency_metadata = _build_dependency_metadata(
@@ -2598,6 +2652,11 @@ async def _do_create_dependency(  # noqa: PLR0912, PLR0915
                 "reason": dedupe.get("reason", ""),
             }
 
+        # The exploit may have been filed first; link the inventory record to it.
+        proven = _dynamic_findings_for_cve(report_state, parsed_cve)
+        if proven:
+            dependency_metadata["demonstrated_by"] = proven
+
         report_id = report_state.add_vulnerability_report(
             title=title,
             description=description,
@@ -2613,7 +2672,7 @@ async def _do_create_dependency(  # noqa: PLR0912, PLR0915
             evidence=evidence,
             assumptions=assumptions,
             fix_effort=fix_effort,
-            cvss=cvss_score if advisory_cvss is not None else None,
+            cvss=None,
             cve=parsed_cve,
             cwe=cwe,
             code_locations=parsed_locations,
@@ -2640,13 +2699,16 @@ async def _do_create_dependency(  # noqa: PLR0912, PLR0915
             package_name,
             severity,
         )
-        return {
+        created_dependency: dict[str, Any] = {
             "success": True,
             "message": f"Dependency finding '{title}' created successfully",
             "report_id": report_id,
             "severity": severity,
             "cve": parsed_cve,
         }
+        if proven:
+            created_dependency["demonstrated_by"] = proven
+        return created_dependency
 
 
 @function_tool(timeout=180, strict_mode=False)
@@ -2682,10 +2744,26 @@ async def create_dependency_report(
 
     Use this instead of ``create_vulnerability_report`` when the finding
     is a **known-CVE supply-chain issue**: a vulnerable third-party
-    package/version identified from a lockfile, manifest, or SBOM. Unlike
-    a dynamic finding, you do NOT need to trigger the vulnerability with a
-    live PoC — a verified advisory + the affected installed version is the
-    evidence.
+    package/version identified from a lockfile, manifest, SBOM, or from
+    outside (a served bundle, a version banner, a leaked manifest).
+
+    **It is filed as informational.** A matching version proves exposure,
+    not a vulnerability, so the finding gets severity ``info`` and no score of
+    its own; ``advisory_cvss`` is shown as the published reference. File every
+    matched CVE anyway: the record carries the package, the version and the
+    upgrade path.
+
+    **Proving it.** Attempt exploitation only when the vulnerable function is
+    plausibly reachable from an in-scope entry point (a code trace, or the
+    affected feature is visibly exposed), and only against in-scope hosts,
+    never a third-party CDN that serves the library. Use a safe,
+    non-destructive check: a version or behavior oracle, a reflection, a
+    read-only file, an out-of-band callback. Never test denial-of-service,
+    ReDoS or resource-exhaustion CVEs. Stop after about three requests or
+    variants per CVE. If it works, file the proof with
+    ``create_vulnerability_report`` (same ``cve``, with its CVSS vector and
+    rationale): that finding carries the real rating and is linked to this
+    record. If it does not, note the attempt in ``assumptions``.
 
     **When to file**:
 
@@ -2722,10 +2800,11 @@ async def create_dependency_report(
       or unaffected build, or the flaw is specific to a platform this code
       does not run on.
 
-    Severity comes from ``contextual_cvss_breakdown`` when you provide one
-    (computed exactly like a normal finding's ``cvss_breakdown``), otherwise
-    from ``advisory_cvss``. The reachability level alone never changes the
-    rating, only prioritization.
+    ``contextual_cvss_breakdown`` is optional and recorded as the potential
+    rating for prioritization; neither it nor ``advisory_cvss`` changes the
+    informational severity. In black-box testing, where there is no source
+    to trace, use reachability ``undetermined`` and cite what you observed
+    (the bundle URL, the version banner, the scanner output) as evidence.
 
     **Formatting**: use markdown in text fields (``**bold**``, ``inline
     code`` for package/version identifiers, fenced code blocks for
@@ -2749,9 +2828,9 @@ async def create_dependency_report(
         cwe: ``CWE-NNN`` (most specific) if certain, else omit.
         advisory_cvss: **Required.** Published advisory base score
             (0.0-10.0) — read it off the advisory (trivy CVSS / NVD / GHSA).
-            It is the published reference the finding is rated against and
-            rates the finding whenever you give no contextual breakdown, so
-            it must be the real published value; do not guess or omit it.
+            It is shown as the published reference (the finding itself is
+            informational), so it must be the real published value; do not
+            guess or omit it.
         technical_analysis: Optional deeper mechanism/root-cause detail.
         fix_effort: One of ``trivial`` / ``low`` / ``medium`` / ``high``
             (dependency upgrades are usually ``trivial``/``low``).
@@ -2772,8 +2851,10 @@ async def create_dependency_report(
             repository root. This binds the finding to its exact file so
             remediation can target the right repository.
         reachability: **Required.** The verdict of the usage analysis for
-            this CVE — ``reachable`` / ``not_reachable`` / ``not_applicable``.
-            Claim only what the evidence proves; there is no ``unknown``,
+            this CVE — ``reachable`` / ``not_reachable`` / ``not_applicable``,
+            or ``undetermined`` in black-box testing without source code (not
+            allowed together with ``code_locations``). Claim only what the
+            evidence proves; with source code there is no ``unknown``,
             finish the analysis before filing.
         reachability_evidence: **Required.** The concrete proof for the
             verdict: repo-relative ``file:line`` of the import and of the
@@ -2806,8 +2887,8 @@ async def create_dependency_report(
             carries ``fix_after``. Same bar as a normal finding: security
             closure, bypass review, preserved behavior, and how each was
             checked.
-        contextual_cvss_breakdown: **Required.** Full CVSS v3.1 rating of this
-            CVE **in this codebase** — the same 8-metric object as
+        contextual_cvss_breakdown: Optional potential rating: full CVSS v3.1
+            rating of this CVE **in this codebase** — the same 8-metric object as
             ``create_vulnerability_report``'s ``cvss_breakdown``:
             ``attack_vector`` (N/A/L/P), ``attack_complexity`` (L/H),
             ``privileges_required`` (N/L/H), ``user_interaction`` (N/R),
@@ -2822,15 +2903,11 @@ async def create_dependency_report(
             ``user_interaction`` from what the entry point actually
             requires, ``attack_complexity`` from the preconditions the
             hops enforce, and the impact metrics from the data and
-            privileges reachable at the sink. When provided, this rating
-            determines the finding's severity; ``advisory_cvss`` stays as
-            the published reference. Send it on every report: when the
-            trace does not change the published rating, or when you could
-            not complete the trace, repeat the advisory's own metrics and
-            adjust only what the usage level itself proves (a package the
-            code never imports is normally ``N`` on all three impact
-            metrics), then say so in the reasoning.
-        contextual_cvss_reasoning: **Required.** Two to four detailed
+            privileges reachable at the sink. It is shown as the potential
+            rating for prioritization and never sets the finding's severity.
+            Send it when a source-to-sink trace gives you something to rate;
+            skip it in black-box testing.
+        contextual_cvss_reasoning: Required with ``contextual_cvss_breakdown``. Two to four detailed
             sentences that a reviewer can verify without opening the repo:
             how the application uses the package, which call sites or
             configuration you inspected (repo-relative ``file:line``),

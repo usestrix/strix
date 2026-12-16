@@ -182,6 +182,7 @@ export interface RunSeverityCounts {
   high: number;
   medium: number;
   low: number;
+  info?: number;
 }
 
 export interface RunListEntry {

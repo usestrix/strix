@@ -63,6 +63,9 @@ _BORDER = colors.HexColor("#e5e5e5")
 _LIGHT_BG = colors.HexColor("#f7f7f7")
 
 _SEVERITY_ORDER = ("critical", "high", "medium", "low")
+# The summary grid also counts informational findings (e.g. unproven dependency CVEs).
+_GRID_ORDER = (*_SEVERITY_ORDER, "info")
+_INFO_COLOR = colors.HexColor("#6b7280")
 _SEVERITY_COLORS = {
     "critical": colors.HexColor("#dc2626"),
     "high": colors.HexColor("#ea580c"),
@@ -312,10 +315,10 @@ def _severity_badge(styles: dict[str, ParagraphStyle], severity: Any) -> Table:
 
 
 def _severity_grid(styles: dict[str, ParagraphStyle], counts: dict[str, int]) -> Table:
-    """The four-card severity grid from the executive summary."""
+    """The severity grid from the executive summary, informational findings last."""
     cells: list[list[Flowable]] = []
-    for name in _SEVERITY_ORDER:
-        color = _SEVERITY_COLORS[name]
+    for name in _GRID_ORDER:
+        color = _SEVERITY_COLORS.get(name, _INFO_COLOR)
         count_style = ParagraphStyle(f"Count{name}", parent=styles["count"], textColor=color)
         cells.append(
             [
@@ -323,16 +326,18 @@ def _severity_grid(styles: dict[str, ParagraphStyle], counts: dict[str, int]) ->
                 Paragraph(name.upper(), styles["count_label"]),
             ]
         )
-    col = (_PAGE_W - 40 * mm) / 4
-    table = Table([cells], colWidths=[col] * 4)
+    col = (_PAGE_W - 40 * mm) / len(_GRID_ORDER)
+    table = Table([cells], colWidths=[col] * len(_GRID_ORDER))
     style = [
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 16),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 16),
         ("GRID", (0, 0), (-1, -1), 0.5, _BORDER),
     ]
-    for index, name in enumerate(_SEVERITY_ORDER):
-        style.append(("LINEABOVE", (index, 0), (index, 0), 3, _SEVERITY_COLORS[name]))
+    for index, name in enumerate(_GRID_ORDER):
+        style.append(
+            ("LINEABOVE", (index, 0), (index, 0), 3, _SEVERITY_COLORS.get(name, _INFO_COLOR))
+        )
     table.setStyle(TableStyle(style))
     return table
 

@@ -404,6 +404,12 @@ def _normalized_endpoint(report: dict[str, Any]) -> str:
     return normalize_endpoint(report.get("endpoint"))
 
 
+def _finding_class(report: dict[str, Any]) -> str:
+    if report.get("finding_class") == "dependency_cve" or report.get("dependency_metadata"):
+        return "dependency_cve"
+    return "dynamic"
+
+
 def _identity_conflict(
     candidate: dict[str, Any], report: dict[str, Any], *, location: bool
 ) -> str | None:
@@ -414,7 +420,12 @@ def _identity_conflict(
     a shared finding. A different endpoint or method rules out only a
     duplicate (``location=True``); the same root cause spans locations.
     """
-    checks = [("CVE", _report_cve(candidate), _report_cve(report))]
+    checks = [
+        ("CVE", _report_cve(candidate), _report_cve(report)),
+        # A demonstrated exploit of a dependency CVE is its own finding next to
+        # the informational dependency record, never a duplicate of it.
+        ("finding class", _finding_class(candidate), _finding_class(report)),
+    ]
     if location:
         checks += [
             ("endpoint", _normalized_endpoint(candidate), _normalized_endpoint(report)),
