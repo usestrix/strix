@@ -35,10 +35,13 @@ def validate_chain(
     impact: str,
     severity: str,
     known_report_ids: set[str],
+    demonstrated: bool = False,
+    evidence: str = "",
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Normalize one chain, or return the error to show the agent."""
     title = _text(title, 200)
     impact = _text(impact)
+    evidence = _text(evidence)
     severity = severity.strip().lower()
     clean_steps = [_text(step, 1000) for step in steps if _text(step)]
     ids: list[str] = []
@@ -65,6 +68,11 @@ def validate_chain(
         error = "impact is required: what the attacker ends up with."
     elif severity not in CHAIN_SEVERITIES:
         error = f"severity must be one of: {', '.join(CHAIN_SEVERITIES)}."
+    elif demonstrated and not evidence:
+        error = (
+            "evidence is required when demonstrated is true: the proxy request ids or "
+            "commands that ran the combined path."
+        )
     if error is not None:
         return None, error
     return {
@@ -73,7 +81,23 @@ def validate_chain(
         "report_ids": ids,
         "steps": clean_steps,
         "impact": impact,
+        "demonstrated": demonstrated,
+        **({"evidence": evidence} if demonstrated else {}),
     }, None
+
+
+def cap_untested_severity(severity: str, linked_severities: list[str]) -> str:
+    """The chain severity, lowered to its strongest finding's when the path was not run.
+
+    A chain nobody executed is a hypothesis; rating it above the findings it is
+    built from would publish a guess as the scan's headline risk.
+    """
+    ranks = [_SEVERITY_RANK[s] for s in linked_severities if s in _SEVERITY_RANK]
+    if not ranks or _SEVERITY_RANK.get(severity, -1) <= max(ranks):
+        return severity
+    # Never below "low": "info" is not a chain severity.
+    best = max(*ranks, _SEVERITY_RANK["low"])
+    return next((name for name, rank in _SEVERITY_RANK.items() if rank == best), severity)
 
 
 def build_attack_chain_document(
@@ -138,7 +162,13 @@ def render_attack_chains_markdown(document: dict[str, Any]) -> str:
         severity = str(chain.get("severity", "")).upper()
         lines.append(f"### {chain.get('id', '')}: {chain.get('title', '')} ({severity})")
         lines.append("")
-        if chain.get("escalates"):
+        if chain.get("demonstrated") is False:
+            lines.append(
+                "_Not demonstrated end to end: each link is a filed finding, but the combined "
+                "path was not run. Rated no higher than its strongest finding._"
+            )
+            lines.append("")
+        elif chain.get("escalates"):
             lines.append("_Rated higher than any single finding in it._")
             lines.append("")
         lines.append("**Findings:**")
@@ -154,6 +184,9 @@ def render_attack_chains_markdown(document: dict[str, Any]) -> str:
         lines.append("")
         lines.append(f"**Impact:** {chain.get('impact', '')}")
         lines.append("")
+        if chain.get("demonstrated") and chain.get("evidence"):
+            lines.append(f"**Demonstrated:** {chain['evidence']}")
+            lines.append("")
         grants = [g for raw in as_list(chain.get("grants")) if (g := as_mapping(raw))]
         if grants:
             lines.append(f"**Attacker gains along the way:** {describe(grants)}")

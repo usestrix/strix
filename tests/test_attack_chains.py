@@ -12,6 +12,7 @@ from strix.agents import factory
 from strix.agents.prompt import render_system_prompt
 from strix.report.attack_chains import (
     build_attack_chain_document,
+    cap_untested_severity,
     render_attack_chains_markdown,
     validate_chain,
 )
@@ -196,9 +197,15 @@ async def test_tool_checks_ids_against_filed_reports(
         )
         return cast("dict[str, Any]", json.loads(await tool.on_invoke_tool(ctx, json.dumps(args))))
 
-    ok = await _invoke(ledger.record_attack_chain, _chain())
+    ok = await _invoke(ledger.record_attack_chain, _chain(demonstrated=False))
     assert ok["chain_id"] == "chain-001"
-    bad = await _invoke(ledger.record_attack_chain, _chain(report_ids=["vuln-0001", "vuln-0003"]))
+    # Not run end to end: the critical rating is lowered to its strongest finding's.
+    assert "medium" in ok["note"]
+    assert ledger.get_attack_chains()[0]["severity"] == "medium"
+    bad = await _invoke(
+        ledger.record_attack_chain,
+        _chain(report_ids=["vuln-0001", "vuln-0003"], demonstrated=False),
+    )
     assert "vuln-0003" in bad["error"]
     listed = await _invoke(ledger.list_attack_chains, {})
     assert [c["id"] for c in listed["chains"]] == ["chain-001"]
@@ -227,3 +234,54 @@ def test_corrupt_ledger_is_kept_aside(tmp_path: Path) -> None:
 def test_attack_chain_rule_only_in_root_prompt() -> None:
     assert "record_attack_chain" in render_system_prompt(is_root=True)
     assert "record_attack_chain" not in render_system_prompt(is_root=False)
+
+
+def test_demonstrated_chain_needs_evidence() -> None:
+    chain, error = validate_chain(**_chain(), known_report_ids=_KNOWN, demonstrated=True)
+    assert chain is None
+    assert "evidence" in (error or "")
+
+
+def test_demonstrated_chain_keeps_its_escalated_severity() -> None:
+    result = ledger.record_chain(
+        **_chain(),
+        known_report_ids=_KNOWN,
+        demonstrated=True,
+        evidence="Requests 41 -> 57: reset link for victim delivered to attacker host.",
+        report_severities={"vuln-0001": "medium", "vuln-0002": "medium"},
+    )
+    assert result["success"] is True
+    assert "note" not in result
+    (stored,) = [c for c in ledger.get_attack_chains() if c["id"] == result["chain_id"]]
+    assert stored["severity"] == "critical"
+    assert stored["demonstrated"] is True
+    document = build_attack_chain_document([stored], _REPORTS)
+    assert document["chains"][0]["escalates"] is True
+    markdown = render_attack_chains_markdown(document)
+    assert "Rated higher than any single finding" in markdown
+    assert "**Demonstrated:** Requests 41 -> 57" in markdown
+
+
+def test_untested_chain_is_capped_and_labelled() -> None:
+    result = ledger.record_chain(
+        **_chain(title="Untested path"),
+        known_report_ids=_KNOWN,
+        report_severities={"vuln-0001": "medium", "vuln-0002": "low"},
+    )
+    (stored,) = [c for c in ledger.get_attack_chains() if c["id"] == result["chain_id"]]
+    assert stored["severity"] == "medium"
+    assert stored["demonstrated"] is False
+    document = build_attack_chain_document([stored], _REPORTS)
+    assert document["chains"][0]["escalates"] is False
+    assert "Not demonstrated end to end" in render_attack_chains_markdown(document)
+
+
+def test_chain_from_an_older_run_renders_without_a_status_line() -> None:
+    legacy = {**_chain(), "id": "chain-001"}
+    markdown = render_attack_chains_markdown(build_attack_chain_document([legacy], _REPORTS))
+    assert "Not demonstrated" not in markdown
+    assert "Rated higher than any single finding" in markdown
+
+
+def test_untested_chain_of_info_findings_stays_a_chain_severity() -> None:
+    assert cap_untested_severity("high", ["info", "info"]) == "low"

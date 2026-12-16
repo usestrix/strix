@@ -16,12 +16,17 @@ from strix.core.report_language import REPORT_LANGUAGE_ENV, normalize_report_lan
 from strix.core.retest import load_retest_source
 from strix.core.secrets_vault import get_vault, register_secret_specs
 from strix.core.traffic import MAX_RATE_LIMIT, MIN_RATE_LIMIT
-from strix.interface.scan_setup import attach_workspace_mount, build_targets_info
+from strix.interface.scan_setup import (
+    HOST_GATEWAY_HOSTNAME,
+    attach_workspace_mount,
+    build_targets_info,
+)
 from strix.interface.update_check import self_update
 from strix.interface.utils import (
     check_mountable_dir,
     collect_local_sources,
     resolve_workspace_files,
+    rewrite_localhost_auth_profiles,
     validate_config_file,
 )
 from strix.report.runs import list_run_summaries
@@ -473,6 +478,9 @@ Strix Cloud:
     try:
         args.auth_profiles = load_auth_profiles(args.auth_profile_paths)
         register_auth_profiles(args.auth_profiles)
+        args.auth_profiles = rewrite_localhost_auth_profiles(
+            args.auth_profiles, HOST_GATEWAY_HOSTNAME
+        )
     except ValueError as error:
         parser.error(f"--auth-profile: {error}")
     try:
@@ -687,6 +695,9 @@ def load_resume_state(args: argparse.Namespace) -> None:
         try:
             args.auth_profiles = load_auth_profiles(args.auth_profile_paths)
             register_auth_profiles(args.auth_profiles)
+            args.auth_profiles = rewrite_localhost_auth_profiles(
+                args.auth_profiles, HOST_GATEWAY_HOSTNAME
+            )
         except ValueError as error:
             raise ResumeError(f"--resume {args.resume}: invalid auth profile: {error}") from error
     if not getattr(args, "secret_specs", None):

@@ -19,6 +19,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from strix.config import load_settings
+from strix.core.auth_profiles import AuthProfile
 from strix.interface.terminal_text import sanitize_terminal_text
 from strix.telemetry import report_error
 from strix.utils.api_spec import detect_spec_format
@@ -1499,6 +1500,39 @@ def rewrite_localhost_targets(targets_info: list[dict[str, Any]], host_gateway: 
             target_ip = details.get("target_ip", "")
             if target_ip and _is_localhost_host(target_ip):
                 details["target_ip"] = host_gateway
+
+
+def rewrite_localhost_url(url: str, host_gateway: str) -> str:
+    """``url`` with a localhost host swapped for ``host_gateway``; anything else unchanged."""
+    from yarl import URL
+
+    try:
+        parsed = URL(url)
+    except (ValueError, TypeError):
+        return url
+    if parsed.host and _is_localhost_host(parsed.host):
+        return str(parsed.with_host(host_gateway))
+    return url
+
+
+def rewrite_localhost_auth_profiles(
+    profiles: list[AuthProfile], host_gateway: str
+) -> list[AuthProfile]:
+    """Auth profiles whose login and session-check URLs reach the host from the sandbox.
+
+    The same rewrite the targets get: inside the sandbox ``localhost`` is the
+    sandbox itself, so a profile written for ``http://localhost:3000`` would
+    send agents and ``check_session.py`` to the wrong machine.
+    """
+    return [
+        profile.model_copy(
+            update={
+                "login_url": rewrite_localhost_url(profile.login_url, host_gateway),
+                "session_check_url": rewrite_localhost_url(profile.session_check_url, host_gateway),
+            }
+        )
+        for profile in profiles
+    ]
 
 
 #: API spec targets are copied into one workspace directory rather than mounted

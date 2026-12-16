@@ -14,6 +14,44 @@ from strix.core.agents import coordinator_from_context
 
 logger = logging.getLogger(__name__)
 
+# Root agents already told about open follow-up rows. The reminder comes once:
+# a second ``finish_scan`` finishes whatever is still open.
+_FOLLOW_UP_REMINDED: set[str] = set()
+_FOLLOW_UP_LISTED = 30
+
+
+def _follow_up_reminder(agent_id: str) -> dict[str, Any] | None:
+    """A refusal listing open ``needs_follow_up`` rows, the first time only."""
+    from strix.tools.coverage.tools import get_coverage_entries
+
+    if agent_id in _FOLLOW_UP_REMINDED:
+        return None
+    open_rows = [e for e in get_coverage_entries() if e.get("outcome") == "needs_follow_up"]
+    if not open_rows:
+        return None
+    _FOLLOW_UP_REMINDED.add(agent_id)
+    return {
+        "success": False,
+        "scan_completed": False,
+        "error": (
+            f"{len(open_rows)} coverage row(s) are still 'needs_follow_up'. Before finishing, "
+            "assign the outstanding work to subagents (they move each row with "
+            "update_coverage to its real outcome), or, for a row that is genuinely blocked, "
+            "state the blocker in its evidence with update_coverage. Rows created by "
+            "record_invariant are concrete test cases, not notes. Calling finish_scan again "
+            "finishes the scan with these rows published as open."
+        ),
+        "open_follow_ups": [
+            {
+                "entry_id": e.get("entry_id", ""),
+                "surface": e.get("surface", ""),
+                "risk_area": e.get("risk_area", ""),
+            }
+            for e in open_rows[:_FOLLOW_UP_LISTED]
+        ],
+        "open_follow_ups_not_listed": max(0, len(open_rows) - _FOLLOW_UP_LISTED),
+    }
+
 
 def _do_finish(
     *,
@@ -325,9 +363,10 @@ async def finish_scan(
     coordinator = coordinator_from_context(inner)
     me = inner.get("agent_id")
     parent_id = inner.get("parent_id")
+    reserve_stopped = coordinator is not None and coordinator.reserve_stopped
     if coordinator is not None and parent_id is None and me is not None:
         active_agents = await coordinator.active_agents_except(me)
-        if active_agents and coordinator.reserve_stopped:
+        if active_agents and reserve_stopped:
             active_agents = []
     else:
         active_agents = []
@@ -346,6 +385,11 @@ async def finish_scan(
             ensure_ascii=False,
             default=str,
         )
+
+    if parent_id is None and isinstance(me, str) and not reserve_stopped:
+        reminder = _follow_up_reminder(me)
+        if reminder is not None:
+            return json.dumps(reminder, ensure_ascii=False, default=str)
 
     result = await asyncio.to_thread(
         _do_finish,

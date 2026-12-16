@@ -1,0 +1,158 @@
+"""Scan-flow fixes from reviewing a full authenticated run.
+
+- auth profile URLs reach a host-local target from the sandbox,
+- finish_scan points at open follow-up rows once before finishing,
+- report filing reminds the agent to record what a finding hands over.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from agents.tool_context import ToolContext
+
+from strix.core.agents import AgentCoordinator
+from strix.core.auth_profiles import AuthProfile
+from strix.interface.utils import rewrite_localhost_auth_profiles, rewrite_localhost_url
+from strix.report.state import ReportState, set_global_report_state
+from strix.tools.coverage.tools import _record_impl, hydrate_coverage_from_disk
+from strix.tools.finish import tool as finish_tool
+from strix.tools.reporting.tool import _grants_hint
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+
+_GATEWAY = "host.docker.internal"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("http://localhost:3000/#/login", "http://host.docker.internal:3000/#/login"),
+        ("http://127.0.0.1:8080/api/me?x=1", "http://host.docker.internal:8080/api/me?x=1"),
+        ("https://[::1]/login", "https://host.docker.internal/login"),
+        ("https://app.example.test/login", "https://app.example.test/login"),
+        ("", ""),
+    ],
+)
+def test_localhost_urls_are_rewritten_to_the_host_gateway(url: str, expected: str) -> None:
+    assert rewrite_localhost_url(url, _GATEWAY) == expected
+
+
+def test_auth_profiles_get_the_same_rewrite_as_targets() -> None:
+    profile = AuthProfile(
+        name="shop",
+        username="qa@example.test",
+        password_env="STRIX_TEST_SHOP_PW",  # noqa: S106 - env var name, not a secret
+        login_url="http://localhost:3000/#/login",
+        session_check_url="http://localhost:3000/rest/user/whoami",
+    )
+    (rewritten,) = rewrite_localhost_auth_profiles([profile], _GATEWAY)
+    assert rewritten.login_url == "http://host.docker.internal:3000/#/login"
+    assert rewritten.session_check_url == "http://host.docker.internal:3000/rest/user/whoami"
+    assert profile.login_url == "http://localhost:3000/#/login"
+
+
+@pytest.fixture
+def _ledgers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.chdir(tmp_path)
+    hydrate_coverage_from_disk(tmp_path)
+    set_global_report_state(ReportState(run_name="follow-up-run"))
+    finish_tool._FOLLOW_UP_REMINDED.clear()
+    yield
+    finish_tool._FOLLOW_UP_REMINDED.clear()
+    set_global_report_state(None)
+
+
+def _record(outcome: str, risk_area: str) -> None:
+    _record_impl(
+        surface="GET /api/orders/{id}",
+        risk_area=risk_area,
+        outcome=outcome,
+        evidence="Recorded by the test.",
+        agent_id="agent-1",
+        agent_name="authz-tester",
+    )
+
+
+async def _finish(coordinator: AgentCoordinator) -> dict[str, Any]:
+    ctx: ToolContext[Any] = ToolContext(
+        context={"coordinator": coordinator, "agent_id": "root", "parent_id": None},
+        tool_name="finish_scan",
+        tool_call_id="call-1",
+        tool_arguments="{}",
+    )
+    fields = ("executive_summary", "methodology", "technical_analysis", "recommendations")
+    raw = await finish_tool.finish_scan.on_invoke_tool(ctx, json.dumps(dict.fromkeys(fields, "x")))
+    parsed: dict[str, Any] = json.loads(raw)
+    return parsed
+
+
+@pytest.mark.usefixtures("_ledgers")
+async def test_finish_scan_points_at_open_follow_ups_once() -> None:
+    _record("needs_follow_up", "access survives revocation")
+    _record("no_issue_found", "read another user's object")
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "strix", parent_id=None)
+
+    first = await _finish(coordinator)
+    assert first["scan_completed"] is False
+    assert [row["risk_area"] for row in first["open_follow_ups"]] == ["access survives revocation"]
+    assert first["open_follow_ups"][0]["entry_id"]
+
+    second = await _finish(coordinator)
+    assert second["scan_completed"] is True
+    assert second["unresolved_surfaces"][0]["risk_area"] == "access survives revocation"
+
+
+@pytest.mark.usefixtures("_ledgers")
+async def test_finish_scan_without_open_rows_finishes_at_once() -> None:
+    _record("no_issue_found", "read another user's object")
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "strix", parent_id=None)
+
+    assert (await _finish(coordinator))["scan_completed"] is True
+
+
+@pytest.mark.usefixtures("_ledgers")
+async def test_finish_scan_skips_the_reminder_after_the_budget_reserve() -> None:
+    _record("needs_follow_up", "access survives revocation")
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "strix", parent_id=None)
+    await coordinator.claim_reserve_notification()
+
+    assert (await _finish(coordinator))["scan_completed"] is True
+
+
+@pytest.mark.parametrize(
+    ("cwe", "title"),
+    [
+        ("CWE-347", "JWT signature not verified"),
+        ("CWE-915", "Role set on sign-up"),
+        ("CWE-89", "SQL injection authentication bypass in login"),
+        (None, "Session token leaked in referer"),
+    ],
+)
+def test_enabling_findings_without_grants_get_a_hint(cwe: str | None, title: str) -> None:
+    hint = _grants_hint(cwe, title, [])
+    assert hint is not None
+    assert "session_of_role" in hint
+    assert "diff_replay" in hint
+
+
+def test_no_hint_when_grants_exist_or_the_finding_enables_nothing() -> None:
+    granted = [{"capability": "credential", "note": "reset token"}]
+    assert _grants_hint("CWE-347", "JWT signature not verified", granted) is None
+    assert _grants_hint("CWE-693", "Missing Content-Security-Policy header", []) is None
+
+
+@pytest.mark.parametrize(
+    "title", ["Cross-Site Request Forgery on profile form", "Memory leak in image resizer"]
+)
+def test_hint_regex_skips_unrelated_titles(title: str) -> None:
+    assert _grants_hint("CWE-352", title, []) is None

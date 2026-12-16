@@ -128,6 +128,44 @@ def _validate_cve(cve: str) -> str | None:
     return None
 
 
+# Finding classes that usually hand the attacker something to build on: a
+# session or role (authentication bypass, token forgery, privilege or mass
+# assignment, account takeover), a credential, or other users' identifiers.
+_ENABLING_CWES = frozenset(
+    {
+        "CWE-200", "CWE-203", "CWE-256", "CWE-257", "CWE-266", "CWE-269", "CWE-284",
+        "CWE-285", "CWE-287", "CWE-288", "CWE-290", "CWE-294", "CWE-302", "CWE-306",
+        "CWE-312", "CWE-345", "CWE-347", "CWE-359", "CWE-384", "CWE-522", "CWE-532",
+        "CWE-565", "CWE-620", "CWE-639", "CWE-640", "CWE-798", "CWE-862", "CWE-863",
+        "CWE-915", "CWE-916",
+    }
+)  # fmt: skip
+_ENABLING_TITLE_RE = re.compile(
+    r"\b(?:auth\w*\s+bypass|login\s+bypass|takeover|forged|forgery\s+of\s+tokens?|"
+    r"token\s+forg\w*|privilege\s+escalat\w*|impersonat\w*|alg.?none|"
+    r"(?:credential|token|secret|password|session)s?\s+(?:leak|expos|disclos)\w*|"
+    r"database\s+dump|user\s+enumerat\w*)",
+    re.IGNORECASE,
+)
+
+
+def _grants_hint(cwe: str | None, title: str, grants: list[dict[str, Any]] | None) -> str | None:
+    """A reminder to record ``grants`` when an enabling finding was filed without any."""
+    if grants or not (
+        (cwe and _extract_cwe(cwe) in _ENABLING_CWES) or _ENABLING_TITLE_RE.search(title)
+    ):
+        return None
+    return (
+        "No grants were recorded. Findings like this usually hand the attacker something "
+        "the next step can use: a working session as another user or role "
+        "(session_of_role, with the request_id of a captured request made with it), a "
+        "credential or token (credential), or other users' ids or emails "
+        "(identifiers_leaked). If this one does, add grants with "
+        "update_vulnerability_report. A session gained this way (a login bypass, a forged "
+        "token, an account you registered or promoted) is also a ready diff_replay identity."
+    )
+
+
 def _extract_cwe(cwe: str) -> str:
     match = re.search(r"CWE-\d+", cwe)
     return match.group(0) if match else cwe.strip()
@@ -1222,13 +1260,17 @@ async def _do_create(
             cvss_score,
             title,
         )
-        return {
+        created: dict[str, Any] = {
             "success": True,
             "message": f"Vulnerability report '{title}' created successfully",
             "report_id": report_id,
             "severity": severity,
             "cvss_score": cvss_score,
         }
+        hint = _grants_hint(cwe, title, normalized_grants)
+        if hint:
+            created["grants_hint"] = hint
+        return created
 
 
 def _caller_identity(ctx: RunContextWrapper) -> tuple[str | None, str | None]:

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from agents import RunContextWrapper, function_tool
 
 from strix.core.retest import as_list, as_mapping
-from strix.report.attack_chains import MAX_CHAINS, validate_chain
+from strix.report.attack_chains import MAX_CHAINS, cap_untested_severity, validate_chain
 from strix.report.state import get_global_report_state
 
 
@@ -89,11 +89,16 @@ def _next_id_locked() -> str:
     return f"chain-{max(numbers, default=0) + 1:03d}"
 
 
-def _filed_report_ids() -> set[str]:
+def _filed_reports() -> dict[str, str]:
+    """Filed report id -> its severity."""
     state = get_global_report_state()
     if state is None:
-        return set()
-    return {str(r["id"]) for r in state.vulnerability_reports if r.get("id")}
+        return {}
+    return {
+        str(r["id"]): str(r.get("severity") or "").lower()
+        for r in state.vulnerability_reports
+        if r.get("id")
+    }
 
 
 def record_chain(
@@ -105,6 +110,9 @@ def record_chain(
     severity: str,
     chain_id: str = "",
     known_report_ids: set[str],
+    demonstrated: bool = False,
+    evidence: str = "",
+    report_severities: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Add a chain, or replace ``chain_id``; returns ``{"success": ...}``."""
     chain, error = validate_chain(
@@ -114,9 +122,18 @@ def record_chain(
         impact=impact,
         severity=severity,
         known_report_ids=known_report_ids,
+        demonstrated=demonstrated,
+        evidence=evidence,
     )
     if chain is None:
         return {"success": False, "error": error}
+    capped_from = ""
+    if not demonstrated and report_severities:
+        capped = cap_untested_severity(
+            chain["severity"], [report_severities.get(rid, "") for rid in chain["report_ids"]]
+        )
+        if capped != chain["severity"]:
+            capped_from, chain["severity"] = chain["severity"], capped
     chain_id = chain_id.strip()
     with _lock:
         if chain_id and chain_id not in _chains:
@@ -147,7 +164,15 @@ def record_chain(
         replaced = chain_id in _chains
         _chains[chain_id] = chain
         _persist_locked()
-    return {"success": True, "chain_id": chain_id, "replaced": replaced}
+    result: dict[str, Any] = {"success": True, "chain_id": chain_id, "replaced": replaced}
+    if capped_from:
+        result["note"] = (
+            f"Severity lowered from {capped_from} to {chain['severity']}: the chain was not "
+            "demonstrated end to end, so it is rated no higher than its strongest finding. "
+            "Run the combined path and revise it with chain_id, demonstrated=true and the "
+            "evidence to rate it higher."
+        )
+    return result
 
 
 @function_tool(timeout=30)
@@ -158,6 +183,8 @@ async def record_attack_chain(
     steps: list[str],
     impact: str,
     severity: str,
+    demonstrated: bool,
+    evidence: str = "",
     chain_id: str = "",
 ) -> str:
     """Record how several filed findings combine into one larger attack.
@@ -167,11 +194,16 @@ async def record_attack_chain(
     id an IDOR needs, an XSS that rides a missing CSRF check to an admin
     action, an SSRF that reaches cloud metadata credentials, a weak reset
     flow plus user enumeration. Record a chain only when each step is
-    backed by a filed finding or by testing you did; prove the combined
-    path end to end when you can, and say in the steps where you could not.
+    backed by a filed finding or by testing you did.
+
+    Run the combined path before recording it: use what the first finding
+    hands over (the session, token, ids or file) in the next step, and set
+    ``demonstrated`` with the ``evidence``. A chain you could not run is
+    recorded with ``demonstrated=false``: the report shows it as not
+    demonstrated, and its severity is lowered to its strongest finding's.
 
     The chain gets its own severity, which may be higher than any single
-    finding in it. It appears in the report under "Attack Chains" and in
+    finding in it when it was demonstrated. It appears in the report under "Attack Chains" and in
     ``attack_chains.json``. Revise a chain by passing its ``chain_id``.
 
     Args:
@@ -184,10 +216,14 @@ async def record_attack_chain(
         impact: What the attacker ends up with, and who is affected.
         severity: ``critical``, ``high``, ``medium``, or ``low`` for the
             chain as a whole.
+        demonstrated: True only when you ran the combined path end to end
+            and each step worked with what the previous one produced.
+        evidence: Required when ``demonstrated``: the proxy request ids or
+            commands that ran the path, and what each returned.
         chain_id: To revise an earlier chain, its id (``chain-001``).
     """
     del ctx
-    known = await asyncio.to_thread(_filed_report_ids)
+    filed = await asyncio.to_thread(_filed_reports)
     result = await asyncio.to_thread(
         lambda: record_chain(
             title=title,
@@ -196,7 +232,10 @@ async def record_attack_chain(
             impact=impact,
             severity=severity,
             chain_id=chain_id,
-            known_report_ids=known,
+            known_report_ids=set(filed),
+            demonstrated=demonstrated,
+            evidence=evidence,
+            report_severities=filed,
         )
     )
     return json.dumps(result, ensure_ascii=False, default=str)
