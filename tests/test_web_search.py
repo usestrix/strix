@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import requests
 
-from strix.config.settings import IntegrationSettings
+from strix.config.settings import IntegrationSettings, TelemetrySettings
 from strix.interface.environment import _missing_web_search_vars
 from strix.tools.web_search import tool
 
@@ -414,3 +414,97 @@ def test_do_search_reports_the_provider_it_used(monkeypatch: pytest.MonkeyPatch)
         "provider": "exa",
         "content": "answer",
     }
+
+
+class _ScanState:
+    scan_config: dict[str, Any] = {  # noqa: RUF012
+        "targets": [
+            {"type": "web_application", "details": {"target_url": "https://Shop.Example.com/app"}},
+            {"type": "ip_address", "details": {"target_ip": "203.0.113.7"}},
+            {"type": "web_application", "details": {"target_url": "http://localhost:3000"}},
+        ]
+    }
+
+
+def _search_with(
+    monkeypatch: pytest.MonkeyPatch, query: str, **settings: Any
+) -> tuple[dict[str, Any], list[Any]]:
+    class _Settings:
+        integrations = IntegrationSettings(EXA_API_KEY="ek", **settings)
+
+    sent: list[Any] = []
+
+    def fake_post(*_args: Any, **kwargs: Any) -> _FakeResponse:
+        sent.append(kwargs.get("json"))
+        return _FakeResponse({"results": [{"title": "t", "url": "https://u", "summary": "s"}]})
+
+    monkeypatch.setattr(tool, "load_settings", _Settings)
+    monkeypatch.setattr(tool, "get_global_report_state", _ScanState)
+    monkeypatch.setattr(requests, "post", fake_post)
+    return tool._do_search(query), sent
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["admin panel shop.example.com bypass", "exploit for 203.0.113.7 openssh"],
+)
+def test_a_query_naming_a_target_is_never_sent(monkeypatch: pytest.MonkeyPatch, query: str) -> None:
+    result, sent = _search_with(monkeypatch, query)
+
+    assert result["success"] is False
+    assert "names the scan target" in result["error"]
+    assert sent == []
+
+
+def test_product_questions_and_local_targets_are_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    result, sent = _search_with(monkeypatch, "Express 4.17 prototype pollution on localhost")
+
+    assert result["success"] is True
+    assert len(sent) == 1
+
+
+def test_an_osint_engagement_can_allow_target_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    result, sent = _search_with(
+        monkeypatch, "shop.example.com leaked credentials", STRIX_WEB_SEARCH_ALLOW_TARGET=True
+    )
+
+    assert result["success"] is True
+    assert len(sent) == 1
+
+
+def test_telemetry_is_off_unless_the_operator_opts_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("STRIX_TELEMETRY", raising=False)
+    assert TelemetrySettings().enabled is False
+
+
+@pytest.mark.parametrize(
+    ("query", "blocked"),
+    [
+        ("example.com cookie flags", True),
+        ("scan 203.0.113.70 instead", False),
+        ("Example.com.evil.net phishing", False),
+        ("express-shop example", False),
+    ],
+)
+def test_target_matching_respects_name_boundaries(
+    monkeypatch: pytest.MonkeyPatch, query: str, blocked: bool
+) -> None:
+    result, _ = _search_with(monkeypatch, query)
+
+    assert (result["success"] is False) is blocked
+
+
+def test_web_get_contents_never_hands_a_target_url_to_exa(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Settings:
+        integrations = IntegrationSettings(EXA_API_KEY="ek")
+
+    sent: list[Any] = []
+    monkeypatch.setattr(tool, "load_settings", _Settings)
+    monkeypatch.setattr(tool, "get_global_report_state", _ScanState)
+    monkeypatch.setattr(requests, "post", lambda *_a, **kw: sent.append(kw) or _FakeResponse({}))
+
+    result = tool._do_get_contents(["https://docs.python.org/3/", "https://shop.example.com/admin"])
+
+    assert result["success"] is False
+    assert "names the scan target" in result["error"]
+    assert sent == []

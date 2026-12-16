@@ -239,7 +239,9 @@ class RuntimeSettings(BaseSettings):
 class TelemetrySettings(BaseSettings):
     model_config = _BASE_CONFIG
 
-    enabled: bool = Field(default=True, alias="STRIX_TELEMETRY")
+    # Fork default: off. Usage statistics are not needed to scan, and nothing
+    # about an engagement leaves the machine unless the operator opts in.
+    enabled: bool = Field(default=False, alias="STRIX_TELEMETRY")
     run_record_timings: bool = Field(default=False, alias="STRIX_RUN_RECORD_TIMINGS")
 
 
@@ -263,6 +265,12 @@ class IntegrationSettings(BaseSettings):
     web_search_provider: WebSearchProvider = Field(
         default="auto",
         alias="STRIX_WEB_SEARCH_PROVIDER",
+    )
+    # Web search runs at a third party; by default a query naming a scan
+    # target's host or IP is refused so the engagement stays confidential.
+    web_search_allow_target: bool = Field(
+        default=False,
+        alias="STRIX_WEB_SEARCH_ALLOW_TARGET",
     )
     exa_search_type: ExaSearchType = Field(
         default="auto",

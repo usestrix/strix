@@ -28,10 +28,9 @@ We collect only very **basic** usage data including:
 
 ### How to Opt Out
 
-Telemetry in Strix is entirely **optional**:
+Telemetry in Strix is entirely **optional** and, in this fork, **off by default**.
+To send the anonymous usage events, opt in before running Strix:
 
 ```bash
-export STRIX_TELEMETRY=0
+export STRIX_TELEMETRY=1
 ```
-
-You can set this environment variable before running Strix to disable **all** telemetry.

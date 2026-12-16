@@ -229,8 +229,12 @@ check fails (provider error, unreadable answer), the finding is kept as new.
   Standalone binary only. When `1`, `true`, `yes`, or `on`, a self-update is aborted if GitHub publishes no sha256 digest for the release asset. By default a missing digest only prints a warning and the update proceeds; a digest that does not match always aborts the update.
 </ParamField>
 
-<ParamField path="STRIX_TELEMETRY" default="1" type="string">
-  Telemetry toggle. Set to `0`, `false`, `no`, or `off` to disable telemetry (PostHog, Scarf, OTEL).
+<ParamField path="STRIX_TELEMETRY" default="0" type="string">
+  Usage telemetry to PostHog and Scarf (scan counts, durations, cost, finding severities; never targets or findings). Off by default in this fork; set to `1`, `true`, `yes`, or `on` to send it.
+</ParamField>
+
+<ParamField path="STRIX_WEB_SEARCH_ALLOW_TARGET" default="false" type="boolean">
+  Web search runs at a third party (Perplexity or Exa). By default a query that names a scan target's host or IP is refused, so the engagement stays confidential. Set to `true` for an OSINT engagement where searching for the target is wanted.
 </ParamField>
 
 <ParamField path="STRIX_RUN_RECORD_TIMINGS" default="false" type="boolean">

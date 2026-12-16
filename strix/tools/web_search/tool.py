@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit, urlunsplit
 
@@ -12,6 +13,7 @@ import requests
 from agents import RunContextWrapper, function_tool
 
 from strix.config import load_settings
+from strix.report.state import get_global_report_state
 
 
 if TYPE_CHECKING:
@@ -224,11 +226,78 @@ def _guarded_call[T](  # noqa: PLR0911 - each error class needs its own sanitize
         return {"success": False, "error": f"{tool} failed unexpectedly"}
 
 
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal"}
+
+
+def _target_hosts() -> set[str]:
+    """Host names and IPs of the scan's web and IP targets, lower-cased."""
+    state = get_global_report_state()
+    config = (state.scan_config if state else None) or {}
+    hosts: set[str] = set()
+    for target in config.get("targets", []) or []:
+        details = target.get("details") or {}
+        if target.get("type") == "web_application":
+            host = urlsplit(str(details.get("target_url") or "")).hostname
+        elif target.get("type") == "ip_address":
+            host = str(details.get("target_ip") or "")
+        else:
+            continue
+        if host and host.lower() not in _LOCAL_HOSTS:
+            hosts.add(host.lower())
+    return hosts
+
+
+def _guarded_names(host: str) -> list[str]:
+    """The host plus its parent domains down to the registrable one
+    (shop.example.com -> example.com; a.b.co.uk stops at b.co.uk)."""
+    labels = host.split(".")
+    if host.replace(".", "").isdigit() or ":" in host or len(labels) < 3:
+        return [host]
+    floor = 3 if len(labels[-1]) == 2 and len(labels[-2]) <= 3 else 2
+    return [".".join(labels[i:]) for i in range(len(labels) - floor + 1)]
+
+
+def _names_a_target(text: str) -> str | None:
+    """The first scan target (or its parent domain) named in ``text``, matched
+    on name boundaries so 10.0.0.1 does not match 10.0.0.12."""
+    lowered = text.lower()
+    for host in sorted(_target_hosts()):
+        for name in _guarded_names(host):
+            if re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)", lowered):
+                return host
+    return None
+
+
+def _target_refusal(integrations: Any, text: str, *, fetch: bool) -> dict[str, Any] | None:
+    """An error result when ``text`` names a scan target, unless the operator
+    allowed target lookups (``STRIX_WEB_SEARCH_ALLOW_TARGET``)."""
+    named = None if integrations.web_search_allow_target else _names_a_target(text)
+    if not named:
+        return None
+    if fetch:
+        message = (
+            f"Not fetched: a URL names the scan target {named}. web_get_contents runs at a "
+            "third party, which would receive the URL and request the target itself. Fetch "
+            "target pages from the sandbox (curl, the browser or the proxy) instead."
+        )
+    else:
+        message = (
+            f"Query not sent: it names the scan target {named}, and web search runs at a "
+            "third party. Ask about the product, version or technique instead (e.g. "
+            "'Express 4.17 prototype pollution'), without target hosts, IPs, paths, "
+            "tokens or data from the target."
+        )
+    return {"success": False, "error": message}
+
+
 def _do_search(query: str) -> dict[str, Any]:
     if not query or not query.strip():
         return {"success": False, "error": "Query cannot be empty"}
 
     integrations = load_settings().integrations
+    refusal = _target_refusal(integrations, query, fetch=False)
+    if refusal:
+        return refusal
     resolved = _resolve_provider(integrations)
     if isinstance(resolved, dict):
         return resolved
@@ -275,8 +344,9 @@ def _do_get_contents(urls: list[str]) -> dict[str, Any]:
 
     integrations = load_settings().integrations
     api_key = integrations.exa_api_key
-    if not api_key:
-        return _not_configured_error("EXA_API_KEY")
+    refusal = _target_refusal(integrations, " ".join(cleaned), fetch=True)
+    if refusal or not api_key:
+        return refusal or _not_configured_error("EXA_API_KEY")
     if integrations.web_search_provider == "perplexity":
         logger.warning("web_get_contents invoked while the provider is pinned to Perplexity")
         return {
@@ -328,8 +398,10 @@ async def web_search(ctx: RunContextWrapper, query: str) -> str:
     - Latest WAF / EDR bypass techniques (``Cloudflare WAF SQLi
       bypass 2025``, ``CrowdStrike Falcon evasion``).
     - Tool documentation, flag references, payload galleries.
-    - Target reconnaissance / OSINT (company tech stack, leaked
-      credentials, exposed assets).
+    - Product and technology research for what you found on the target.
+      Never put target hosts, IPs, paths, tokens, credentials or response
+      data in a query: it is sent to a third party, and a query naming a
+      target host is refused.
     - Cloud-provider misconfiguration patterns
       (Azure/AWS/GCP-specific attack paths).
     - Bug-bounty writeups and security research papers.
