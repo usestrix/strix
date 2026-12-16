@@ -15,6 +15,7 @@ from strix.config.models import (
     StrixProvider,
     _NonStreamingModel,
     _TurnGuardModel,
+    _normalize_tool_schema_for_strict_providers,
     configure_sdk_model_defaults,
     model_supports_images,
     request_timeout_extra_args,
@@ -254,3 +255,42 @@ def test_image_support_follows_the_catalog(monkeypatch: pytest.MonkeyPatch) -> N
     assert model_supports_images("acme-text") is False
     assert model_supports_images("litellm/openai/acme-vision") is True
     assert model_supports_images("acme-unknown-model") is True
+
+
+def test_normalize_tool_schema_drops_empty_required_and_keeps_properties() -> None:
+    """A no-argument tool must not reach a strict provider (e.g. Groq) as a lone
+    ``required`` once LiteLLM drops the empty ``properties``."""
+    params = {"type": "object", "properties": {}, "required": []}
+    _normalize_tool_schema_for_strict_providers(params)
+    assert params == {"type": "object", "properties": {}}
+
+
+def test_normalize_tool_schema_adds_missing_properties() -> None:
+    params = {"type": "object", "required": []}
+    _normalize_tool_schema_for_strict_providers(params)
+    assert params == {"type": "object", "properties": {}}
+
+
+def test_normalize_tool_schema_preserves_real_parameters() -> None:
+    params = {
+        "type": "object",
+        "properties": {"path": {"type": "string"}},
+        "required": ["path"],
+    }
+    _normalize_tool_schema_for_strict_providers(params)
+    assert params == {
+        "type": "object",
+        "properties": {"path": {"type": "string"}},
+        "required": ["path"],
+    }
+
+
+def test_normalize_tool_schema_recurses_into_nested_objects() -> None:
+    params = {
+        "type": "object",
+        "properties": {"filter": {"type": "object", "properties": {}, "required": []}},
+        "required": ["filter"],
+    }
+    _normalize_tool_schema_for_strict_providers(params)
+    assert params["properties"]["filter"] == {"type": "object", "properties": {}}
+    assert params["required"] == ["filter"]

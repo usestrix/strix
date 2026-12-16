@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import inspect
 import json
 import logging
@@ -853,6 +854,62 @@ def _configure_litellm_compatibility() -> None:
 
     _register_litellm_cost_callback()
     _install_openrouter_stream_cost_capture()
+    _install_strict_tool_schema_fix()
+
+
+def _normalize_tool_schema_for_strict_providers(parameters: Any) -> None:
+    """Keep a tool's JSON Schema valid for providers that validate it strictly.
+
+    A no-argument tool (e.g. ``list_mcps``) produces an object schema of
+    ``{"type": "object", "properties": {}, "required": []}``. LiteLLM drops the
+    empty ``properties`` before the request reaches some OpenAI-compatible
+    providers, leaving a lone ``required``. Groq then rejects every request with
+    ``invalid JSON schema ... 'required' present but 'properties' is missing``,
+    so no scan can start on that route. Guarantee an object schema always
+    carries ``properties`` and never an empty ``required``. Recurses into nested
+    schemas and mutates in place; a no-op for lenient providers.
+    """
+    if isinstance(parameters, dict):
+        if (
+            parameters.get("type") == "object"
+            or "properties" in parameters
+            or "required" in parameters
+        ):
+            if not isinstance(parameters.get("properties"), dict):
+                parameters["properties"] = {}
+            required = parameters.get("required")
+            if isinstance(required, list) and not required:
+                del parameters["required"]
+        for value in parameters.values():
+            _normalize_tool_schema_for_strict_providers(value)
+    elif isinstance(parameters, list):
+        for item in parameters:
+            _normalize_tool_schema_for_strict_providers(item)
+
+
+def _install_strict_tool_schema_fix() -> None:
+    """Normalize outgoing tool schemas so strict OpenAI-compatible providers
+    (e.g. Groq) accept Strix's no-argument tools.
+
+    The SDK's LiteLLM route calls ``litellm.acompletion`` by attribute, so
+    wrapping it here normalizes the tool list on every request without touching
+    the generated schemas. See ``_normalize_tool_schema_for_strict_providers``.
+    """
+    import litellm
+
+    if getattr(litellm, "_strix_tool_schema_fix", False):
+        return
+    original_acompletion = litellm.acompletion
+
+    @functools.wraps(original_acompletion)
+    async def _acompletion(*args: Any, **kwargs: Any) -> Any:
+        for tool in kwargs.get("tools") or []:
+            if isinstance(tool, dict) and isinstance(tool.get("function"), dict):
+                _normalize_tool_schema_for_strict_providers(tool["function"].get("parameters"))
+        return await original_acompletion(*args, **kwargs)
+
+    litellm.acompletion = _acompletion
+    litellm._strix_tool_schema_fix = True  # type: ignore[attr-defined]
 
 
 # Agent ids are 8 hex characters and can repeat across runs; the session id
