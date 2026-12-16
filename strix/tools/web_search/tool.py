@@ -226,7 +226,7 @@ def _guarded_call[T](  # noqa: PLR0911 - each error class needs its own sanitize
         return {"success": False, "error": f"{tool} failed unexpectedly"}
 
 
-_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal"}
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal"}  # nosec B104 - a host name to skip, not a bind address
 
 
 def _target_hosts() -> set[str]:
