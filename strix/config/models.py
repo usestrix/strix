@@ -741,6 +741,10 @@ def configure_sdk_model_defaults(settings: Settings) -> None:
     request_log.install()
     if settings.telemetry.run_record_timings:
         request_log.register_sink(record_llm_request)
+    # Patches litellm.acompletion globally, so install it even for a subscription
+    # model: a per-scan ``model=`` override can still route a scan through LiteLLM
+    # (e.g. a Groq override), which would otherwise miss the normalization.
+    _install_strict_tool_schema_fix()
     if codex.subscription_model(llm.model):
         return
     _configure_litellm_compatibility()
@@ -854,7 +858,6 @@ def _configure_litellm_compatibility() -> None:
 
     _register_litellm_cost_callback()
     _install_openrouter_stream_cost_capture()
-    _install_strict_tool_schema_fix()
 
 
 def _normalize_tool_schema_for_strict_providers(parameters: Any) -> None:
