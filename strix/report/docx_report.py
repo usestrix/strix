@@ -119,18 +119,31 @@ def _inline_text(token: Token) -> str:
 
 
 def markdown_paragraphs(markdown: str) -> list[str]:
-    """Markdown as plain paragraphs: markup dropped, list items bulleted, code kept verbatim."""
+    """Markdown as plain paragraphs: markup dropped, list items bulleted, code kept verbatim.
+
+    A table row becomes one paragraph with its cells joined by " · ", so a row
+    stays readable as a row instead of falling apart into one paragraph per cell.
+    """
     tokens = MarkdownIt("commonmark", {"html": False}).enable("table").parse(markdown or "")
     paragraphs: list[str] = []
     list_depth = 0
+    row: list[str] | None = None
     for token in tokens:
         if token.type in {"bullet_list_open", "ordered_list_open"}:
             list_depth += 1
         elif token.type in {"bullet_list_close", "ordered_list_close"}:
             list_depth -= 1
+        elif token.type == "tr_open":
+            row = []
+        elif token.type == "tr_close" and row is not None:
+            if cells := [cell for cell in row if cell]:
+                paragraphs.append(" · ".join(cells))
+            row = None
         elif token.type == "inline":
             text = _inline_text(token).strip()
-            if text:
+            if row is not None:
+                row.append(text)
+            elif text:
                 paragraphs.append(f"• {text}" if list_depth else text)
         elif token.type in {"fence", "code_block"}:
             code = token.content.rstrip("\n")

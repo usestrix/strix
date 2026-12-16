@@ -202,6 +202,24 @@ def test_markdown_becomes_plain_paragraphs() -> None:
     assert paragraphs == ["Intro with bold and code.", "• one", "• two", "raw  code"]
 
 
+def test_markdown_table_rows_stay_together() -> None:
+    paragraphs = markdown_paragraphs(
+        "Medium and Low Findings (summary)\n\n"
+        "| ID | Title | CVSS |\n"
+        "|----|-------|------|\n"
+        "| vuln-0003 | BFLA: GET `/api/Users` returns all accounts | 6.5 |\n"
+        "| vuln-0007 | Missing **rate limit** |  |\n\n"
+        "Systemic Themes"
+    )
+    assert paragraphs == [
+        "Medium and Low Findings (summary)",
+        "ID · Title · CVSS",
+        "vuln-0003 · BFLA: GET /api/Users returns all accounts · 6.5",
+        "vuln-0007 · Missing rate limit",
+        "Systemic Themes",
+    ]
+
+
 def test_context_is_plain_json_and_flags_incomplete_runs(tmp_path: Path) -> None:
     run_dir = _run(tmp_path, artifact_errors={"report.html": "OSError: disk full"})
     context = build_template_context(load_run(run_dir), generated_at="now")
