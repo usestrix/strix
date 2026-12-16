@@ -269,3 +269,124 @@ def test_documented_example_template_renders_without_warnings(tmp_path: Path) ->
     assert warnings == []
     assert text[0] == "Findings (2: 0 critical, 1 high)"
     assert "• GET /api/invoices/1" in text
+
+
+_CHAINS = {
+    "chains": [
+        {
+            "id": "chain-001",
+            "title": "Order data takeover",
+            "severity": "high",
+            "steps": ["Read order ids via vuln-0002.", "Fetch each order via vuln-0001."],
+            "impact": "Every customer's **orders** are readable.",
+            "demonstrated": True,
+            "evidence": "Requests 12 -> 31 returned another user's order.",
+            "escalates": True,
+            "findings": [
+                {"id": "vuln-0002", "title": "Verbose banner", "severity": "low"},
+                {"id": "vuln-0001", "title": "IDOR on orders", "severity": "high"},
+            ],
+        },
+        {
+            "id": "chain-002",
+            "title": "Untested path",
+            "severity": "medium",
+            "steps": ["One.", "Two."],
+            "impact": "Some impact.",
+            "demonstrated": False,
+            "findings": [],
+        },
+        {"id": "chain-003", "title": "From an older run", "severity": "low", "impact": "Old."},
+    ],
+    "total": 3,
+}
+
+_CHAIN_TEMPLATE = (
+    "{%p for c in attack_chains %}",
+    "{{ c.id }} {{ c.severity_label }}: {{ c.title }} | {{ c.status_label }}",
+    "{%p for s in c.steps %}",
+    "* {{ s }}",
+    "{%p endfor %}",
+    "{{ labels.severity.high }} / {{ c.impact }} / {{ c.evidence }}",
+    "{%p endfor %}",
+)
+
+
+def _chain_render(tmp_path: Path, **record: Any) -> list[str]:
+    run_dir = _run(tmp_path, **record)
+    (run_dir / "attack_chains.json").write_text(json.dumps(_CHAINS), encoding="utf-8")
+    context = build_template_context(load_run(run_dir), generated_at="now")
+    out = tmp_path / "out.docx"
+    warnings = render_docx(_template(tmp_path / "t.docx", *_CHAIN_TEMPLATE), context, out)
+    assert warnings == []
+    return _text(out)
+
+
+def test_attack_chains_carry_steps_impact_and_status_in_english(tmp_path: Path) -> None:
+    text = _chain_render(tmp_path)
+
+    assert text[:4] == [
+        "chain-001 High: Order data takeover | Demonstrated end to end",
+        "* Read order ids via vuln-0002.",
+        "* Fetch each order via vuln-0001.",
+        "High / Every customer's orders are readable. / "
+        "Requests 12 -> 31 returned another user's order.",
+    ]
+    assert text[4].startswith("chain-002 Medium: Untested path | Not demonstrated end to end")
+    # A chain recorded before the status existed has no status line.
+    assert text[-2] == "chain-003 Low: From an older run | "
+
+
+def test_chain_context_fields(tmp_path: Path) -> None:
+    run_dir = _run(tmp_path, report_language="de-DE")
+    (run_dir / "attack_chains.json").write_text(json.dumps(_CHAINS), encoding="utf-8")
+    first, second, legacy = build_template_context(load_run(run_dir))["attack_chains"]
+
+    assert first["escalates_label"].startswith("Höher bewertet")
+    assert [link["severity_label"] for link in first["findings"]] == ["Niedrig", "Hoch"]
+    assert first["narrative"] == first["impact"] == "Every customer's orders are readable."
+    assert second["demonstrated"] is False
+    assert second["escalates_label"] == ""
+    assert legacy["demonstrated"] is None
+    assert legacy["status_label"] == ""
+
+
+def test_documented_chain_example_renders(tmp_path: Path) -> None:
+    doc = Path("docs/usage/docx-templates.mdx").read_text(encoding="utf-8")
+    block = doc.split("An attack chain section:\n\n```text\n", 1)[1].split("```", 1)[0]
+    run_dir = _run(tmp_path)
+    (run_dir / "attack_chains.json").write_text(json.dumps(_CHAINS), encoding="utf-8")
+    context = build_template_context(load_run(run_dir), generated_at="now")
+    out = tmp_path / "out.docx"
+    template = _template(tmp_path / "t.docx", *block.strip().splitlines())
+
+    assert render_docx(template, context, out) == []
+    text = _text(out)
+    assert text[0] == "Order data takeover (High) - Demonstrated end to end"
+    assert text[1] == "1. Read order ids via vuln-0002."
+
+
+@pytest.mark.parametrize("language", ["German", "de", "Deutsch"])
+def test_german_runs_get_german_labels(tmp_path: Path, language: str) -> None:
+    text = _chain_render(tmp_path, report_language=language)
+
+    assert text[0] == "chain-001 Hoch: Order data takeover | Durchgängig nachgewiesen"
+    assert text[3].startswith("Hoch / ")
+    assert text[4].startswith("chain-002 Mittel: Untested path | Nicht durchgängig nachgewiesen")
+
+
+def test_language_code_and_localized_severity_labels(tmp_path: Path) -> None:
+    german = build_template_context(load_run(_run(tmp_path, report_language="German")))
+    assert german["scan"]["report_language_code"] == "de"
+    assert [row["label"] for row in german["counts_list"]][:2] == ["Kritisch", "Hoch"]
+    assert german["findings"][0]["severity_label"] == "Hoch"
+
+    english = build_template_context(load_run(_run(tmp_path / "en")))
+    assert english["scan"]["report_language_code"] == "en"
+    assert english["findings"][0]["severity_label"] == "High"
+
+
+def test_unshipped_languages_fall_back_to_english_labels(tmp_path: Path) -> None:
+    context = build_template_context(load_run(_run(tmp_path, report_language="French")))
+    assert context["scan"]["report_language_code"] == "fr"
+    assert context["labels"]["severity"]["critical"] == "Critical"

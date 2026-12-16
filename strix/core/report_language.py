@@ -52,6 +52,17 @@ _CODES: dict[str, str] = {
 
 _ENGLISH = {"english", "en", "en-us", "en-gb"}
 
+# Native names people pass instead of the English name or the code.
+_NATIVE: dict[str, str] = {
+    "deutsch": "de",
+    "español": "es",
+    "français": "fr",
+    "italiano": "it",
+    "nederlands": "nl",
+    "polski": "pl",
+    "português": "pt",
+}
+
 
 def normalize_report_language(value: Any) -> str | None:
     """The language name to put in the prompt, or ``None`` for the English default.
@@ -75,3 +86,25 @@ def normalize_report_language(value: Any) -> str | None:
     if lowered in _ENGLISH:
         return None
     return _CODES.get(lowered, text)
+
+
+def report_language_code(name: str | None) -> str:
+    """The lower-case code for a normalized report language: ``en`` for the default.
+
+    ``""`` when the name is not one Strix knows a code for.
+    """
+    if not name:
+        return "en"
+    lowered = " ".join(name.split()).lower()
+    if lowered in _ENGLISH:
+        return "en"
+    if lowered in _CODES:
+        return lowered
+    if lowered in _NATIVE:
+        return _NATIVE[lowered]
+    by_name = next((code for code, full in _CODES.items() if full.lower() == lowered), "")
+    if by_name:
+        return by_name
+    # Regional forms: "de-DE" -> "de", "German (Austria)" -> "German" -> "de".
+    primary = lowered.split("-")[0] if "-" in lowered else lowered.split(" (")[0]
+    return report_language_code(primary) if primary != lowered else ""

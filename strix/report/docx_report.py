@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from markdown_it import MarkdownIt
 
+from strix.core.report_language import report_language_code
 from strix.core.retest import as_list, as_mapping
 from strix.report.compliance import map_finding, owasp_label
 from strix.report.cvss4 import format_cvss4
@@ -36,6 +37,49 @@ if TYPE_CHECKING:
     from markdown_it.token import Token
 
 SEVERITIES: tuple[str, ...] = ("critical", "high", "medium", "low", "info")
+
+# Words Strix itself puts into a report, in the languages it ships labels for.
+# Any other report language gets the English labels; a template can still
+# branch on ``scan.report_language_code`` for its own wording.
+LABELS: dict[str, dict[str, Any]] = {
+    "en": {
+        "severity": {
+            "critical": "Critical",
+            "high": "High",
+            "medium": "Medium",
+            "low": "Low",
+            "info": "Info",
+        },
+        "chain_demonstrated": "Demonstrated end to end",
+        "chain_not_demonstrated": (
+            "Not demonstrated end to end: each link is a filed finding, but the combined "
+            "path was not run. Rated no higher than its strongest finding."
+        ),
+        "chain_escalates": "Rated higher than any single finding in it.",
+    },
+    "de": {
+        "severity": {
+            "critical": "Kritisch",
+            "high": "Hoch",
+            "medium": "Mittel",
+            "low": "Niedrig",
+            "info": "Info",
+        },
+        "chain_demonstrated": "Durchgängig nachgewiesen",
+        "chain_not_demonstrated": (
+            "Nicht durchgängig nachgewiesen: Jedes Glied ist ein gemeldeter Befund, der "
+            "kombinierte Angriffsweg wurde aber nicht ausgeführt. Nicht höher bewertet als "
+            "sein schwerster Befund."
+        ),
+        "chain_escalates": "Höher bewertet als jeder einzelne enthaltene Befund.",
+    },
+}
+
+
+def labels_for(language_code: str) -> dict[str, Any]:
+    """Strix's own report words for ``language_code`` (English when not shipped)."""
+    return LABELS.get(language_code, LABELS["en"])
+
 
 MAX_TEMPLATE_BYTES = 10 * 1024 * 1024
 MAX_UNPACKED_BYTES = 100 * 1024 * 1024
@@ -148,7 +192,10 @@ def _affected_locations(report: dict[str, Any]) -> list[dict[str, Any]]:
     return locations
 
 
-def _finding_context(number: int, report: dict[str, Any]) -> dict[str, Any]:
+def _finding_context(
+    number: int, report: dict[str, Any], labels: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    labels = labels or LABELS["en"]
     severity = _severity(report.get("severity"))
     language, code = parse_fenced_code(str(report.get("poc_script_code") or ""))
     locations = _affected_locations(report)
@@ -158,6 +205,7 @@ def _finding_context(number: int, report: dict[str, Any]) -> dict[str, Any]:
         "title": clean_text(report.get("title") or "Untitled finding", 2000),
         "severity": severity,
         "severity_upper": severity.upper(),
+        "severity_label": labels["severity"][severity],
         "cvss_score": clean_text(report.get("cvss"), 50),
         "cvss4": clean_text(format_cvss4(report.get("cvss4")), 500),
         "cve": clean_text(report.get("cve"), 200),
@@ -224,22 +272,52 @@ def _compliance_context(document: dict[str, Any] | None) -> dict[str, Any] | Non
     }
 
 
-def _attack_chains_context(document: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _chain_status(chain: dict[str, Any], labels: dict[str, Any]) -> str:
+    """The chain's demonstration status in words; empty for chains from older runs."""
+    if chain.get("demonstrated") is True:
+        return str(labels["chain_demonstrated"])
+    if chain.get("demonstrated") is False:
+        return str(labels["chain_not_demonstrated"])
+    return ""
+
+
+def _attack_chains_context(
+    document: dict[str, Any] | None, labels: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    labels = labels or LABELS["en"]
     chains: list[dict[str, Any]] = []
     for raw in as_list((document or {}).get("chains")):
         chain = as_mapping(raw) or {}
+        severity = _severity(chain.get("severity"))
+        impact, impact_paragraphs = _text_field(chain.get("impact"))
+        evidence, evidence_paragraphs = _text_field(chain.get("evidence"))
         chains.append(
             {
                 "id": clean_text(chain.get("id"), 200),
                 "title": clean_text(chain.get("title"), 2000),
-                "severity": _severity(chain.get("severity")),
-                "narrative": clean_text(chain.get("narrative")),
+                "severity": severity,
+                "severity_upper": severity.upper(),
+                "severity_label": labels["severity"][severity],
+                # Older templates used ``narrative``; the chain's impact is its closest match.
+                "narrative": clean_text(chain.get("narrative")) or impact,
+                "steps": [clean_text(step, 2000) for step in as_list(chain.get("steps"))],
+                "impact": impact,
+                "impact_paragraphs": impact_paragraphs,
+                # None for chains recorded before the status existed.
+                "demonstrated": chain.get("demonstrated")
+                if isinstance(chain.get("demonstrated"), bool)
+                else None,
+                "status_label": _chain_status(chain, labels),
+                "evidence": evidence,
+                "evidence_paragraphs": evidence_paragraphs,
                 "escalates": bool(chain.get("escalates")),
+                "escalates_label": str(labels["chain_escalates"]) if chain.get("escalates") else "",
                 "findings": [
                     {
                         "id": clean_text(link.get("id"), 200),
                         "title": clean_text(link.get("title"), 2000),
                         "severity": _severity(link.get("severity")),
+                        "severity_label": labels["severity"][_severity(link.get("severity"))],
                         "missing": bool(link.get("missing")),
                     }
                     for link in (as_mapping(item) or {} for item in as_list(chain.get("findings")))
@@ -279,11 +357,17 @@ def _strix_version() -> str:
 def build_template_context(run: RunData, *, generated_at: str | None = None) -> dict[str, Any]:
     """The values a template can use. Plain JSON types only, so it stays serialisable."""
     record = run.record
+    language_code = report_language_code(
+        str(record.get("report_language")) if record.get("report_language") else None
+    )
+    labels = labels_for(language_code)
     ordered = sorted(
         run.vulnerabilities,
         key=lambda r: (SEVERITIES.index(_severity(r.get("severity"))), str(r.get("id") or "")),
     )
-    findings = [_finding_context(number, report) for number, report in enumerate(ordered, 1)]
+    findings = [
+        _finding_context(number, report, labels) for number, report in enumerate(ordered, 1)
+    ]
     counts = dict.fromkeys(SEVERITIES, 0)
     for finding in findings:
         counts[finding["severity"]] += 1
@@ -292,7 +376,7 @@ def build_template_context(run: RunData, *, generated_at: str | None = None) -> 
         for t in as_list(record.get("targets_info"))
     ]
     compliance = _compliance_context(run.compliance)
-    chains = _attack_chains_context(run.attack_chains)
+    chains = _attack_chains_context(run.attack_chains, labels)
     retest = _retest_context(run.retest)
     errors = [clean_text(f"{name}: {error}", 1000) for name, error in run.artifact_errors.items()]
     return {
@@ -305,18 +389,20 @@ def build_template_context(run: RunData, *, generated_at: str | None = None) -> 
             "generated_at": generated_at or datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
             "strix_version": _strix_version(),
             "report_language": clean_text(record.get("report_language") or "English", 50),
+            "report_language_code": language_code,
             "incomplete": bool(errors) or record.get("status") != "completed",
             "artifact_errors": errors,
         },
         "counts": {**counts, "total": len(findings)},
         "counts_list": [
-            {"severity": s, "label": s.title(), "count": counts[s]} for s in SEVERITIES
+            {"severity": s, "label": labels["severity"][s], "count": counts[s]} for s in SEVERITIES
         ],
         **_scan_sections(run),
         "findings": findings,
         "compliance": compliance,
         "attack_chains": chains,
         "retest": retest,
+        "labels": labels,
         "has_findings": bool(findings),
         "has_compliance": compliance is not None,
         "has_attack_chains": bool(chains),

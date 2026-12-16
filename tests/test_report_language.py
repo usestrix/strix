@@ -12,7 +12,11 @@ import pytest
 
 from strix.agents.prompt import render_scope_prompt, render_system_prompt
 from strix.core.inputs import build_scope_context
-from strix.core.report_language import REPORT_LANGUAGE_ENV, normalize_report_language
+from strix.core.report_language import (
+    REPORT_LANGUAGE_ENV,
+    normalize_report_language,
+    report_language_code,
+)
 from strix.report.docx_report import build_template_context
 from strix.report.run_data import load_run
 from strix.report.state import ReportState
@@ -178,3 +182,22 @@ def test_language_is_recorded_and_reaches_docx_templates(
     state.save_run_data()
     context = build_template_context(load_run(state.get_run_dir()))
     assert context["scan"]["report_language"] == "English"
+
+
+@pytest.mark.parametrize(
+    ("name", "code"),
+    [
+        (None, "en"),
+        ("English", "en"),
+        ("German", "de"),
+        ("de", "de"),
+        ("Deutsch", "de"),
+        ("de-DE", "de"),
+        ("German (Austria)", "de"),
+        ("pt-BR", "pt-br"),
+        ("Brazilian Portuguese", "pt-br"),
+        ("Klingon", ""),
+    ],
+)
+def test_report_language_code(name: str | None, code: str) -> None:
+    assert report_language_code(name) == code

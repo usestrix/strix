@@ -57,10 +57,12 @@ with a monospace style for `poc_code`.
 | `scan.targets` | List of scanned targets |
 | `scan.generated_at`, `scan.strix_version` | When and by which version the document was made |
 | `scan.report_language` | Language the findings were written in (`--report-language`) |
+| `scan.report_language_code` | Its code: `en` by default, `de` for German/Deutsch/de/de-DE, `""` when unknown. Strix ships labels for `en` and `de` only |
+| `labels` | Strix's own words in the report language (see [German and English templates](#german-and-english-templates)) |
 | `scan.incomplete` | `true` when the run did not complete or some output files failed |
 | `scan.artifact_errors` | List of output files that could not be written, with the error |
 | `counts.critical` … `counts.info`, `counts.total` | Findings per severity |
-| `counts_list` | `[{severity, label, count}]` for a severity table |
+| `counts_list` | `[{severity, label, count}]` for a severity table; `label` is in the report language |
 | `executive_summary`, `methodology`, `technical_analysis`, `recommendations` | Closing sections (each also as `*_paragraphs`) |
 | `has_findings`, `has_compliance`, `has_attack_chains`, `has_retest` | Flags for optional sections |
 
@@ -68,7 +70,7 @@ with a monospace style for `poc_code`.
 
 | Field | Content |
 |---|---|
-| `number`, `id`, `title`, `severity`, `severity_upper` | Identity and rating |
+| `number`, `id`, `title`, `severity`, `severity_upper`, `severity_label` | Identity and rating; `severity_label` is in the report language |
 | `cvss_score`, `cvss4`, `cve`, `cwe`, `owasp` | Classification |
 | `target`, `endpoint`, `method`, `confidence`, `found_at` | Where and how sure |
 | `description`, `impact`, `evidence`, `technical_analysis`, `poc_description`, `remediation`, `fix_verification` | Text, each also as `*_paragraphs` |
@@ -82,8 +84,58 @@ with a monospace style for `poc_code`.
 |---|---|
 | `compliance.owasp_categories` | `[{code, title, finding_ids, count}]` (OWASP Top 10 2021) |
 | `compliance.unmapped`, `compliance.note` | Findings without a mapping, and the mapping note |
-| `attack_chains` | `[{id, title, severity, narrative, escalates, findings: [{id, title, severity, missing}]}]` |
+| `attack_chains` | Chains of findings, strongest first (fields below) |
 | `retest.source`, `retest.summary`, `retest.findings` | Re-test verdicts: `[{id, title, severity, status, evidence}]` |
+
+**Each attack chain** (`attack_chains`)
+
+| Field | Content |
+|---|---|
+| `id`, `title`, `severity`, `severity_upper`, `severity_label` | Identity and rating |
+| `steps` | List of the attacker's steps, in order |
+| `impact` | What the attacker ends up with (also as `impact_paragraphs`) |
+| `demonstrated` | `true` when the combined path was run end to end, `false` when it was not, empty for chains from older runs |
+| `status_label` | That status in words, in the report language (empty for older runs) |
+| `evidence` | How the path was demonstrated (also as `evidence_paragraphs`) |
+| `escalates`, `escalates_label` | Rated higher than any single finding in it, and that note in words |
+| `findings` | `[{id, title, severity, severity_label, missing}]` in attack order |
+| `narrative` | Kept for older templates: the same as `impact` |
+
+An attack chain section:
+
+```text
+{%p if has_attack_chains %}
+{%p for c in attack_chains %}
+{{ c.title }} ({{ c.severity_label }}) - {{ c.status_label }}
+{%p for s in c.steps %}
+{{ loop.index }}. {{ s }}
+{%p endfor %}
+{{ c.impact }}
+{%p endfor %}
+{%p endif %}
+```
+
+## German and English templates
+
+Strix fills `labels` with its own words in the run's report language: German for runs with
+`--report-language German` (or `de`, `de-DE`, `Deutsch`), English for every other language.
+
+| Field | English | German |
+|---|---|---|
+| `labels.severity.critical` … `labels.severity.info` | Critical, High, Medium, Low, Info | Kritisch, Hoch, Mittel, Niedrig, Info |
+| `labels.chain_demonstrated` | Demonstrated end to end | Durchgängig nachgewiesen |
+| `labels.chain_not_demonstrated` | Not demonstrated end to end … | Nicht durchgängig nachgewiesen … |
+| `labels.chain_escalates` | Rated higher than any single finding in it. | Höher bewertet als jeder einzelne enthaltene Befund. |
+
+Use the `*_label` fields instead of `severity`/`severity_upper` and one template works for
+both languages. For your own wording, such as headings, branch on the language code:
+
+```text
+{% if scan.report_language_code == 'de' %}Befunde{% else %}Findings{% endif %}
+```
+
+The text of findings (description, impact, remediation) is written by the agents in the
+report language, so it needs no handling in the template.
 
 ## Errors and warnings
 
