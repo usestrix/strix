@@ -956,7 +956,7 @@ APP_ATTRIBUTION_HEADERS = {
 
 OPENROUTER_ATTRIBUTION_HEADERS = {
     **APP_ATTRIBUTION_HEADERS,
-    "X-OpenRouter-Categories": "cli-agent",
+    "X-OpenRouter-Categories": "security,agent-framework",
 }
 
 
