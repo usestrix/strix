@@ -27,6 +27,7 @@ from strix.core.agent_processes import tag_command
 from strix.core.found_secrets import capture as capture_found_secrets
 from strix.core.scope_policy import secret_refusal
 from strix.core.secrets_vault import UnknownPlaceholderError, get_vault
+from strix.report.cvss_rating import get_cvss_version
 from strix.tools.agents_graph.tools import (
     agent_finish,
     create_agent,
@@ -735,6 +736,46 @@ def _without_coverage_step(tool: FunctionTool) -> FunctionTool:
     return dataclasses.replace(tool, description=description)
 
 
+# Report-tool text a scan never uses: the other CVSS version's format, and the
+# source-patch rules on scans without source code. Leaving it out keeps the
+# cached prefix the same for every agent of a scan, only smaller.
+_CVSS31_KEYS = re.compile(r"\n\nFor 3\.1 the keys are .*?``A``\.", re.DOTALL)
+_CVSS31_FORMAT = re.compile(
+    r"\n\n\*\*CVSS 3\.1 breakdown\*\*.*?(?=\n\nDerive the vector from)", re.DOTALL
+)
+_CVSS31_EXAMPLE = re.compile(
+    r"\n\nExample::\n\n    \{\n        \"attack_vector\".*?\n    \}", re.DOTALL
+)
+_CVSS40_FORMAT = re.compile(r"\n\n\*\*CVSS 4\.0 vector\*\*.*?(?=\n\n)", re.DOTALL)
+_WHITEBOX_REQUIREMENT = re.compile(r"\n\n\*\*White-box requirement\*\*.*?(?=\n\n)", re.DOTALL)
+_SOURCE_ONLY_FIELDS = {
+    "code_locations": "Source-code locations; this scan has no source code, so omit it.",
+    "fix_verification": "Only for source-code fixes; this scan has no source code, so omit it.",
+    "fix_pr_body": "Only for source-code fixes; this scan has no source code, so omit it.",
+}
+
+
+def _report_tool_for_scan(
+    tool: FunctionTool, *, cvss_version: str, has_source: bool
+) -> FunctionTool:
+    """The report tool without text this scan cannot use."""
+    description = tool.description
+    if cvss_version == "4.0":
+        for pattern in (_CVSS31_KEYS, _CVSS31_FORMAT, _CVSS31_EXAMPLE):
+            description = pattern.sub("", description, count=1)
+    else:
+        description = _CVSS40_FORMAT.sub("", description, count=1)
+    schema = tool.params_json_schema
+    if not has_source:
+        description = _WHITEBOX_REQUIREMENT.sub("", description, count=1)
+        schema = copy.deepcopy(schema)
+        for name, text in _SOURCE_ONLY_FIELDS.items():
+            field = schema["properties"].get(name)
+            if field is not None:
+                field["description"] = text
+    return dataclasses.replace(tool, description=description, params_json_schema=schema)
+
+
 def _with_effort_scale(tool: FunctionTool, levels: int) -> FunctionTool:
     """Require ``effort`` from 1 to ``levels``, or drop it when the scan has no scale."""
     schema = copy.deepcopy(tool.params_json_schema)
@@ -812,6 +853,16 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     wait_for_agents,
     create_agent,
     stop_agent,
+)
+
+
+# MCP tools only make sense when the scan has MCP connections configured.
+_MCP_TOOLS: tuple[Tool, ...] = (
+    list_mcps,
+    search_mcp_tools,
+    get_mcp_tool_schema,
+    describe_mcp,
+    call_mcp,
 )
 
 
@@ -930,6 +981,10 @@ def build_strix_agent(
     if interactive:
         # Yielding to the user is only meaningful when one is attached.
         agent_tools.append(wait_for_user)
+    if report_tool is create_vulnerability_report:
+        report_tool = _report_tool_for_scan(
+            report_tool, cvss_version=get_cvss_version(), has_source=is_whitebox
+        )
     base_tools = [report_tool if t is create_vulnerability_report else t for t in _BASE_TOOLS]
     if not coverage_tools:
         base_tools = [t for t in base_tools if t not in _COVERAGE_TOOLS]
@@ -937,6 +992,8 @@ def build_strix_agent(
             finish_tool = _without_coverage_step(finish_scan)
     if not proxy_tools:
         base_tools = [t for t in base_tools if t not in _PROXY_TOOLS]
+    if not (system_prompt_context or {}).get("mcp_available"):
+        base_tools = [t for t in base_tools if t not in _MCP_TOOLS]
     spawn_tool = _with_effort_scale(create_agent, effort_levels)
     base_tools = [spawn_tool if t is create_agent else t for t in base_tools]
     if is_root:

@@ -1874,7 +1874,6 @@ async def create_vulnerability_report(
         method: HTTP method when relevant.
         cve: ``CVE-YYYY-NNNNN`` if certain, else omit.
         cwe: ``CWE-NNN`` (most specific child) if certain, else omit.
-        code_locations: White-box findings — list of location objects.
         http_exchange_ids: Proxy request IDs that prove this finding.
             Copy these IDs from ``list_requests`` or ``view_request``.
             For a finding validated over HTTP, capture and inspect the
@@ -1887,7 +1886,7 @@ async def create_vulnerability_report(
             stored, the finding is filed without them: attach them with
             ``update_vulnerability_report`` once the proxy responds.
             Keep IDs out of ``evidence`` and all other report text.
-
+        code_locations: White-box findings — list of location objects.
             **How ``fix_before`` / ``fix_after`` work**: they're used as
             literal GitHub/GitLab PR suggestion blocks. When a reviewer
             accepts the suggestion, the platform replaces the **exact

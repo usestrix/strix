@@ -104,6 +104,11 @@ StreamEventSink = Callable[[str, Any], None]
 McpStatusSink = Callable[[list[dict[str, Any]]], None]
 
 
+def has_source_targets(targets: list[dict[str, Any]]) -> bool:
+    """Whether the scan has source code: a local directory or a cloned repository."""
+    return any(t.get("type") in {"local_code", "repository"} for t in targets)
+
+
 def _mcp_roster_payload(registry: McpRegistry) -> list[dict[str, Any]]:
     """The run's MCP roster as non-secret lifecycle status dicts."""
     return [
@@ -575,7 +580,7 @@ async def run_strix_scan(
     try:
         targets = scan_config.get("targets") or []
         scan_mode = str(scan_config.get("scan_mode") or "deep")
-        is_whitebox = any(t.get("type") == "local_code" for t in targets)
+        is_whitebox = has_source_targets(targets)
         diff_scope = scan_config.get("diff_scope")
         is_diff_scoped = bool(isinstance(diff_scope, dict) and diff_scope.get("active"))
         skills = list(scan_config.get("skills") or [])

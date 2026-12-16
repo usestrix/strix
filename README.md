@@ -206,6 +206,7 @@ Advanced multi-agent orchestration for comprehensive automated penetration testi
 - **Distributed Pentesting** - Specialized AI agents for recon, exploitation, and post-exploitation
 - **Scalable Security Testing** - Parallel execution across multiple targets for fast, comprehensive coverage
 - **Dynamic Coordination** - Agents share discoveries, chain vulnerabilities, and collaborate like a red team
+- **Lean, cache-friendly prompts** - Each agent gets only the instructions its scan can use: the CVSS version you rate with, white-box guidance only when source code is in scope (a local directory or a cloned repository), and MCP tools only when MCP connections are configured. Every agent of a scan shares the same prompt prefix, so the provider's prompt cache serves it
 
 ---
 

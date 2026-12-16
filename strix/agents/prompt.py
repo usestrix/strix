@@ -149,6 +149,7 @@ def render_system_prompt(
             interactive=interactive,
             parallel_tool_calls=parallel_tool_calls,
             is_root=is_root,
+            is_whitebox=is_whitebox,
             system_prompt_context=system_prompt_context or {},
             include_scope=include_scope,
             report_tool=report_tool,

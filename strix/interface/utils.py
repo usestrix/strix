@@ -20,6 +20,7 @@ from rich.text import Text
 
 from strix.config import load_settings
 from strix.core.auth_profiles import AuthProfile
+from strix.core.runner import has_source_targets
 from strix.interface.terminal_text import sanitize_terminal_text
 from strix.telemetry import report_error
 from strix.utils.api_spec import detect_spec_format
@@ -1316,8 +1317,8 @@ def assign_workspace_subdirs(targets_info: list[dict[str, Any]]) -> None:
 
 
 def is_whitebox_scan(targets_info: list[dict[str, Any]]) -> bool:
-    """True iff any target is a local source tree (whitebox / source-aware)."""
-    return any(t.get("type") == "local_code" for t in targets_info or [])
+    """True iff any target is source code (a local tree or a cloned repository)."""
+    return has_source_targets(targets_info or [])
 
 
 def collect_local_sources(targets_info: list[dict[str, Any]]) -> list[dict[str, Any]]:
