@@ -554,6 +554,7 @@ def _result_properties(
         "impact",
         "technical_analysis",
         "remediation_steps",
+        "remediation_summary",
         "counterevidence",
         "confidence",
         "confidence_rationale",

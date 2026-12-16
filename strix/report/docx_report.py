@@ -223,6 +223,7 @@ def _finding_context(
         "endpoint": clean_text(report.get("endpoint"), 2000),
         "method": clean_text(report.get("method"), 20),
         "confidence": clean_text(str(report.get("confidence") or "").title(), 50),
+        "remediation_summary": clean_text(report.get("remediation_summary"), 500),
         "found_at": clean_text(report.get("timestamp"), 100),
         "poc_code": clean_text(code),
         "poc_language": clean_text(language, 50),

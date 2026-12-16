@@ -85,6 +85,7 @@ UPDATABLE_REPORT_FIELDS = frozenset(
         "poc_description",
         "poc_script_code",
         "remediation_steps",
+        "remediation_summary",
         "evidence",
         "assumptions",
         "counterevidence",
@@ -363,6 +364,7 @@ class ReportState:
         poc_description: str | None = None,
         poc_script_code: str | None = None,
         remediation_steps: str | None = None,
+        remediation_summary: str | None = None,
         evidence: str | None = None,
         assumptions: str | None = None,
         counterevidence: str | None = None,
@@ -413,6 +415,8 @@ class ReportState:
             report["poc_script_code"] = poc_script_code.strip()
         if remediation_steps:
             report["remediation_steps"] = remediation_steps.strip()
+        if remediation_summary:
+            report["remediation_summary"] = remediation_summary.strip()
         if evidence:
             report["evidence"] = evidence.strip()
         if assumptions:

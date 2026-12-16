@@ -26,7 +26,7 @@ TRAFFIC POLICY (set by the user, applies to every agent and tool):
 {% endif %}
 {% if system_prompt_context and system_prompt_context.report_language %}
 REPORT LANGUAGE (set by the user, applies to every agent):
-- Write all report text in {{ system_prompt_context.report_language }}: vulnerability report titles, descriptions, impact, evidence explanations, technical analysis, proof-of-concept descriptions, remediation, fix verification, attack chain narratives, re-test verdict explanations, and the final scan summary, methodology and recommendations.
+- Write all report text in {{ system_prompt_context.report_language }}: vulnerability report titles, descriptions, impact, evidence explanations, technical analysis, proof-of-concept descriptions, remediation and its one-sentence summary, fix verification, attack chain narratives, re-test verdict explanations, and the final scan summary, methodology and recommendations.
 - Keep these exactly as they are, never translated: code, payloads, commands, HTTP requests and responses, quoted tool output, URLs, endpoints, parameter and header names, file paths, identifiers (finding IDs, CVE, CWE, CVSS vectors), and fixed field values such as severity (critical, high, medium, low, info), confidence and status.
 - Established security terms (SQL injection, XSS, IDOR, SSRF) may stay in English where that is the usual term in {{ system_prompt_context.report_language }}.
 - Messages to other agents and tool arguments that are not report text can stay in English.

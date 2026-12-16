@@ -585,6 +585,7 @@ def _finding_flowables(
         header.append(Paragraph("&nbsp;&nbsp;".join(meta_bits), styles["meta_inline"]))
 
     story: list[Flowable] = [KeepTogether(header)]
+    story.extend(_field_block(styles, "Recommendation", vuln.get("remediation_summary")))
     story.extend(_field_block(styles, "Description", vuln.get("description")))
     story.extend(_field_block(styles, "Impact", vuln.get("impact")))
     story.extend(_field_block(styles, "CVSS rationale", rationale_markdown(vuln) or None))

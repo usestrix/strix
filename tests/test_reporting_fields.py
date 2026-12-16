@@ -16,6 +16,7 @@ from strix.report.dedupe import (
     _prepare_report_for_comparison,
     check_duplicate,
 )
+from strix.report.docx_report import _finding_context
 from strix.report.state import ReportRollbackError, ReportState, set_global_report_state
 from strix.report.writer import write_run_record, write_vulnerabilities
 from strix.tools.finish.tool import finish_scan
@@ -2522,3 +2523,116 @@ def test_delete_rolls_back_when_the_index_cannot_be_rewritten(
     assert result["success"] is False
     assert "No space left on device" in result["error"]
     _assert_report_still_filed(report_state, run_dir, original)
+
+
+def _xss_args(**overrides: Any) -> dict[str, Any]:
+    args: dict[str, Any] = {
+        "title": "Reflected XSS in search",
+        "description": "q reflects unencoded input.",
+        "impact": "Session theft.",
+        "target": "https://app.example.com",
+        "technical_analysis": "Input interpolated into HTML.",
+        "poc_description": "1. open /search?q=<payload>",
+        "poc_script_code": "GET /search?q=<script>alert(1)</script>",
+        "remediation_steps": "Context-encode output.",
+        "evidence": "Response echoes the payload verbatim.",
+        "assumptions": "Assumes a victim opens a crafted link.",
+        "counterevidence": "No output encoding or CSP observed on this response.",
+        "confidence": "high",
+        "severity_change_conditions": "A strict CSP would lower the severity.",
+        "fix_effort": "low",
+        "cvss_breakdown": _CVSS,
+        "cvss_rationale": _RATIONALE_31,
+        "endpoint": "/search",
+        "method": "GET",
+        "cve": None,
+        "cwe": "CWE-79",
+        "code_locations": None,
+    }
+    args.update(overrides)
+    return args
+
+
+async def test_remediation_summary_is_one_line_for_the_overview(
+    report_state: ReportState, tmp_path: Path
+) -> None:
+    result = await _do_create(
+        **_xss_args(remediation_summary="  HTML-encode the search term\n before rendering it. ")
+    )
+    assert result["success"], result
+    report = report_state.vulnerability_reports[0]
+    assert report["remediation_summary"] == "HTML-encode the search term before rendering it."
+
+    write_vulnerabilities(tmp_path, report_state.vulnerability_reports, set())
+    csv_text = (tmp_path / "vulnerabilities.csv").read_text(encoding="utf-8")
+    assert csv_text.splitlines()[0].endswith(",recommendation")
+    assert "HTML-encode the search term before rendering it." in csv_text
+    markdown = (tmp_path / "vulnerabilities" / f"{report['id']}.md").read_text(encoding="utf-8")
+    assert "**Recommendation:** HTML-encode the search term before rendering it." in markdown
+    assert _finding_context(1, report)["remediation_summary"] == report["remediation_summary"]
+
+
+@pytest.mark.parametrize(
+    ("summary", "message"),
+    [("   ", "cannot be empty"), ("x" * 301, "at most 300")],
+)
+async def test_remediation_summary_must_be_a_short_sentence(
+    report_state: ReportState, summary: str, message: str
+) -> None:
+    result = await _do_create(**_xss_args(remediation_summary=summary))
+    assert not result["success"]
+    assert any(message in error for error in result["errors"])
+    assert report_state.vulnerability_reports == []
+
+
+async def test_remediation_summary_can_be_revised(report_state: ReportState) -> None:
+    await _do_create(**_xss_args(remediation_summary="Encode output."))
+    report = report_state.vulnerability_reports[0]
+    result = _do_update(
+        report_id=report["id"],
+        update_reason="The fix is the template engine's auto-escaping.",
+        fields={"remediation_summary": "Turn on the template engine's auto-escaping."},
+    )
+    assert result["success"], result
+    assert report["remediation_summary"] == "Turn on the template engine's auto-escaping."
+    bad = _do_update(report_id=report["id"], update_reason="x", fields={"remediation_summary": ""})
+    assert not bad["success"]
+
+
+@pytest.mark.parametrize(
+    ("fixed_version", "summary", "expected"),
+    [
+        ("4.17.21", None, "Upgrade lodash from 4.17.20 to 4.17.21 or later."),
+        (" 4.17.21 ", None, "Upgrade lodash from 4.17.20 to 4.17.21 or later."),
+        (None, None, "Replace or patch lodash 4.17.20; no fixed version is published yet."),
+        ("4.17.21", "Remove lodash; only _.get is used.", "Remove lodash; only _.get is used."),
+    ],
+)
+async def test_dependency_findings_get_an_upgrade_recommendation(
+    report_state: ReportState, fixed_version: str | None, summary: str | None, expected: str
+) -> None:
+    result = await _do_create_dependency(
+        title="CVE-2021-23337 in lodash 4.17.20",
+        description="Command injection via template.",
+        target="repo/package.json",
+        cve="CVE-2021-23337",
+        package_name="lodash",
+        installed_version="4.17.20",
+        impact="Arbitrary command execution.",
+        remediation_steps="Upgrade to 4.17.21.",
+        assumptions="Assumes the template sink is reachable.",
+        package_ecosystem="npm",
+        manifest_path="package-lock.json",
+        fixed_version=fixed_version,
+        cwe="CWE-94",
+        advisory_cvss=7.2,
+        technical_analysis=None,
+        fix_effort="trivial",
+        reachability="not_reachable",
+        reachability_evidence=_DEP_EVIDENCE,
+        contextual_cvss_breakdown=_DEP_CONTEXT,
+        contextual_cvss_reasoning=_DEP_REASONING,
+        remediation_summary=summary,
+    )
+    assert result["success"], result
+    assert report_state.vulnerability_reports[0]["remediation_summary"] == expected

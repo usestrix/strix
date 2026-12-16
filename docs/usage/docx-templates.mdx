@@ -91,6 +91,7 @@ with a monospace style for `poc_code`.
 | `cvss31_vector` | CVSS 3.1 vector, when the finding carries one |
 | `cvss_rationale` | List of `{metric, value, reason}`: why each base metric of `cvss_vector` was chosen. Loop with `{%tr for m in f.cvss_rationale %}` |
 | `target`, `endpoint`, `method`, `confidence`, `found_at` | Where and how sure |
+| `remediation_summary` | One-sentence recommendation, made for an overview table of all findings. The full fix is in `remediation` |
 | `description`, `impact`, `evidence`, `technical_analysis`, `poc_description`, `remediation`, `fix_verification` | Text, each also as `*_paragraphs` |
 | `poc_code`, `poc_language` | Proof-of-concept code without Markdown fences |
 | `affected_locations` | `[{index, label, title, files, evidence, original}]`: the original location first, then every location with the same root cause |

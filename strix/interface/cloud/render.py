@@ -153,6 +153,7 @@ _DETAIL_PRIORITY_KEYS = (
     "technical_analysis",
     "evidence",
     "assumptions",
+    "remediation_summary",
     "remediation_steps",
     "fix_pr_eligible",
     "fix_pr_reason",

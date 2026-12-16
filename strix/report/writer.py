@@ -314,7 +314,7 @@ def write_vulnerabilities(
     )
     csv_path = run_dir / "vulnerabilities.csv"
     csv_buf = io.StringIO()
-    fieldnames = ["id", "title", "severity", "timestamp", "file"]
+    fieldnames = ["id", "title", "severity", "timestamp", "file", "recommendation"]
     csv_writer = csv.DictWriter(csv_buf, fieldnames=fieldnames, lineterminator="\r\n")
     csv_writer.writeheader()
     for report in sorted_reports:
@@ -325,6 +325,7 @@ def write_vulnerabilities(
                 "severity": csv_safe(report["severity"].upper()),
                 "timestamp": csv_safe(report["timestamp"]),
                 "file": csv_safe(f"vulnerabilities/{report['id']}.md"),
+                "recommendation": csv_safe(report.get("remediation_summary") or ""),
             },
         )
     atomic_write_text(csv_path, csv_buf.getvalue())
@@ -406,6 +407,7 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
         metadata.append(("Fix Effort", str(report["fix_effort"]).title()))
     if gains := describe_grants(report.get("grants")):
         metadata.append(("Attacker Gains", gains))
+    metadata.append(("Recommendation", report.get("remediation_summary")))
     for label, value in metadata:
         if value:
             lines.append(f"**{label}:** {md_inline(value)}")

@@ -97,6 +97,8 @@ func vulnerabilityMarkdownReport(v map[string]any) string {
 		}
 	}
 
+	field("Recommendation", render.StringValue(v["remediation_summary"]))
+
 	description := render.StringValue(v["description"])
 	if description == "" {
 		description = "No description provided."

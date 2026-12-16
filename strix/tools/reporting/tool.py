@@ -322,6 +322,45 @@ _REQUIRED_FIELDS = {
     "assumptions": "Assumptions cannot be empty - state exploitability prerequisites",
 }
 
+_MAX_REMEDIATION_SUMMARY_CHARS = 300
+
+
+def _clean_remediation_summary(value: Any) -> tuple[str | None, str | None]:
+    """One line of recommendation for overview tables, or the error to show the agent.
+
+    ``None`` means the caller passed nothing; an empty string is an error.
+    """
+    if value is None:
+        return None, None
+    summary = " ".join(str(value).split())
+    if not summary:
+        return None, (
+            "remediation_summary cannot be empty - one sentence on how to fix this finding, "
+            "for the report's overview table"
+        )
+    if len(summary) > _MAX_REMEDIATION_SUMMARY_CHARS:
+        return None, (
+            f"remediation_summary is {len(summary)} characters - keep it to one sentence of at "
+            f"most {_MAX_REMEDIATION_SUMMARY_CHARS}; the details belong in remediation_steps"
+        )
+    return summary, None
+
+
+def _dependency_remediation_summary(
+    package_name: str, installed_version: str, fixed_version: str | None
+) -> str:
+    """The default one-line fix for a vulnerable package."""
+    fixed = (fixed_version or "").strip()
+    if fixed:
+        summary = f"Upgrade {package_name} from {installed_version} to {fixed} or later."
+    else:
+        summary = (
+            f"Replace or patch {package_name} {installed_version}; "
+            "no fixed version is published yet."
+        )
+    return summary[:_MAX_REMEDIATION_SUMMARY_CHARS]
+
+
 _VALID_FIX_EFFORT = frozenset({"trivial", "low", "medium", "high"})
 _VALID_CONFIDENCE = frozenset({"high", "medium", "low"})
 _MAX_HTTP_EXCHANGE_IDS = 10
@@ -581,6 +620,12 @@ def _collect_update_changes(  # noqa: PLR0912
             changes["fix_effort"] = fix_effort
 
     _apply_cvss_changes(fields, changes, errors)
+
+    summary, summary_error = _clean_remediation_summary(fields.get("remediation_summary"))
+    if summary_error:
+        errors.append(summary_error)
+    elif summary is not None:
+        changes["remediation_summary"] = summary
 
     raw_locations = fields.get("code_locations")
     locations = _normalize_code_locations(raw_locations)
@@ -1197,6 +1242,7 @@ async def _do_create(
     cvss4_vector: str | None = None,
     grants: list[dict[str, Any]] | None = None,
     cvss_rationale: dict[str, str] | None = None,
+    remediation_summary: str | None = None,
     agent_id: str | None = None,
     agent_name: str | None = None,
 ) -> dict[str, Any]:
@@ -1231,6 +1277,9 @@ async def _do_create(
             f"Invalid fix_effort: {fix_effort!r}. Must be one of: {sorted(_VALID_FIX_EFFORT)}"
         )
 
+    remediation_summary, summary_error = _clean_remediation_summary(remediation_summary)
+    if summary_error:
+        errors.append(summary_error)
     cvss_version = get_cvss_version()
     cvss4, rationale, cvss_errors = _read_cvss_inputs(
         cvss_version, cvss_breakdown, cvss4_vector, cvss_rationale
@@ -1298,6 +1347,7 @@ async def _do_create(
             "poc_description": poc_description,
             "poc_script_code": poc_script_code,
             "remediation_steps": remediation_steps,
+            "remediation_summary": remediation_summary,
             "evidence": evidence,
             "assumptions": assumptions,
             "counterevidence": counterevidence,
@@ -1397,6 +1447,7 @@ async def create_vulnerability_report(
     poc_description: str,
     poc_script_code: str,
     remediation_steps: str,
+    remediation_summary: str,
     evidence: str,
     assumptions: str,
     counterevidence: str,
@@ -1711,6 +1762,10 @@ async def create_vulnerability_report(
         poc_description: Step-by-step reproduction (steps only, no code).
         poc_script_code: Working PoC (Python preferred).
         remediation_steps: Specific, actionable fix (prose, no code).
+        remediation_summary: REQUIRED. One sentence (at most 300
+            characters) naming the fix, for the report's overview table,
+            e.g. "Bind the search term as a query parameter instead of
+            concatenating it into SQL." Written in the report language.
         evidence: Concrete proof the issue is real and exploitable —
             request/response excerpts, observed behavior, tool output.
             Use fenced code blocks; no internal identifiers/paths.
@@ -1908,6 +1963,8 @@ async def create_vulnerability_report(
         poc_description=poc_description,
         poc_script_code=poc_script_code,
         remediation_steps=remediation_steps,
+        # Required here: internal callers may omit it, the agent may not.
+        remediation_summary=remediation_summary or "",
         evidence=evidence,
         assumptions=assumptions,
         counterevidence=counterevidence,
@@ -1946,6 +2003,7 @@ async def update_vulnerability_report(
     poc_description: str | None = None,
     poc_script_code: str | None = None,
     remediation_steps: str | None = None,
+    remediation_summary: str | None = None,
     evidence: str | None = None,
     assumptions: str | None = None,
     counterevidence: str | None = None,
@@ -2024,6 +2082,8 @@ async def update_vulnerability_report(
         poc_description: Replacement PoC steps (no code).
         poc_script_code: Replacement exploit script or payload.
         remediation_steps: Replacement remediation prose (no code).
+        remediation_summary: Replacement one-sentence recommendation for the
+            overview table. Revise it when the fix changes.
         evidence: Replacement evidence.
         assumptions: Replacement exploitability prerequisites.
         counterevidence: Replacement case against the finding.
@@ -2079,6 +2139,7 @@ async def update_vulnerability_report(
         "poc_description": poc_description,
         "poc_script_code": poc_script_code,
         "remediation_steps": remediation_steps,
+        "remediation_summary": remediation_summary,
         "evidence": evidence,
         "assumptions": assumptions,
         "counterevidence": counterevidence,
@@ -2389,10 +2450,14 @@ async def _do_create_dependency(  # noqa: PLR0912, PLR0915
     fix_verification: str | None = None,
     contextual_cvss_breakdown: dict[str, str] | None = None,
     contextual_cvss_reasoning: str | None = None,
+    remediation_summary: str | None = None,
     agent_id: str | None = None,
     agent_name: str | None = None,
 ) -> dict[str, Any]:
     errors: list[str] = []
+    remediation_summary, summary_error = _clean_remediation_summary(remediation_summary)
+    if summary_error:
+        errors.append(summary_error)
     required = {
         "title": title,
         "description": description,
@@ -2541,6 +2606,10 @@ async def _do_create_dependency(  # noqa: PLR0912, PLR0915
             target=target,
             technical_analysis=technical_analysis,
             remediation_steps=remediation_steps,
+            remediation_summary=remediation_summary
+            or _dependency_remediation_summary(
+                package_name.strip(), installed_version.strip(), fixed_version
+            ),
             evidence=evidence,
             assumptions=assumptions,
             fix_effort=fix_effort,
@@ -2607,6 +2676,7 @@ async def create_dependency_report(
     fix_verification: str | None = None,
     contextual_cvss_breakdown: dict[str, str] | None = None,
     contextual_cvss_reasoning: str | None = None,
+    remediation_summary: str | None = None,
 ) -> str:
     """File a known-CVE dependency (SCA) finding — one report per CVE x package.
 
@@ -2670,6 +2740,9 @@ async def create_dependency_report(
         installed_version: The version currently pinned/installed.
         impact: What the CVE enables; business risk in this context.
         remediation_steps: How to fix (usually upgrade to a fixed version).
+        remediation_summary: One sentence for the report's overview table.
+            Defaults to "Upgrade <package> from <installed> to <fixed> or
+            later."; pass it when the fix is something else.
         assumptions: Exploitability/reachability assumptions & confidence.
         package_ecosystem: e.g. ``npm`` / ``pypi`` / ``maven`` / ``go``.
         fixed_version: First non-vulnerable version, if known.
@@ -2781,6 +2854,7 @@ async def create_dependency_report(
         installed_version=installed_version,
         impact=impact,
         remediation_steps=remediation_steps,
+        remediation_summary=remediation_summary,
         assumptions=assumptions,
         package_ecosystem=package_ecosystem,
         fixed_version=fixed_version,
