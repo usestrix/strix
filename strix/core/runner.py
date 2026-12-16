@@ -61,6 +61,7 @@ from strix.core.inputs import (
     make_model_settings,
 )
 from strix.core.paths import run_dir_for, runtime_state_dir
+from strix.core.scope_policy import ScopePolicy, set_scan_scope
 from strix.core.sessions import open_agent_session
 from strix.core.traffic import set_scan_rate_limit
 from strix.report.cvss_rating import set_cvss_version
@@ -595,6 +596,7 @@ async def run_strix_scan(
 
         scope_context = build_scope_context(scan_config)
         set_scan_rate_limit(scan_config.get("rate_limit"))
+        set_scan_scope(ScopePolicy.from_config(scan_config.get("hard_scope")))
 
         # Attach the run's MCP connections and hold their live sessions in a
         # per-run registry. The connections are source-agnostic: a caller

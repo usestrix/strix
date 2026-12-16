@@ -19,6 +19,7 @@ from strix.core.auth_profiles import auth_profile_sandbox_files, summarize_auth_
 from strix.core.hooks import BudgetExceededError
 from strix.core.retest import retest_sandbox_files, retest_scan_config
 from strix.core.runner import run_strix_scan
+from strix.core.scope_policy import hard_scope_config
 from strix.fork_version import display_version
 from strix.interface.scan_setup import (
     build_targets_info,
@@ -124,6 +125,7 @@ class GoTuiRuntime:
             ),
             "retest": retest_scan_config(getattr(self.args, "retest_source", None)),
             "rate_limit": getattr(self.args, "rate_limit", None),
+            "hard_scope": hard_scope_config(self.args),
             "report_language": getattr(self.args, "report_language", None),
             "cvss_version": getattr(self.args, "cvss_version", None) or DEFAULT_CVSS_VERSION,
             "scope_mode": self.args.scope_mode,

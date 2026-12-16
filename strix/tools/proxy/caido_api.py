@@ -10,6 +10,8 @@ import urllib.request
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
+from strix.core.scope_policy import connection_refusal
+
 
 # The generated Caido GraphQL schema module is slow to import and is only needed
 # once a proxy tool actually runs, so the SDK is imported on first use rather
@@ -487,6 +489,9 @@ async def repeat_request(
             headers=modified["headers"],
             body=modified["body"],
         )
+        refused = connection_refusal(str(connection.host or ""), connection.port)
+        if refused:
+            raise ValueError(f"Not sent: {refused}")
         return await replay_send_raw(client, raw=raw, connection=connection)
 
     return await call_with_client(_run)

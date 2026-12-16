@@ -17,6 +17,7 @@ from agents.tool import default_tool_timeout_error_message
 from caido_sdk_client import BaseError
 
 from strix.core.action_approvals import check_action
+from strix.core.scope_policy import connection_refusal
 from strix.core.secrets_vault import get_vault
 from strix.core.traffic import block_codes, detect_waf, retry_after, tally, verdict
 from strix.runtime.caido_handle import CaidoBootstrapHandle
@@ -557,6 +558,9 @@ async def repeat_request(
                 default=str,
             )
         connection, raw, arguments = prepared
+        refused = connection_refusal(str(connection.host or ""), connection.port)
+        if refused:
+            return json.dumps({"success": False, "error": f"Not sent: {refused}"})
         blocked = await check_action(ctx, "repeat_request", arguments)
         if blocked is not None:
             return blocked

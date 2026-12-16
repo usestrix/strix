@@ -232,6 +232,9 @@ def build_scope_context(scan_config: dict[str, Any]) -> dict[str, Any]:
     policy = traffic_policy(scan_config.get("rate_limit"))
     if policy is not None:
         context["traffic_policy"] = policy
+    hard_scope = scan_config.get("hard_scope")
+    if isinstance(hard_scope, dict) and hard_scope.get("hard"):
+        context["hard_scope"] = hard_scope
     try:
         language = normalize_report_language(scan_config.get("report_language"))
     except ValueError:

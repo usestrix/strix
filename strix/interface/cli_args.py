@@ -14,6 +14,7 @@ from strix.core.auth_profiles import load_auth_profiles, register_auth_profiles
 from strix.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
 from strix.core.report_language import REPORT_LANGUAGE_ENV, normalize_report_language
 from strix.core.retest import load_retest_source
+from strix.core.scope_policy import parse_rules
 from strix.core.secrets_vault import get_vault, register_secret_specs
 from strix.core.traffic import MAX_RATE_LIMIT, MIN_RATE_LIMIT
 from strix.fork_version import display_version
@@ -250,6 +251,31 @@ Strix Cloud:
         "flags for ffuf, nuclei, httpx, katana, sqlmap, and scripts. Agents also check "
         "target health (429, 503, WAF blocks) and back off on their own. Advisory: "
         "agents follow it, the proxy does not enforce it.",
+    )
+
+    parser.add_argument(
+        "--hard-scope",
+        action="store_true",
+        help="Enforce scope instead of only describing it: the request tools refuse hosts "
+        "outside the targets and --scope-allow, and stored or found secrets are only filled "
+        "in for in-scope and passage hosts. Without it, scope is advisory as before.",
+    )
+
+    parser.add_argument(
+        "--scope-allow",
+        action="append",
+        metavar="PATTERN",
+        help="With --hard-scope: more hosts the scan may test, comma-separated or repeated. "
+        "host (that host), *.example.com (subdomains), host:8443 (one port), 10.0.0.0/24.",
+    )
+
+    parser.add_argument(
+        "--scope-passage",
+        action="append",
+        metavar="PATTERN",
+        help="With --hard-scope: hosts the browser may visit to sign in but that are never "
+        "tested, such as an SSO or identity provider the app redirects to. Same patterns as "
+        "--scope-allow.",
     )
 
     parser.add_argument(
@@ -502,6 +528,14 @@ Strix Cloud:
     if args.instruction:
         args.instruction = get_vault().mask(args.instruction)
 
+    if (args.scope_allow or args.scope_passage) and not args.hard_scope and args.resume is None:
+        parser.error("--scope-allow and --scope-passage need --hard-scope")
+    try:
+        parse_rules(args.scope_allow)
+        parse_rules(args.scope_passage)
+    except ValueError as error:
+        parser.error(f"--scope-allow/--scope-passage: {error}")
+
     rate_limit = getattr(args, "rate_limit", None)
     if rate_limit is not None and not MIN_RATE_LIMIT <= rate_limit <= MAX_RATE_LIMIT:
         parser.error(f"--rate-limit must be between {MIN_RATE_LIMIT:g} and {MAX_RATE_LIMIT:g}")
@@ -734,6 +768,12 @@ def load_resume_state(args: argparse.Namespace) -> None:
             raise ResumeError(f"--resume {args.resume}: --secret: {error}") from error
     if args.instruction:
         args.instruction = get_vault().mask(args.instruction)
+    # A hard scope stays hard on resume; this resume may add patterns.
+    if state.get("hard_scope"):
+        args.hard_scope = True
+        for key in ("scope_allow", "scope_passage"):
+            saved = [str(item) for item in cast("list[Any]", state.get(key) or [])]
+            setattr(args, key, saved + list(getattr(args, key, None) or []))
     if getattr(args, "rate_limit", None) is None and isinstance(
         state.get("rate_limit"), int | float
     ):

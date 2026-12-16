@@ -311,6 +311,8 @@ strix --target https://staging.your-app.com --secret api_key=env:STAGING_API_KEY
 
 A value written directly on the command line is rejected, so it never ends up in your shell history. Values live in memory only: export the variables again before `--resume`. A registered value that also appears in your instructions is replaced with its placeholder before the scan starts.
 
+**Secrets found in the target** (private keys, cloud and API tokens, database URL passwords, signing secrets) are vaulted the same way the moment a tool output shows them: agents see `{{secret:found.<kind>.<n>}}`, can still use the value against in-scope targets, and reports show only the kind and a fingerprint.
+
 > This protects your credentials from the model provider. It is not a defence against an agent that deliberately re-encodes a value, and session tokens the target issues during the test are not masked yet. Use dedicated test accounts. Details: [Auth profiles and secrets](docs/usage/instructions.mdx#secrets).
 
 ### Re-Tests, Rate Limits and Report Language
@@ -326,6 +328,41 @@ strix --target https://your-app.com --rate-limit 5
 strix --target https://your-app.com --report-language German
 ```
 
+### Hard Scope and Data Egress
+
+By default scope is advisory, as in upstream Strix: the targets are the starting point and agents are told to stay on them. For engagements with a strict scope, turn on `--hard-scope`:
+
+```bash
+# Only shop.example.com, its API subdomains and one internal port may be tested;
+# the SSO it redirects to may be visited to log in, never tested
+strix --target https://shop.example.com --hard-scope \
+  --scope-allow '*.api.example.com,10.0.0.0/24:8443' \
+  --scope-passage login.idp.example.net
+```
+
+- The request tools (`repeat_request`, `diff_replay`, anomaly probing) refuse every host outside the targets and `--scope-allow`. Patterns: `host`, `*.example.com` (subdomains), `host:8443` (one port), `10.0.0.0/24`, `[2001:db8::1]:443`. A target host is in scope on every port; hosts an API spec declares as servers join the scope too.
+- `--scope-passage` hosts (identity providers, SSO) may be opened in the browser to sign in. The request tools refuse them and agents are told never to test them.
+- Stored and found secrets are not filled into requests for other hosts, nor into shell commands whose URLs name other hosts. Shell commands are checked best-effort (URLs only, not bare host names or encodings).
+- `--resume` keeps a hard scope hard. Without `--hard-scope` nothing changes.
+
+What leaves your machine, by default:
+
+| Traffic | Default |
+| --- | --- |
+| Prompts to your LLM provider | needed; credentials and found secrets are masked |
+| Usage telemetry (PostHog/Scarf) | **off**; `STRIX_TELEMETRY=1` opts in |
+| Web search (Perplexity/Exa) | only questions that name no target host or IP; `STRIX_WEB_SEARCH_ALLOW_TARGET=true` for OSINT work |
+| OAST callbacks | public interactsh server receives a fixed tag only, never data; self-host with `STRIX_OAST_SERVER` |
+| trufflehog | never verifies found keys against vendor APIs |
+
+### Sandbox Image and Password Cracking
+
+The sandbox image is `ghcr.io/jakobkretz/strix-sandbox` (`STRIX_IMAGE` overrides it): the upstream image plus SecLists, rockyou, exiftool, john (jumbo), hashcat and testssl.sh, with every tool that upstream pulls unpinned locked to a checked version. hashcat runs on the CPU; to give it an NVIDIA GPU, install the NVIDIA Container Toolkit and set:
+
+```bash
+export STRIX_SANDBOX_GPU=nvidia   # falls back to the CPU with a warning when no toolkit is found
+```
+
 ### Reports & Exports
 
 Every run directory under `strix_runs/<run-name>/` holds:
@@ -333,7 +370,7 @@ Every run directory under `strix_runs/<run-name>/` holds:
 | File | Content |
 | --- | --- |
 | `penetration_test_report.md`, `report.html` | Full report; the HTML is self-contained |
-| `vulnerabilities.json`, `vulnerabilities/*.md` | Findings with PoCs, CVSS 3.1 and optional CVSS 4.0 |
+| `vulnerabilities.json`, `vulnerabilities/*.md` | Findings with PoCs and CVSS 4.0 (`--cvss-version 3.1` to switch); dependency CVEs stay informational until an exploit proves them |
 | `findings.sarif` | SARIF 2.1.0 for code-scanning UIs |
 | `compliance.json` | OWASP Top 10 / CWE Top 25 mapping |
 | `attack_chains.json` | Findings linked into end-to-end attacks |

@@ -362,6 +362,10 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "retest_path": getattr(args, "retest_path", None),
         # Persisted so --resume keeps the operator's request ceiling.
         "rate_limit": getattr(args, "rate_limit", None),
+        # Persisted so --resume keeps an enforced scope enforced.
+        "hard_scope": bool(getattr(args, "hard_scope", False)),
+        "scope_allow": list(getattr(args, "scope_allow", None) or []),
+        "scope_passage": list(getattr(args, "scope_passage", None) or []),
         # Persisted so --resume keeps writing the report in the same language.
         "report_language": getattr(args, "report_language", None),
         # Persisted so --resume keeps rating findings with the same CVSS version.

@@ -25,6 +25,7 @@ from strix.core.ablation import disabled_tools
 from strix.core.action_approvals import check_action, separate_tool_timeout
 from strix.core.agent_processes import tag_command
 from strix.core.found_secrets import capture as capture_found_secrets
+from strix.core.scope_policy import secret_refusal
 from strix.core.secrets_vault import UnknownPlaceholderError, get_vault
 from strix.tools.agents_graph.tools import (
     agent_finish,
@@ -535,6 +536,9 @@ def _with_secrets(cmd: str) -> tuple[str, str]:
     This must run on the agent's own command, before ``tag_command`` wraps it
     in another layer of quoting.
     """
+    refused = secret_refusal(cmd)
+    if refused:
+        return cmd, f"exec_command: not executed. {refused}"
     try:
         return get_vault().substitute_shell(cmd), ""
     except UnknownPlaceholderError as exc:

@@ -72,6 +72,27 @@ strix (--target <target> | --target-list <path>) [options]
   [Secrets](/usage/instructions#secrets).
 </ParamField>
 
+<ParamField path="--hard-scope" type="boolean">
+  Enforce scope instead of only describing it. The request tools (`repeat_request`,
+  `diff_replay`, `probe_anomalies`) refuse every host outside the targets and
+  `--scope-allow`; stored and found secrets are filled in only for in-scope and passage
+  hosts; agents are told the scope is hard. Loopback stays reachable. `--resume` keeps
+  it. Without this flag scope is advisory, as before.
+</ParamField>
+
+<ParamField path="--scope-allow" type="string">
+  With `--hard-scope`: more hosts the scan may test, comma-separated or repeated:
+  `host` (that host only), `*.example.com` (subdomains only), `host:8443` (one port),
+  `10.0.0.0/24`, `2001:db8::/32`, `[2001:db8::1]:443`. The target hosts are always in
+  scope.
+</ParamField>
+
+<ParamField path="--scope-passage" type="string">
+  With `--hard-scope`: hosts the browser may visit to sign in but that are never tested,
+  such as the SSO or identity provider the app redirects to. Same patterns as
+  `--scope-allow`. The request tools refuse them.
+</ParamField>
+
 <ParamField path="--rate-limit" type="number">
   Ceiling on requests per second against the targets (0.1 to 1000), for fragile or
   production systems. Every agent gets the limit in its prompt together with the
@@ -245,6 +266,9 @@ strix --target https://app.com --auth-profile ./auth-profiles.yaml
 
 # Gentle scan of a production system: at most 2 requests per second
 strix -n --target https://app.com --rate-limit 2
+
+# Strict scope: target plus its API subdomains; the SSO may only be used to log in
+strix -n --target https://app.com --hard-scope --scope-allow '*.api.app.com' --scope-passage sso.idp.com
 
 # Findings and summary written in German
 strix -n --target https://app.com --report-language de
