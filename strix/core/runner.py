@@ -61,12 +61,12 @@ from strix.core.inputs import (
     make_model_settings,
 )
 from strix.core.paths import run_dir_for, runtime_state_dir
-from strix.core.scope_policy import ScopePolicy, set_scan_scope
+from strix.core.scope_policy import ScopePolicy, scan_scope, set_scan_scope
 from strix.core.sessions import open_agent_session
 from strix.core.traffic import set_scan_rate_limit
 from strix.report.cvss_rating import set_cvss_version
 from strix.report.state import get_global_report_state
-from strix.runtime import session_manager
+from strix.runtime import scope_warden, session_manager
 from strix.telemetry import set_scan_phase
 from strix.telemetry.logging import set_scan_id, setup_scan_logging
 from strix.tools.finish.tool import finish_scan
@@ -272,6 +272,16 @@ def _effort_model(models: Sequence[str], effort: int | None) -> str:
     if effort is None or effort not in range(1, len(models) + 1):
         raise ValueError(f"effort must be a whole number from 1 to {len(models)}")
     return models[effort - 1]
+
+
+async def _record_scope_blocks() -> None:
+    """Put the connections the hard-scope warden refused into run.json."""
+    scope = scan_scope()
+    report_state = get_global_report_state()
+    if scope is None or report_state is None:
+        return
+    blocked = await asyncio.to_thread(scope_warden.active_blocked)
+    report_state.record_scope({**scope.to_config(), "blocked": blocked})
 
 
 async def run_strix_scan(
@@ -513,6 +523,23 @@ async def run_strix_scan(
     else:
         root_id = uuid.uuid4().hex[:8]
 
+    # The hard scope must be known before the sandbox exists: the network
+    # warden locks it down as part of bring-up.
+    scope = ScopePolicy.from_config(scan_config.get("hard_scope"))
+    if scope is not None:
+        if proxy_upstream:
+            raise RuntimeError(
+                "--hard-scope cannot run with an upstream proxy: everything would leave "
+                "through that proxy's address"
+            )
+        backend_name = load_settings().runtime.backend
+        if backend_name != "docker":
+            raise RuntimeError(f"--hard-scope needs the docker runtime, not {backend_name!r}")
+    set_scan_scope(scope)
+    report_state = get_global_report_state()
+    if scope is not None and report_state is not None:
+        report_state.record_scope(scope.to_config())
+
     logger.info("Bringing up sandbox session for scan %s", scan_id)
     set_scan_phase("sandbox_init")
     bundle = await session_manager.create_or_reuse(
@@ -596,7 +623,6 @@ async def run_strix_scan(
 
         scope_context = build_scope_context(scan_config)
         set_scan_rate_limit(scan_config.get("rate_limit"))
-        set_scan_scope(ScopePolicy.from_config(scan_config.get("hard_scope")))
 
         # Attach the run's MCP connections and hold their live sessions in a
         # per-run registry. The connections are source-agnostic: a caller
@@ -909,6 +935,8 @@ async def run_strix_scan(
                 await mcp_registry.close()
         with contextlib.suppress(Exception):
             await coordinator._maybe_snapshot()
+        with contextlib.suppress(Exception):
+            await _record_scope_blocks()
         if cleanup_on_exit:
             logger.info("Tearing down sandbox session for scan %s", scan_id)
             await session_manager.cleanup(scan_id)

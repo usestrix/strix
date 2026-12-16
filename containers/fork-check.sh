@@ -60,6 +60,15 @@ grep -q -- "--no-verification --no-update" "$(command -v trufflehog)" || {
     missing=1
 }
 
+# --hard-scope warden: nft, dnsmasq with nftset support, and both scripts.
+for path in /usr/sbin/nft /usr/sbin/dnsmasq /usr/local/bin/strix-scope-warden /usr/local/bin/strix-scope-gate; do
+    [ -x "$path" ] || { echo "MISSING: $path" >&2; missing=1; }
+done
+/usr/sbin/dnsmasq --version 2>/dev/null | grep -qw nftset || {
+    echo "dnsmasq lacks nftset support" >&2
+    missing=1
+}
+
 for banned in /usr/share/seclists/Web-Shells /usr/share/seclists/Payloads/Zip-Bombs; do
     if [ -e "$banned" ]; then echo "$banned must not ship" >&2; missing=1; fi
 done

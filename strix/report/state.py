@@ -838,6 +838,13 @@ class ReportState:
         self.run_record["mcp_connections"] = names
         self.save_run_data()
 
+    def record_scope(self, scope: dict[str, Any]) -> None:
+        """Note the hard scope (patterns and refused connections), and persist it."""
+        if self.run_record.get("scope") == scope:
+            return
+        self.run_record["scope"] = scope
+        self.save_run_data()
+
     def record_mcp_connection_status(self, status: list[dict[str, Any]]) -> None:
         """Persist the run's non-secret MCP connection status roster.
 

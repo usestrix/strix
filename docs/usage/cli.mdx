@@ -76,8 +76,14 @@ strix (--target <target> | --target-list <path>) [options]
   Enforce scope instead of only describing it. The request tools (`repeat_request`,
   `diff_replay`, `probe_anomalies`) refuse every host outside the targets and
   `--scope-allow`; stored and found secrets are filled in only for in-scope and passage
-  hosts; agents are told the scope is hard. Loopback stays reachable. `--resume` keeps
-  it. Without this flag scope is advisory, as before.
+  hosts; agents are told the scope is hard. The network enforces it as well: the sandbox
+  loses `NET_ADMIN`/`NET_RAW` and a warden container drops every connection outside the
+  scope (in-scope names are resolved by the warden, so CDN and wildcard hosts keep
+  working; private and link-local answers are refused unless allowed explicitly).
+  Refused connections are listed in `run.json` under `scope.blocked`. Raw-socket scans,
+  VPN tunnels, FUSE mounts and an upstream proxy do not work under hard scope; it needs
+  the Docker runtime and the fork sandbox image `1.4.2-fork.2` or newer. Loopback stays
+  reachable. `--resume` keeps it. Without this flag scope is advisory, as before.
 </ParamField>
 
 <ParamField path="--scope-allow" type="string">

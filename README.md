@@ -342,8 +342,12 @@ strix --target https://shop.example.com --hard-scope \
 
 - The request tools (`repeat_request`, `diff_replay`, anomaly probing) refuse every host outside the targets and `--scope-allow`. Patterns: `host`, `*.example.com` (subdomains), `host:8443` (one port), `10.0.0.0/24`, `[2001:db8::1]:443`. A target host is in scope on every port; hosts an API spec declares as servers join the scope too.
 - `--scope-passage` hosts (identity providers, SSO) may be opened in the browser to sign in. The request tools refuse them and agents are told never to test them.
-- Stored and found secrets are not filled into requests for other hosts, nor into shell commands whose URLs name other hosts. Shell commands are checked best-effort (URLs only, not bare host names or encodings).
+- Stored and found secrets are not filled into requests for other hosts, nor into shell commands whose URLs name other hosts.
+- **The network enforces it too**, so no shell tool can get around it: the sandbox runs without `NET_ADMIN`/`NET_RAW` (even root in it cannot change firewall rules, send raw packets or open a tunnel), and a small warden container in the sandbox's network namespace drops every connection outside the scope. In-scope names are resolved by the warden, so rotating CDN addresses and wildcard subdomains keep working; a name that suddenly resolves to a private or link-local address (cloud metadata, your LAN) is refused unless you allowed that address. Passage hosts are reachable on ports 80/443 at a browsing rate. The OAST server stays reachable for blind-callback detection.
+- Refused connections land in `run.json` under `scope.blocked`, with the host name a tool asked for, so you can see what a scan needed and widen the scope next time.
 - `--resume` keeps a hard scope hard. Without `--hard-scope` nothing changes.
+
+Limits under hard scope: raw-socket scans do not work (agents use `nmap -sT` and `naabu -s c`; `masscan` and SYN scans fail), VPN tunnels in the sandbox, FUSE mounts and an upstream proxy are refused, it needs the Docker runtime and the fork sandbox image `1.4.2-fork.2` or newer, JavaScript or assets from third-party CDNs load only if you allow those hosts, DNS lookups still go to your resolver (so DNS tunnelling stays possible), and the host kernel needs nftables concatenated sets (Linux 5.6+, which Docker Desktop and WSL2 have). An exact host rule also opens its subdomains at the network level (the request tools still check the exact host), and allowing a host on a shared CDN address opens that address.
 
 What leaves your machine, by default:
 

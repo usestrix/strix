@@ -22,6 +22,7 @@ re-merging the parent body. Track upstream for an injection hook.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
@@ -49,6 +50,9 @@ from docker.types import (
 from docker.types import Mount as DockerSDKMount  # type: ignore[import-untyped, unused-ignore]
 from docker.utils import parse_repository_tag  # type: ignore[import-untyped, unused-ignore]
 from requests.exceptions import RequestException
+
+from strix.core.scope_policy import scan_scope
+from strix.runtime import scope_warden
 
 
 logger = logging.getLogger(__name__)
@@ -94,6 +98,65 @@ def _apply_sandbox_devices(create_kwargs: dict[str, Any]) -> None:
         if spec not in existing and path not in existing:
             existing.append(spec)
     create_kwargs["devices"] = existing
+
+
+def _apply_hard_scope(create_kwargs: dict[str, Any]) -> None:
+    """Under ``--hard-scope``: no NET_ADMIN or NET_RAW for the sandbox, so no
+    process in it can change firewall rules, send raw packets or open a
+    tunnel, and the entrypoint waits for the network warden.
+
+    Features that would let traffic leave around the warden are refused:
+    privileged FUSE mounts and a TUN device.
+    """
+    if scan_scope() is None:
+        return
+    cap_add = [cap for cap in create_kwargs.get("cap_add") or [] if cap not in _NET_CAPS]
+    if "SYS_ADMIN" in cap_add:
+        raise RuntimeError(
+            "--hard-scope cannot run with mounts that need SYS_ADMIN (FUSE); "
+            "use bind-mount sources instead"
+        )
+    if any("/dev/net/tun" in str(device) for device in create_kwargs.get("devices") or []):
+        raise RuntimeError(
+            f"--hard-scope cannot run with /dev/net/tun in {_SANDBOX_DEVICES_ENV}: "
+            "a tunnel would carry traffic around the scope warden"
+        )
+    create_kwargs["cap_add"] = cap_add
+    create_kwargs["cap_drop"] = sorted(_NET_CAPS)
+    environment = dict(create_kwargs.get("environment") or {})
+    environment["STRIX_HARD_SCOPE"] = "1"
+    # nmap's raw-socket file capabilities are stripped at start; this makes it
+    # pick connect scans instead of failing on raw sockets when run as root.
+    environment["NMAP_UNPRIVILEGED"] = "1"
+    create_kwargs["environment"] = environment
+    # The ready marker lives on a tmpfs, so a restarted container (new network
+    # namespace, no warden rules) waits for a warden again instead of starting open.
+    tmpfs = dict(create_kwargs.get("tmpfs") or {})
+    tmpfs[scope_warden.SANDBOX_READY_MARKER.rsplit("/", 1)[0]] = "size=1m"
+    create_kwargs["tmpfs"] = tmpfs
+
+
+_NET_CAPS = frozenset({"NET_ADMIN", "NET_RAW"})
+
+
+def _start_scope_warden(docker_client: Any, container_id: str, image: str) -> None:
+    """Lock the sandbox's network before anything in it starts (fail closed)."""
+    policy = scan_scope()
+    if policy is None:
+        return
+    sandbox = docker_client.containers.get(container_id)
+    resolvers, resolved = scope_warden.prepare_sandbox(sandbox, policy)
+    plan = scope_warden.build_plan(
+        policy, resolvers=resolvers, resolved=resolved, environ=dict(os.environ)
+    )
+    scope_warden.start_warden(docker_client, sandbox, plan, image)
+    scope_warden.lock_sandbox(sandbox)
+    logger.info(
+        "Hard scope: network warden active for %s (%d host rule(s), %d static address(es))",
+        container_id[:12],
+        len(plan.allow_domains),
+        len(plan.static),
+    )
 
 
 _SANDBOX_GPU_ENV = "STRIX_SANDBOX_GPU"
@@ -317,6 +380,7 @@ class StrixDockerSandboxClient(DockerSandboxClient):
 
         _apply_sandbox_network(create_kwargs)
         _apply_sandbox_devices(create_kwargs)
+        _apply_hard_scope(create_kwargs)
         _apply_sandbox_gpu(create_kwargs, self.docker_client)
         _apply_resource_limits(create_kwargs)
         _apply_log_limits(create_kwargs)
@@ -353,6 +417,17 @@ class StrixDockerSandboxClient(DockerSandboxClient):
 
     async def create(self, **kwargs: Any) -> SandboxSession:
         session = await super().create(**kwargs)
+        state = getattr(session._inner, "state", None)
+        container_id = getattr(state, "container_id", None)
+        image = str(getattr(state, "image", "") or "")
+        if container_id and scan_scope() is not None:
+            try:
+                await asyncio.to_thread(
+                    _start_scope_warden, self.docker_client, container_id, image
+                )
+            except BaseException:
+                await self.delete(session)
+                raise
         network = _sandbox_network()
         inner = session._inner
         if network and isinstance(inner, DockerSandboxSession):
@@ -374,4 +449,6 @@ class StrixDockerSandboxClient(DockerSandboxClient):
                 docker_errors.NotFound, docker_errors.APIError, RequestException
             ):
                 self.docker_client.containers.get(container_id).kill()
+            for warden in scope_warden.wardens_for(self.docker_client, container_id):
+                scope_warden.stop_warden(warden)
         return await super().delete(session)

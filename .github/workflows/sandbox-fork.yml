@@ -10,6 +10,8 @@ on:
     paths:
       - containers/Dockerfile.fork
       - containers/fork-check.sh
+      - containers/scope-warden.sh
+      - containers/strix-scope-gate.sh
       - .github/workflows/sandbox-fork.yml
   push:
     branches:
@@ -17,6 +19,8 @@ on:
     paths:
       - containers/Dockerfile.fork
       - containers/fork-check.sh
+      - containers/scope-warden.sh
+      - containers/strix-scope-gate.sh
       - .github/workflows/sandbox-fork.yml
   workflow_dispatch:
 
@@ -29,7 +33,7 @@ concurrency:
 
 env:
   # Keep in step with RuntimeSettings.image in strix/config/settings.py.
-  IMAGE_TAG: 1.4.2-fork.1
+  IMAGE_TAG: 1.4.2-fork.2
 
 jobs:
   # Pull requests: build and run fork-check.sh with a read-only token.

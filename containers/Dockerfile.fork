@@ -22,11 +22,13 @@ USER root
 # - wordlists: rockyou
 # - seclists: trimmed below to the lists a web test uses
 # - testssl.sh: TLS configuration checks
+# - nftables + dnsmasq-base: the --hard-scope network warden (netfilter project,
+#   dnsmasq >= 2.87 for nftset support)
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
         libimage-exiftool-perl john hashcat pocl-opencl-icd ocl-icd-libopencl1 \
-        wordlists seclists testssl.sh; \
+        wordlists seclists testssl.sh nftables dnsmasq-base; \
     # Keep the web, API, DNS, fuzzing, username, credential and payload lists.
     # Drop what is dangerous to ship (web shells are live malicious code, zip
     # bombs), what rockyou already covers (leaked dumps, 10M-entry password
@@ -98,7 +100,15 @@ RUN set -eux; \
     chmod +x JS-Snooper/js_snooper.sh jsniper.sh/jsniper.sh jwt_tool/jwt_tool.py; \
     /app/.venv/bin/pip install --no-cache-dir -r jwt_tool/requirements.txt
 
+# --hard-scope: the warden script (run in its own container that shares the
+# sandbox's network namespace) and the entrypoint gate that waits for it.
+USER root
+COPY --chmod=0755 containers/scope-warden.sh /usr/local/bin/strix-scope-warden
+COPY --chmod=0755 containers/strix-scope-gate.sh /usr/local/bin/strix-scope-gate
+USER pentester
+
 COPY --chown=pentester:pentester containers/fork-check.sh /home/pentester/tools/fork-check.sh
 RUN bash -lc /home/pentester/tools/fork-check.sh
+ENTRYPOINT ["strix-scope-gate"]
 
 WORKDIR /workspace
