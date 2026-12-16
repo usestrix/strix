@@ -48,8 +48,8 @@ logger = logging.getLogger(__name__)
 
 WARDEN_COMMAND = "/usr/local/bin/strix-scope-warden"
 SANDBOX_READY_MARKER = "/run/strix-scope/ready"
-WARDEN_READY_MARKER = "/tmp/strix-warden-ready"  # noqa: S108 - inside the warden container
-DNS_LOG = "/tmp/strix-dns.log"  # noqa: S108 - inside the warden container
+WARDEN_READY_MARKER = "/tmp/strix-warden-ready"  # noqa: S108  # nosec B108 - inside the warden container
+DNS_LOG = "/tmp/strix-dns.log"  # noqa: S108  # nosec B108 - inside the warden container
 WARDEN_LABEL = "strix.scope-warden-for"
 _READY_TIMEOUT_SECONDS = 30.0
 
@@ -368,7 +368,7 @@ def _run_warden(docker_client: Any, sandbox: Any, plan: WardenPlan, image: str) 
         labels={WARDEN_LABEL: sandbox.id},
         detach=True,
         mem_limit="256m",
-        tmpfs={"/tmp": "size=64m"},  # noqa: S108 - the warden container's own /tmp
+        tmpfs={"/tmp": "size=64m"},  # noqa: S108  # nosec B108 - the warden's own /tmp
     )
 
 

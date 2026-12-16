@@ -62,8 +62,8 @@ jobs:
         run: |
           mkdir -p /tmp/target && echo 'print("hi")' > /tmp/target/app.py
           STRIX_LLM=vertex_ai/gemini-2.5-pro dist/strix -n -t /tmp/target --scan-mode quick > vertex.log 2>&1 || true
-          grep -q "DefaultCredentialsError" vertex.log
+          grep -q "DefaultCredentialsError" vertex.log || { tail -n 60 vertex.log; exit 1; }
           if grep -q "No module named" vertex.log; then exit 1; fi
           STRIX_LLM=bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0 dist/strix -n -t /tmp/target --scan-mode quick > bedrock.log 2>&1 || true
-          grep -q "Unable to locate credentials" bedrock.log
+          grep -q "Unable to locate credentials" bedrock.log || { tail -n 60 bedrock.log; exit 1; }
           if grep -q "No module named" bedrock.log; then exit 1; fi
