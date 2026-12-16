@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import urlsplit
 
 from strix.core.retest import as_list, as_mapping
 from strix.tools.coverage.tools import record_coverage_entry
@@ -80,8 +81,9 @@ BASELINE_CHECKS: tuple[tuple[str, str], ...] = (
         "internal paths. Use what you learn as input for login, account-recovery and "
         "username tests. For a protected file, extract its hash with the matching *2john "
         "tool and try a targeted list first (names, terms and usernames from the app and its "
-        "metadata, plus the most common passwords). A full wordlist runs only as a "
-        "background job you poll, for at most about ten minutes.",
+        "metadata, plus the most common passwords). A full wordlist (rockyou) runs only as a "
+        "background job you poll, for at most about ten minutes: hashcat when `hashcat -I` "
+        "shows a GPU, john otherwise.",
     ),
     (
         "baseline: AI and chatbot features",
@@ -93,6 +95,25 @@ BASELINE_CHECKS: tuple[tuple[str, str], ...] = (
         "as not_applicable.",
     ),
     (
+        "baseline: API discovery",
+        "Machine-readable API descriptions and endpoints the UI does not link: OpenAPI or "
+        "Swagger (openapi.json, swagger.json, /v2|/v3/api-docs, /swagger-ui/), GraphQL "
+        "(/graphql, /api/graphql; introspection, field suggestions), WSDL and gRPC "
+        "reflection, plus API versions next to the one in use (/api/v1 beside /api/v2). "
+        "If a description exists, load the api_spec_testing skill (graphql for GraphQL) and "
+        "test the operations the UI never calls; otherwise close the row as not_applicable.",
+    ),
+    (
+        "baseline: authorization across users and roles",
+        "Object and function access between two accounts of the same role and between "
+        "roles: register or use a second account where possible, then replay each "
+        "object-scoped and admin request of one identity with the other (diff_replay through "
+        "the proxy) and with no session. Cover reads, writes, deletes and list or export "
+        "endpoints, IDs in paths, bodies and GraphQL arguments. Load the idor and "
+        "broken_function_level_authorization skills. If only one identity is possible, test "
+        "unauthenticated access and say so in the row.",
+    ),
+    (
         "baseline: default and weak credentials",
         "Every login surface, including admin and API logins: try vendor defaults and a short "
         "list of common passwords against known or leaked account names. Stay under any "
@@ -101,16 +122,30 @@ BASELINE_CHECKS: tuple[tuple[str, str], ...] = (
 )
 
 
-def _web_targets(targets: Any) -> list[str]:
-    urls: list[str] = []
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> str:
+    parts = urlsplit(url if "://" in url else f"https://{url}")
+    if not parts.hostname:
+        return url
+    scheme = parts.scheme.lower()
+    port = parts.port if parts.port and parts.port != _DEFAULT_PORTS.get(scheme) else None
+    return f"{scheme}://{parts.hostname}" + (f":{port}" if port else "")
+
+
+def _web_targets(targets: Any) -> list[list[str]]:
+    """Target URLs grouped by origin, first-seen order: URLs on the same scheme,
+    host and port share one set of baseline rows, which names the others."""
+    groups: dict[str, list[str]] = {}
     for raw in as_list(targets):
         target = as_mapping(raw) or {}
         if target.get("type") != "web_application":
             continue
         url = str((as_mapping(target.get("details")) or {}).get("target_url") or "").strip()
-        if url and url not in urls:
-            urls.append(url)
-    return urls
+        if url and url not in groups.setdefault(_origin(url), []):
+            groups[_origin(url)].append(url)
+    return [urls for urls in groups.values() if urls]
 
 
 def seed_baseline_coverage(targets: Any, scan_mode: str, *, diff_scoped: bool = False) -> int:
@@ -121,13 +156,14 @@ def seed_baseline_coverage(targets: Any, scan_mode: str, *, diff_scoped: bool = 
     if scan_mode not in _SEEDED_SCAN_MODES or diff_scoped:
         return 0
     added = 0
-    for url in _web_targets(targets):
+    for url, *others in _web_targets(targets):
+        also = f" Also covers the target URLs {', '.join(others)}." if others else ""
         for risk_area, how in BASELINE_CHECKS:
             result = record_coverage_entry(
                 surface=url,
                 risk_area=risk_area,
                 outcome="needs_follow_up",
-                evidence=f"Not yet tested. How: {how}",
+                evidence=f"Not yet tested.{also} How: {how}",
                 agent_id=None,
                 agent_name=BASELINE_AGENT_NAME,
             )

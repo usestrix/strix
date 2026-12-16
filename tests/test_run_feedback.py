@@ -396,3 +396,29 @@ def test_the_rows_owner_still_replaces_its_own_evidence() -> None:
             agent_name=name,
         )
     assert get_coverage_entries()[0]["evidence"] == "Owner retried with a longer list; still open."
+
+
+def test_baseline_rows_name_existing_skills_for_api_and_authorization() -> None:
+    how = dict(BASELINE_CHECKS)
+    skills = get_all_skill_names()
+    for area, names in {
+        "baseline: API discovery": ("api_spec_testing", "graphql"),
+        "baseline: authorization across users and roles": (
+            "idor",
+            "broken_function_level_authorization",
+        ),
+    }.items():
+        for name in names:
+            assert name in how[area]
+            assert name in skills
+
+
+def test_baseline_rows_are_seeded_once_per_origin() -> None:
+    targets = [
+        {"type": "web_application", "details": {"target_url": "https://shop.example.com/"}},
+        {"type": "web_application", "details": {"target_url": "https://SHOP.example.com/admin"}},
+        {"type": "web_application", "details": {"target_url": "https://shop.example.com:443/x"}},
+        {"type": "web_application", "details": {"target_url": "https://api.example.com"}},
+    ]
+
+    assert seed_baseline_coverage(targets, "standard") == 2 * len(BASELINE_CHECKS)
