@@ -427,7 +427,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.showSplash || !m.ready {
 			return m, nil
 		}
-		return m.updateMouse(msg)
+		originX, originY := consoleWindowOrigin()
+		return m.updateMouse(windowRelativeMouse(msg, originX, originY))
 	}
 	var cmd tea.Cmd
 	if m.modal == modalNone {
