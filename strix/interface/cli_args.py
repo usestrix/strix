@@ -16,6 +16,7 @@ from strix.core.report_language import REPORT_LANGUAGE_ENV, normalize_report_lan
 from strix.core.retest import load_retest_source
 from strix.core.secrets_vault import get_vault, register_secret_specs
 from strix.core.traffic import MAX_RATE_LIMIT, MIN_RATE_LIMIT
+from strix.fork_version import display_version
 from strix.interface.scan_setup import (
     HOST_GATEWAY_HOSTNAME,
     attach_workspace_mount,
@@ -131,7 +132,7 @@ Strix Cloud:
         "-v",
         "--version",
         action="version",
-        version=f"strix {get_version()}",
+        version=f"strix {display_version(get_version())}",
     )
 
     parser.add_argument(

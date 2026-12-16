@@ -19,6 +19,7 @@ from strix.core.auth_profiles import auth_profile_sandbox_files, summarize_auth_
 from strix.core.hooks import BudgetExceededError
 from strix.core.retest import retest_sandbox_files, retest_scan_config
 from strix.core.runner import run_strix_scan
+from strix.fork_version import display_version
 from strix.interface.scan_setup import (
     build_targets_info,
     preflight_model_connection,
@@ -507,7 +508,7 @@ class GoTuiRuntime:
             if not self.controller.setup_mode:
                 self.init_run_state()
             env = child_environment()
-            env["STRIX_VERSION"] = package_version()
+            env["STRIX_VERSION"] = display_version(package_version())
             command = self.binary_command()
             cwd = str(tui_source_dir()) if command[:2] == ["go", "run"] else None
             if cwd is not None:

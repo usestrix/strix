@@ -12,7 +12,8 @@ import pytest
 import requests
 from rich.console import Console
 
-from strix.interface import update_check
+from strix.fork_version import FORK_VERSION, display_version
+from strix.interface import cli_args, update_check
 
 
 @pytest.fixture(autouse=True)
@@ -376,3 +377,15 @@ def test_version_with_trailing_newline_is_rejected(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(update_check, "is_binary_install", lambda: True)
     monkeypatch.setattr(update_check, "get_version", lambda: "1.0.0")
     assert update_check.self_update(Console(file=io.StringIO()), version="1.1.0\n") is False
+
+
+def test_version_flag_shows_fork_version_but_update_check_compares_upstream(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert display_version("1.8.1") == f"1.8.1 (fork {FORK_VERSION})"
+    monkeypatch.setattr(cli_args, "get_version", lambda: "1.8.1")
+    monkeypatch.setattr(sys, "argv", ["strix", "--version"])
+    with pytest.raises(SystemExit):
+        cli_args.parse_arguments()
+    assert capsys.readouterr().out.strip() == f"strix 1.8.1 (fork {FORK_VERSION})"
+    assert "fork" not in update_check.get_version()
