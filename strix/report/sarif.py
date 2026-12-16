@@ -56,8 +56,8 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
+from strix.core.found_secrets import redact_data_for_report
 from strix.core.retest import as_list, as_mapping
-from strix.core.secrets_vault import get_vault
 from strix.report.writer import neutralize_html
 
 
@@ -321,7 +321,7 @@ def write_sarif_report(
     ``findings.sarif`` for CI to upload in place of the last complete snapshot.
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    sarif = get_vault().mask_data(
+    sarif = redact_data_for_report(
         build_sarif_report(
             vulnerability_reports,
             tool_version=tool_version,

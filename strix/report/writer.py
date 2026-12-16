@@ -16,9 +16,9 @@ from pygments.lexers import PythonLexer, get_lexer_by_name, guess_lexer
 from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
+from strix.core.found_secrets import redact_for_report
 from strix.core.paths import run_record_path
 from strix.core.retest import RETEST_FILENAME, as_list, as_mapping
-from strix.core.secrets_vault import get_vault
 from strix.report.attack_chains import ATTACK_CHAINS_FILENAME
 from strix.report.compliance import COMPLIANCE_FILENAME, map_finding, owasp_label
 from strix.report.cvss_rating import cvss_ratings, rationale_markdown
@@ -239,7 +239,7 @@ def write_executive_report(run_dir: Path, final_scan_result: str) -> None:
     with path.open("w", encoding="utf-8") as f:
         f.write("# Security Penetration Test Report\n\n")
         f.write(f"**Generated:** {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}\n\n")
-        f.write(f"{neutralize_html(get_vault().mask(final_scan_result))}\n")
+        f.write(f"{neutralize_html(redact_for_report(final_scan_result))}\n")
     logger.info("Saved final penetration test report to: %s", path)
 
 
@@ -354,7 +354,7 @@ def atomic_write_text(path: Path, payload: str) -> None:
     """
     # Every report artifact goes through here: a stored credential an agent
     # pasted into a finding or note is masked before it touches disk.
-    payload = get_vault().mask(payload)
+    payload = redact_for_report(payload)
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
         mode="w",

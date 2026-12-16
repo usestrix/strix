@@ -379,3 +379,18 @@ def test_log_lines_are_masked() -> None:
     record = logging.LogRecord("strix.t", logging.INFO, __file__, 1, "sent %s", (_TOKEN,), None)
 
     assert formatter.format(record) == "sent {{secret:api.token}}"
+
+
+def test_a_leak_left_in_the_history_is_counted_once() -> None:
+    vault = SecretVault()
+    vault.register("login", "correct-horse-battery")
+    history = [{"role": "user", "content": "the password is correct-horse-battery"}]
+
+    for _ in range(50):
+        masked = vault.mask_data(history, count_as="model_request")
+
+    assert "correct-horse-battery" not in str(masked)
+    assert vault.hits["model_request"] == 1
+
+    vault.mask_data([{"content": "again: correct-horse-battery"}], count_as="model_request")
+    assert vault.hits["model_request"] == 2

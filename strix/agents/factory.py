@@ -24,6 +24,7 @@ from strix.config.tool_call_arguments import describe_malformed_arguments
 from strix.core.ablation import disabled_tools
 from strix.core.action_approvals import check_action, separate_tool_timeout
 from strix.core.agent_processes import tag_command
+from strix.core.found_secrets import capture as capture_found_secrets
 from strix.core.secrets_vault import UnknownPlaceholderError, get_vault
 from strix.tools.agents_graph.tools import (
     agent_finish,
@@ -150,18 +151,18 @@ async def _bound_result(result: Any) -> Any:
     if not isinstance(result, str):
         return result
     # Mask before bounding: the bounded copy spills the full text into the sandbox.
-    result = get_vault().mask(result)
+    result = get_vault().mask(capture_found_secrets(result))
     max_lines, max_bytes = _tool_output_limits()
     return await bound_and_store(result, max_lines=max_lines, max_bytes=max_bytes)
 
 
 def _masked(result: Any) -> Any:
     """A tool result with stored credentials masked; non-text results pass through."""
-    return get_vault().mask(result) if isinstance(result, str) else result
+    return get_vault().mask(capture_found_secrets(result)) if isinstance(result, str) else result
 
 
 def _format_tool_error(exc: Exception) -> str:
-    message = get_vault().mask(str(exc) or exc.__class__.__name__)
+    message = get_vault().mask(capture_found_secrets(str(exc) or exc.__class__.__name__))
     max_lines, max_bytes = _tool_output_limits()
     return bound_text(message, max_lines=max_lines, max_bytes=max_bytes)
 

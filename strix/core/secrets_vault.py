@@ -94,6 +94,13 @@ class SecretVault:
     _totp_seeds: dict[str, str] = field(default_factory=dict[str, str])
     _usernames: dict[str, str] = field(default_factory=dict[str, str])
     hits: dict[str, int] = field(default_factory=dict[str, int])
+    # (place, text digest, placeholder) already counted, so a leak that stays in
+    # the conversation history counts once, not again on every later request.
+    _counted: set[tuple[str, str, str]] = field(default_factory=set[tuple[str, str, str]])
+    # Secrets the scan found in the target (strix.core.found_secrets): value ->
+    # vault name, and name -> report-safe description (partial, kind, fingerprint).
+    _found_names: dict[str, str] = field(default_factory=dict[str, str])
+    _found_descriptions: dict[str, str] = field(default_factory=dict[str, str])
     _pattern: re.Pattern[str] | None = None
     _replacement: dict[str, str] = field(default_factory=dict[str, str])
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -125,6 +132,38 @@ class SecretVault:
             self._pattern = None
         return maskable
 
+    def register_found(
+        self, kind: str, value: str, description: str, *, limit: int
+    ) -> tuple[str | None, bool]:
+        """Store a secret found in the target as ``found.<kind>.<n>``.
+
+        Returns ``(name, is_new)``; the same value always gets the same name.
+        ``(None, False)`` once ``limit`` found secrets are stored: the caller
+        redacts the value instead, so the mask pattern stays small.
+        """
+        with self._lock:
+            known = self._found_names.get(value)
+            if known is not None:
+                return known, False
+            for existing, stored in self._values.items():
+                if stored == value:
+                    return existing, False  # already vaulted under the user's own name
+            if len(self._found_names) >= limit:
+                return None, False
+            count = sum(1 for name in self._found_descriptions if name.startswith(f"found.{kind}."))
+            name = f"found.{kind}.{count + 1}"
+            # One lock hold: a concurrent caller never sees the name before
+            # the value is masked.
+            self._values[name] = value
+            self._pattern = None
+            self._found_names[value] = name
+            self._found_descriptions[name] = description
+        return name, True
+
+    def found_description(self, name: str) -> str | None:
+        """Report-safe description of a found secret, or None for any other name."""
+        return self._found_descriptions.get(name)
+
     def register_totp(self, name: str, seed: str) -> None:
         """``{{totp:name}}`` yields the current code for ``seed``; the seed itself is masked."""
         totp_code(seed)  # an invalid seed fails here, at start-up, not mid-scan
@@ -144,6 +183,9 @@ class SecretVault:
             self._totp_seeds.clear()
             self._usernames.clear()
             self.hits.clear()
+            self._counted.clear()
+            self._found_names.clear()
+            self._found_descriptions.clear()
             self._pattern = None
 
     def __bool__(self) -> bool:
@@ -243,8 +285,8 @@ class SecretVault:
         """``text`` with every stored value (and its usual encodings) masked.
 
         ``count_as`` names the place masking happened; a non-empty value
-        counts each hit, for the egress backstop where a hit means an earlier
-        layer missed it.
+        counts each distinct leak (a stored value in a given text) once, for
+        the egress backstop where a hit means an earlier layer missed it.
         """
         pattern, replacement = self._compiled()
         if pattern is None or not text:
@@ -253,11 +295,18 @@ class SecretVault:
         if text.startswith("data:") and ";base64," in text[:100]:
             return text  # an inline image; scanning megabytes of pixels per turn finds nothing
 
+        digest = (
+            hashlib.sha1(text.encode(), usedforsecurity=False).hexdigest()[:16] if count_as else ""
+        )
+
         def replace(match: re.Match[str]) -> str:
             masked = replacement[match.group(0)]
             if count_as:
+                key = (count_as, digest, masked)
                 with self._lock:
-                    self.hits[count_as] = self.hits.get(count_as, 0) + 1
+                    if key not in self._counted:
+                        self._counted.add(key)
+                        self.hits[count_as] = self.hits.get(count_as, 0) + 1
             return masked
 
         return pattern.sub(replace, text)
