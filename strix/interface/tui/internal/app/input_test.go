@@ -139,7 +139,7 @@ func TestPromptHistoryExitsWhenSelectedAgentChanges(t *testing.T) {
 		{"mouse", false, func(_ *testing.T, model Model) Model {
 			_, _, width, _ := model.layout()
 			updated, _ := model.Update(tea.MouseMsg{
-				X: width + 1, Y: model.viewerHeight() + 3,
+				X: width + 1, Y: model.viewerHeight() + panelBodyTop + 1, // second agent row
 				Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
 			})
 			return updated.(Model)

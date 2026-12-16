@@ -159,6 +159,10 @@ func (m Model) panelBox(panel sidebarPanel, body string, width, height int, focu
 		BorderForeground(border).Padding(0, 1).Render(content)
 }
 
+// panelBodyTop is the first row of a panel's list, counted from the panel's
+// top border: the border, the header, and the blank row under the header.
+const panelBodyTop = 3
+
 const (
 	toggleButtonWidth = 3
 	railButtonWidth   = 5

@@ -284,7 +284,7 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		m.input.Blur()
 		entries := m.agentDisplayEntries()
 		start := windowStart(m.agentOffset, len(entries), m.agentPageSize())
-		if row := start + localY - 2; localY >= 2 && localY < rect.height-1 && row < len(entries) {
+		if row := start + localY - panelBodyTop; localY >= panelBodyTop && localY < rect.height-1 && row < len(entries) {
 			m.selectAgent(entries[row].index)
 			agentID := m.snapshot.Agents[m.selectedAgent].ID
 			if !entries[row].approvalStatus && hasAgentChildren(agentID, m.snapshot.Agents) {
@@ -296,8 +296,8 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case panelFindings:
 		m.focus = focusVulnerabilities
 		m.input.Blur()
-		row := localY - 2
-		if idx := m.vulnerabilityIndexAtRow(row); row >= 0 && row < rect.height-3 && idx >= 0 {
+		row := localY - panelBodyTop
+		if idx := m.vulnerabilityIndexAtRow(row); row >= 0 && row < rect.height-panelBodyTop-1 && idx >= 0 {
 			m.selectedVuln = idx
 			m.openModal(modalVulnerability)
 		}
@@ -350,7 +350,7 @@ func (m Model) scrollbarAt(msg tea.MouseMsg, showSidebar bool, chatWidth, chatHe
 		return scrollbarNone
 	}
 	rect, ok := m.panelAt(msg.Y)
-	if !ok || rect.height <= 1 || msg.Y < rect.top+2 || msg.Y >= rect.top+rect.height-1 {
+	if !ok || rect.height <= 1 || msg.Y < rect.top+panelBodyTop || msg.Y >= rect.top+rect.height-1 {
 		return scrollbarNone
 	}
 	switch rect.panel {
@@ -384,7 +384,7 @@ func (m *Model) scrollFromMouse(target scrollbarTarget, y, chatHeight int) {
 		total := len(m.agentDisplayEntries())
 		m.focus = focusAgents
 		m.input.Blur()
-		m.agentOffset = scrollbarOffset(y-m.panelTop(panelAgents)-2, height, total, height)
+		m.agentOffset = scrollbarOffset(y-m.panelTop(panelAgents)-panelBodyTop, height, total, height)
 		m.keepAgentSelectionInWindow()
 		m.refreshViewport()
 	case scrollbarFindings:
@@ -393,14 +393,14 @@ func (m *Model) scrollFromMouse(target scrollbarTarget, y, chatHeight int) {
 		m.focus = focusVulnerabilities
 		m.input.Blur()
 		// The offset is a row, so dragging moves the list continuously.
-		m.vulnOffset = scrollbarOffset(y-m.panelTop(panelFindings)-2, height, totalRows, height)
+		m.vulnOffset = scrollbarOffset(y-m.panelTop(panelFindings)-panelBodyTop, height, totalRows, height)
 		m.keepVulnerabilitySelectionInWindow()
 	case scrollbarMcp:
 		height := m.mcpPageSize()
 		total := len(m.snapshot.Connections)
 		m.focus = focusMcp
 		m.input.Blur()
-		m.mcpOffset = scrollbarOffset(y-m.panelTop(panelMcp)-2, height, total, height)
+		m.mcpOffset = scrollbarOffset(y-m.panelTop(panelMcp)-panelBodyTop, height, total, height)
 	}
 }
 
