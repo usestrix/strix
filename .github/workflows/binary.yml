@@ -55,7 +55,8 @@ jobs:
       - name: Binary reaches Vertex AI and Bedrock authentication
         env:
           STRIX_TELEMETRY: "false"
-          STRIX_IMAGE: alpine:3.20
+          # Docker Hub refuses anonymous pulls on the runners (401); same official image.
+          STRIX_IMAGE: public.ecr.aws/docker/library/alpine:3.20
           VERTEXAI_PROJECT: strix-ci
           VERTEXAI_LOCATION: us-central1
           AWS_REGION: us-east-1
