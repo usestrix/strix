@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import tempfile
 import threading
 import uuid
@@ -46,6 +47,36 @@ VALID_OUTCOMES: tuple[str, ...] = (
 )
 
 _OUTCOMES_REQUIRING_EVIDENCE = frozenset({"ruled_out", "not_applicable", "needs_follow_up"})
+
+_HTTP_METHOD_PREFIX = re.compile(
+    r"^(get|post|put|patch|delete|head|options)\s+(?=\S)", re.IGNORECASE
+)
+_WORD = re.compile(r"[a-z0-9]+")
+_FILLER_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "at",
+        "by",
+        "for",
+        "from",
+        "in",
+        "of",
+        "on",
+        "or",
+        "the",
+        "to",
+        "via",
+        "with",
+    }
+)
+# Share of the shorter risk area's words that must recur in the other one for
+# two open rows on the same surface to count as the same test.
+_OPEN_ROW_OVERLAP = 0.75
+_OPEN_ROW_MIN_SHARED = 3
+# Longest addition another agent may append to an open row's evidence.
+_APPENDED_EVIDENCE_CHARS = 600
 
 
 def _caller_identity(ctx: RunContextWrapper) -> tuple[str | None, str | None]:
@@ -168,7 +199,9 @@ def _validate(
     return normalized, errors
 
 
-def _duplicate_of_locked(surface: str, risk_area: str) -> tuple[str, dict[str, Any]] | None:
+def _duplicate_of_locked(
+    surface: str, risk_area: str, *, near_duplicates: bool = False
+) -> tuple[str, dict[str, Any]] | None:
     """Find an existing row for this exact surface and risk area.
 
     Callers must already hold ``_coverage_lock``. The uniqueness check and the
@@ -185,7 +218,53 @@ def _duplicate_of_locked(surface: str, risk_area: str) -> tuple[str, dict[str, A
         )
         if existing == key:
             return entry_id, dict(entry)
+    if not near_duplicates:
+        return None
+    for entry_id, entry in _coverage_storage.items():
+        if entry.get("outcome") == "needs_follow_up" and _same_open_test(
+            surface, risk_area, str(entry.get("surface", "")), str(entry.get("risk_area", ""))
+        ):
+            return entry_id, dict(entry)
     return None
+
+
+def _same_surface(a: str, b: str) -> bool:
+    """Same surface up to case and a trailing slash.
+
+    A leading HTTP method is dropped only when the other side names none:
+    ``GET /x`` matches ``/x``, but ``GET /x`` and ``PUT /x`` are different tests.
+    """
+    a, b = a.strip().lower(), b.strip().lower()
+    a_bare, b_bare = _HTTP_METHOD_PREFIX.sub("", a), _HTTP_METHOD_PREFIX.sub("", b)
+    if (a_bare == a) != (b_bare == b):
+        a, b = a_bare, b_bare
+    return a.rstrip("/") == b.rstrip("/")
+
+
+def _risk_words(risk_area: str, surface: str) -> set[str]:
+    surface_words = set(_WORD.findall(surface.lower()))
+    return {
+        w
+        for w in _WORD.findall(risk_area.lower())
+        if w not in _FILLER_WORDS and w not in surface_words
+    }
+
+
+def _same_open_test(surface: str, risk_area: str, other_surface: str, other_risk: str) -> bool:
+    """A near-duplicate of an open row: one test recorded twice in other words.
+
+    Only open rows are matched this loosely. Several open rows for one test
+    split the follow-up and leave the report listing the same gap repeatedly;
+    a closed row with similar words may well be a separate, finished test.
+    """
+    if not _same_surface(surface, other_surface):
+        return False
+    words = _risk_words(risk_area, surface)
+    other = _risk_words(other_risk, other_surface)
+    shared = len(words & other)
+    if shared < _OPEN_ROW_MIN_SHARED:
+        return False
+    return shared / min(len(words), len(other)) >= _OPEN_ROW_OVERLAP
 
 
 def _record_impl(
@@ -196,7 +275,11 @@ def _record_impl(
     evidence: str,
     agent_id: str | None,
     agent_name: str | None,
+    near_duplicates: bool = False,
 ) -> dict[str, Any]:
+    """Add a row. ``near_duplicates`` also rejects an open row restated in other
+    words; only rows an agent writes itself get that check, since generated rows
+    (invariants, baseline) differ by design in a single word."""
     normalized, errors = _validate(
         surface=surface, risk_area=risk_area, outcome=outcome, evidence=evidence
     )
@@ -217,7 +300,7 @@ def _record_impl(
         entry["agent_name"] = agent_name
 
     with _coverage_lock:
-        duplicate = _duplicate_of_locked(surface, risk_area)
+        duplicate = _duplicate_of_locked(surface, risk_area, near_duplicates=near_duplicates)
         if duplicate is not None:
             existing_id, existing = duplicate
             owner = existing.get("agent_name") or "another agent"
@@ -297,7 +380,21 @@ def _update_impl(
 
         existing["outcome"] = normalized
         existing["updated_at"] = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
-        if evidence.strip():
+        old_evidence = str(existing.get("evidence") or "").strip()
+        owner = existing.get("owner_agent_id") or existing.get("agent_id")
+        if owner and not existing.get("owner_agent_id"):
+            existing["owner_agent_id"] = owner
+        not_owner = bool(agent_id) and bool(owner) and owner != agent_id
+        if evidence.strip() and (
+            previous_outcome == normalized == "needs_follow_up" and old_evidence and not_owner
+        ):
+            # Restating an open row from another agent's view adds to what the
+            # row's owner found; it must not replace their evidence. The owner
+            # restating it replaces the whole text as before.
+            by = agent_name or "another agent"
+            note = evidence.strip()[:_APPENDED_EVIDENCE_CHARS]
+            existing["evidence"] = f"{old_evidence}\n\nUpdate from {by}: {note}"
+        elif evidence.strip():
             existing["evidence"] = evidence.strip()
         if agent_id:
             existing["agent_id"] = agent_id
@@ -451,6 +548,7 @@ async def record_coverage(
         evidence=evidence,
         agent_id=agent_id,
         agent_name=agent_name,
+        near_duplicates=True,
     )
     return json.dumps(result, ensure_ascii=False, default=str)
 

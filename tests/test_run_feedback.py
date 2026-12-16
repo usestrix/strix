@@ -246,3 +246,153 @@ def test_baseline_covers_file_metadata_and_ai_features() -> None:
     for name in ("llm_applications", "llm_prompt_injection"):
         assert name in how["baseline: AI and chatbot features"]
         assert name in skills
+
+
+class _StubStream:
+    cancelled: str | None = None
+
+    def cancel(self, mode: str) -> None:
+        self.cancelled = mode
+
+
+@pytest.mark.usefixtures("_ledgers")
+async def test_finish_scan_waits_for_a_stopped_agent_still_in_its_turn() -> None:
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "strix", parent_id=None)
+    await coordinator.register("child", "cracker", parent_id="root")
+    stream = _StubStream()
+    await coordinator.attach_stream("child", stream)
+    await coordinator.request_stop("child")
+    assert stream.cancelled == "after_turn"
+    coordinator.note_tool_start("child", "exec_command")
+
+    refused = await _finish(coordinator)
+
+    assert refused["scan_completed"] is False
+    (agent,) = refused["active_agents"]
+    assert agent["status"] == "stopping"
+    assert agent["activity"].startswith("running exec_command for ")
+
+    await coordinator.detach_stream("child", stream)  # its turn ended
+    assert (await _finish(coordinator))["scan_completed"] is True
+
+
+@pytest.mark.usefixtures("_ledgers")
+async def test_finish_scan_hands_over_unread_reports_first() -> None:
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "strix", parent_id=None)
+    await coordinator.send(
+        "root", {"from": "child", "content": "Cracked nothing in 7M candidates."}, interrupt=False
+    )
+
+    refused = await _finish(coordinator)
+
+    assert refused["scan_completed"] is False
+    assert "1 message(s)" in refused["error"]
+    assert refused["messages"]
+    assert (await _finish(coordinator))["scan_completed"] is True
+
+
+def test_activity_says_how_long_a_tool_has_been_running() -> None:
+    coordinator = AgentCoordinator()
+    assert coordinator.describe_activity("a") == "no tool call yet"
+    coordinator.note_tool_start("a", "exec_command")
+    tool, started, _ = coordinator.tool_activity["a"]
+    coordinator.tool_activity["a"] = (tool, started - 372, None)
+    assert coordinator.describe_activity("a") == "running exec_command for 6m12s"
+    coordinator.note_tool_end("a", "exec_command")
+    assert coordinator.describe_activity("a").startswith("last tool exec_command ended ")
+
+
+@pytest.mark.usefixtures("_ledgers")
+def test_open_row_restated_in_other_words_points_at_the_existing_row() -> None:
+    first = _record_impl(
+        surface="/ftp/incident-support.kdbx",
+        risk_area="Weak KeePass master password",
+        outcome="needs_follow_up",
+        evidence="Downloaded; cracking not finished.",
+        agent_id="agent-1",
+        agent_name="cracker",
+    )
+    again = _record_impl(
+        surface="GET /ftp/incident-support.kdbx",
+        risk_area="Weak password on /ftp/incident-support.kdbx KeePass database",
+        outcome="needs_follow_up",
+        evidence="Same file.",
+        agent_id="agent-2",
+        agent_name="root",
+        near_duplicates=True,
+    )
+    assert again["success"] is False
+    assert again["existing_entry_id"] == first["entry_id"]
+
+
+@pytest.mark.usefixtures("_ledgers")
+def test_different_methods_and_closed_rows_are_not_near_duplicates() -> None:
+    for surface, outcome in (
+        ("GET /api/users/1", "needs_follow_up"),
+        ("/api/cart", "no_issue_found"),
+    ):
+        _record_impl(
+            surface=surface,
+            risk_area="stored XSS in comment field",
+            outcome=outcome,
+            evidence="Recorded by the test.",
+            agent_id="agent-1",
+            agent_name="xss",
+        )
+    for surface in ("PUT /api/users/1", "/api/cart/"):
+        result = _record_impl(
+            surface=surface,
+            risk_area="stored cross-site scripting XSS comment field",
+            outcome="needs_follow_up",
+            evidence="Recorded by the test.",
+            agent_id="agent-2",
+            agent_name="xss-2",
+            near_duplicates=True,
+        )
+        assert result["success"] is True, surface
+
+
+@pytest.mark.usefixtures("_ledgers")
+def test_restating_an_open_row_keeps_the_owners_evidence() -> None:
+    _record("needs_follow_up", "weak archive password")
+    row = get_coverage_entries()[0]
+    _update_impl(
+        entry_id=row["entry_id"],
+        outcome="needs_follow_up",
+        evidence="Timed out before testing.",
+        agent_id="root",
+        agent_name="strix",
+    )
+    evidence = get_coverage_entries()[0]["evidence"]
+    assert evidence.startswith("Recorded by the test.")
+    assert "Update from strix: Timed out before testing." in evidence
+
+
+@pytest.mark.usefixtures("_ledgers")
+async def test_unread_messages_do_not_hold_back_a_budget_stopped_finish() -> None:
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "strix", parent_id=None)
+    await coordinator.send("root", {"from": "system", "content": "Budget reserve hit."})
+    coordinator._reserve_stopped = True
+
+    assert (await _finish(coordinator))["scan_completed"] is True
+
+
+@pytest.mark.usefixtures("_ledgers")
+def test_the_rows_owner_still_replaces_its_own_evidence() -> None:
+    _record("needs_follow_up", "weak archive password")
+    entry_id = get_coverage_entries()[0]["entry_id"]
+    for agent_id, name, text in (
+        ("root", "strix", "Root note."),
+        ("agent-1", "authz-tester", "Owner retried with a longer list; still open."),
+    ):
+        _update_impl(
+            entry_id=entry_id,
+            outcome="needs_follow_up",
+            evidence=text,
+            agent_id=agent_id,
+            agent_name=name,
+        )
+    assert get_coverage_entries()[0]["evidence"] == "Owner retried with a longer list; still open."

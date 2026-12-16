@@ -383,8 +383,13 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         self,
         context: RunContextWrapper[dict[str, Any]],
         agent: Agent[dict[str, Any]],  # noqa: ARG002
-        tool: Tool,  # noqa: ARG002
+        tool: Tool,
     ) -> None:
+        ctx = context.context if isinstance(context.context, dict) else {}
+        agent_id = ctx.get("agent_id")
+        coordinator = coordinator_from_context(ctx)
+        if coordinator is not None and isinstance(agent_id, str):
+            coordinator.note_tool_start(agent_id, tool.name)
         call_id = getattr(context, "tool_call_id", None)
         if self._record_tool_timings and isinstance(call_id, str):
             self._tool_starts[call_id] = (datetime.now(UTC), time.monotonic())
@@ -396,13 +401,16 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         tool: Tool,
         result: object,  # noqa: ARG002
     ) -> None:
+        ctx = context.context if isinstance(context.context, dict) else {}
+        agent_id = ctx.get("agent_id")
+        coordinator = coordinator_from_context(ctx)
+        if coordinator is not None and isinstance(agent_id, str):
+            coordinator.note_tool_end(agent_id, tool.name)
         call_id = getattr(context, "tool_call_id", None)
         start = self._tool_starts.pop(call_id, None) if isinstance(call_id, str) else None
         if start is None:
             return
         started_at, started = start
-        ctx = context.context if isinstance(context.context, dict) else {}
-        agent_id = ctx.get("agent_id")
         record_tool_call(
             started_at=started_at,
             agent_id=agent_id if isinstance(agent_id, str) else None,

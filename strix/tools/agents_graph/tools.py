@@ -422,7 +422,8 @@ async def wait_for_agents(  # noqa: PLR0911
 
     # Non-interactive agents cannot be woken once terminal, so with nobody
     # running or waiting there is no message left to wait for.
-    if not await coordinator.active_agents_except(me):
+    # A stopped agent still in its turn can send its report, so it counts here.
+    if not await coordinator.unsettled_agents_except(me):
         _, statuses, names, _ = await coordinator.graph_snapshot()
         return json.dumps(
             {
@@ -456,7 +457,15 @@ async def wait_for_agents(  # noqa: PLR0911
                 "wait_outcome": "timeout",
                 "timeout_seconds": timeout_seconds,
                 "reason": reason,
-                "note": "No messages within timeout — continue work or call agent_finish.",
+                "agents": [
+                    {"agent_id": a["agent_id"], "name": a["name"], "activity": a["activity"]}
+                    for a in await coordinator.unsettled_agents_except(me)
+                ],
+                "note": (
+                    "No messages within timeout. An agent shown 'running <tool> for ...' is "
+                    "busy in a long call (a scan, a crack, a crawl), not hung: wait again "
+                    "rather than stopping it. Otherwise continue work or call agent_finish."
+                ),
             },
             ensure_ascii=False,
             default=str,
@@ -788,7 +797,11 @@ async def stop_agent(
 
     Use sparingly. Prefer ``send_message_to_agent`` (asking the agent
     to wrap up) for soft-stop scenarios. Reach for ``stop_agent`` when
-    a child has gone off-track and won't self-correct.
+    a child has gone off-track and won't self-correct. A child that is
+    slow to answer is usually busy in a long tool call, not off-track:
+    ``wait_for_agents`` shows what each child is running. A stopped
+    child still finishes its current turn and may still record coverage
+    and send its completion report; read that before closing its rows.
 
     Args:
         target_agent_id: The 8-char id from ``view_agent_graph`` /

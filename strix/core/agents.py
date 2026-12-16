@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -37,6 +38,11 @@ ACTIVE_STATUSES: frozenset[str] = frozenset({"running", "waiting", "budget_pause
 # position in the tree - decides whether waiting is bounded: only an agent waiting
 # on other agents is re-checked on a timer.
 WaitKind = Literal["user", "agents", "stalled"]
+
+
+def _duration(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    return f"{seconds // 60}m{seconds % 60:02d}s" if seconds >= 60 else f"{seconds}s"
 
 
 @dataclass(slots=True)
@@ -71,6 +77,10 @@ class AgentCoordinator:
         self.idle_resume_counts: dict[str, int] = {}
         self.wait_kinds: dict[str, WaitKind] = {}
         self.runtimes: dict[str, AgentRuntime] = {}
+        # Latest tool call per agent, kept in memory only: (tool, started, ended).
+        # ``ended`` is None while the call runs, so a parent can tell a child busy
+        # in a long command from one that is stuck.
+        self.tool_activity: dict[str, tuple[str, float, float | None]] = {}
         self._parent_notified: set[str] = set()
         self._lock = asyncio.Lock()
         self._snapshot_path: Path | None = None
@@ -680,6 +690,50 @@ class AgentCoordinator:
             runtime = self.runtimes.setdefault(agent_id, AgentRuntime())
             if runtime.stream is stream:
                 runtime.stream = None
+
+    def note_tool_start(self, agent_id: str, tool: str) -> None:
+        self.tool_activity[agent_id] = (tool, time.monotonic(), None)
+
+    def note_tool_end(self, agent_id: str, tool: str) -> None:
+        current = self.tool_activity.get(agent_id)
+        started = current[1] if current and current[0] == tool else time.monotonic()
+        self.tool_activity[agent_id] = (tool, started, time.monotonic())
+
+    def describe_activity(self, agent_id: str) -> str:
+        """What the agent is doing now, e.g. ``running exec_command for 6m12s``."""
+        current = self.tool_activity.get(agent_id)
+        if current is None:
+            return "no tool call yet"
+        tool, started, ended = current
+        now = time.monotonic()
+        if ended is None:
+            return f"running {tool} for {_duration(now - started)}"
+        return f"last tool {tool} ended {_duration(now - ended)} ago"
+
+    async def unsettled_agents_except(self, agent_id: str) -> list[dict[str, Any]]:
+        """Agents still working: active ones, and stopped ones whose turn still runs.
+
+        ``request_stop`` marks an agent stopped at once but lets its current turn
+        finish, so a stopped agent can still record coverage and send its
+        completion report. Finishing the scan before that lands loses its work.
+        """
+        async with self._lock:
+            unsettled = []
+            for aid, status in self.statuses.items():
+                if aid == agent_id:
+                    continue
+                stream = self.runtimes.get(aid, AgentRuntime()).stream
+                if status in ACTIVE_STATUSES or (status == "stopped" and stream is not None):
+                    unsettled.append(
+                        {
+                            "agent_id": aid,
+                            "name": self.names.get(aid, aid),
+                            "status": "stopping" if status == "stopped" else status,
+                            "parent_id": self.parent_of.get(aid),
+                            "activity": self.describe_activity(aid),
+                        }
+                    )
+            return unsettled
 
     async def active_agents_except(self, agent_id: str) -> list[dict[str, Any]]:
         async with self._lock:

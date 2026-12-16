@@ -53,6 +53,29 @@ def _follow_up_reminder(agent_id: str) -> dict[str, Any] | None:
     }
 
 
+async def _unread_messages(coordinator: Any, me: str) -> dict[str, Any] | None:
+    """Refuse once per batch of unread messages, handing them over in the refusal.
+
+    A child's completion report can arrive while the root agent is busy; its
+    evidence often changes what the coverage rows and the report should say.
+    """
+    from strix.tools.agents_graph.tools import _session_items_payload
+
+    pending, items = await coordinator.consume_pending(me, include_items=True)
+    if pending <= 0:
+        return None
+    return {
+        "success": False,
+        "scan_completed": False,
+        "error": (
+            f"{pending} message(s) from other agents arrived that you have not read; they "
+            "are below. Their evidence may close or correct coverage rows and findings. "
+            "Act on them, then call finish_scan again."
+        ),
+        "messages": _session_items_payload(items),
+    }
+
+
 def _do_finish(
     *,
     parent_id: str | None,
@@ -365,7 +388,7 @@ async def finish_scan(
     parent_id = inner.get("parent_id")
     reserve_stopped = coordinator is not None and coordinator.reserve_stopped
     if coordinator is not None and parent_id is None and me is not None:
-        active_agents = await coordinator.active_agents_except(me)
+        active_agents = await coordinator.unsettled_agents_except(me)
         if active_agents and reserve_stopped:
             active_agents = []
     else:
@@ -378,13 +401,21 @@ async def finish_scan(
                 "scan_completed": False,
                 "error": (
                     "Cannot finish scan while child agents are still active. "
-                    "Wait for completion, send them finish instructions, or stop them first"
+                    "Wait for completion, send them finish instructions, or stop them first. "
+                    "A 'stopping' agent is finishing its current turn and may still record "
+                    "coverage and send its report: wait for it with wait_for_agents"
                 ),
                 "active_agents": active_agents,
             },
             ensure_ascii=False,
             default=str,
         )
+
+    budget_ended = coordinator is not None and (reserve_stopped or coordinator.budget_stopped)
+    if coordinator is not None and parent_id is None and isinstance(me, str) and not budget_ended:
+        unread = await _unread_messages(coordinator, me)
+        if unread is not None:
+            return json.dumps(unread, ensure_ascii=False, default=str)
 
     if parent_id is None and isinstance(me, str) and not reserve_stopped:
         reminder = _follow_up_reminder(me)

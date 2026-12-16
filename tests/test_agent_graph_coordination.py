@@ -161,6 +161,31 @@ async def test_wait_returns_at_once_when_no_child_can_answer() -> None:
     assert coordinator.statuses["root"] == "running"
 
 
+class _StubStream:
+    def cancel(self, mode: str) -> None:
+        pass
+
+
+@pytest.mark.asyncio
+async def test_wait_keeps_waiting_for_a_stopped_child_still_in_its_turn() -> None:
+    coordinator = await _graph(interactive=False)
+    stream = _StubStream()
+    await coordinator.attach_stream("child", stream)
+    await coordinator.request_stop("child")
+    coordinator.note_tool_start("child", "exec_command")
+
+    result = await _call(
+        wait_for_agents,
+        coordinator,
+        "root",
+        {"reason": "waiting for the stopped child", "timeout_seconds": 1},
+    )
+
+    assert result["wait_outcome"] == "timeout"
+    (agent,) = result["agents"]
+    assert agent["activity"].startswith("running exec_command for ")
+
+
 @pytest.mark.asyncio
 async def test_wait_delivers_a_pending_report_before_checking_liveness() -> None:
     coordinator = await _graph(interactive=False)
