@@ -476,7 +476,7 @@ def test_openrouter_attribution_rides_on_the_request_headers() -> None:
     assert headers == {
         "HTTP-Referer": "https://strix.ai",
         "X-Title": "Strix",
-        "X-OpenRouter-Categories": "cli-agent",
+        "X-OpenRouter-Categories": "security,agent-framework",
     }
 
 
