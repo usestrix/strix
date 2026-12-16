@@ -13,11 +13,22 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from agents.tool_context import ToolContext
 
+from strix.agents.prompt import render_system_prompt
 from strix.core.agents import AgentCoordinator
 from strix.core.auth_profiles import AuthProfile
 from strix.interface.utils import rewrite_localhost_auth_profiles, rewrite_localhost_url
 from strix.report.state import ReportState, set_global_report_state
-from strix.tools.coverage.tools import _record_impl, hydrate_coverage_from_disk
+from strix.tools.coverage.baseline import (
+    BASELINE_AGENT_NAME,
+    BASELINE_CHECKS,
+    seed_baseline_coverage,
+)
+from strix.tools.coverage.tools import (
+    _record_impl,
+    _update_impl,
+    get_coverage_entries,
+    hydrate_coverage_from_disk,
+)
 from strix.tools.finish import tool as finish_tool
 from strix.tools.reporting.tool import _grants_hint
 
@@ -156,3 +167,68 @@ def test_no_hint_when_grants_exist_or_the_finding_enables_nothing() -> None:
 )
 def test_hint_regex_skips_unrelated_titles(title: str) -> None:
     assert _grants_hint("CWE-352", title, []) is None
+
+
+_TARGETS = [
+    {"type": "web_application", "details": {"target_url": "http://host.docker.internal:3000"}},
+    {"type": "web_application", "details": {"target_url": "http://host.docker.internal:3000"}},
+    {"type": "repository", "details": {"target_repo": "https://github.com/example/app"}},
+]
+
+
+@pytest.mark.usefixtures("_ledgers")
+def test_baseline_rows_are_seeded_once_per_web_target() -> None:
+    assert seed_baseline_coverage(_TARGETS, "deep") == len(BASELINE_CHECKS)
+    # A resumed run, or a second call, adds nothing.
+    assert seed_baseline_coverage(_TARGETS, "deep") == 0
+
+    rows = get_coverage_entries()
+    assert {row["surface"] for row in rows} == {"http://host.docker.internal:3000"}
+    assert {row["outcome"] for row in rows} == {"needs_follow_up"}
+    assert all(row["agent_name"] == BASELINE_AGENT_NAME for row in rows)
+    assert any("open redirect" in row["risk_area"] for row in rows)
+
+
+@pytest.mark.usefixtures("_ledgers")
+def test_quick_and_diff_scoped_scans_get_no_baseline() -> None:
+    assert seed_baseline_coverage(_TARGETS, "quick") == 0
+    assert seed_baseline_coverage(_TARGETS, "deep", diff_scoped=True) == 0
+    assert get_coverage_entries() == []
+
+
+@pytest.mark.usefixtures("_ledgers")
+def test_any_agent_can_close_a_baseline_row() -> None:
+    seed_baseline_coverage(_TARGETS[:1], "deep")
+    row = get_coverage_entries()[0]
+
+    result = _update_impl(
+        entry_id=row["entry_id"],
+        outcome="no_issue_found",
+        evidence="dirsearch and katana run; nothing beyond the known routes.",
+        agent_id="agent-7",
+        agent_name="recon",
+    )
+
+    assert result["success"] is True
+    assert get_coverage_entries()[0]["outcome"] == "no_issue_found"
+
+
+@pytest.mark.usefixtures("_ledgers")
+async def test_open_baseline_rows_hold_back_finish_scan_once() -> None:
+    seed_baseline_coverage(_TARGETS[:1], "standard")
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "strix", parent_id=None)
+
+    first = await _finish(coordinator)
+    assert first["scan_completed"] is False
+    assert len(first["open_follow_ups"]) == len(BASELINE_CHECKS)
+
+
+def test_baseline_and_exploitation_guidance_in_prompts() -> None:
+    root = render_system_prompt(is_root=True)
+    child = render_system_prompt(is_root=False)
+    assert "BASELINE CHECKS (root agent)" in root
+    assert "BASELINE CHECKS" not in child
+    for prompt in (root, child):
+        assert "EXPLOIT A CONFIRMED FINDING TO ITS REAL EXTENT" in prompt
+        assert "USE THE SANDBOX'S TOOLS FOR BREADTH" in prompt

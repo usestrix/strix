@@ -60,6 +60,9 @@ def totp_code(seed: str, period: int = 30, digits: int = 6, at: float | None = N
     return str(code).zfill(digits)
 
 
+_DIGESTS = ("md5", "sha1", "sha256", "sha512")
+
+
 def _encodings(value: str, username: str) -> dict[str, str]:
     """The forms ``value`` is commonly sent or echoed in, other than raw."""
     forms = {
@@ -73,6 +76,12 @@ def _encodings(value: str, username: str) -> dict[str, str]:
     if username:
         basic = base64.b64encode(f"{username}:{value}".encode()).decode()
         forms.add(basic)
+    # Unsalted digests: apps leak them in tokens and API responses, and a weak
+    # password is recovered from one in seconds, so they count as the secret.
+    # Salted, keyed or mixed-case forms are not covered.
+    for algorithm in _DIGESTS:
+        digest = hashlib.new(algorithm, value.encode(), usedforsecurity=False).hexdigest()
+        forms.update((digest, digest.upper()))
     forms.discard(value)
     return {form: "encoded" for form in forms if form}
 

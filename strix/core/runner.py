@@ -427,6 +427,7 @@ async def run_strix_scan(
 
     from strix.tools.app_model.tools import hydrate_app_model
     from strix.tools.attack_chains.tools import hydrate_attack_chains
+    from strix.tools.coverage.baseline import seed_baseline_coverage
     from strix.tools.coverage.tools import hydrate_coverage_from_disk
     from strix.tools.diff_replay.tools import hydrate_authz_matrix
     from strix.tools.notes.tools import hydrate_notes_from_disk
@@ -445,6 +446,12 @@ async def run_strix_scan(
     seed_provisioned_accounts(str(scan_config.get("user_instructions") or ""))
     seed_auth_profile_accounts(scan_config.get("auth_profiles"))
     hydrate_coverage_from_disk(state_dir)
+    diff_scope_config = scan_config.get("diff_scope")
+    seed_baseline_coverage(
+        scan_config.get("targets"),
+        str(scan_config.get("scan_mode") or "deep"),
+        diff_scoped=bool(isinstance(diff_scope_config, dict) and diff_scope_config.get("active")),
+    )
     hydrate_threat_models_from_disk(state_dir)
     hydrate_attack_chains(state_dir)
     hydrate_authz_matrix(state_dir)

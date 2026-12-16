@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import shlex
@@ -78,6 +79,14 @@ def test_encoded_value_masks_to_a_marker_that_is_not_a_placeholder(
 
     assert masked == "x [masked:alice.password] y"
     assert vault.substitute(masked) == masked
+
+
+@pytest.mark.parametrize("algorithm", ["md5", "sha1", "sha256", "sha512"])
+def test_unsalted_digest_of_a_secret_is_masked(vault: SecretVault, algorithm: str) -> None:
+    digest = hashlib.new(algorithm, _PASSWORD.encode()).hexdigest()
+
+    assert vault.mask(f'{{"password":"{digest}"}}') == '{"password":"[masked:alice.password]"}'
+    assert vault.mask(digest.upper()) == "[masked:alice.password]"
 
 
 def test_json_escaped_value_is_masked() -> None:
