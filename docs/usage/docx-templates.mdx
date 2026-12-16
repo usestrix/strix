@@ -31,7 +31,8 @@ A minimal findings section:
 ```text
 Findings ({{ counts.total }}: {{ counts.critical }} critical, {{ counts.high }} high)
 {%p for f in findings %}
-{{ f.number }}. {{ f.title }} [{{ f.severity_upper }}, CVSS {{ f.cvss_score }}]
+{{ f.number }}. {{ f.title }} [{{ f.severity_upper }}, CVSS {{ f.cvss_version }} {{ f.cvss_score }}]
+Vector: {{ f.cvss_vector }}
 {%p for p in f.description_paragraphs %}
 {{ p }}
 {%p endfor %}
@@ -42,6 +43,20 @@ Affected:
 Remediation: {{ f.remediation }}
 {%p endfor %}
 ```
+
+The reasons behind the CVSS vector fit a three-column table. Put each `{%tr %}` tag in its
+own row, and the header row above them:
+
+```text
+| Metric                     | Value             | Reason            |
+| {%tr for m in f.cvss_rationale %}                                  |
+| {{ m.metric }}             | {{ m.value }}     | {{ m.reason }}    |
+| {%tr endfor %}                                                     |
+```
+
+`metric` is the CVSS abbreviation (`AV`, `AC`, `AT`, ...) and `value` the letter chosen for it
+(`N`, `L`, `H`, ...). Findings filed before Strix recorded reasons have an empty list, so wrap
+the table in `{%p if f.cvss_rationale %}` … `{%p endif %}` when old runs may be exported.
 
 Text fields come as plain text with Markdown removed (`description`), and as a list of
 paragraphs (`description_paragraphs`) to loop over. Style a paragraph in Word, for example
