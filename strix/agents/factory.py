@@ -399,7 +399,7 @@ def _configure_filesystem_tools(
             setattr(
                 toolset,
                 name,
-                _with_bounded_result(
+                _function_tool_with_error_result(
                     _with_strictness(_with_coerced_arguments(tool), strict_schemas)
                 ),
             )
@@ -589,9 +589,7 @@ def _wrap_write_stdin(tool: FunctionTool) -> FunctionTool:
     return tool
 
 
-def _configure_shell_tools(
-    toolset: Any, *, chat_completions: bool, strict_schemas: bool = True
-) -> None:
+def _configure_shell_tools(toolset: Any, *, strict_schemas: bool = True) -> None:
     for name, tool in vars(toolset).items():
         if not isinstance(tool, FunctionTool):
             continue
@@ -600,16 +598,12 @@ def _configure_shell_tools(
             wrapped = _wrap_exec_command(wrapped)
         elif tool.name == "write_stdin":
             wrapped = _wrap_write_stdin(wrapped)
-        if chat_completions:
-            wrapped = _function_tool_with_error_result(wrapped)
-        setattr(toolset, name, wrapped)
+        setattr(toolset, name, _function_tool_with_error_result(wrapped))
 
 
-def _make_shell_configurator(*, chat_completions: bool, strict_schemas: bool) -> Any:
+def _make_shell_configurator(*, strict_schemas: bool) -> Any:
     def configure(toolset: Any) -> None:
-        _configure_shell_tools(
-            toolset, chat_completions=chat_completions, strict_schemas=strict_schemas
-        )
+        _configure_shell_tools(toolset, strict_schemas=strict_schemas)
 
     return configure
 
@@ -922,7 +916,6 @@ def build_strix_agent(
             ),
             Shell(
                 configure_tools=_make_shell_configurator(
-                    chat_completions=chat_completions_tools,
                     strict_schemas=strict_tool_schemas,
                 ),
             ),
