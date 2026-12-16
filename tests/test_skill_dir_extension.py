@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from jinja2.exceptions import SecurityError
 
 import strix.skills as skills_mod
 from strix.agents.prompt import _resolve_skills, render_system_prompt
@@ -82,6 +83,14 @@ def test_only_jinja_skills_are_rendered(tmp_path: Path) -> None:
     assert load_skills(["plain"]) == {"plain": body}
     assert load_skills(["templated"]) == {"templated": "look\n"}
     assert load_skills(["templated"], supports_images=False) == {"templated": "read\n"}
+
+
+def test_jinja_skill_cannot_render_private_attributes(tmp_path: Path) -> None:
+    _write_skill(tmp_path, "extra", "templated", "---\ntemplate: jinja\n---\n{{ cycler.__name__ }}")
+    register_skill_dir(tmp_path)
+
+    with pytest.raises(SecurityError, match="unsafe"):
+        load_skills(["extra/templated"])
 
 
 def test_available_skill_includes_frontmatter_description(tmp_path: Path) -> None:
@@ -241,6 +250,29 @@ def test_registered_dir_overrides_builtin_skill(tmp_path: Path) -> None:
 
     loaded = load_skills(["coordination/root_agent"])
     assert loaded["root_agent"] == "overridden root agent"
+
+
+def test_env_skill_dir_cannot_override_internal_skill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builtin = load_skills(["scan_modes/quick"])
+    assert builtin["quick"]
+    _write_skill(tmp_path, "scan_modes", "quick", "Environment quick skill")
+    _write_skill(tmp_path, "scan_modes", "env_only", "Environment-only scan mode")
+    monkeypatch.setenv(skills_mod.SKILLS_DIR_ENV, str(tmp_path))
+
+    assert load_skills(["scan_modes/quick"]) == builtin
+    assert load_skills(["scan_modes/env_only"]) == {}
+
+
+def test_registered_skill_dir_can_override_internal_skill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_skill(tmp_path, "scan_modes", "quick", "Registered quick skill")
+    monkeypatch.setenv(skills_mod.SKILLS_DIR_ENV, str(tmp_path))
+    register_skill_dir(tmp_path)
+
+    assert load_skills(["scan_modes/quick"]) == {"quick": "Registered quick skill"}
 
 
 def test_builtin_skill_still_loads_when_not_overridden(tmp_path: Path) -> None:

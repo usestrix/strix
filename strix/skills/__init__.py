@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 import yaml
-from jinja2 import Environment, StrictUndefined
+from jinja2 import StrictUndefined
+from jinja2.sandbox import SandboxedEnvironment
 
 from strix.utils.resource_paths import get_strix_resource_path
 
@@ -17,8 +18,8 @@ logger = logging.getLogger(__name__)
 _FRONTMATTER_PATTERN = re.compile(r"^---\s*\n(?P<body>.*?)\n---\s*\n", re.DOTALL)
 # Only skills with `template: jinja` in their frontmatter are rendered; the rest hold
 # literal `{{ }}` payloads.
-_SKILL_TEMPLATES = Environment(
-    autoescape=False,  # noqa: S701  # nosec B701 - prompts, not HTML
+_SKILL_TEMPLATES = SandboxedEnvironment(
+    autoescape=False,
     undefined=StrictUndefined,
     trim_blocks=True,
     lstrip_blocks=True,
@@ -81,14 +82,15 @@ def env_skill_dirs() -> tuple[Path, ...]:
     return tuple(dirs)
 
 
-def skill_search_dirs() -> tuple[Path, ...]:
+def skill_search_dirs(*, include_env: bool = True) -> tuple[Path, ...]:
     """All existing skill roots, highest precedence first (built-in last).
 
     Order: directories from :func:`register_skill_dir`, then the entries of
     ``STRIX_SKILLS_DIR``, then the packaged skills.
     """
     roots = [d for d in registered_skill_dirs() if d.is_dir()]
-    roots.extend(d for d in env_skill_dirs() if d.is_dir() and d not in roots)
+    if include_env:
+        roots.extend(d for d in env_skill_dirs() if d.is_dir() and d not in roots)
     builtin = get_strix_resource_path("skills")
     if builtin.is_dir():
         roots.append(builtin)
@@ -157,7 +159,7 @@ def _get_ambiguous_skill_names() -> set[str]:
 
 def _qualified_skill_file_for_name(skill_name: str) -> Path | None:
     category, _, name = skill_name.partition("/")
-    for skills_dir in skill_search_dirs():
+    for skills_dir in skill_search_dirs(include_env=category not in _INTERNAL_SKILL_CATEGORIES):
         candidate = _qualified_skill_file(skills_dir, category, name)
         if candidate is not None:
             return candidate

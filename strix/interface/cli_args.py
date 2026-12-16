@@ -185,8 +185,8 @@ Strix Cloud:
         action="append",
         metavar="PATH",
         help="Directory with extra skills, in the same '<category>/<name>.md' layout as the "
-        "built-in set. Repeat the option for more directories. A skill with the same path as "
-        f"a built-in skill replaces it. Also read from the {SKILLS_DIR_ENV} environment variable.",
+        "built-in set. Repeat the option for more directories. These skills can replace "
+        f"non-internal built-in skills. Also read from the {SKILLS_DIR_ENV} environment variable.",
     )
 
     parser.add_argument(
