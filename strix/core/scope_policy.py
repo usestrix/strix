@@ -23,7 +23,7 @@ import ipaddress
 import logging
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from strix.core.secrets_vault import PLACEHOLDER_RE
@@ -72,6 +72,7 @@ class ScopeRule:
     port: int | None = None
 
     def matches(self, host: str, port: int | None = None) -> bool:
+        """Whether this rule covers the host (and port, when both name one)."""
         if self.port is not None and port is not None and port != self.port:
             return False
         if self.network is not None:
@@ -153,17 +154,19 @@ def host_and_port(url: str) -> tuple[str, int | None]:
 
 def _target_rules(targets: Any) -> list[ScopeRule]:
     rules: list[ScopeRule] = []
-    for target in targets or []:
-        if not isinstance(target, dict):
+    for raw in targets or []:
+        if not isinstance(raw, dict):
             continue
-        details = target.get("details") or {}
+        target = cast("dict[str, Any]", raw)
+        details = cast("dict[str, Any]", target.get("details") or {})
         values: list[str] = []
         if target.get("type") == "web_application":
             values.append(str(details.get("target_url") or ""))
         elif target.get("type") == "ip_address":
             values.append(str(details.get("target_ip") or ""))
         elif target.get("type") == "api_spec":
-            values.extend(str(url) for url in details.get("base_urls") or [])
+            base_urls = cast("list[object]", details.get("base_urls") or [])
+            values.extend(str(url) for url in base_urls)
         for value in values:
             try:
                 host = host_and_port(value)[0] if "://" in value else value.strip()
@@ -178,6 +181,8 @@ def _target_rules(targets: Any) -> list[ScopeRule]:
 
 @dataclass(frozen=True)
 class ScopePolicy:
+    """The hard scope: hosts tools may attack, plus passage hosts for logins only."""
+
     allow: tuple[ScopeRule, ...]
     passage: tuple[ScopeRule, ...] = ()
 
@@ -185,6 +190,7 @@ class ScopePolicy:
     def build(
         cls, targets: Any, allow: list[str] | None = None, passage: list[str] | None = None
     ) -> ScopePolicy:
+        """Build the policy from the targets plus --scope-allow and --scope-passage rules."""
         return cls(
             allow=tuple(_target_rules(targets) + parse_rules(allow)),
             passage=tuple(parse_rules(passage)),
@@ -196,6 +202,7 @@ class ScopePolicy:
         return _is_loopback(host) or any(rule.matches(host, port) for rule in self.allow)
 
     def is_passage(self, host: str, port: int | None = None) -> bool:
+        """Whether the host is a passage host (reachable, never attacked)."""
         host = normalize_host(host)
         return any(rule.matches(host, port) for rule in self.passage)
 
@@ -221,6 +228,7 @@ class ScopePolicy:
         )
 
     def to_config(self) -> dict[str, Any]:
+        """The policy as the JSON-safe dict stored in scan config and run.json."""
         return {
             "hard": True,
             "allow": [rule.text for rule in self.allow],
@@ -229,11 +237,15 @@ class ScopePolicy:
 
     @classmethod
     def from_config(cls, config: Any) -> ScopePolicy | None:
-        if not isinstance(config, dict) or not config.get("hard"):
+        """Rebuild the policy from to_config() output; None when no hard scope is set."""
+        if not isinstance(config, dict):
+            return None
+        stored = cast("dict[str, Any]", config)
+        if not stored.get("hard"):
             return None
         return cls(
-            allow=tuple(parse_rules(config.get("allow"))),
-            passage=tuple(parse_rules(config.get("passage"))),
+            allow=tuple(parse_rules(stored.get("allow"))),
+            passage=tuple(parse_rules(stored.get("passage"))),
         )
 
 
@@ -252,8 +264,9 @@ _POLICY: ScopePolicy | None = None
 
 
 def set_scan_scope(policy: ScopePolicy | None) -> None:
+    """Set the process-wide hard scope (one scan per process); None turns it off."""
     global _POLICY  # noqa: PLW0603 - one policy per scan process, like the rate limit
-    _POLICY = policy
+    _POLICY = policy  # pyright: ignore[reportConstantRedefinition]
 
 
 def scan_scope() -> ScopePolicy | None:

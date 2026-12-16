@@ -35,7 +35,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from strix.core.scope_policy import ScopePolicy, normalize_host
 
@@ -91,12 +91,12 @@ class WardenPlan:
     """Everything the warden needs, rendered from the policy."""
 
     resolvers: list[str]
-    static: list[str] = field(default_factory=list)
-    static_ports: list[tuple[str, int]] = field(default_factory=list)
-    passage_static: list[str] = field(default_factory=list)
-    allow_domains: list[str] = field(default_factory=list)
-    passage_domains: list[str] = field(default_factory=list)
-    tool_domains: list[str] = field(default_factory=list)
+    static: list[str] = field(default_factory=list[str])
+    static_ports: list[tuple[str, int]] = field(default_factory=list[tuple[str, int]])
+    passage_static: list[str] = field(default_factory=list[str])
+    allow_domains: list[str] = field(default_factory=list[str])
+    passage_domains: list[str] = field(default_factory=list[str])
+    tool_domains: list[str] = field(default_factory=list[str])
 
 
 def _split_family(addresses: Iterable[str]) -> tuple[list[str], list[str]]:
@@ -312,6 +312,7 @@ def parse_getent(output: str) -> list[str]:
 
 
 def exact_hosts(policy: ScopePolicy) -> list[str]:
+    """Non-wildcard host names of the scope and passage, resolved once at start."""
     hosts = {
         rule.host for rule in (*policy.allow, *policy.passage) if rule.host and not rule.wildcard
     }
@@ -319,6 +320,7 @@ def exact_hosts(policy: ScopePolicy) -> list[str]:
 
 
 def warden_environment(plan: WardenPlan) -> dict[str, str]:
+    """The rendered nft rules and dnsmasq config, base64-encoded for the warden's env."""
     return {
         "STRIX_NFT_RULES": base64.b64encode(render_nft(plan).encode()).decode(),
         "STRIX_DNSMASQ_CONF": base64.b64encode(render_dnsmasq(plan).encode()).decode(),
@@ -412,12 +414,14 @@ def lock_sandbox(sandbox: Any) -> None:
 
 
 def stop_warden(warden: Any) -> None:
+    """Remove a warden container; never raises."""
     _ACTIVE[:] = [item for item in _ACTIVE if getattr(item, "id", None) != getattr(warden, "id", 0)]
     with contextlib.suppress(Exception):
         warden.remove(force=True)
 
 
 def wardens_for(docker_client: Any, sandbox_id: str) -> list[Any]:
+    """Warden containers labelled for this sandbox (also ones left by a crash)."""
     with contextlib.suppress(Exception):
         return list(
             docker_client.containers.list(
@@ -478,9 +482,13 @@ def blocked_connections(warden: Any) -> list[dict[str, Any]]:
         if code != 0:
             continue
         with contextlib.suppress(ValueError, KeyError, TypeError):
-            for item in json.loads(raw)["nftables"]:
-                for element in (item.get("set") or {}).get("elem") or []:
-                    address, port = element["concat"]
+            items: list[dict[str, Any]] = json.loads(raw)["nftables"]
+            for item in items:
+                elements = cast(
+                    "list[dict[str, Any]]", dict(item.get("set") or {}).get("elem") or []
+                )
+                for element in elements:
+                    address, port = cast("tuple[str, int]", element["concat"])
                     blocked.append(
                         {"ip": address, "port": port, "hosts": sorted(names.get(address, ()))}
                     )

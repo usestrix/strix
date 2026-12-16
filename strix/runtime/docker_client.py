@@ -110,13 +110,15 @@ def _apply_hard_scope(create_kwargs: dict[str, Any]) -> None:
     """
     if scan_scope() is None:
         return
-    cap_add = [cap for cap in create_kwargs.get("cap_add") or [] if cap not in _NET_CAPS]
+    requested: list[str] = list(create_kwargs.get("cap_add") or [])
+    cap_add = [cap for cap in requested if cap not in _NET_CAPS]
     if "SYS_ADMIN" in cap_add:
         raise RuntimeError(
             "--hard-scope cannot run with mounts that need SYS_ADMIN (FUSE); "
             "use bind-mount sources instead"
         )
-    if any("/dev/net/tun" in str(device) for device in create_kwargs.get("devices") or []):
+    devices: list[object] = list(create_kwargs.get("devices") or [])
+    if any("/dev/net/tun" in str(device) for device in devices):
         raise RuntimeError(
             f"--hard-scope cannot run with /dev/net/tun in {_SANDBOX_DEVICES_ENV}: "
             "a tunnel would carry traffic around the scope warden"
@@ -417,7 +419,7 @@ class StrixDockerSandboxClient(DockerSandboxClient):
 
     async def create(self, **kwargs: Any) -> SandboxSession:
         session = await super().create(**kwargs)
-        state = getattr(session._inner, "state", None)
+        state = getattr(session._inner, "state", None)  # pyright: ignore[reportPrivateUsage]
         container_id = getattr(state, "container_id", None)
         image = str(getattr(state, "image", "") or "")
         if container_id and scan_scope() is not None:
