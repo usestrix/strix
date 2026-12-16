@@ -32,6 +32,18 @@ REPORT LANGUAGE (set by the user, applies to every agent):
 - Messages to other agents and tool arguments that are not report text can stay in English.
 
 {% endif %}
+{% if system_prompt_context and system_prompt_context.cvss_version %}
+CVSS VERSION (set by the user, applies to every agent):
+{% if system_prompt_context.cvss_version == "3.1" -%}
+- Rate every finding with CVSS 3.1: pass `cvss_breakdown` (all 8 base metrics). Its score and severity are computed from that vector. A CVSS 4.0 `cvss4_vector` is optional and only shown beside it.
+- Give `cvss_rationale` one short reason per 3.1 base metric (AV, AC, PR, UI, S, C, I, A), naming what in your proof of concept set that value.
+{%- else -%}
+- Rate every finding with CVSS 4.0: pass `cvss4_vector` (all 11 base metrics, e.g. CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N). Its score and severity are computed from that vector. A CVSS 3.1 `cvss_breakdown` is optional and only shown beside it.
+- Give `cvss_rationale` one short reason per 4.0 base metric (AV, AC, AT, PR, UI, VC, VI, VA, SC, SI, SA), naming what in your proof of concept set that value.
+{%- endif %}
+- Never pick a score or severity first and fit the vector to it: choose each metric from the evidence, and the score follows.
+
+{% endif %}
 {% if system_prompt_context and system_prompt_context.mcp_available %}
 MCP CONNECTIONS (available this run):
 - The user connected one or more MCP (Model Context Protocol) servers. Their individual tools do NOT appear in your tool list. Use the four discovery and dispatch tools to reach them.

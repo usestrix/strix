@@ -96,6 +96,14 @@ strix (--target <target> | --target-list <path>) [options]
   language unless you pass a new one.
 </ParamField>
 
+<ParamField path="--cvss-version" type="string">
+  CVSS version that rates findings: `4.0` (default) or `3.1`. The agent gives the base
+  vector and one reason per metric; the score and severity are computed from that
+  vector, never chosen by the model. The other version's vector can be added and is shown
+  beside it. Default: `4.0`, or `STRIX_CVSS_VERSION`. `--resume` keeps the run's version
+  (3.1 for runs from before this option).
+</ParamField>
+
 <ParamField path="--retest" type="string">
   Re-test the findings of an earlier run instead of starting a new assessment.
   Pass that run's directory (for example `strix_runs/<run-name>`) or its

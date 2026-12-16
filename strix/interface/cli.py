@@ -18,6 +18,7 @@ from strix.core.agents import AgentCoordinator
 from strix.core.auth_profiles import auth_profile_sandbox_files, summarize_auth_profiles
 from strix.core.retest import retest_sandbox_files, retest_scan_config
 from strix.core.runner import run_strix_scan
+from strix.report.cvss_rating import DEFAULT_CVSS_VERSION
 from strix.report.state import ReportState, set_global_report_state
 from strix.runtime import session_manager
 
@@ -102,6 +103,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         "retest": retest_scan_config(getattr(args, "retest_source", None)),
         "rate_limit": getattr(args, "rate_limit", None),
         "report_language": getattr(args, "report_language", None),
+        "cvss_version": getattr(args, "cvss_version", None) or DEFAULT_CVSS_VERSION,
         "scope_mode": getattr(args, "scope_mode", "auto"),
         "skills": list(getattr(args, "skills", None) or []),
         "diff_base": getattr(args, "diff_base", None),

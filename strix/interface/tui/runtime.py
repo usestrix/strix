@@ -39,6 +39,7 @@ from strix.interface.tui.sidecar import (
     wait_process,
 )
 from strix.interface.utils import read_workspace_files
+from strix.report.cvss_rating import DEFAULT_CVSS_VERSION
 from strix.report.state import ReportState, set_global_report_state
 from strix.telemetry import report_error, set_scan_phase
 from strix.utils.resource_paths import get_strix_resource_path
@@ -123,6 +124,7 @@ class GoTuiRuntime:
             "retest": retest_scan_config(getattr(self.args, "retest_source", None)),
             "rate_limit": getattr(self.args, "rate_limit", None),
             "report_language": getattr(self.args, "report_language", None),
+            "cvss_version": getattr(self.args, "cvss_version", None) or DEFAULT_CVSS_VERSION,
             "scope_mode": self.args.scope_mode,
             "skills": list(getattr(self.args, "skills", None) or []),
             "diff_base": self.args.diff_base,

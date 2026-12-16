@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from agents.tool_context import ToolContext
 
+from strix.report.cvss_rating import set_cvss_version
 from strix.report.dedupe import (
     _check_dependency_duplicate,
     _prepare_report_for_comparison,
@@ -66,6 +67,23 @@ _DEP_EVIDENCE = "src/render.ts:14 imports the package."
 
 _DEP_REASONING = "Only scripts/import.py reaches the sink, so the impact is availability only."
 
+_RATIONALE_31 = {
+    "AV": "network",
+    "AC": "low",
+    "PR": "none",
+    "UI": "none",
+    "S": "unchanged",
+    "C": "read",
+    "I": "write",
+    "A": "none",
+}
+
+
+@pytest.fixture(autouse=True)
+def _rate_with_cvss31() -> None:
+    """These tests rate findings with CVSS 3.1 ``cvss_breakdown``."""
+    set_cvss_version("3.1")
+
 
 @pytest.fixture
 def report_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReportState:
@@ -120,6 +138,7 @@ async def test_create_report_persists_new_fields(report_state: ReportState) -> N
         severity_change_conditions="A strict CSP would lower the severity.",
         fix_effort="LOW",
         cvss_breakdown=_CVSS,
+        cvss_rationale=_RATIONALE_31,
         endpoint="/search",
         method="GET",
         cve=None,
@@ -170,6 +189,7 @@ async def test_concurrent_identical_reports_file_once(
             severity_change_conditions="A strict CSP would lower the severity.",
             fix_effort="LOW",
             cvss_breakdown=_CVSS,
+            cvss_rationale=_RATIONALE_31,
             endpoint="/search",
             method="GET",
             cve=None,
@@ -264,6 +284,7 @@ async def test_create_report_requires_evidence_and_assumptions(
         severity_change_conditions="n/a",
         fix_effort="low",
         cvss_breakdown=_CVSS,
+        cvss_rationale=_RATIONALE_31,
         endpoint=None,
         method=None,
         cve=None,
@@ -294,6 +315,7 @@ async def test_create_report_rejects_invalid_fix_effort(report_state: ReportStat
         severity_change_conditions="n/a",
         fix_effort="enormous",
         cvss_breakdown=_CVSS,
+        cvss_rationale=_RATIONALE_31,
         endpoint=None,
         method=None,
         cve=None,
@@ -322,6 +344,7 @@ async def _create_with(report_state: ReportState, **overrides: object) -> dict[s
         "severity_change_conditions": "Proof of internet exposure would raise it.",
         "fix_effort": "low",
         "cvss_breakdown": _CVSS,
+        "cvss_rationale": _RATIONALE_31,
         "endpoint": None,
         "method": None,
         "cve": None,
@@ -1565,6 +1588,7 @@ _CONFIRMED_KWARGS: dict[str, Any] = {
     "severity_change_conditions": "A guard before disk.write would remove the impact.",
     "fix_effort": "MEDIUM",
     "cvss_breakdown": _CVSS,
+    "cvss_rationale": _RATIONALE_31,
     "endpoint": "/files/{id}",
     "method": "PATCH",
     "cve": "CVE-2025-55746",
@@ -1857,6 +1881,7 @@ def test_agent_revises_its_own_report_without_a_duplicate_verdict(
             "confidence": "HIGH",
             "confidence_rationale": "The write was replayed twice.",
             "cvss_breakdown": _CVSS,
+            "cvss_rationale": _RATIONALE_31,
             "severity_change_conditions": "A guard before the write would remove the impact.",
         },
         agent_id="834f79fb",
@@ -2138,7 +2163,11 @@ def test_update_keeps_contextual_reasoning_off_a_dynamic_finding(
     result = _do_update(
         report_id="vuln-0009",
         update_reason="Re-rating.",
-        fields={"cvss_breakdown": _CVSS, "contextual_cvss_reasoning": "Reachable."},
+        fields={
+            "cvss_breakdown": _CVSS,
+            "cvss_rationale": _RATIONALE_31,
+            "contextual_cvss_reasoning": "Reachable.",
+        },
     )
 
     assert result["success"] is False

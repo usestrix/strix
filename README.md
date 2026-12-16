@@ -195,6 +195,7 @@ Strix identifies, validates, and exploits a wide range of security vulnerabiliti
 - **Compliance Mapping** - findings mapped by CWE to OWASP Top 10 (2021) and CWE Top 25 (2024) in `compliance.json` and the report
 - **CVSS 4.0** - optional CVSS 4.0 vector next to the CVSS 3.1 rating
 - **Root-Cause Merging** - the same flaw at several endpoints becomes one finding with all affected locations, not many reports
+- **CVSS 4.0 or 3.1** - findings are rated with CVSS 4.0 by default (`--cvss-version 3.1` to switch); the score is computed from the vector, and each metric carries the reason it was chosen
 - **Report Language** - `--report-language German` (or `de`, `fr`, `pt-BR`, ...) writes findings and the summary in that language
 - **Re-Tests** - `--retest` checks the findings of an earlier run and marks each `fixed`, `still_vulnerable`, `not_reproducible` or `inconclusive`
 

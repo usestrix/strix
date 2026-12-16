@@ -22,6 +22,7 @@ import pytest
 
 from strix.core import traffic
 from strix.interface.tui import approval_history
+from strix.report import cvss_rating
 
 
 if TYPE_CHECKING:
@@ -92,3 +93,12 @@ def _reset_scan_rate_limit() -> Iterator[None]:
     traffic.set_scan_rate_limit(None)
     yield
     traffic.set_scan_rate_limit(None)
+
+
+@pytest.fixture(autouse=True)
+def _reset_cvss_version(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The runner sets a process-wide CVSS version; keep it from leaking between tests."""
+    monkeypatch.delenv(cvss_rating.CVSS_VERSION_ENV, raising=False)
+    cvss_rating.reset_cvss_version()
+    yield
+    cvss_rating.reset_cvss_version()

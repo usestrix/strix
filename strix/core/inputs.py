@@ -24,6 +24,7 @@ from strix.core.report_language import normalize_report_language
 from strix.core.retest import render_retest_section
 from strix.core.sessions import scrub_images_from_items
 from strix.core.traffic import traffic_policy
+from strix.report.cvss_rating import get_cvss_version, normalize_cvss_version
 
 
 if TYPE_CHECKING:
@@ -237,6 +238,11 @@ def build_scope_context(scan_config: dict[str, Any]) -> dict[str, Any]:
         language = None
     if language is not None:
         context["report_language"] = language
+    try:
+        context["cvss_version"] = normalize_cvss_version(scan_config.get("cvss_version"))
+    except ValueError:
+        context["cvss_version"] = None
+    context["cvss_version"] = context["cvss_version"] or get_cvss_version()
     return context
 
 

@@ -1,10 +1,9 @@
 """CVSS 4.0 scoring for vulnerability reports.
 
-Findings are rated with CVSS 3.1 (``cvss_breakdown``), which drives the
-severity everywhere. Many programs now ask for CVSS 4.0 as well, so a report
-may carry an additional 4.0 vector. It is scored here and stored as
-``report["cvss4"] = {"vector", "score", "severity"}``; it never changes the
-finding's severity.
+A report's 4.0 vector is scored here and stored as
+``report["cvss4"] = {"vector", "score", "severity"}``. In a 4.0 scan (the
+default) it is the finding's rating; in a 3.1 scan it is shown beside the
+3.1 rating. See :mod:`strix.report.cvss_rating`.
 """
 
 from __future__ import annotations

@@ -28,6 +28,7 @@ from strix.core.report_language import report_language_code
 from strix.core.retest import as_list, as_mapping
 from strix.report.compliance import map_finding, owasp_label
 from strix.report.cvss4 import format_cvss4
+from strix.report.cvss_rating import breakdown_vector, rationale_rows
 from strix.report.run_data import RunData, load_run
 from strix.report.writer import parse_fenced_code
 
@@ -208,6 +209,13 @@ def _finding_context(
         "severity_label": labels["severity"][severity],
         "cvss_score": clean_text(report.get("cvss"), 50),
         "cvss4": clean_text(format_cvss4(report.get("cvss4")), 500),
+        "cvss_version": clean_text(report.get("cvss_version"), 10),
+        "cvss_vector": clean_text(report.get("cvss_vector"), 300),
+        "cvss31_vector": clean_text(breakdown_vector(report.get("cvss_breakdown")), 300),
+        "cvss_rationale": [
+            {key: clean_text(value, 500) for key, value in row.items()}
+            for row in rationale_rows(report)
+        ],
         "cve": clean_text(report.get("cve"), 200),
         "cwe": clean_text(report.get("cwe"), 200),
         "owasp": clean_text(owasp_label(map_finding(report)["owasp_top10_2021"]), 500),

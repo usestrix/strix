@@ -93,6 +93,9 @@ UPDATABLE_REPORT_FIELDS = frozenset(
         "severity_change_conditions",
         "fix_effort",
         "cvss",
+        "cvss_version",
+        "cvss_vector",
+        "cvss_rationale",
         "cvss_breakdown",
         "cvss4",
         "endpoint",
@@ -119,7 +122,10 @@ _LOWERCASE_REPORT_FIELDS = frozenset({"severity", "confidence", "fix_effort"})
 _DEPENDENT_REPORT_FIELDS: dict[str, tuple[str, ...]] = {
     "confidence": ("confidence_rationale",),
     "severity": ("severity_change_conditions",),
-    "cvss": ("cvss_breakdown", "cvss4"),
+    "cvss": ("cvss_breakdown", "cvss4", "cvss_version", "cvss_vector", "cvss_rationale"),
+    # A new primary vector, even one with the same score, leaves the other
+    # version's vector describing an attack the finding no longer claims.
+    "cvss_vector": ("cvss_breakdown", "cvss4"),
     "code_locations": ("fix_verification",),
 }
 
@@ -365,6 +371,9 @@ class ReportState:
         severity_change_conditions: str | None = None,
         fix_effort: str | None = None,
         cvss: float | None = None,
+        cvss_version: str | None = None,
+        cvss_vector: str | None = None,
+        cvss_rationale: dict[str, str] | None = None,
         cvss_breakdown: dict[str, str] | None = None,
         cvss4: dict[str, Any] | None = None,
         endpoint: str | None = None,
@@ -420,6 +429,12 @@ class ReportState:
             report["fix_effort"] = fix_effort.strip().lower()
         if cvss is not None:
             report["cvss"] = cvss
+        if cvss_version:
+            report["cvss_version"] = cvss_version
+        if cvss_vector:
+            report["cvss_vector"] = cvss_vector
+        if cvss_rationale:
+            report["cvss_rationale"] = cvss_rationale
         if cvss_breakdown:
             report["cvss_breakdown"] = cvss_breakdown
         if cvss4:
@@ -522,7 +537,10 @@ class ReportState:
             for primary, dependents in _DEPENDENT_REPORT_FIELDS.items()
             if primary in changed
             for dependent in dependents
-            if dependent not in changed and report.get(dependent) not in (None, "", [], {})
+            # A dependent the revision restates unchanged is current, not left over.
+            if dependent not in changed
+            and fields.get(dependent) is None
+            and report.get(dependent) not in (None, "", [], {})
         }
 
         if not changed and not superseded:
@@ -809,6 +827,7 @@ class ReportState:
                 "diff_base": config.get("diff_base"),
                 "skills": list(config.get("skills") or []),
                 "report_language": config.get("report_language"),
+                "cvss_version": config.get("cvss_version"),
                 # Benchmark variants switch tools off; record it so a run says which.
                 "disabled_tools": list(load_settings().runtime.disabled_tools),
             }

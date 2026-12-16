@@ -63,6 +63,7 @@ from strix.core.inputs import (
 from strix.core.paths import run_dir_for, runtime_state_dir
 from strix.core.sessions import open_agent_session
 from strix.core.traffic import set_scan_rate_limit
+from strix.report.cvss_rating import set_cvss_version
 from strix.report.state import get_global_report_state
 from strix.runtime import session_manager
 from strix.telemetry import set_scan_phase
@@ -446,6 +447,7 @@ async def run_strix_scan(
     seed_provisioned_accounts(str(scan_config.get("user_instructions") or ""))
     seed_auth_profile_accounts(scan_config.get("auth_profiles"))
     hydrate_coverage_from_disk(state_dir)
+    set_cvss_version(scan_config.get("cvss_version"))
     diff_scope_config = scan_config.get("diff_scope")
     if coverage_tools:
         seed_baseline_coverage(

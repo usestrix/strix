@@ -213,6 +213,10 @@ check fails (provider error, unreadable answer), the finding is kept as new.
   Default for `--report-language`: the language agents write findings and the summary in, as a name or code (`German`, `de`). The flag wins when both are set.
 </ParamField>
 
+<ParamField path="STRIX_CVSS_VERSION" type="string">
+  Default for `--cvss-version`: `4.0` or `3.1`. The flag wins when both are set.
+</ParamField>
+
 <ParamField path="STRIX_OAST_SERVER" type="string">
   Self-hosted [interactsh](https://github.com/projectdiscovery/interactsh) server for out-of-band testing (blind SSRF, XXE, command injection). Agents get callback hosts from `/workspace/.strix/oast/oast.py`, which runs `interactsh-client` in the sandbox. Without this setting the public interactsh servers receive the callbacks.
 </ParamField>

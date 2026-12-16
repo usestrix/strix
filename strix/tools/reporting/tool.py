@@ -18,6 +18,7 @@ from agents import RunContextWrapper, function_tool
 
 from strix.core.retest import as_list, as_mapping
 from strix.report.cvss4 import score_cvss4
+from strix.report.cvss_rating import BASE_METRICS, get_cvss_version, validate_rationale
 from strix.tools.chaining.capabilities import (
     merge_grants,
     normalize_grants,
@@ -197,6 +198,115 @@ def _calculate_cvss(breakdown: dict[str, str]) -> tuple[float, str, str]:
 
     severity = "info" if base_severity == "none" else base_severity
     return score, severity, vector
+
+
+def _apply_cvss_changes(fields: dict[str, Any], changes: dict[str, Any], errors: list[str]) -> None:
+    """Collect revised CVSS inputs; :func:`_rate_dynamic_revision` turns them into a rating."""
+    breakdown = fields.get("cvss_breakdown")
+    if breakdown is not None:
+        breakdown_errors = _validate_cvss_breakdown(breakdown)
+        errors.extend(breakdown_errors)
+        if not breakdown_errors:
+            changes["cvss_breakdown"] = breakdown
+
+    cvss4_vector = clean_optional(fields.get("cvss4_vector"))
+    if cvss4_vector is not None:
+        cvss4, cvss4_error = score_cvss4(cvss4_vector)
+        if cvss4_error:
+            errors.append(cvss4_error)
+        else:
+            changes["cvss4"] = cvss4
+
+    if fields.get("cvss_rationale") is not None:
+        changes["cvss_rationale"] = fields["cvss_rationale"]
+
+
+def _rate_dynamic_revision(
+    report_id: str, matched: dict[str, Any], changes: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Rate a revised dynamic finding from the vector of this scan's CVSS version.
+
+    That vector (``cvss4_vector`` for 4.0, ``cvss_breakdown`` for 3.1) sets the
+    score and severity and needs a reason per metric; the other version's
+    vector is stored beside it. Reasons alone may be corrected for the vector
+    already on file, in that vector's own version.
+    """
+    version = get_cvss_version()
+    primary_input = "cvss4" if version == "4.0" else "cvss_breakdown"
+    raw_rationale = changes.pop("cvss_rationale", None)
+    if primary_input not in changes and raw_rationale is None:
+        return None
+    errors: list[str] = []
+    if primary_input not in changes:
+        version = str(matched.get("cvss_version") or "")
+        if version not in BASE_METRICS or not matched.get("cvss_vector"):
+            errors.append(
+                "cvss_rationale has no vector to explain: pass it with the revised "
+                f"{'cvss4_vector' if primary_input == 'cvss4' else 'cvss_breakdown'}"
+            )
+    if not errors:
+        rationale, errors = validate_rationale(raw_rationale, version)
+    if errors:
+        return {
+            "success": False,
+            "error": "Validation failed",
+            "errors": errors,
+            "report_id": report_id,
+        }
+    changes["cvss_rationale"] = rationale
+    if primary_input not in changes:
+        return None
+    score, severity, vector = _primary_rating(
+        version, changes.get("cvss_breakdown"), changes.get("cvss4")
+    )
+    # The rating belongs to the vector, so a revised vector carries its own
+    # score, severity and reasons rather than leaving the old ones.
+    changes.update(cvss=score, severity=severity, cvss_version=version, cvss_vector=vector)
+    return None
+
+
+def _read_cvss_inputs(
+    version: str,
+    breakdown: dict[str, str] | None,
+    cvss4_vector: str | None,
+    rationale: dict[str, str] | None,
+) -> tuple[dict[str, Any] | None, dict[str, str], list[str]]:
+    """Check a new report's CVSS inputs: the 4.0 rating, cleaned reasons and errors."""
+    errors: list[str] = []
+    if breakdown or version == "3.1":
+        errors.extend(_validate_cvss_breakdown(breakdown))
+    cvss4: dict[str, Any] | None = None
+    cvss4_vector = clean_optional(cvss4_vector)
+    if cvss4_vector is not None:
+        cvss4, cvss4_error = score_cvss4(cvss4_vector)
+        if cvss4_error:
+            errors.append(cvss4_error)
+    elif version == "4.0":
+        errors.append(_missing_cvss4_error())
+    cleaned, rationale_errors = validate_rationale(rationale, version)
+    errors.extend(rationale_errors)
+    return cvss4, cleaned, errors
+
+
+def _missing_cvss4_error() -> str:
+    return (
+        "cvss4_vector is required: this scan rates findings with CVSS 4.0. Pass the base "
+        "vector, e.g. CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N, and a "
+        "cvss_rationale entry for each of its 11 metrics. cvss_breakdown (CVSS 3.1) is optional."
+    )
+
+
+def _primary_rating(
+    version: str, breakdown: dict[str, str] | None, cvss4: dict[str, Any] | None
+) -> tuple[float, str, str]:
+    """``(score, severity, vector)`` for this scan's CVSS version, computed from its vector."""
+    if version == "4.0":
+        if cvss4 is None:
+            raise ValueError(_missing_cvss4_error())
+        return float(cvss4["score"]), str(cvss4["severity"]), str(cvss4["vector"])
+    if breakdown is None:
+        raise ValueError("cvss_breakdown is required: this scan rates findings with CVSS 3.1")
+    return _calculate_cvss(breakdown)
 
 
 _REQUIRED_FIELDS = {
@@ -438,7 +548,7 @@ _UPDATE_TEXT_FIELDS = (
 )
 
 
-def _collect_update_changes(  # noqa: PLR0912, PLR0915
+def _collect_update_changes(  # noqa: PLR0912
     fields: dict[str, Any],
 ) -> tuple[dict[str, Any], list[str]]:
     """Validate the fields a revision replaces and return them with any errors."""
@@ -470,29 +580,7 @@ def _collect_update_changes(  # noqa: PLR0912, PLR0915
         else:
             changes["fix_effort"] = fix_effort
 
-    breakdown = fields.get("cvss_breakdown")
-    if breakdown is not None:
-        breakdown_errors = _validate_cvss_breakdown(breakdown)
-        errors.extend(breakdown_errors)
-        if not breakdown_errors:
-            try:
-                cvss_score, severity, _vector = _calculate_cvss(breakdown)
-            except ValueError as exc:
-                errors.append(str(exc))
-            else:
-                # The rating belongs to the vector, so a revised vector carries
-                # its own score and severity rather than leaving the old ones.
-                changes["cvss_breakdown"] = breakdown
-                changes["cvss"] = cvss_score
-                changes["severity"] = severity
-
-    cvss4_vector = clean_optional(fields.get("cvss4_vector"))
-    if cvss4_vector is not None:
-        cvss4, cvss4_error = score_cvss4(cvss4_vector)
-        if cvss4_error:
-            errors.append(cvss4_error)
-        else:
-            changes["cvss4"] = cvss4
+    _apply_cvss_changes(fields, changes, errors)
 
     raw_locations = fields.get("code_locations")
     locations = _normalize_code_locations(raw_locations)
@@ -539,6 +627,7 @@ _DYNAMIC_ONLY_UPDATE_FIELDS = (
     "poc_script_code",
     "http_exchange_ids",
     "grants",
+    "cvss_rationale",
 )
 
 # A dependency finding is rated in the context of the codebase that pins it, and
@@ -612,7 +701,10 @@ def _rate_dependency_revision(
         }
 
     if breakdown is not None:
-        score, _severity, vector = _calculate_cvss(breakdown)
+        score, severity, vector = _calculate_cvss(breakdown)
+        # The contextual 3.1 rating is the dependency finding's rating.
+        changes["cvss"] = score
+        changes["severity"] = severity
         metadata["contextual_cvss_breakdown"] = breakdown
         metadata["contextual_cvss_score"] = score
         metadata["contextual_cvss_vector"] = vector
@@ -651,7 +743,7 @@ def _fit_revision_to_class(
     if offending:
         return _reject_cross_class_revision(report_id, matched_class, offending)
     if matched_class == "dynamic":
-        return None
+        return _rate_dynamic_revision(report_id, matched, changes)
     return _rate_dependency_revision(report_id, matched, changes)
 
 
@@ -800,6 +892,8 @@ def _do_update(
         "updated_fields": sorted(changes),
         "severity": updated.get("severity"),
         "cvss_score": updated.get("cvss"),
+        "cvss_version": updated.get("cvss_version"),
+        "cvss_vector": updated.get("cvss_vector"),
     }
 
 
@@ -1090,7 +1184,7 @@ async def _do_create(
     confidence: str,
     severity_change_conditions: str,
     fix_effort: str,
-    cvss_breakdown: dict[str, str],
+    cvss_breakdown: dict[str, str] | None,
     endpoint: str | None,
     method: str | None,
     cve: str | None,
@@ -1102,6 +1196,7 @@ async def _do_create(
     fix_pr_body: str | None = None,
     cvss4_vector: str | None = None,
     grants: list[dict[str, Any]] | None = None,
+    cvss_rationale: dict[str, str] | None = None,
     agent_id: str | None = None,
     agent_name: str | None = None,
 ) -> dict[str, Any]:
@@ -1136,13 +1231,11 @@ async def _do_create(
             f"Invalid fix_effort: {fix_effort!r}. Must be one of: {sorted(_VALID_FIX_EFFORT)}"
         )
 
-    errors.extend(_validate_cvss_breakdown(cvss_breakdown))
-    cvss4: dict[str, Any] | None = None
-    cvss4_vector = clean_optional(cvss4_vector)
-    if cvss4_vector is not None:
-        cvss4, cvss4_error = score_cvss4(cvss4_vector)
-        if cvss4_error:
-            errors.append(cvss4_error)
+    cvss_version = get_cvss_version()
+    cvss4, rationale, cvss_errors = _read_cvss_inputs(
+        cvss_version, cvss_breakdown, cvss4_vector, cvss_rationale
+    )
+    errors.extend(cvss_errors)
 
     parsed_locations = _normalize_code_locations(code_locations)
     if parsed_locations:
@@ -1167,7 +1260,7 @@ async def _do_create(
         return {"success": False, "error": "Validation failed", "errors": errors}
 
     try:
-        cvss_score, severity, _vector = _calculate_cvss(cvss_breakdown)
+        cvss_score, severity, cvss_vector = _primary_rating(cvss_version, cvss_breakdown, cvss4)
     except ValueError as exc:
         return {"success": False, "error": "Validation failed", "errors": [str(exc)]}
 
@@ -1213,6 +1306,9 @@ async def _do_create(
             "severity_change_conditions": severity_change_conditions,
             "fix_effort": fix_effort,
             "cvss": cvss_score,
+            "cvss_version": cvss_version,
+            "cvss_vector": cvss_vector,
+            "cvss_rationale": rationale,
             "cvss_breakdown": cvss_breakdown,
             "cvss4": cvss4,
             "endpoint": endpoint,
@@ -1266,6 +1362,8 @@ async def _do_create(
             "report_id": report_id,
             "severity": severity,
             "cvss_score": cvss_score,
+            "cvss_version": cvss_version,
+            "cvss_vector": cvss_vector,
         }
         hint = _grants_hint(cwe, title, normalized_grants)
         if hint:
@@ -1305,7 +1403,8 @@ async def create_vulnerability_report(
     confidence: str,
     severity_change_conditions: str,
     fix_effort: str,
-    cvss_breakdown: dict[str, str],
+    cvss_rationale: dict[str, str],
+    cvss_breakdown: dict[str, str] | None = None,
     endpoint: str | None = None,
     method: str | None = None,
     cve: str | None = None,
@@ -1401,8 +1500,9 @@ async def create_vulnerability_report(
     - Avoid hedging language; be precise and non-vague.
     - Follow a standard pentest report structure across the fields:
       (1) overview (``description``), (2) severity & CVSS vector
-      (``cvss_breakdown``), (3) affected asset(s) (``target`` /
-      ``endpoint``), (4) technical details (``technical_analysis``),
+      (``cvss4_vector`` / ``cvss_breakdown`` with ``cvss_rationale``),
+      (3) affected asset(s) (``target`` / ``endpoint``),
+      (4) technical details (``technical_analysis``),
       (5) proof of concept (``poc_description`` + ``poc_script_code``),
       (6) impact (``impact``), (7) evidence (``evidence``), and
       (8) remediation (``remediation_steps``).
@@ -1412,7 +1512,45 @@ async def create_vulnerability_report(
     for the full rules around ``fix_before`` / ``fix_after``,
     multi-part fixes, and informational-vs-actionable entries.
 
-    **CVSS breakdown** is an object with all 8 metrics (each a single
+    **CVSS version**: the scan rates findings with CVSS 4.0 unless the user
+    chose 3.1 (the CVSS VERSION section of your instructions says which).
+    The score and severity are always computed from that version's vector;
+    you never set them. For 4.0 pass ``cvss4_vector``; for 3.1 pass
+    ``cvss_breakdown``. The other version's vector is optional.
+
+    **CVSS rationale** (``cvss_rationale``) is required: an object with one
+    short reason per base metric of the scan's version, keyed by the
+    metric's abbreviation, naming what in the proof of concept set it::
+
+        {
+            "AV": "exploited over the internet against the public API",
+            "AC": "a single request, no race or target-specific setup",
+            "AT": "no precondition beyond reaching the endpoint",
+            "PR": "any self-registered account works",
+            "UI": "no victim action needed",
+            "VC": "read every customer's orders and addresses",
+            "VI": "could not modify data through this flaw",
+            "VA": "no effect on availability observed",
+            "SC": "no other system's data reached",
+            "SI": "no other system modified",
+            "SA": "no other system affected"
+        }
+
+    For 3.1 the keys are ``AV``, ``AC``, ``PR``, ``UI``, ``S``, ``C``,
+    ``I`` and ``A``.
+
+    **CVSS 4.0 vector** (``cvss4_vector``) is the base vector string with
+    all 11 metrics: ``AV`` (N/A/L/P), ``AC`` (L/H), ``AT`` (attack
+    requirements: N none / P present, such as a race or a specific
+    deployment setting), ``PR`` (N/L/H), ``UI`` (N none / P passive /
+    A active victim action), ``VC``/``VI``/``VA`` (H/L/N impact on the
+    vulnerable system) and ``SC``/``SI``/``SA`` (H/L/N impact on
+    subsequent systems). 4.0 has no Scope metric: impact that crosses into
+    a component under a different security authority goes in
+    ``SC``/``SI``/``SA``; otherwise they are ``N``. The impact rules below
+    apply to ``VC``/``VI``/``VA`` as they do to ``C``/``I``/``A``.
+
+    **CVSS 3.1 breakdown** is an object with all 8 metrics (each a single
     uppercase letter):
 
     - ``attack_vector``: ``N`` (Network), ``A`` (Adjacent), ``L``
@@ -1605,11 +1743,13 @@ async def create_vulnerability_report(
             to unauthenticated internet traffic would raise this to
             critical").
         fix_effort: One of ``trivial`` / ``low`` / ``medium`` / ``high``.
-        cvss_breakdown: 8-metric object per the format above.
-        cvss4_vector: Optional CVSS 4.0 base vector in addition to the 3.1
-            breakdown, e.g. ``CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/
-            VA:N/SC:N/SI:N/SA:N``. Scored and shown next to CVSS 3.1; the
-            severity still comes from the 3.1 breakdown.
+        cvss_rationale: REQUIRED. One reason per base metric of the scan's
+            CVSS version, per the format above.
+        cvss_breakdown: CVSS 3.1 8-metric object per the format above.
+            Required when the scan rates with 3.1, optional otherwise.
+        cvss4_vector: CVSS 4.0 base vector, e.g. ``CVSS:4.0/AV:N/AC:L/AT:N/
+            PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N``. Required when the scan
+            rates with 4.0 (the default), optional otherwise.
         endpoint: API path / Git path (e.g. ``/api/login``).
         method: HTTP method when relevant.
         cve: ``CVE-YYYY-NNNNN`` if certain, else omit.
@@ -1776,6 +1916,7 @@ async def create_vulnerability_report(
         severity_change_conditions=severity_change_conditions,
         fix_effort=fix_effort,
         cvss_breakdown=cvss_breakdown,
+        cvss_rationale=cvss_rationale,
         endpoint=endpoint,
         method=method,
         cve=cve,
@@ -1823,6 +1964,7 @@ async def update_vulnerability_report(
     fix_pr_body: str | None = None,
     contextual_cvss_reasoning: str | None = None,
     cvss4_vector: str | None = None,
+    cvss_rationale: dict[str, str] | None = None,
     grants: list[dict[str, Any]] | None = None,
 ) -> str:
     """Revise a vulnerability report that is already filed, keeping its id.
@@ -1849,8 +1991,11 @@ async def update_vulnerability_report(
 
     Notes on specific fields:
 
-    - ``cvss_breakdown`` replaces the whole vector. The score and the
-      severity are recalculated from it, so pass all 8 metrics. On a
+    - The vector of the scan's CVSS version (``cvss4_vector`` for 4.0,
+      ``cvss_breakdown`` for 3.1) replaces the rating: the score and the
+      severity are recalculated from it, and it needs a full
+      ``cvss_rationale`` with it. Pass ``cvss_rationale`` alone to correct
+      only the reasons for the vector already on file. On a
       dependency finding it replaces the contextual rating and needs
       ``contextual_cvss_reasoning`` with it. Pass the reasoning alone to
       correct only the explanation of the rating already on file.
@@ -1859,7 +2004,7 @@ async def update_vulnerability_report(
     - A field that only explains another field is dropped when the field
       it explains changes and you pass no replacement. Pass
       ``confidence_rationale`` with a new ``confidence``, and
-      ``severity_change_conditions`` with a new ``cvss_breakdown``.
+      ``severity_change_conditions`` with a new vector.
     - ``code_locations`` replaces the whole list. A location carrying
       ``fix_after`` needs ``fix_verification``.
 
@@ -1886,8 +2031,8 @@ async def update_vulnerability_report(
         confidence_rationale: The gap behind a confidence below ``high``.
         severity_change_conditions: What would move the severity now.
         fix_effort: ``trivial`` / ``low`` / ``medium`` / ``high``.
-        cvss_breakdown: All 8 CVSS metrics. Replaces the score and the
-            severity too.
+        cvss_breakdown: All 8 CVSS 3.1 metrics. Replaces the score and the
+            severity too when the scan rates with 3.1.
         endpoint: Replacement endpoint.
         method: Replacement HTTP method.
         cve: Replacement CVE id.
@@ -1900,9 +2045,12 @@ async def update_vulnerability_report(
         contextual_cvss_reasoning: Dependency findings only. What you
             observed in this codebase that justifies the contextual
             ``cvss_breakdown``.
-        cvss4_vector: Replacement CVSS 4.0 vector. A revised
-            ``cvss_breakdown`` without one drops the old 4.0 rating, so pass
-            both when the rating changes.
+        cvss4_vector: Replacement CVSS 4.0 vector. Replaces the score and
+            the severity too when the scan rates with 4.0. A revised rating
+            drops the other version's vector unless you pass it again.
+        cvss_rationale: One reason per base metric of the scan's CVSS
+            version (same shape as on create). The other version's vector
+            is stored beside the rating and never re-rates the finding.
         grants: Replacement grants (same shape as on create). Pass an
             empty list to remove them.
     """
@@ -1949,6 +2097,7 @@ async def update_vulnerability_report(
         "fix_pr_body": fix_pr_body,
         "contextual_cvss_reasoning": contextual_cvss_reasoning,
         "cvss4_vector": cvss4_vector,
+        "cvss_rationale": cvss_rationale,
         "grants": grants,
     }
     if http_exchange_warning and all(value is None for value in fields.values()):

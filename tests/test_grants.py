@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from strix.report.attack_chains import build_attack_chain_document, render_attack_chains_markdown
+from strix.report.cvss_rating import set_cvss_version
 from strix.report.state import ReportState, set_global_report_state
 from strix.report.writer import render_vulnerability_md
 from strix.tools.chaining.capabilities import (
@@ -37,6 +38,23 @@ _CVSS = {
 
 _ADMIN = {"capability": "session_of_role", "role": "admin", "request_id": "1088"}
 
+_RATIONALE_31 = {
+    "AV": "network",
+    "AC": "low",
+    "PR": "none",
+    "UI": "none",
+    "S": "unchanged",
+    "C": "read",
+    "I": "write",
+    "A": "none",
+}
+
+
+@pytest.fixture(autouse=True)
+def _rate_with_cvss31() -> None:
+    """These tests rate findings with CVSS 3.1 ``cvss_breakdown``."""
+    set_cvss_version("3.1")
+
 
 @pytest.fixture
 def report_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReportState:
@@ -63,6 +81,7 @@ async def _file(**overrides: Any) -> dict[str, Any]:
         "severity_change_conditions": "None.",
         "fix_effort": "low",
         "cvss_breakdown": _CVSS,
+        "cvss_rationale": _RATIONALE_31,
         "endpoint": "/reset",
         "method": "POST",
         "cve": None,

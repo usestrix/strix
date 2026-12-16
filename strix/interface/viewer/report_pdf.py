@@ -45,7 +45,7 @@ from strix.interface.viewer.transcript import (
     read_vulnerabilities,
     severity_counts,
 )
-from strix.report.cvss4 import format_cvss4
+from strix.report.cvss_rating import cvss_ratings, rationale_markdown
 
 
 if TYPE_CHECKING:
@@ -568,11 +568,8 @@ def _finding_flowables(
     title = vuln.get("title") or "Untitled finding"
     severity = _normalize_severity(vuln.get("severity"))
 
-    meta_bits = []
-    if vuln.get("cvss") is not None:
-        meta_bits.append(f"<b>CVSS</b> {_esc(vuln.get('cvss'))}")
-    if cvss4_text := format_cvss4(vuln.get("cvss4")):
-        meta_bits.append(f"<b>CVSS 4.0</b> {_esc(cvss4_text)}")
+    meta_bits: list[str] = []
+    meta_bits.extend(f"<b>{_esc(label)}</b> {_esc(text)}" for label, text in cvss_ratings(vuln))
     meta_bits.extend(
         f"<b>{key.title()}</b> {_esc(vuln.get(key))}"
         for key in ("target", "endpoint", "method")
@@ -590,6 +587,7 @@ def _finding_flowables(
     story: list[Flowable] = [KeepTogether(header)]
     story.extend(_field_block(styles, "Description", vuln.get("description")))
     story.extend(_field_block(styles, "Impact", vuln.get("impact")))
+    story.extend(_field_block(styles, "CVSS rationale", rationale_markdown(vuln) or None))
     story.extend(_field_block(styles, "Technical analysis", vuln.get("technical_analysis")))
     story.extend(_field_block(styles, "Proof of concept", vuln.get("poc_description")))
     poc_script = _strip_code_fence(vuln.get("poc_script_code"))

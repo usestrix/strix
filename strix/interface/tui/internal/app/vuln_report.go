@@ -81,11 +81,17 @@ func vulnerabilityMarkdownReport(v map[string]any) string {
 	field("Method", render.StringValue(v["method"]))
 	field("CVE", render.StringValue(v["cve"]))
 	field("CWE", render.StringValue(v["cwe"]))
-	field("CVSS", render.StringValue(v["cvss"]))
+	cvssLabel := "CVSS"
+	if version := render.StringValue(v["cvss_version"]); version != "" {
+		cvssLabel = "CVSS " + version
+	}
+	field(cvssLabel, render.StringValue(v["cvss"]))
 	if fe := render.StringValue(v["fix_effort"]); fe != "" {
 		field("Fix Effort", titleCaseWords(fe))
 	}
-	if bd, ok := v["cvss_breakdown"].(map[string]any); ok && len(bd) > 0 {
+	if vector := render.StringValue(v["cvss_vector"]); vector != "" {
+		field("CVSS Vector", vector)
+	} else if bd, ok := v["cvss_breakdown"].(map[string]any); ok && len(bd) > 0 {
 		if parts := render.CVSSVectorParts(bd); len(parts) > 0 {
 			field("CVSS Vector", strings.Join(parts, "/"))
 		}

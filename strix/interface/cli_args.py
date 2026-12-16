@@ -29,6 +29,7 @@ from strix.interface.utils import (
     rewrite_localhost_auth_profiles,
     validate_config_file,
 )
+from strix.report.cvss_rating import CVSS_VERSION_ENV, CVSS_VERSIONS, normalize_cvss_version
 from strix.report.runs import list_run_summaries
 from strix.skills import SKILLS_DIR_ENV, env_skill_dirs, validate_requested_skills
 
@@ -257,6 +258,14 @@ Strix Cloud:
         "impact, remediation and the executive summary (for example German, de, fr, pt-BR). "
         "Code, payloads, requests, identifiers and severity values stay as they are. "
         f"Default: English, or ${REPORT_LANGUAGE_ENV}.",
+    )
+
+    parser.add_argument(
+        "--cvss-version",
+        choices=CVSS_VERSIONS,
+        help="CVSS version that rates findings. The score and severity are computed from "
+        "the vector the agent gives, with a reason for each metric. "
+        f"Default: 4.0, or ${CVSS_VERSION_ENV}.",
     )
 
     parser.add_argument(
@@ -505,6 +514,17 @@ Strix Cloud:
     except ValueError as error:
         parser.error(f"{language_source}: {error}")
 
+    # Only a version the user chose; unset, a resume keeps the run's own and a
+    # new scan rates with the default. The env var is a default for new scans:
+    # a resume switches versions only on an explicit --cvss-version.
+    env_version = None if args.resume is not None else os.environ.get(CVSS_VERSION_ENV)
+    try:
+        args.cvss_version = normalize_cvss_version(
+            getattr(args, "cvss_version", None) or env_version
+        )
+    except ValueError as error:
+        parser.error(f"{CVSS_VERSION_ENV}: {error}")
+
     args.retest_path = None
     args.retest_source = None
     if getattr(args, "retest", None):
@@ -723,6 +743,13 @@ def load_resume_state(args: argparse.Namespace) -> None:
             args.report_language = normalize_report_language(state.get("report_language"))
         except ValueError:
             args.report_language = None
+    # Keep rating with the run's CVSS version: its findings already carry it. Runs
+    # from before the choice existed rated with 3.1.
+    if getattr(args, "cvss_version", None) is None:
+        try:
+            args.cvss_version = normalize_cvss_version(state.get("cvss_version")) or "3.1"
+        except ValueError:
+            args.cvss_version = "3.1"
     # Re-test the same findings the run started with, unless this resume names its own.
     if not getattr(args, "retest_source", None) and state.get("retest_path"):
         try:

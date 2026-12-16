@@ -32,6 +32,7 @@ from strix.interface.utils import (
     stage_api_specs,
     write_fetched_collection,
 )
+from strix.report.cvss_rating import DEFAULT_CVSS_VERSION
 from strix.telemetry import posthog, scarf
 from strix.utils.api_spec import (
     SpecParseError,
@@ -363,6 +364,8 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "rate_limit": getattr(args, "rate_limit", None),
         # Persisted so --resume keeps writing the report in the same language.
         "report_language": getattr(args, "report_language", None),
+        # Persisted so --resume keeps rating findings with the same CVSS version.
+        "cvss_version": getattr(args, "cvss_version", None) or DEFAULT_CVSS_VERSION,
         # Persisted so --resume can remount the workspace: it is not a target,
         # so it cannot be rebuilt from targets_info.
         "workspace_mount": getattr(args, "workspace_mount", None),

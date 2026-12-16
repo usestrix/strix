@@ -111,7 +111,11 @@ def format_vulnerability_report(report: dict[str, Any]) -> Text:  # noqa: PLR091
         text.append(cve)
 
     cvss_breakdown = report.get("cvss_breakdown", {})
-    if cvss_breakdown:
+    if report.get("cvss_vector"):
+        text.append("\n\n")
+        text.append("CVSS Vector: ", style=field_style)
+        text.append(str(report["cvss_vector"]), style="dim")
+    elif cvss_breakdown:
         text.append("\n\n")
         cvss_parts = []
         if cvss_breakdown.get("attack_vector"):

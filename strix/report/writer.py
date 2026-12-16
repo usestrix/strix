@@ -21,7 +21,7 @@ from strix.core.retest import RETEST_FILENAME, as_list, as_mapping
 from strix.core.secrets_vault import get_vault
 from strix.report.attack_chains import ATTACK_CHAINS_FILENAME
 from strix.report.compliance import COMPLIANCE_FILENAME, map_finding, owasp_label
-from strix.report.cvss4 import format_cvss4
+from strix.report.cvss_rating import cvss_ratings, rationale_markdown
 from strix.tools.chaining.capabilities import describe as describe_grants
 
 
@@ -392,13 +392,10 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
         ("CWE", report.get("cwe")),
     ]
     cvss = report.get("cvss")
-    if cvss is not None:
-        metadata.append(("CVSS", cvss))
+    metadata.extend(cvss_ratings(report))
     advisory_cvss = dep_meta.get("advisory_cvss")
     if advisory_cvss is not None and advisory_cvss != cvss:
         metadata.append(("Advisory CVSS", advisory_cvss))
-    if cvss4_text := format_cvss4(report.get("cvss4")):
-        metadata.append(("CVSS 4.0", cvss4_text))
     if dep_meta.get("contextual_cvss_vector"):
         metadata.append(("Contextual CVSS Vector", dep_meta["contextual_cvss_vector"]))
     if owasp := owasp_label(map_finding(report)["owasp_top10_2021"]):
@@ -441,6 +438,11 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
     if report.get("severity_change_conditions"):
         lines.append("## What Would Change This Severity\n")
         lines.append(str(report["severity_change_conditions"]))
+        lines.append("")
+
+    if rationale := rationale_markdown(report):
+        lines.append(f"## CVSS {report.get('cvss_version')} Rationale\n")
+        lines.append(rationale)
         lines.append("")
 
     if report.get("technical_analysis"):

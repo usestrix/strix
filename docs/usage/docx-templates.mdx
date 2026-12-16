@@ -72,6 +72,9 @@ with a monospace style for `poc_code`.
 |---|---|
 | `number`, `id`, `title`, `severity`, `severity_upper`, `severity_label` | Identity and rating; `severity_label` is in the report language |
 | `cvss_score`, `cvss4`, `cve`, `cwe`, `owasp` | Classification |
+| `cvss_version`, `cvss_vector` | CVSS version the scan rated with (`4.0` by default, `3.1` with `--cvss-version 3.1`) and the vector `cvss_score` was computed from |
+| `cvss31_vector` | CVSS 3.1 vector, when the finding carries one |
+| `cvss_rationale` | List of `{metric, value, reason}`: why each base metric of `cvss_vector` was chosen. Loop with `{%tr for m in f.cvss_rationale %}` |
 | `target`, `endpoint`, `method`, `confidence`, `found_at` | Where and how sure |
 | `description`, `impact`, `evidence`, `technical_analysis`, `poc_description`, `remediation`, `fix_verification` | Text, each also as `*_paragraphs` |
 | `poc_code`, `poc_language` | Proof-of-concept code without Markdown fences |

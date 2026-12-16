@@ -80,7 +80,9 @@ func renderReport(args map[string]any, result any, heading, pending string) stri
 	field("CVE", StringValue(args["cve"]))
 	field("CWE", StringValue(args["cwe"]))
 
-	if bd, ok := args["cvss_breakdown"].(map[string]any); ok && len(bd) > 0 {
+	if vector := StringValue(resultMap["cvss_vector"]); vector != "" {
+		b.WriteString("\n\n" + Bold(Field).Render("CVSS Vector: ") + Dim().Render(vector))
+	} else if bd, ok := args["cvss_breakdown"].(map[string]any); ok && len(bd) > 0 {
 		parts := CVSSVectorParts(bd)
 		if len(parts) > 0 {
 			b.WriteString("\n\n" + Bold(Field).Render("CVSS Vector: ") + Dim().Render(strings.Join(parts, "/")))

@@ -13,6 +13,7 @@ from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 
 from strix.config import loader
 from strix.report import dedupe
+from strix.report.cvss_rating import set_cvss_version
 from strix.report.sarif import build_sarif_report
 from strix.report.state import ReportState, get_global_report_state, set_global_report_state
 from strix.report.writer import render_vulnerability_md
@@ -23,6 +24,23 @@ from strix.tools.reporting.tool import _do_create
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+
+_RATIONALE_31 = {
+    "AV": "network",
+    "AC": "low",
+    "PR": "none",
+    "UI": "none",
+    "S": "unchanged",
+    "C": "read",
+    "I": "write",
+    "A": "none",
+}
+
+
+@pytest.fixture(autouse=True)
+def _rate_with_cvss31() -> None:
+    """These tests rate findings with CVSS 3.1 ``cvss_breakdown``."""
+    set_cvss_version("3.1")
 
 
 @pytest.fixture
@@ -83,6 +101,7 @@ async def _file_finding(**overrides: Any) -> dict[str, Any]:
         "confidence": "high",
         "severity_change_conditions": "A strict content security policy would lower the impact.",
         "fix_effort": "low",
+        "cvss_rationale": _RATIONALE_31,
         "cvss_breakdown": {
             "attack_vector": "N",
             "attack_complexity": "L",
