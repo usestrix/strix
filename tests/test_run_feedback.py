@@ -18,6 +18,7 @@ from strix.core.agents import AgentCoordinator
 from strix.core.auth_profiles import AuthProfile
 from strix.interface.utils import rewrite_localhost_auth_profiles, rewrite_localhost_url
 from strix.report.state import ReportState, set_global_report_state
+from strix.skills import get_all_skill_names
 from strix.tools.coverage.baseline import (
     BASELINE_AGENT_NAME,
     BASELINE_CHECKS,
@@ -232,3 +233,16 @@ def test_baseline_and_exploitation_guidance_in_prompts() -> None:
     for prompt in (root, child):
         assert "EXPLOIT A CONFIRMED FINDING TO ITS REAL EXTENT" in prompt
         assert "USE THE SANDBOX'S TOOLS FOR BREADTH" in prompt
+
+
+def test_baseline_covers_file_metadata_and_ai_features() -> None:
+    areas = {area for area, _ in BASELINE_CHECKS}
+    assert {"baseline: files and metadata", "baseline: AI and chatbot features"} <= areas
+    how = dict(BASELINE_CHECKS)
+    assert "gitleaks" in how["baseline: client-side code"]
+    assert "exiftool" in how["baseline: files and metadata"]
+    # The chatbot row names skills by file; a renamed skill must not go stale here.
+    skills = get_all_skill_names()
+    for name in ("llm_applications", "llm_prompt_injection"):
+        assert name in how["baseline: AI and chatbot features"]
+        assert name in skills

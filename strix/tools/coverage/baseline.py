@@ -1,11 +1,11 @@
 """Baseline test cases every web target gets at scan start.
 
 Agents left whole classes untouched when nothing asked for them: no content
-discovery, no look at client-side code, no component or misconfiguration scan,
-no open-redirect or default-credential check, and none of the sandbox's
-scanners ran. Seeding these as ``needs_follow_up`` coverage rows puts them on
-the root agent's list from the start, and ``finish_scan`` points at any still
-open before the scan ends.
+discovery, no look at client-side code or file metadata, no component or
+misconfiguration scan, no open-redirect, default-credential or chatbot check,
+and none of the sandbox's scanners ran. Seeding these as ``needs_follow_up``
+coverage rows puts them on the root agent's list from the start, and
+``finish_scan`` points at any still open before the scan ends.
 
 The rows name what to check and which sandbox tools fit; they assume nothing
 about the target. Seeding is idempotent: a row that already exists (a resumed
@@ -40,10 +40,15 @@ BASELINE_CHECKS: tuple[tuple[str, str], ...] = (
     ),
     (
         "baseline: client-side code",
-        "Routes, API endpoints and hard-coded secrets in JavaScript and source maps. Download "
-        "the bundles and any source maps, list the routes and API paths they reference, test "
-        "the ones not yet covered, and scan the files with trufflehog and a grep for keys, "
-        "tokens, passwords and internal hosts.",
+        "Routes, API endpoints and hard-coded secrets in JavaScript (bundles and inline "
+        "scripts), source maps and static config or translation files. Download them, rebuild "
+        "sources from any source maps, list the routes and API paths they reference, and test "
+        "the ones not yet covered. Scan the files with `gitleaks dir <dir>` and `trufflehog "
+        "filesystem <dir> --no-verification --no-update`, then grep for what they miss: "
+        "credential literals such as an email or username next to a password string, "
+        "commented-out or test accounts, keys, tokens and internal hosts. Try every "
+        "credential you find against the login, under any lockout threshold, before closing "
+        "the row.",
     ),
     (
         "baseline: known-vulnerable components",
@@ -63,6 +68,26 @@ BASELINE_CHECKS: tuple[tuple[str, str], ...] = (
         "Redirect, return-URL and callback parameters. Find parameters and routes that "
         "redirect (redirect, url, next, returnTo, to, callback, login and logout flows) and "
         "try external, protocol-relative and allowlist-bypass destinations.",
+    ),
+    (
+        "baseline: files and metadata",
+        "Downloadable files the app serves: images, documents, archives, backups, uploads and "
+        "attachments. Read the metadata of a sample of each kind with exiftool (or strings "
+        "and Python if it is missing): author and user names, location, software and "
+        "internal paths. Use what you learn as input for login, account-recovery and "
+        "username tests. For a protected file, extract its hash with the matching *2john "
+        "tool and try a targeted list first (names, terms and usernames from the app and its "
+        "metadata, plus the most common passwords). A full wordlist runs only as a "
+        "background job you poll, for at most about ten minutes.",
+    ),
+    (
+        "baseline: AI and chatbot features",
+        "Chat widgets, assistants and LLM-backed search, summaries or support bots. Find them "
+        "in the UI, the JavaScript and the API routes (chat, bot, assistant, completion, "
+        "prompt). If there are any, load the llm_applications and llm_prompt_injection "
+        "skills and test prompt injection, system-prompt and data disclosure, and tool or "
+        "function misuse that acts on other users' data. If the app has none, close the row "
+        "as not_applicable.",
     ),
     (
         "baseline: default and weak credentials",
