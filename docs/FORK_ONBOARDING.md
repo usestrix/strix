@@ -1,0 +1,116 @@
+# Onboarding Guide: Strix fork
+
+## Overview
+
+Strix is an autonomous AI pentesting tool: a graph of LLM agents tests web apps, APIs and code from inside a Docker sandbox and writes evidence-backed reports. This fork (`jakobkretz/strix-fork`) keeps upstream's engine and adds hard scope enforcement, secret handling that keeps credentials away from the model, broader test coverage, richer reports and its own sandbox image. Hard scope and auth profiles are opt-in; the other changes in the table below are on by default.
+
+For a guided walk through the fork's code, open `.tours/feature-explainer-fork-features.tour` with the CodeTour extension. Module maps are in `docs/CODEMAPS/`.
+
+## Tech Stack
+
+| Layer | Technology | Version |
+|-------|-----------|---------|
+| Language | Python | >= 3.12 (CI: 3.12 and 3.14) |
+| Agent runtime | OpenAI Agents SDK with LiteLLM | `openai-agents` 0.19.x, LiteLLM pinned in `pyproject.toml` |
+| Sandbox | Docker, Kali-based image with Caido proxy | `ghcr.io/jakobkretz/strix-sandbox:1.4.2-fork.2` |
+| Prompts | Jinja templates + Markdown skills | `strix/agents/prompts/`, `strix/skills/` |
+| TUI / viewer | Go (Bubble Tea) / React | `strix/interface/tui`, `strix/interface/viewer` |
+| Tooling | uv, ruff, mypy, pyright, bandit, pytest | `make check-all`, `uv run pytest` |
+| CI | GitHub Actions | `ci.yml`, `binary.yml`, `sandbox-fork.yml`, `workflows.yml` |
+
+## Architecture
+
+```
+CLI (strix/interface)          parses flags, builds the scan config
+  -> runner (strix/core)       starts the sandbox, the root agent, the run record
+    -> agents (strix/agents)   root agent + subagents, prompts, tool wiring
+      -> tools (strix/tools)   proxy/replay, shell, browser, coverage, reporting ...
+        -> runtime (strix/runtime)  Docker sandbox, Caido, scope warden
+  -> report (strix/report)     Markdown, HTML, SARIF, DOCX, run.json
+```
+
+## Key Entry Points
+
+- **CLI**: `strix/interface/main.py` (`main`), flags in `strix/interface/cli_args.py`, config assembly in `strix/interface/scan_setup.py`
+- **Scan run**: `strix/core/runner.py` (`run_strix_scan`)
+- **Agent construction**: `strix/agents/factory.py`, prompt rendering in `strix/agents/prompt.py`
+- **Sandbox start**: `strix/runtime/docker_client.py`, hard-scope warden in `strix/runtime/scope_warden.py`
+- **Reporting**: `strix/tools/reporting/tool.py` (what agents file), `strix/report/` (what gets written)
+- **Settings and env vars**: `strix/config/settings.py`
+- **Fork version**: `strix/fork_version.py`
+
+## Directory Map
+
+```
+strix/agents/     agent factory, Jinja system prompt
+strix/core/       scan runner, scope policy, secret vault, found secrets, retest, OAST, traffic
+strix/tools/      tools the agents call (one package per tool family)
+strix/runtime/    Docker sandbox, Caido bootstrap, scope warden
+strix/report/     report writers, CVSS, dedupe, attack chains, compliance mapping
+strix/skills/     knowledge packs the pentest agents load at run time
+skills/           consumer skills for agents that drive Strix (not loaded by Strix itself)
+containers/       fork sandbox Dockerfile, build check, warden and gate scripts
+benchmarks/       bench_shop (seeded app + scorer) and the A/B runner
+docs/             Mintlify user docs; this guide; codemaps
+tests/            pytest suite, one file per module (tests/test_<module>.py)
+```
+
+## Request Lifecycle
+
+One agent action, from decision to result:
+
+1. The agent calls a tool (for example a replayed HTTP request) with placeholders such as `{{secret:admin.password}}` instead of credentials.
+2. Under `--hard-scope`, `request_refusal` in `strix/core/scope_policy.py` checks the target before and after the vault substitutes secrets.
+3. The request leaves the sandbox through Caido. Under hard scope, the warden's nftables rules in the sandbox's network namespace allow only in-scope, passage and OAST destinations.
+4. The result comes back through `_bound_result` / `_masked` in `strix/agents/factory.py`: newly found secrets are vaulted, vault values are replaced by placeholders, and long output is bounded before it enters the conversation.
+5. Evidence stays in Caido's history; findings cite those exchange ids when filed with `create_vulnerability_report`.
+
+## Fork features at a glance
+
+| Feature | Switch | Code |
+|---------|--------|------|
+| Auth profiles and secret vault | `--auth-profile` | `strix/core/auth_profiles.py`, `strix/core/secrets_vault.py` |
+| Found secrets masked | always on | `strix/core/found_secrets.py` |
+| Telemetry off, web search without target data | `STRIX_TELEMETRY`, `STRIX_WEB_SEARCH_ALLOW_TARGET` | `strix/config/settings.py`, `strix/tools/web_search/tool.py` |
+| Hard scope (tools + network) | `--hard-scope`, `--scope-allow`, `--scope-passage` | `strix/core/scope_policy.py`, `strix/runtime/scope_warden.py` |
+| Coverage baseline | standard and deep scans | `strix/tools/coverage/` |
+| Multi-identity and anomaly testing | agent tools | `strix/tools/diff_replay/`, `strix/tools/probe_anomalies/` |
+| Retest an earlier run | `--retest` | `strix/core/retest.py` |
+| Traffic limits | `--rate-limit` | `strix/core/traffic.py` |
+| CVSS 4.0, OWASP/CWE mapping, dedupe, attack chains | default / report options | `strix/report/` |
+| Report formats and language | `strix report --format`, `--report-language` | `strix/report/`, `strix/interface/report_cli.py` |
+| Lean per-scan prompts | automatic | `strix/agents/prompts/system_prompt.jinja`, `strix/agents/factory.py` |
+| Fork sandbox image | `STRIX_SANDBOX_GPU`, `STRIX_DOCKER_SANDBOX_DEVICES` | `containers/Dockerfile.fork` |
+| A/B bench | `STRIX_DISABLED_TOOLS` | `benchmarks/` |
+
+## Conventions
+
+- **Files and names**: snake_case modules; one package per tool family under `strix/tools/<family>/`, with `tools.py` as the agent-facing side and `engine.py` where the logic is large.
+- **Errors**: tools answer with refusals the agent can read rather than raising; setup problems that would weaken a guarantee stop the scan (fail closed, for example a warden that does not start).
+- **Tests**: pytest; the suite never sends real telemetry.
+- **Commits**: Conventional Commits (`feat(scope): ...`, `fix(report): ...`, `chore: ...`) with a plain-language subject.
+- **Branches and PRs**: one feature per branch and PR; upstream syncs land as merge commits so upstream stays an ancestor. Every PR bumps `FORK_VERSION` and updates README and docs for new flags and env vars.
+- **Before pushing**: ruff, mypy, bandit, pyright on changed files, targeted tests and the full suite.
+
+## Common Tasks
+
+- **Install dev deps**: `make dev-install`
+- **Run from source**: `uv run strix -n -t <target> --scan-mode quick --max-budget 10`
+- **Install the fork as a command** (beside an upstream install): `pipx install --editable --suffix=-dev . --force`, then `strix-dev`
+- **All static checks**: `make check-all`
+- **Tests**: `uv run pytest`
+- **Build the sandbox image locally**: `docker build -f containers/Dockerfile.fork .`
+- **A/B bench, plan only**: `uv run python -m benchmarks.run_bench --variants full,baseline --dry-run`
+
+## Where to Look
+
+| I want to... | Look at... |
+|--------------|-----------|
+| Add a CLI flag | `strix/interface/cli_args.py`, then `scan_setup.py` |
+| Add an agent tool | `strix/tools/<family>/tools.py`, wiring in `strix/agents/factory.py` |
+| Change agent guidance | `strix/agents/prompts/system_prompt.jinja` or a skill in `strix/skills/` |
+| Change scope rules | `strix/core/scope_policy.py` (tools), `strix/runtime/scope_warden.py` (network) |
+| Change secret handling | `strix/core/secrets_vault.py`, `strix/core/found_secrets.py` |
+| Change report output | `strix/report/` |
+| Add a sandbox tool | `containers/Dockerfile.fork` and `containers/fork-check.sh` |
+| Add a test | `tests/test_<module>.py` |

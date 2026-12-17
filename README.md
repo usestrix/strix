@@ -528,6 +528,8 @@ Full documentation is available at **[docs.strix.ai](https://docs.strix.ai)** - 
 
 We welcome contributions of code, docs, and new skills - check out our [Contributing Guide](https://docs.strix.ai/contributing) to get started or open a [pull request](https://github.com/usestrix/strix/pulls)/[issue](https://github.com/usestrix/strix/issues).
 
+**For contributors to this fork:** start with the [fork onboarding guide](docs/FORK_ONBOARDING.md), then the [module codemaps](docs/CODEMAPS/INDEX.md). For a guided walk through the fork's features, open [`.tours/feature-explainer-fork-features.tour`](.tours/feature-explainer-fork-features.tour) with the CodeTour extension.
+
 ## Join Our Community
 
 Have questions? Found a bug? Want to contribute? **[Join our Discord!](https://discord.gg/strix-ai)**

@@ -1,0 +1,113 @@
+{
+  "$schema": "https://aka.ms/codetour-schema",
+  "title": "Strix fork: what the fork adds and where it lives",
+  "description": "A walkthrough of the fork's features for a new contributor: secrets, hard scope, coverage, testing tools, reporting, prompts and the sandbox image.",
+  "steps": [
+    {
+      "file": "strix/fork_version.py",
+      "pattern": "FORK_VERSION = ",
+      "title": "Fork version",
+      "description": "The fork carries its own SemVer next to the upstream version, shown by `strix --version`. Every fork PR bumps it, so a user can tell which fork features an install has."
+    },
+    {
+      "file": "strix/core/secrets_vault.py",
+      "pattern": "class SecretVault",
+      "title": "Secret vault",
+      "description": "Credentials from auth profiles live here. The model only ever sees placeholders such as `{{secret:admin.password}}`; the vault substitutes real values at the last moment, inside request tools and the shell. Gotcha: substitution respects shell quoting (`_quote_states`), so a value is never injected where it would break out of a quoted string."
+    },
+    {
+      "file": "strix/agents/factory.py",
+      "pattern": "def _with_secrets",
+      "title": "Where placeholders become values",
+      "description": "Shell commands pass through `_with_secrets` before they reach the sandbox. The agent writes placeholders; the sandbox receives values; tool output is masked again on the way back, so values do not end up in the conversation history."
+    },
+    {
+      "file": "strix/core/found_secrets.py",
+      "pattern": "def redact_for_report",
+      "title": "Secrets found in the target",
+      "description": "Private keys, cloud tokens and database passwords that turn up in tool output are vaulted as `{{secret:found.<kind>.<n>}}` immediately. Reports show only their kind and a fingerprint. Signed JWTs and `*_TOKEN=` / `*_PASSWORD=` assignments are redacted in reports; session tokens the target issues during testing are not vaulted."
+    },
+    {
+      "file": "strix/config/settings.py",
+      "pattern": "alias=\"STRIX_TELEMETRY\"",
+      "title": "Telemetry off by default",
+      "description": "Usage telemetry is off unless `STRIX_TELEMETRY=1`. Together with the `web_search` guard (next step) this keeps engagement data away from third parties."
+    },
+    {
+      "file": "strix/tools/web_search/tool.py",
+      "pattern": "def _target_refusal",
+      "title": "Web search never names the target",
+      "description": "Queries or fetches that mention the target host or its registrable domain are refused, so the search provider never learns what is being tested. `STRIX_WEB_SEARCH_ALLOW_TARGET` lifts this for a run that needs it."
+    },
+    {
+      "file": "strix/interface/cli_args.py",
+      "pattern": "\"--hard-scope\"",
+      "title": "Hard scope: the switch",
+      "description": "`--hard-scope` with `--scope-allow` and `--scope-passage` is opt-in. Without it, scope works as in upstream Strix. The flags become a `ScopePolicy` (next step) and, at sandbox start, a network warden."
+    },
+    {
+      "file": "strix/core/scope_policy.py",
+      "pattern": "class ScopePolicy",
+      "title": "Stage 1: the policy in the tools",
+      "description": "`ScopePolicy` decides whether a host, wildcard, IP or CIDR (with an optional port) is in scope, and whether it is a passage host (reachable, e.g. SSO, but never attacked). Request tools call `request_refusal` before sending, and again after secrets are substituted, so a placeholder cannot smuggle a request out of scope."
+    },
+    {
+      "file": "strix/runtime/docker_client.py",
+      "pattern": "def _apply_hard_scope",
+      "title": "Stage 2: the sandbox loses its network powers",
+      "description": "Under hard scope the sandbox starts without NET_ADMIN and NET_RAW, so even root inside it cannot change the firewall, open raw sockets or create a new network namespace. A tmpfs holds the warden's ready marker, so a container restart stays locked."
+    },
+    {
+      "file": "strix/runtime/scope_warden.py",
+      "pattern": "def render_nft",
+      "title": "Stage 2: the warden's rules",
+      "description": "A warden container shares the sandbox's network namespace and loads a default-drop nftables table. dnsmasq learns the addresses of in-scope names into allow-sets, so CDNs and wildcard subdomains work. Answers that point at private, link-local or reserved ranges are dropped unless explicitly allowed, which stops DNS rebinding to cloud metadata or the LAN. If the warden does not come up, the scan stops (fail closed)."
+    },
+    {
+      "file": "containers/strix-scope-gate.sh",
+      "line": 4,
+      "title": "The entrypoint waits for the warden",
+      "description": "The sandbox entrypoint blocks until the warden reports ready, so no tool, Caido included, sends a packet before the rules are in place. Blocked connections are reported in `run.json` under `scope.blocked`."
+    },
+    {
+      "file": "strix/tools/coverage/baseline.py",
+      "pattern": "BASELINE_CHECKS",
+      "title": "Coverage baseline",
+      "description": "In standard and deep scans, every web origin gets baseline coverage rows: API discovery, authorization across users and roles, file metadata, AI features, client-side checks. Quick and diff-scoped scans get none. `finish_scan` refuses once and lists rows still open; a second call finishes the scan and reports them as open. These rows are generic on purpose: they describe how real applications fail, not one training app."
+    },
+    {
+      "file": "strix/tools/diff_replay/tools.py",
+      "pattern": "async def diff_replay",
+      "title": "Multi-identity testing",
+      "description": "`diff_replay` sends one captured request as several identities and compares the answers: the core test for IDOR and broken access control. `probe_anomalies` (sibling package) does differential input probing on captured requests."
+    },
+    {
+      "file": "strix/tools/reporting/tool.py",
+      "pattern": "from strix.report.cvss4 import score_cvss4",
+      "title": "Findings with evidence and CVSS 4.0",
+      "description": "A report must cite real Caido exchange ids, counter-evidence and confidence. CVSS 4.0 is the default (3.1 on request); Strix computes score and severity from the vector. Dependency CVEs stay informational until exploitation is shown."
+    },
+    {
+      "file": "strix/agents/prompts/system_prompt.jinja",
+      "pattern": "{% if is_whitebox %}",
+      "title": "Lean prompts",
+      "description": "The system prompt is resent on every request, so each agent only gets the guidance its scan can use: white-box rules only with source targets, the root role only for the root agent. `factory._report_tool_for_scan` trims the report tool the same way, and MCP tools appear only when an MCP server is configured. Gotcha: `has_source_targets` in `strix/core/runner.py` treats both local code and repository URLs as source."
+    },
+    {
+      "file": "containers/Dockerfile.fork",
+      "pattern": "ARG BASE_IMAGE",
+      "title": "The fork's sandbox image",
+      "description": "Built on the digest-pinned upstream image, it adds SecLists and Kali wordlists, hashcat and John, exiftool, testssl.sh, trufflehog (checksum-verified, no online verification), pinned JS and JWT tools, and nftables plus dnsmasq for the warden. `fork-check.sh` fails the build if any tool is missing."
+    },
+    {
+      "file": "benchmarks/run_bench.py",
+      "pattern": "def main",
+      "title": "Measuring changes",
+      "description": "`run_bench` runs variants against `bench_shop`, a seeded app with decoys against false positives, and compares recall, false positives and cost over several runs. Changes that might cost quality are measured here before they ship."
+    },
+    {
+      "title": "Where to go next",
+      "description": "You can now trace a request from the agent through the vault and scope checks into the sandbox, and a finding from the coverage ledger into the report. For details per feature, read the README sections of the same names and `docs/CODEMAPS/`."
+    }
+  ]
+}
