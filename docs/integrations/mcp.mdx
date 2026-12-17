@@ -101,6 +101,8 @@ strix --mcp-exclude staging-db -t ...   # use everything except the named one(s)
 ones you name. Connection names must be unique in the file; if two entries share
 a name, the first is kept and the rest are ignored.
 
+The flags set the environment variables `STRIX_MCP_ONLY` and `STRIX_MCP_EXCLUDE`. You can set them directly, as comma-separated connection names.
+
 ## Pointing at a different file
 
 To read the config from another path instead of `~/.strix/mcp-servers.json`, either pass `--mcp-config <path>` on the command line:

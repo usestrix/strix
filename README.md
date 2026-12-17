@@ -360,6 +360,8 @@ What leaves your machine, by default:
 | OAST callbacks | public interactsh server receives a fixed tag only, never data; self-host with `STRIX_OAST_SERVER` |
 | trufflehog | never verifies found keys against vendor APIs |
 
+Every setting named here and the other user-facing environment variables are listed in the [configuration reference](docs/advanced/configuration.mdx).
+
 ### Sandbox Image and Password Cracking
 
 The sandbox image is `ghcr.io/jakobkretz/strix-sandbox` (`STRIX_IMAGE` overrides it): the upstream image plus SecLists, rockyou, exiftool, john (jumbo), hashcat and testssl.sh, with every tool that upstream pulls unpinned locked to a checked version. hashcat runs on the CPU; to give it an NVIDIA GPU, install the NVIDIA Container Toolkit and set:
@@ -446,7 +448,7 @@ export LLM_API_BASE="your-api-base-url"  # if using a local model, e.g. Ollama, 
 
 > [!NOTE]
 > Strix automatically saves your configuration to `~/.strix/cli-config.json`, so you don't have to re-enter it on every run.
-> See the [configuration reference](https://docs.strix.ai/advanced/configuration) for every environment variable.
+> See the [configuration reference](docs/advanced/configuration.mdx) for every user-facing environment variable.
 
 #### Sign in with a ChatGPT subscription
 
