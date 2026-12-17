@@ -185,6 +185,59 @@ def test_no_terminal_fallback_keeps_the_fail_on_gate(monkeypatch: pytest.MonkeyP
     assert args.non_interactive is True
 
 
+def test_headless_rate_limited_scan_exits_as_execution_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The runner stops a rate-limited scan gracefully and records the reason
+    # on the report state; with no findings the process must not exit 0, or
+    # CI reads an aborted scan as a clean pass.
+    report_state = SimpleNamespace(
+        cleanup=lambda **_kwargs: None,
+        vulnerability_reports=[],
+        scan_ended_exit_reason="rate_limited",
+    )
+    args = argparse.Namespace(
+        non_interactive=True,
+        needs_setup=False,
+        resume_picker=False,
+        run_name="run",
+        fail_on=None,
+    )
+    monkeypatch.setattr(cli_main.posthog, "end", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(cli_main.scarf, "end", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(report_state_module, "get_global_report_state", lambda: report_state)
+
+    with pytest.raises(SystemExit) as exit_info:
+        _launch(monkeypatch, needs_setup=False, args=args)
+
+    assert exit_info.value.code == 1
+
+
+def test_headless_rate_limited_scan_keeps_findings_exit_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    report_state = SimpleNamespace(
+        cleanup=lambda **_kwargs: None,
+        vulnerability_reports=[{"id": "vuln-0001", "severity": "high"}],
+        scan_ended_exit_reason="rate_limited",
+    )
+    args = argparse.Namespace(
+        non_interactive=True,
+        needs_setup=False,
+        resume_picker=False,
+        run_name="run",
+        fail_on="high",
+    )
+    monkeypatch.setattr(cli_main.posthog, "end", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(cli_main.scarf, "end", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(report_state_module, "get_global_report_state", lambda: report_state)
+
+    with pytest.raises(SystemExit) as exit_info:
+        _launch(monkeypatch, needs_setup=False, args=args)
+
+    assert exit_info.value.code == 2
+
+
 def test_no_terminal_without_a_target_stops_with_the_headless_hint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
