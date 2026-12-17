@@ -519,10 +519,13 @@ python -m benchmarks.bench_shop --port 8088                      # start the app
 python -m benchmarks.bench_shop.scorer strix_runs/<run-name>     # score a scan of it
 
 # A/B comparison: full toolset vs. agents without the newer tools
-python -m benchmarks.run_bench --variants full,baseline --repeats 3 --scan-mode quick --max-budget 4
+python -m benchmarks.run_bench --variants full,baseline --repeats 3 --scan-mode quick --max-budget 4 --batch-budget 30
+
+# Does an engagement brief help? Scans with a client-style brief vs. without
+python -m benchmarks.run_bench --variants brief,brief_min,full --compare brief,full --repeats 3 --scan-mode quick --max-budget 4 --batch-budget 45
 ```
 
-`STRIX_DISABLED_TOOLS` (any of `diff_replay`, `probe_anomalies`, `record_invariant`, `list_invariants`, `record_attempt`) turns individual tools off for such comparisons. See [benchmarks/README.md](benchmarks/README.md).
+`STRIX_DISABLED_TOOLS` (any of `diff_replay`, `probe_anomalies`, `record_invariant`, `list_invariants`, `record_attempt`) turns individual tools off for such comparisons; the `brief` and `brief_min` variants pass an engagement brief with `--instruction-file`. See [benchmarks/README.md](benchmarks/README.md).
 
 ---
 

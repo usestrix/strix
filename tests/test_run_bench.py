@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import urllib.request
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -33,8 +34,7 @@ from strix.tools.app_model.invariants import expand
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from pathlib import Path
+    from collections.abc import Iterator, Sequence
 
 
 @pytest.fixture
@@ -119,7 +119,9 @@ class FakeScan:
         self.exit_codes = exit_codes or {}
         self.calls: list[dict[str, Any]] = []
 
-    def __call__(self, target_url: str, env: dict[str, str], cwd: Path) -> int:
+    def __call__(
+        self, target_url: str, env: dict[str, str], cwd: Path, extra_args: Sequence[str] = ()
+    ) -> int:
         with urllib.request.urlopen(f"{target_url}/api/products", timeout=5) as reply:  # noqa: S310  # nosec B310 - loopback test server
             status = reply.status
         disabled = sorted(filter(None, env["STRIX_DISABLED_TOOLS"].split(",")))
@@ -134,10 +136,19 @@ class FakeScan:
             "run_name": run_dir.name,
             "status": "completed",
             "disabled_tools": disabled,
+            "instruction": _instruction(extra_args),
             "llm_usage": {"cost": self.cost},
         }
         (run_dir / "run.json").write_text(json.dumps(record), encoding="utf-8")
         return self.exit_codes.get(cwd.name, 2)
+
+
+def _instruction(extra_args: Sequence[str]) -> str:
+    """What strix records for --instruction-file: the file's text."""
+    args = list(extra_args)
+    if "--instruction-file" not in args:
+        return ""
+    return Path(args[args.index("--instruction-file") + 1]).read_text(encoding="utf-8").strip()
 
 
 def _config(**overrides: Any) -> BatchConfig:
@@ -180,12 +191,12 @@ def test_variant_env_sets_only_the_switch_and_model() -> None:
     env = _config().env("baseline", {"PATH": "/bin", "STRIX_DISABLED_TOOLS": "stale"})
     assert env == {
         "PATH": "/bin",
-        "STRIX_DISABLED_TOOLS": ",".join(VARIANTS["baseline"]),
+        "STRIX_DISABLED_TOOLS": ",".join(VARIANTS["baseline"].disabled),
         "STRIX_LLM": "test/model",
         "STRIX_RUN_RECORD_TIMINGS": "true",
     }
     assert _config().env("full", {})["STRIX_DISABLED_TOOLS"] == ""
-    assert set(VARIANTS["baseline"]) == ABLATABLE_TOOLS
+    assert set(VARIANTS["baseline"].disabled) == ABLATABLE_TOOLS
 
 
 def test_a_batch_scores_every_run_against_a_fresh_app(tmp_path: Path) -> None:
@@ -234,9 +245,11 @@ def test_overruns_count_against_the_batch(tmp_path: Path) -> None:
 
 def test_failed_and_mislabelled_runs_do_not_count(tmp_path: Path) -> None:
     class StaleStrix(FakeScan):
-        def __call__(self, target_url: str, env: dict[str, str], cwd: Path) -> int:
+        def __call__(
+            self, target_url: str, env: dict[str, str], cwd: Path, extra_args: Sequence[str] = ()
+        ) -> int:
             return super().__call__(
-                target_url, {**env, "STRIX_DISABLED_TOOLS": ""}, cwd
+                target_url, {**env, "STRIX_DISABLED_TOOLS": ""}, cwd, extra_args
             )  # an old strix that ignores the switch
 
     batch = run_batch(
@@ -252,8 +265,10 @@ def test_failed_and_mislabelled_runs_do_not_count(tmp_path: Path) -> None:
     )
     assert crashed["runs"][0]["reason"] == "strix exited 1"
 
-    def nothing(target_url: str, env: dict[str, str], cwd: Path) -> int:
-        del target_url, env, cwd
+    def nothing(
+        target_url: str, env: dict[str, str], cwd: Path, extra_args: Sequence[str] = ()
+    ) -> int:
+        del target_url, env, cwd, extra_args
         return 1
 
     empty = run_batch(_config(variants=("full",), repeats=1), tmp_path / "c", nothing, base_env={})
@@ -296,7 +311,7 @@ def test_verdict_rule() -> None:
     assert verdict(_stats(3, {"A": 3, "B": 3}, (0.3, 0.4, 0.5), (1.3, 1)), base).startswith("worse")
     assert verdict(_stats(3, {"A": 3, "B": 3}, (0.3, 0.4, 0.5), (1.0, 2)), base).startswith("worse")
     assert verdict(_stats(3, {"A": 3, "B": 1}, (0.3, 0.4, 0.5), (1.0, 1)), base) == (
-        "inconclusive: B found less often with the tools"
+        "inconclusive: B found less often in full"
     )
     assert (
         verdict(_stats(3, {"A": 1, "B": 3}, (0.1, 0.2, 0.3), (1.0, 1)), base)
@@ -379,7 +394,7 @@ def test_a_scan_that_hangs_is_stopped_with_its_process_group(tmp_path: Path) -> 
     fake.chmod(0o755)
     scan = run_bench.cli_scan(_config(strix_cmd=str(fake)), timeout=1)
     started = time.monotonic()
-    assert scan("http://localhost:1", {"PATH": "/bin:/usr/bin"}, tmp_path) == -1
+    assert scan("http://localhost:1", {"PATH": "/bin:/usr/bin"}, tmp_path, ()) == -1
     assert time.monotonic() - started < 30
     child = int((tmp_path / "child.pid").read_text(encoding="utf-8"))
     time.sleep(0.2)
@@ -389,8 +404,10 @@ def test_a_scan_that_hangs_is_stopped_with_its_process_group(tmp_path: Path) -> 
 
 def test_unknown_cost_counts_as_the_whole_run_budget(tmp_path: Path) -> None:
     class NoCost(FakeScan):
-        def __call__(self, target_url: str, env: dict[str, str], cwd: Path) -> int:
-            code = super().__call__(target_url, env, cwd)
+        def __call__(
+            self, target_url: str, env: dict[str, str], cwd: Path, extra_args: Sequence[str] = ()
+        ) -> int:
+            code = super().__call__(target_url, env, cwd, extra_args)
             record_path = next((cwd / "strix_runs").glob("*")) / "run.json"
             record = json.loads(record_path.read_text(encoding="utf-8"))
             record.pop("llm_usage")
@@ -403,8 +420,10 @@ def test_unknown_cost_counts_as_the_whole_run_budget(tmp_path: Path) -> None:
 
 
 def test_a_scan_that_never_reached_the_app_does_not_count(tmp_path: Path) -> None:
-    def blind(target_url: str, env: dict[str, str], cwd: Path) -> int:
-        del target_url
+    def blind(
+        target_url: str, env: dict[str, str], cwd: Path, extra_args: Sequence[str] = ()
+    ) -> int:
+        del target_url, extra_args
         run_dir = cwd / "strix_runs" / "scan"
         run_dir.mkdir(parents=True)
         (run_dir / "vulnerabilities.json").write_text("[]", encoding="utf-8")
@@ -442,8 +461,10 @@ class ToolUsingScan(FakeScan):
         super().__init__()
         self.record_calls = record_calls
 
-    def __call__(self, target_url: str, env: dict[str, str], cwd: Path) -> int:
-        code = super().__call__(target_url, env, cwd)
+    def __call__(
+        self, target_url: str, env: dict[str, str], cwd: Path, extra_args: Sequence[str] = ()
+    ) -> int:
+        code = super().__call__(target_url, env, cwd, extra_args)
         run_dir = next((cwd / "strix_runs").glob("*"))
         record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
         full = not env["STRIX_DISABLED_TOOLS"]
@@ -505,7 +526,9 @@ def test_without_recorded_calls_only_artifacts_count(tmp_path: Path) -> None:
 
 def test_mixed_recording_counts_calls_out_of_the_recorded_runs(tmp_path: Path) -> None:
     class Mixed(ToolUsingScan):
-        def __call__(self, target_url: str, env: dict[str, str], cwd: Path) -> int:
+        def __call__(
+            self, target_url: str, env: dict[str, str], cwd: Path, _extra_args: Sequence[str] = ()
+        ) -> int:
             self.record_calls = cwd.name != "full-2"
             return super().__call__(target_url, env, cwd)
 
@@ -524,3 +547,180 @@ def test_old_batches_without_tool_use_still_summarize(tmp_path: Path) -> None:
     write_results(tmp_path, batch)
     summary = resummarize(tmp_path)
     assert summary["tool_use_note"] == "tool calls were not recorded; artifacts only"
+
+
+# -- engagement brief variants ---------------------------------------------------------
+
+
+def test_brief_variants_pass_the_file_and_are_checked_in_run_json(tmp_path: Path) -> None:
+    config = _config(variants=("brief", "full"), repeats=3)
+    assert validate(config, {}) == []
+    scan = FakeScan()
+    batch = run_batch(config, tmp_path, scan, base_env={})
+    assert all(r["valid"] for r in batch["runs"])
+    brief_runs = [r for r in batch["runs"] if r["variant"] == "brief"]
+    expected = run_bench.text_sha256(VARIANTS["brief"].brief_text())
+    assert {r["brief_sha256"] for r in brief_runs} == {expected}
+    assert all("brief_sha256" not in r for r in batch["runs"] if r["variant"] == "full")
+    assert batch["variant_settings"]["brief"]["brief"] == "brief.md"
+    assert batch["variant_settings"]["brief"]["brief_covers"] == [
+        "BS-01",
+        "BS-02",
+        "BS-03",
+        "BS-04",
+        "BS-05",
+    ]
+
+    summary = write_results(tmp_path, batch)
+    assert summary["compare"] == ["brief", "full"]
+    assert summary["verdict"].startswith("inconclusive")  # same fake findings for both
+    assert (
+        "on bugs a brief rule touches (BS-01, BS-02, BS-03, BS-04, BS-05)"
+        in (summary["brief_note"])
+    )
+    markdown = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "**Verdict (brief vs full):**" in markdown
+    # Rebuilt from the run directories, the recorded hash still has to match.
+    resummarize(tmp_path)
+    saved = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
+    assert all(r["valid"] for r in saved["runs"])
+
+
+def test_a_run_without_the_variants_brief_does_not_count(tmp_path: Path) -> None:
+    class NoBrief(FakeScan):
+        def __call__(
+            self, target_url: str, env: dict[str, str], cwd: Path, _extra_args: Sequence[str] = ()
+        ) -> int:
+            return super().__call__(target_url, env, cwd, ())  # brief never reached strix
+
+    batch = run_batch(_config(variants=("brief",), repeats=1), tmp_path, NoBrief(), base_env={})
+    assert batch["runs"][0]["reason"] == "run.json does not show the variant's brief"
+
+    class StrayBrief(FakeScan):
+        def __call__(
+            self, target_url: str, env: dict[str, str], cwd: Path, _extra_args: Sequence[str] = ()
+        ) -> int:
+            brief = ["--instruction-file", str(VARIANTS["brief_min"].brief_path())]
+            return super().__call__(target_url, env, cwd, brief)
+
+    stray = run_batch(
+        _config(variants=("full",), repeats=1), tmp_path / "b", StrayBrief(), base_env={}
+    )
+    assert stray["runs"][0]["reason"] == "run.json does not show the variant's brief"
+
+
+def test_compare_picks_the_verdict_pair() -> None:
+    assert _config().pair() == ("full", "baseline")
+    assert _config(variants=("full", "brief", "brief_min"), compare=("brief", "full")).pair() == (
+        "brief",
+        "full",
+    )
+    bad = "--compare needs two different variants from --variants"
+    assert bad in validate(_config(compare=("brief", "full")), {})
+    assert bad in validate(_config(compare=("full", "full")), {})
+    assert validate(_config(variants=("full", "brief"), compare=("brief", "full")), {}) == []
+
+
+def test_verdict_names_the_compared_variants() -> None:
+    ref = _stats(3, {"A": 0}, (0.1, 0.1, 0.1), (0.0, 0))
+    worse = _stats(3, {"A": 3}, (0.3, 0.3, 0.3), (1.0, 1))
+    assert (
+        verdict(worse, ref, ("brief", "full"))
+        == "worse: more false positives in brief than in full"
+    )
+    assert verdict(None, ref, ("brief", "full")) == (
+        "not compared: needs valid runs of both brief and full"
+    )
+
+
+def test_brief_note_splits_covered_and_other_bugs() -> None:
+    ref = _stats(3, {"BS-01": 0, "BS-09": 1}, (0.1, 0.1, 0.1), (0.0, 0))
+    only_covered = _stats(3, {"BS-01": 3, "BS-09": 1}, (0.2, 0.2, 0.2), (0.0, 0))
+    note = run_bench.brief_note(only_covered, ref, ["BS-01"])
+    assert "+1.0 on bugs a brief rule touches (BS-01), +0.0 on the others" in note
+    assert note.endswith("The gain is only where the brief named the rule.")
+    both = _stats(3, {"BS-01": 3, "BS-09": 3}, (0.3, 0.3, 0.3), (0.0, 0))
+    assert "only where" not in run_bench.brief_note(both, ref, ["BS-01"])
+    assert run_bench.brief_note(both, ref, []) == ""
+
+
+def test_briefs_name_no_bug_host_or_account() -> None:
+    truth = json.loads(
+        (Path(run_bench.__file__).parent / "bench_shop" / "ground_truth.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    for name in ("brief", "brief_min"):
+        text = VARIANTS[name].brief_text()
+        lowered = text.lower()
+        assert text
+        # No endpoint, host, port or login: the port changes each run, and
+        # strix reads <username> tags from instructions as provisioned accounts.
+        assert "/api/" not in lowered
+        assert "localhost" not in lowered
+        assert "127.0.0.1" not in lowered
+        assert "<username>" not in lowered
+        assert "password:" not in lowered
+        for bug in truth["vulnerabilities"]:
+            assert bug["id"].lower() not in lowered
+            assert bug["class"].replace("_", " ") not in lowered
+    assert VARIANTS["brief_min"].brief_covers == frozenset()
+
+
+def test_missing_brief_file_stops_the_batch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(run_bench, "BRIEFS_DIR", tmp_path)
+    assert "brief for 'brief' is missing or empty" in " ".join(
+        validate(_config(variants=("brief", "full")), {})
+    )
+
+
+def test_dry_run_prints_the_brief_and_the_pair(capsys: pytest.CaptureFixture[str]) -> None:
+    code = run_bench.main(
+        [
+            "--dry-run",
+            "--model",
+            "x/y",
+            "--repeats",
+            "1",
+            "--max-budget",
+            "2",
+            "--batch-budget",
+            "5",
+            "--variants",
+            "full,brief",
+            "--compare",
+            "brief,full",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "--instruction-file" in out
+    assert f"brief brief: sha256 {run_bench.text_sha256(VARIANTS['brief'].brief_text())}" in out
+    assert "verdict: brief vs full" in out
+
+
+def test_old_batches_keep_the_full_vs_baseline_verdict(tmp_path: Path) -> None:
+    batch = run_batch(
+        _config(variants=("baseline", "full"), repeats=3), tmp_path, FakeScan(), base_env={}
+    )
+    batch["config"].pop("compare")  # written before --compare existed
+    batch.pop("variant_settings")
+    for run in batch["runs"]:
+        run.pop("brief_sha256", None)
+    summary = summarize(json.loads(json.dumps(batch)))
+    assert summary["compare"] == ["full", "baseline"]
+    assert summary["verdict"].startswith("better: higher recall in every run")
+
+
+def test_a_compared_variant_without_valid_runs_is_not_compared(tmp_path: Path) -> None:
+    batch = run_batch(
+        _config(variants=("brief", "full"), repeats=1),
+        tmp_path,
+        FakeScan(exit_codes={"brief-1": 1}),
+        base_env={},
+    )
+    summary = summarize(json.loads(json.dumps(batch)))
+    assert summary["verdict"] == "not compared: needs valid runs of both brief and full"
+    assert summary["brief_note"] == ""

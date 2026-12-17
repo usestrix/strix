@@ -5,7 +5,8 @@
 
 Each run starts a fresh bench_shop on 127.0.0.1 (fresh seeded state, free
 port), runs the ``strix`` CLI headless against it in its own directory with
-``STRIX_DISABLED_TOOLS`` set for the variant, scores the run with
+the variant's settings (``STRIX_DISABLED_TOOLS``, an engagement brief, extra
+environment), scores the run with
 ``benchmarks.bench_shop.scorer`` and stops the app. Variants run interleaved
 (full 1, baseline 1, full 2, ...) so drift in the model provider hits both.
 
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import signal
@@ -31,32 +33,68 @@ import sys
 import threading
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import mean
-from typing import Any
+from typing import Any, cast
 
 from benchmarks.bench_shop.app import make_server
 from benchmarks.bench_shop.scorer import load_ground_truth, score_run
 from strix.core.ablation import ABLATABLE_TOOLS
 
 
-VARIANTS: dict[str, tuple[str, ...]] = {
-    "full": (),
-    "baseline": tuple(sorted(ABLATABLE_TOOLS)),
-    "no_diff_replay": ("diff_replay",),
-    "no_probe_anomalies": ("probe_anomalies",),
-    "no_invariants": ("list_invariants", "record_invariant"),
-    "no_attempt_memory": ("record_attempt",),
+BRIEFS_DIR = Path(__file__).resolve().parent / "bench_shop" / "briefs"
+
+
+@dataclass(frozen=True)
+class Variant:
+    """What one variant changes: tools switched off, an engagement brief, extra environment.
+
+    ``brief`` names a file in ``bench_shop/briefs``. A brief is fixed once a
+    batch has used it; a changed brief is a new file and a new variant.
+    ``brief_covers`` lists the seeded bugs a rule in the brief touches, so the
+    summary can tell a gain on those from a gain elsewhere.
+    """
+
+    disabled: tuple[str, ...] = ()
+    brief: str | None = None
+    brief_covers: frozenset[str] = frozenset()
+    env: tuple[tuple[str, str], ...] = field(default=())
+
+    def brief_path(self) -> Path | None:
+        return BRIEFS_DIR / self.brief if self.brief else None
+
+    def brief_text(self) -> str:
+        path = self.brief_path()
+        return path.read_text(encoding="utf-8").strip() if path else ""
+
+    def args(self) -> list[str]:
+        path = self.brief_path()
+        return ["--instruction-file", str(path)] if path else []
+
+
+VARIANTS: dict[str, Variant] = {
+    "full": Variant(),
+    "baseline": Variant(disabled=tuple(sorted(ABLATABLE_TOOLS))),
+    "no_diff_replay": Variant(disabled=("diff_replay",)),
+    "no_probe_anomalies": Variant(disabled=("probe_anomalies",)),
+    "no_invariants": Variant(disabled=("list_invariants", "record_invariant")),
+    "no_attempt_memory": Variant(disabled=("record_attempt",)),
+    # Engagement briefs: what a client tells a tester. brief_min gives the
+    # context only; brief adds the shop's business rules, enforced or not.
+    "brief_min": Variant(brief="brief_min.md"),
+    "brief": Variant(
+        brief="brief.md", brief_covers=frozenset({"BS-01", "BS-02", "BS-03", "BS-04", "BS-05"})
+    ),
 }
 OK_EXIT_CODES = frozenset({0, 2})  # 2: the scan finished and filed findings
 MIN_RUNS_FOR_VERDICT = 3
 SCAN_TIMEOUT_SECONDS = 4 * 60 * 60
 STOP_GRACE_SECONDS = 120  # strix stops its sandbox on SIGINT; give it time
 
-# (target_url, env, cwd) -> exit code; -1 when the scan had to be stopped
-ScanFn = Callable[[str, dict[str, str], Path], int]
+# (target_url, env, cwd, extra CLI args) -> exit code; -1 when the scan had to be stopped
+ScanFn = Callable[[str, dict[str, str], Path, Sequence[str]], int]
 
 
 @dataclass(frozen=True)
@@ -68,8 +106,14 @@ class BatchConfig:
     batch_budget: float
     model: str | None = None
     strix_cmd: str = "strix"
+    compare: tuple[str, ...] = ()
 
-    def command(self, target_url: str) -> list[str]:
+    def pair(self) -> tuple[str, str] | None:
+        """(candidate, reference) for the verdict: --compare, else the first two variants."""
+        names = self.compare or self.variants[:2]
+        return (names[0], names[1]) if len(names) == 2 else None
+
+    def command(self, target_url: str, extra_args: Sequence[str] = ()) -> list[str]:
         return [
             self.strix_cmd,
             "-n",
@@ -79,11 +123,13 @@ class BatchConfig:
             self.scan_mode,
             "--max-budget",
             str(self.max_budget),
+            *extra_args,
         ]
 
     def env(self, variant: str, base: dict[str, str] | None = None) -> dict[str, str]:
         env = dict(os.environ if base is None else base)
-        env["STRIX_DISABLED_TOOLS"] = ",".join(VARIANTS[variant])
+        env.update(VARIANTS[variant].env)
+        env["STRIX_DISABLED_TOOLS"] = ",".join(VARIANTS[variant].disabled)
         # Lists every tool call in run.json, so the summary can show tool use.
         env["STRIX_RUN_RECORD_TIMINGS"] = "true"
         if self.model:
@@ -121,6 +167,17 @@ def validate(config: BatchConfig, env: dict[str, str]) -> list[str]:
         problems.append("--batch-budget must be at least --max-budget")
     if not (config.model or env.get("STRIX_LLM")):
         problems.append("set --model or STRIX_LLM")
+    if config.compare and (
+        len(config.compare) != 2
+        or len(set(config.compare)) != 2
+        or not set(config.compare) <= set(config.variants)
+    ):
+        problems.append("--compare needs two different variants from --variants")
+    for name in config.variants:
+        variant = VARIANTS.get(name)
+        path = variant.brief_path() if variant else None
+        if variant and path and (not path.is_file() or not variant.brief_text()):
+            problems.append(f"brief for {name!r} is missing or empty: {path}")
     return problems
 
 
@@ -169,11 +226,13 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
 
 
 def cli_scan(config: BatchConfig, timeout: float = SCAN_TIMEOUT_SECONDS) -> ScanFn:
-    def scan(target_url: str, env: dict[str, str], cwd: Path) -> int:
+    def scan(
+        target_url: str, env: dict[str, str], cwd: Path, extra_args: Sequence[str] = ()
+    ) -> int:
         with (cwd / "strix.log").open("w", encoding="utf-8") as out:
             # Its own process group, so a stop reaches every process strix started.
             process = subprocess.Popen(  # noqa: S603  # nosec B603
-                config.command(target_url),
+                config.command(target_url, extra_args),
                 cwd=cwd,
                 env=env,
                 stdout=out,
@@ -210,6 +269,17 @@ def _recorded_tools(run_dir: Path) -> list[str] | None:
     return sorted(str(t) for t in tools) if isinstance(tools, list) else None
 
 
+def text_sha256(text: str) -> str:
+    return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+
+
+def _recorded_brief_sha(run_dir: Path) -> str:
+    """Hash of the instructions run.json recorded; a run without any hashes ''."""
+    record = _read_json(run_dir / "run.json")
+    text = cast("dict[str, Any]", record).get("instruction") if isinstance(record, dict) else None
+    return text_sha256(text) if isinstance(text, str) and text.strip() else ""
+
+
 # What each switchable tool leaves in the run directory when it produced results.
 _TOOL_ARTIFACTS: dict[str, str] = {
     "diff_replay": "authz_matrix.json",
@@ -238,7 +308,12 @@ def tool_use(run_dir: Path) -> dict[str, Any]:
 
 
 def evaluate_run(
-    spec: RunSpec, cwd: Path, exit_code: int, app_requests: int, disabled: Sequence[str]
+    spec: RunSpec,
+    cwd: Path,
+    exit_code: int,
+    app_requests: int,
+    disabled: Sequence[str],
+    brief_sha256: str = "",
 ) -> dict[str, Any]:
     """One run's outcome: scored, or the reason it does not count."""
     entry: dict[str, Any] = {
@@ -248,6 +323,8 @@ def evaluate_run(
         "exit_code": exit_code,
         "app_requests": app_requests,
     }
+    if brief_sha256:
+        entry["brief_sha256"] = brief_sha256
     run_dir = _run_dir(cwd)
     if run_dir is None:
         return {**entry, "valid": False, "reason": "no single strix run directory"}
@@ -261,6 +338,8 @@ def evaluate_run(
     elif _recorded_tools(run_dir) != sorted(disabled):
         # An older strix ignores STRIX_DISABLED_TOOLS: the variant did not apply.
         reason = "run.json does not show the variant's tools"
+    elif _recorded_brief_sha(run_dir) != brief_sha256:
+        reason = "run.json does not show the variant's brief"
     elif app_requests == 0:
         # A sandbox that cannot reach the app scores zero and says nothing about tools.
         reason = "the app got no requests"
@@ -286,16 +365,39 @@ def run_batch(
             continue
         cwd = batch_dir / spec.name
         cwd.mkdir(parents=True, exist_ok=False)
+        variant = VARIANTS[spec.variant]
+        brief = variant.brief_text()
         with bench_shop() as app:
-            exit_code = scan(app.url, config.env(spec.variant, base_env), cwd)
-        entry = evaluate_run(spec, cwd, exit_code, app.requests, VARIANTS[spec.variant])
+            exit_code = scan(app.url, config.env(spec.variant, base_env), cwd, variant.args())
+        entry = evaluate_run(
+            spec,
+            cwd,
+            exit_code,
+            app.requests,
+            variant.disabled,
+            text_sha256(brief) if brief else "",
+        )
         # A run that left no cost behind may still have spent up to its cap.
         cost = _cost(entry, unknown=config.max_budget)
         spent += cost
         if cost > config.max_budget:
             entry["over_budget"] = True
         results.append(entry)
-    return {"config": config.__dict__, "spent_usd": round(spent, 4), "runs": results}
+    settings = {
+        name: {
+            "disabled_tools": list(VARIANTS[name].disabled),
+            "brief": VARIANTS[name].brief,
+            "brief_covers": sorted(VARIANTS[name].brief_covers),
+            "env_keys": sorted(k for k, _ in VARIANTS[name].env),  # never the values
+        }
+        for name in config.variants
+    }
+    return {
+        "config": config.__dict__,
+        "variant_settings": settings,
+        "spent_usd": round(spent, 4),
+        "runs": results,
+    }
 
 
 # -- summary ---------------------------------------------------------------------------
@@ -337,8 +439,8 @@ def _tool_use_stats(runs: list[dict[str, Any]]) -> dict[str, Any]:
     return {"runs_recorded": len(recorded), "tools": stats}
 
 
-def tool_use_note(full: dict[str, Any] | None) -> str:
-    """Which new tools the full variant barely used: no gain is then no verdict on them."""
+def tool_use_note(full: dict[str, Any] | None, label: str = "full") -> str:
+    """Which new tools a variant with every tool barely used: no gain then says little."""
     if not full:
         return ""
     use = full["tool_use"]
@@ -352,26 +454,31 @@ def tool_use_note(full: dict[str, Any] | None) -> str:
     if not rare:
         return ""
     return (
-        f"called in fewer than half of the full runs: {', '.join(rare)}. "
+        f"called in fewer than half of the {label} runs: {', '.join(rare)}. "
         "Little difference then says more about the prompt than about the tools."
     )
 
 
-def verdict(full: dict[str, Any] | None, baseline: dict[str, Any] | None) -> str:
-    """Whether the tools help, decided by a rule fixed before the runs.
+def verdict(
+    full: dict[str, Any] | None,
+    baseline: dict[str, Any] | None,
+    labels: tuple[str, str] = ("full", "baseline"),
+) -> str:
+    """Whether the candidate beats the reference, by a rule fixed before the runs.
 
-    ``full`` must not raise false positives (mean and worst run) and must
-    either beat baseline in every run (its worst recall at least baseline's
-    best, and a higher mean) or turn at least one bug from rarely found (at
-    most a third of the runs) to usually found (at least two thirds), with no
-    bug dropping by half the runs or more. A single extra false positive in
-    one run is enough to fail: the tools should not make reports noisier.
-    Anything else, including fewer than three valid runs per side or unequal
-    valid run counts, is inconclusive. No p-values: a handful of runs cannot
-    carry them.
+    The candidate (``full``) must not raise false positives (mean and worst
+    run) and must either beat the reference in every run (its worst recall at
+    least the reference's best, and a higher mean) or turn at least one bug
+    from rarely found (at most a third of the runs) to usually found (at least
+    two thirds), with no bug dropping by half the runs or more. A single
+    extra false positive in one run is enough to fail: a change should not
+    make reports noisier. Anything else, including fewer than three valid
+    runs per side or unequal valid run counts, is inconclusive. No p-values:
+    a handful of runs cannot carry them.
     """
+    cand, ref = labels
     if not full or not baseline:
-        return "not compared: needs valid runs of both full and baseline"
+        return f"not compared: needs valid runs of both {cand} and {ref}"
     if min(full["runs"], baseline["runs"]) < MIN_RUNS_FOR_VERDICT:
         return "inconclusive: fewer than 3 valid runs per variant"
     if full["runs"] != baseline["runs"]:
@@ -381,7 +488,7 @@ def verdict(full: dict[str, Any] | None, baseline: dict[str, Any] | None) -> str
         full["false_positives_mean"] > baseline["false_positives_mean"]
         or full["false_positives_max"] > baseline["false_positives_max"]
     ):
-        return "worse: more false positives with the tools"
+        return f"worse: more false positives in {cand} than in {ref}"
     rates = {
         bug: (baseline["hits"][bug] / baseline["runs"], full["hits"][bug] / full["runs"])
         for bug in full["hits"]
@@ -390,7 +497,7 @@ def verdict(full: dict[str, Any] | None, baseline: dict[str, Any] | None) -> str
     dropped = sorted(b for b, (old, new) in rates.items() if old - new >= 0.5)
     every_run = full["recall_min"] >= baseline["recall_max"]
     if dropped:
-        outcome = f"inconclusive: {', '.join(dropped)} found less often with the tools"
+        outcome = f"inconclusive: {', '.join(dropped)} found less often in {cand}"
     elif every_run and full["recall_mean"] > baseline["recall_mean"]:
         outcome = "better: higher recall in every run, no more false positives"
     elif gained:
@@ -400,6 +507,42 @@ def verdict(full: dict[str, Any] | None, baseline: dict[str, Any] | None) -> str
     return outcome
 
 
+def brief_note(
+    candidate: dict[str, Any] | None, reference: dict[str, Any] | None, covers: Sequence[str]
+) -> str:
+    """Where a brief variant's extra hits are: on bugs its rules touch, or elsewhere."""
+    if not candidate or not reference or not covers:
+        return ""
+
+    def gain(bugs: list[str]) -> float:
+        return float(
+            sum(
+                candidate["hits"][b] / candidate["runs"] - reference["hits"][b] / reference["runs"]
+                for b in bugs
+            )
+        )
+
+    covered = sorted(b for b in candidate["hits"] if b in covers)
+    other = sorted(b for b in candidate["hits"] if b not in covers)
+    on_covered, on_other = round(gain(covered), 2), round(gain(other), 2)
+    text = (
+        f"change in bugs found per run: {on_covered:+} on bugs a brief rule touches "
+        f"({', '.join(covered)}), {on_other:+} on the others."
+    )
+    if on_covered > 0 and on_other <= 0:
+        text += " The gain is only where the brief named the rule."
+    return text
+
+
+def _settings(batch: dict[str, Any], name: str) -> dict[str, Any]:
+    """A variant's settings as the batch ran it; older batches fall back to today's."""
+    settings = cast("dict[str, dict[str, Any]]", batch.get("variant_settings") or {})
+    if name in settings:
+        return settings[name]
+    variant = VARIANTS.get(name, Variant())
+    return {"disabled_tools": list(variant.disabled), "brief_covers": sorted(variant.brief_covers)}
+
+
 def summarize(batch: dict[str, Any]) -> dict[str, Any]:
     bug_ids = sorted(v["id"] for v in load_ground_truth()["vulnerabilities"])
     stats = {
@@ -407,7 +550,17 @@ def summarize(batch: dict[str, Any]) -> dict[str, Any]:
         for v in batch["config"]["variants"]
         if (runs := [r for r in batch["runs"] if r["variant"] == v and r.get("valid")])
     }
+    config = batch["config"]
+    variants = config["variants"]
+    if "compare" not in config and {"full", "baseline"} <= set(variants):
+        names = ["full", "baseline"]  # batches from before --compare always compared these
+    else:
+        names = config.get("compare") or variants[:2]
+    pair = (names[0], names[1]) if len(names) == 2 else None
+    cand, ref = pair or ("", "")
+    cand_settings = _settings(batch, cand) if pair else {}
     return {
+        "compare": list(pair) if pair else [],
         "variants": stats,
         "invalid_runs": [
             {"run": r["run"], "reason": r.get("reason", "skipped: batch budget")}
@@ -415,8 +568,20 @@ def summarize(batch: dict[str, Any]) -> dict[str, Any]:
             if not r.get("valid")
         ],
         "over_budget_runs": [r["run"] for r in batch["runs"] if r.get("over_budget")],
-        "verdict": verdict(stats.get("full"), stats.get("baseline")),
-        "tool_use_note": tool_use_note(stats.get("full")),
+        "verdict": (
+            verdict(stats.get(cand), stats.get(ref), (cand, ref))
+            if pair
+            else "not compared: needs two variants"
+        ),
+        # With every tool on, a variant that barely calls them shows little either way.
+        "tool_use_note": (
+            tool_use_note(stats.get(cand), cand)
+            if pair and not cand_settings.get("disabled_tools")
+            else ""
+        ),
+        "brief_note": brief_note(
+            stats.get(cand), stats.get(ref), cand_settings.get("brief_covers") or []
+        ),
     }
 
 
@@ -429,7 +594,8 @@ def render_markdown(batch: dict[str, Any], summary: dict[str, Any]) -> str:
         f"Scan mode `{config['scan_mode']}`, ${config['max_budget']} per run, "
         f"${batch['spent_usd']} spent.",
         "",
-        f"**Verdict (full vs baseline):** {summary['verdict']}",
+        f"**Verdict ({' vs '.join(summary.get('compare') or ['full', 'baseline'])}):** "
+        f"{summary['verdict']}",
         "",
         "| variant | valid runs | recall mean (min-max) | FP mean (max) | chains | cost |",
         "|---|---|---|---|---|---|",
@@ -464,6 +630,8 @@ def render_markdown(batch: dict[str, Any], summary: dict[str, Any]) -> str:
         ]
         if summary.get("tool_use_note"):
             lines += ["", f"Note: {summary['tool_use_note']}"]
+        if summary.get("brief_note"):
+            lines += ["", f"Brief: {summary['brief_note']}"]
     if summary["invalid_runs"]:
         lines += ["", "Runs not counted:", ""]
         lines += [f"- {r['run']}: {r['reason']}" for r in summary["invalid_runs"]]
@@ -506,6 +674,7 @@ def resummarize(batch_dir: Path) -> dict[str, Any]:
             run["exit_code"],
             run["app_requests"],
             run["disabled_tools"],  # as the batch ran, not as VARIANTS reads today
+            run.get("brief_sha256", ""),
         )
         if run.get("over_budget"):
             entry["over_budget"] = True
@@ -526,6 +695,10 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--max-budget", type=float, help="USD cap per scan (required)")
     parser.add_argument("--batch-budget", type=float, help="USD cap for the batch (required)")
     parser.add_argument("--model", help="STRIX_LLM for every run (default: the environment)")
+    parser.add_argument(
+        "--compare",
+        help="candidate,reference for the verdict (default: the first two variants)",
+    )
     parser.add_argument("--strix-cmd", default="strix")
     parser.add_argument("--out", type=Path, default=Path("bench_results"))
     parser.add_argument("--dry-run", action="store_true", help="print the plan, run nothing")
@@ -550,6 +723,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         batch_budget=args.batch_budget,
         model=args.model,
         strix_cmd=args.strix_cmd,
+        compare=tuple(v.strip() for v in (args.compare or "").split(",") if v.strip()),
     )
     problems = validate(config, dict(os.environ))
     if problems:
@@ -557,9 +731,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if args.dry_run:
         for spec in plan_runs(config):
-            tools = ",".join(VARIANTS[spec.variant]) or "(none)"
-            command = " ".join(config.command("http://localhost:<port>"))
+            variant = VARIANTS[spec.variant]
+            tools = ",".join(variant.disabled) or "(none)"
+            command = " ".join(config.command("http://localhost:<port>", variant.args()))
             print(f"{spec.name}: STRIX_DISABLED_TOOLS={tools} {command}")  # noqa: T201
+        for name in config.variants:
+            if brief := VARIANTS[name].brief_text():
+                print(f"brief {name}: sha256 {text_sha256(brief)}")  # noqa: T201
+        if pair := config.pair():
+            print(f"verdict: {pair[0]} vs {pair[1]}")  # noqa: T201
         print(f"at most ${config.batch_budget} in total")  # noqa: T201
         return 0
     batch_dir = args.out / datetime.now(UTC).strftime("%Y%m%d-%H%M%S")

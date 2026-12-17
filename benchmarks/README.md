@@ -72,8 +72,11 @@ python -m benchmarks.run_bench --variants full,baseline --repeats 3 \
 
 - Variants: `full` (every tool), `baseline` (without `diff_replay`,
   `probe_anomalies`, `record_invariant`, `list_invariants`, `record_attempt`),
-  and one variant per tool: `no_diff_replay`, `no_probe_anomalies`,
-  `no_invariants`, `no_attempt_memory`.
+  one variant per tool (`no_diff_replay`, `no_probe_anomalies`,
+  `no_invariants`, `no_attempt_memory`), and two engagement-brief variants
+  (see below).
+- `--compare A,B` picks the two variants the verdict compares, candidate
+  first. Without it, the first two of `--variants` are compared.
 - A variant is the environment variable `STRIX_DISABLED_TOOLS`: the named
   tools leave every agent, and every sentence of the system prompt and the
   skills that mentions them goes too, so the agent is never told about a tool
@@ -98,13 +101,37 @@ python -m benchmarks.run_bench --variants full,baseline --repeats 3 \
   in fewer than half of its runs, the summary says so: that points at the
   prompt, not at the tools.
 
-The verdict follows a rule fixed before any run. `full` is better only if it
-has no more false positives than `baseline` (mean and worst run) and either
-its worst run's recall is at least baseline's best run's, or a bug that
-baseline found in at most a third of the runs is found in at least two thirds,
-with no bug found half the runs less often. Everything else, including fewer
-than three valid runs per variant, is "inconclusive". Three runs per variant
-cannot carry a p-value, so there is none.
+Engagement briefs (`brief`, `brief_min`): every tool on, plus a brief passed
+with `--instruction-file` from `bench_shop/briefs/`. `brief_min` tells what a
+client would say about the shop without any rule: what it does, the roles,
+open registration, scope and priorities. `brief` adds the business rules the
+client relies on. The rules were taken from what the shop offers, not from
+`ground_truth.json`. Several of them describe behaviour the shop enforces
+correctly (its decoys), so a brief that makes agents report correct behaviour
+shows up as false positives. Neither brief names an endpoint, a host or an
+account. Comparing `brief`, `brief_min` and `full` separates "context helps"
+from "named rules help".
+
+- A brief run counts only if its `run.json` holds the brief's exact text;
+  `results.json` keeps the brief's SHA-256 per run and `--summarize` checks it
+  again. A run of any other variant must have no instructions.
+- The summary splits the candidate's extra hits into bugs a rule in the brief
+  touches (`BS-01` to `BS-05`) and the others, and says when the gain is only
+  on the first.
+- A brief is fixed once a batch used it. A changed brief is a new file and a
+  new variant, so results stay comparable.
+- The brief adds prompt tokens to every agent: compare cost next to recall.
+- bench_shop is one small app. A gain here says the brief helped on this app,
+  not that briefs help everywhere.
+
+The verdict follows a rule fixed before any run. The candidate (`full`
+by default) is better only if it has no more false positives than the
+reference (`baseline` by default), in mean and worst run, and either its
+worst run's recall is at least the reference's best run's, or a bug that the
+reference found in at most a third of the runs is found in at least two
+thirds, with no bug found half the runs less often. Everything else,
+including fewer than three valid runs per variant, is "inconclusive". Three
+runs per variant cannot carry a p-value, so there is none.
 
 Each scan runs in its own directory, one after another, never in parallel.
 The scans use your normal Strix configuration, including MCP servers from
