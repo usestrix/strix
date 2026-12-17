@@ -57,12 +57,10 @@ _CAIDO_CALL_LOCK = asyncio.Lock()
 _SECRET_MIN_CHARS = 8
 _COOKIE_PAIR_RE = re.compile(r"^([^\s=;]+)\s*=\s*(.+)$")
 _AUTH_SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)\s+(.+)$")
-_AUTH_PARAM_LIST_RE = re.compile(
-    r'^[A-Za-z][A-Za-z0-9_-]*\s*=\s*(?:"(?:[^"\\]|\\.)*"|[^=,\s][^,]*)'
-)
-_AUTH_PARAM_RE = re.compile(
-    r'(?:^|,)\s*([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,]*))'
-)
+# RFC 7235 token characters (tchar), legal in auth-param names.
+_TCHAR_CHARS = r"!#$%&'*+\-.^_`|~0-9A-Za-z"
+_AUTH_PARAM_LIST_RE = re.compile(rf'^[{_TCHAR_CHARS}]+\s*=\s*(?:"(?:[^"\\]|\\.)*"|[^=,\s][^,]*)')
+_AUTH_PARAM_RE = re.compile(rf'(?:^|,)\s*([{_TCHAR_CHARS}]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,]*))')
 # Auth-param keys that are not credentials: keeping them out avoids matching a
 # replay that dropped the header but still names the same user, realm or path.
 _NON_SECRET_AUTH_PARAMS = frozenset(

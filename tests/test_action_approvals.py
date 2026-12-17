@@ -979,6 +979,13 @@ async def test_replay_check_is_told_when_captured_credentials_go_to_another_host
                 "0a4f113b",
             },
         ),
+        ("Custom 1token=abcdefgh, signature=ijklmnop", {"abcdefgh", "ijklmnop"}),
+        ('Custom api.key="verylongsecret"', {"verylongsecret"}),
+        (
+            'Digest username="longusername", realm="longrealm", uri="/long/path", '
+            'response="abcdef123456"',
+            {"abcdef123456"},
+        ),
         ("session=fixture-cookie; theme=dark", {"fixture-cookie"}),
         ("session=abcdefgh==; other=ijklmnop", {"abcdefgh==", "ijklmnop"}),
         (
