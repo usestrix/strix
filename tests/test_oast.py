@@ -18,6 +18,7 @@ from strix.core.oast import (
     oast_helper_source,
     oast_sandbox_files,
 )
+from strix.core.race import RACE_HELPER_SANDBOX_PATH
 from strix.core.runner import _with_builtin_helpers
 
 
@@ -183,6 +184,7 @@ async def test_runner_adds_helper_to_plain_and_awaitable_extra_files() -> None:
     assert [f["workspace_path"] for f in plain] == [
         "/workspace/notes.txt",
         OAST_HELPER_SANDBOX_PATH,
+        RACE_HELPER_SANDBOX_PATH,
     ]
 
     async def _later() -> list[dict[str, Any]] | None:
@@ -191,11 +193,14 @@ async def test_runner_adds_helper_to_plain_and_awaitable_extra_files() -> None:
     merged = _with_builtin_helpers(_later())
     assert not isinstance(merged, list)
     paths = [f["workspace_path"] for f in (await merged) or []]
-    assert paths == ["/workspace/notes.txt", OAST_HELPER_SANDBOX_PATH]
+    assert paths == ["/workspace/notes.txt", OAST_HELPER_SANDBOX_PATH, RACE_HELPER_SANDBOX_PATH]
 
     none = _with_builtin_helpers(None)
     assert isinstance(none, list)
-    assert [f["workspace_path"] for f in none] == [OAST_HELPER_SANDBOX_PATH]
+    assert [f["workspace_path"] for f in none] == [
+        OAST_HELPER_SANDBOX_PATH,
+        RACE_HELPER_SANDBOX_PATH,
+    ]
 
 
 def test_system_prompt_points_to_the_helper() -> None:

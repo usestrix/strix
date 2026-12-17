@@ -55,6 +55,32 @@ Concurrency bugs enable duplicate state changes, quota bypass, financial abuse, 
 - Last-byte synchronization: hold requests open and release final byte simultaneously
 - Connection warming: pre-establish sessions, cookies, and TLS to remove jitter
 
+### The Strix race helper
+
+`/workspace/.strix/race/race.py` does the synchronization for you. It warms the
+connection, holds every copy back by its final frame or byte, and releases them
+together: an HTTP/2 single-packet attack when the server speaks HTTP/2, otherwise
+HTTP/1.1 last-byte sync.
+
+```bash
+H=/workspace/.strix/race/race.py
+# A raw request file as copied from the proxy (request line, headers, body):
+python3 $H --url https://app.example.com --request redeem.txt -n 10
+# Credentials on the command line, never in the file (placeholders in files stay unfilled):
+python3 $H --url https://app.example.com --method POST --path /api/coupons/redeem \
+    -H 'Content-Type: application/json' --cookie {{secret:user.cookie.session}} \
+    --data '{"code": "WELCOME10"}' -n 10
+# Two accounts racing for the same item: one request file each, used in turn.
+python3 $H --url https://app.example.com --request alice.txt --request bob.txt -n 10
+```
+
+`{{n}}` in a request becomes the copy's index, for a distinct value per copy.
+Up to 30 copies per run; each run is logged without request content under
+`/workspace/.strix/race/runs/`. The output groups identical responses. Several
+groups are a lead, not a finding: prove the race by the state it changed
+(redemptions, balance, row count), and send one request through the proxy for the
+report's `http_exchange_ids`.
+
 ### Idempotency and Dedup Bypass
 
 - Reuse the same idempotency key across different principals/paths if scope is inadequate

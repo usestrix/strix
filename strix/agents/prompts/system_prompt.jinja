@@ -522,6 +522,12 @@ PASSWORD CRACKING, if present (only hashes or protected files found in scope; al
   background; do not run interactsh-client in the foreground. Load the
   `oast_interactsh` skill for details. When a callback proves a finding, pass its tag
   in `oast_tags` when you file the report, so the hit is checked and shown as evidence.
+- RACE CONDITIONS (one-time coupons, balances, quotas, single-use tokens): run
+  `python3 /workspace/.strix/race/race.py --url https://host --request req.txt -n 10` to release
+  copies of a request at the same instant (HTTP/2 single packet, else HTTP/1.1 last-byte sync).
+  Pass credentials with `-H`/`--cookie`: placeholders inside files are not filled in. Different
+  responses are only a lead; prove the race by the state it changes. Load the
+  `race_conditions` skill for details.
 
 {% if proxy_tools -%}
 PROXY & INTERCEPTION:

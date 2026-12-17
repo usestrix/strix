@@ -237,16 +237,17 @@ def _compose_root_instructions_override(
 def _with_builtin_helpers(
     extra_files: list[dict[str, Any]] | Awaitable[list[dict[str, Any]] | None] | None,
 ) -> list[dict[str, Any]] | Awaitable[list[dict[str, Any]] | None]:
-    """Add the helpers every scan gets (the OAST client wrapper) to ``extra_files``."""
+    """Add the helpers every scan gets (OAST client wrapper, race helper) to ``extra_files``."""
     from strix.core.oast import oast_sandbox_files
+    from strix.core.race import race_sandbox_files
 
     if not inspect.isawaitable(extra_files):
-        return [*(extra_files or []), *oast_sandbox_files()]
+        return [*(extra_files or []), *oast_sandbox_files(), *race_sandbox_files()]
 
     pending = extra_files
 
     async def _merged() -> list[dict[str, Any]] | None:
-        return [*((await pending) or []), *oast_sandbox_files()]
+        return [*((await pending) or []), *oast_sandbox_files(), *race_sandbox_files()]
 
     return _merged()
 

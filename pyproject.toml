@@ -244,6 +244,9 @@ ignore = [
 "tests/test_codex_auth.py" = ["S105", "S106", "SLF001"]
 # Hatchling loads the build hook by path, not as an importable package.
 "scripts/tui_sidecar_hook.py" = ["INP001"]
+# Standalone CLI copied into the sandbox: it reports on stdout.
+"strix/core/race_helper.py" = ["T201"]
+"tests/test_race_helper.py" = ["N802"]
 # Stdlib HTTP handler overrides (do_GET/do_POST).
 "strix/interface/auth_cli.py" = ["N802"]
 "tests/test_codex_streaming.py" = ["N802"]
