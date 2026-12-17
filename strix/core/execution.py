@@ -20,6 +20,7 @@ from openai import (
     APIConnectionError,
     APIError,
     APITimeoutError,
+    RateLimitError,
 )
 
 from strix.config import codex
@@ -39,6 +40,7 @@ from strix.core.sessions import (
 )
 from strix.llm import request_log
 from strix.llm.compaction import is_context_overflow, maybe_compact
+from strix.report.state import get_global_report_state
 
 
 if TYPE_CHECKING:
@@ -1179,7 +1181,11 @@ async def _start_child_runner(
         # child's status and parent notification are already settled in
         # ``_run_cycle``. Swallow it here so the detached task does not surface a
         # spurious "Task exception was never retrieved" warning. The root agent
-        # hits the same limit on its next call and tears the scan down.
+        # hits the same limit on its next call and tears the scan down. A
+        # persistent rate limit is likewise swallowed, but first recorded on
+        # the report state: this detached task is never awaited by the runner,
+        # so without recording it here a rate-limited child would leave no
+        # stop reason behind and a headless scan could still exit 0.
         try:
             await run_agent_loop(
                 agent=child_agent,
@@ -1199,6 +1205,13 @@ async def _start_child_runner(
             logger.info("child %s stopped after reaching the scan budget limit", child_id)
         except SubagentBudgetReservedError:
             logger.info("child %s stopped at the sub-agent budget reserve", child_id)
+        except RateLimitError:
+            logger.warning(
+                "child %s stopped: persistent rate limit from the LLM provider", child_id
+            )
+            report_state = get_global_report_state()
+            if report_state is not None and report_state.scan_ended_exit_reason is None:
+                report_state.scan_ended_exit_reason = "rate_limited"
         finally:
             if not coordinator.is_shutting_down:
                 await _notify_parent_on_exit(coordinator, child_id)

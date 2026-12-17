@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import logging
 import types
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
-from agents import ModelSettings
+from agents import ModelSettings, RunConfig
 from openai import RateLimitError
 
 import strix.tools.notes.tools as notes_tools
 import strix.tools.todo.tools as todo_tools
-from strix.core import runner
+from strix.core import execution, runner
 from strix.core.agents import AgentCoordinator
+from strix.report import state as report_state_module
 from strix.runtime import session_manager
 
 
@@ -92,3 +93,69 @@ async def test_persistent_rate_limit_stops_gracefully(
     # the resume hint must carry the real scan id, not a literal placeholder
     assert "strix --resume scan-test" in caplog.text
     assert "<run_name>" not in caplog.text
+
+
+async def _run_rate_limited_child(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, initial_exit_reason: str | None
+) -> Any:
+    """Drive a detached child task whose loop dies on a persistent rate limit."""
+    report_state = types.SimpleNamespace(scan_ended_exit_reason=initial_exit_reason)
+    report_state_module.set_global_report_state(cast("Any", report_state))
+
+    async def _raise_rate_limit(*_args: Any, **_kwargs: Any) -> None:
+        raise _make_rate_limit_error()
+
+    monkeypatch.setattr(execution, "open_agent_session", lambda *_a, **_k: object())
+    monkeypatch.setattr(execution, "run_agent_loop", _raise_rate_limit)
+
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "strix", parent_id=None)
+    await coordinator.register("child-1", "child", parent_id="root")
+    try:
+        await execution._start_child_runner(
+            parent_ctx={},
+            coordinator=coordinator,
+            agents_db_path=tmp_path / "agents.db",
+            sessions_to_close=[],
+            run_config=cast("RunConfig", object()),
+            max_turns=5,
+            interactive=False,
+            child_agent=object(),
+            child_id="child-1",
+            name="child",
+            parent_id="root",
+            task="task",
+            initial_input="task",
+        )
+        task = coordinator.runtimes["child-1"].task
+        assert task is not None
+        # The detached task must settle without surfacing the rate limit as an
+        # unretrieved exception; recording the stop is its job (see below).
+        await task
+    finally:
+        report_state_module.set_global_report_state(None)
+    return report_state
+
+
+@pytest.mark.asyncio
+async def test_child_rate_limit_records_scan_exit_reason(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """A rate-limited child records 'rate_limited' for the headless exit gate.
+
+    The child runs in a detached task the runner never awaits, so the
+    runner's own RateLimitError handler never sees it. Without recording the
+    stop here, the root can finish normally and a headless scan exits 0 even
+    though the child's work never completed.
+    """
+    report_state = await _run_rate_limited_child(monkeypatch, tmp_path, None)
+    assert report_state.scan_ended_exit_reason == "rate_limited"
+
+
+@pytest.mark.asyncio
+async def test_child_rate_limit_keeps_existing_exit_reason(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """First stop reason wins, mirroring the runner's _note_exit_reason."""
+    report_state = await _run_rate_limited_child(monkeypatch, tmp_path, "budget_exceeded")
+    assert report_state.scan_ended_exit_reason == "budget_exceeded"
