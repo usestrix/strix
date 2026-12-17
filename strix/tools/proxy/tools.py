@@ -54,10 +54,73 @@ ScopeAction = Literal["get", "list", "create", "update", "delete"]
 _CAIDO_CALL_LOCK = asyncio.Lock()
 
 
+_SECRET_MIN_CHARS = 8
+_COOKIE_PAIR_RE = re.compile(r"^([^\s=;]+)\s*=\s*(.+)$")
+_AUTH_SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)\s+(.+)$")
+_AUTH_PARAM_LIST_RE = re.compile(
+    r'^[A-Za-z][A-Za-z0-9_-]*\s*=\s*(?:"(?:[^"\\]|\\.)*"|[^=,\s][^,]*)'
+)
+_AUTH_PARAM_RE = re.compile(
+    r'(?:^|,)\s*([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,]*))'
+)
+# Auth-param keys that are not credentials: keeping them out avoids matching a
+# replay that dropped the header but still names the same user, realm or path.
+_NON_SECRET_AUTH_PARAMS = frozenset(
+    {
+        "algorithm",
+        "charset",
+        "date",
+        "nc",
+        "qop",
+        "realm",
+        "region",
+        "service",
+        "signedheaders",
+        "stale",
+        "status",
+        "uri",
+        "userhash",
+        "username",
+    }
+)
+
+
+def _auth_param_secrets(credentials: str) -> set[str]:
+    secrets: set[str] = set()
+    for match in _AUTH_PARAM_RE.finditer(credentials):
+        if match.group(1).lower() in _NON_SECRET_AUTH_PARAMS:
+            continue
+        value = (match.group(2) if match.group(2) is not None else match.group(3)).strip()
+        if len(value) >= _SECRET_MIN_CHARS:
+            secrets.add(value)
+    return secrets
+
+
 def _secrets(value: str) -> set[str]:
     """The secrets in a credential header: each cookie value, the token after a scheme."""
-    parts = (part.strip().split("=", 1)[-1].split()[-1:] for part in value.split(";"))
-    return {part[0].strip('"') for part in parts if part and len(part[0]) >= 8}
+    secrets: set[str] = set()
+    for raw_part in value.split(";"):
+        part = raw_part.strip()
+        if not part:
+            continue
+        cookie = _COOKIE_PAIR_RE.match(part)
+        if cookie is not None:
+            candidate = cookie.group(2).strip().strip('"')
+        else:
+            scheme = _AUTH_SCHEME_RE.match(part)
+            if scheme is not None:
+                credentials = scheme.group(2).strip()
+                if _AUTH_PARAM_LIST_RE.match(credentials):
+                    secrets.update(_auth_param_secrets(credentials))
+                    continue
+                candidate = credentials.split()[0].strip('"') if credentials else ""
+            elif any(char.isspace() for char in part):
+                continue
+            else:
+                candidate = part.strip('"')
+        if len(candidate) >= _SECRET_MIN_CHARS:
+            secrets.add(candidate)
+    return secrets
 
 
 # The check and the approver get the body whole up to this size. A longer one is cut,
