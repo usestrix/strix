@@ -167,7 +167,7 @@ def build_root_task(scan_config: dict[str, Any]) -> str:
         )
         parts.append(
             "- No scan target was set. This directory is where you work, not a "
-            "target to assess: the instructions below are the only source of "
+            "target to assess: the user's instructions are the only source of "
             "truth for what to do."
         )
     # Whether anything above gave the run a scope. Workspace files never do, so
@@ -184,15 +184,21 @@ def build_root_task(scan_config: dict[str, Any]) -> str:
         # agent goes looking for a scope that was never given.
         parts.append(
             "\n\nNo scan target and no working directory were provided. The "
-            "instructions below are the only source of truth for what to do; "
+            "user's instructions are the only source of truth for what to do; "
             "work from them and from what you can reach yourself."
         )
 
     parts.extend(_render_diff_scope(diff_scope))
 
     task = " ".join(parts)
-    if user_instructions:
-        task = f"{task}\n\nSpecial instructions: {user_instructions}"
+    if user_instructions.strip():
+        # The text itself is in every agent's system prompt (build_scope_context),
+        # where it is cached and survives compaction; the task only points at it.
+        task = (
+            f"{task}\n\nSpecial instructions: the user gave instructions for this "
+            "scan. They are in the USER INSTRUCTIONS block of your system prompt; "
+            "follow them."
+        )
     return task
 
 
@@ -229,6 +235,11 @@ def build_scope_context(scan_config: dict[str, Any]) -> dict[str, Any]:
         "scope_source": "user_scan_config",
         "authorized_targets": authorized,
     }
+    # Every agent reads the user's instructions verbatim: in the system prompt
+    # they reach sub-agents, survive context compaction and stay in the cache.
+    user_instructions = str(scan_config.get("user_instructions") or "").strip()
+    if user_instructions:
+        context["user_instructions"] = user_instructions
     policy = traffic_policy(scan_config.get("rate_limit"))
     if policy is not None:
         context["traffic_policy"] = policy

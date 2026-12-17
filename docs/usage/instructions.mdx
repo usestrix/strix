@@ -48,47 +48,96 @@ strix --target https://app.com \
 ### API Testing
 
 ```bash
-strix --target https://api.example.com \
-  --instruction "Use API key header: X-API-Key: abc123. Focus on rate limiting bypass."
+strix --target https://api.example.com --secret api_key=env:API_KEY \
+  --instruction "Send the API key {{secret:api_key}} in the X-API-Key header. Focus on rate limiting bypass."
 ```
+
+## How agents see instructions
+
+The instructions sit in the system prompt of every agent, root and sub-agents alike, inside a
+`USER INSTRUCTIONS` block. Agents read them verbatim for the whole scan: they are not
+summarized away when a long scan compacts its history, and they are cached with the rest of
+the prompt, so a page of instructions costs little.
+
+## What to write
+
+Research on LLM pentest agents in 2026 points one way: **facts about the target help, general
+security advice does not.** In a cyber-range study, one hint per objective took a model from 1 to
+5 full compromises out of 5 ([AI Versus Hackers](https://arxiv.org/abs/2612.08464)). On the
+104-task XBOW benchmark, detailed security prompts solved 64 and 60 tasks against 70 for the
+default prompt ([Baselines Before Architecture](https://arxiv.org/abs/2607.13085)). Both studies
+are narrow, so treat them as direction, not proof. Write what Strix cannot learn by
+probing the target, and leave the methodology to Strix.
+
+Aim for one or two pages with these sections:
+
+1. **Application** - what it does, who uses it, production or staging.
+2. **Stack** - framework, database, sign-in provider (SSO/OAuth), WAF or CDN, hosting. One line each.
+3. **Roles and tenants** - each role, what it may and may not do, how tenants are separated, and which test account has which role (account names only).
+4. **Critical flows** - step sequences that matter, for example signup, verify, pay; or invite, accept, change role.
+5. **Business rules** - sentences such as "a coupon works once per account" or "users see only their organization's invoices". Strix turns them into invariants to test.
+6. **Worst outcomes** - three to five outcomes the owner fears most, in their words. They set severity.
+7. **Entry points that are not linked** - API base paths, an admin host, a mobile API, spec files.
+8. **Known or accepted issues** - what not to report again. To recheck earlier findings, use [`--retest`](/usage/cli).
+9. **Constraints** - actions that are off limits (no deletes on real data, no emails to real users, no load tests), third parties not to touch, time windows.
+10. **Environment notes** - CAPTCHA off for testing, an MFA test code in the auth profile, a mailbox for reset links.
+
+Leave these out:
+
+- **Generic methodology** such as "test the OWASP Top 10", "be thorough", payload lists or tool tips. Strix has this in its prompt and skills, and repeating it measured worse, not better.
+- **Scope lists.** Use `--target`, [`--hard-scope`](/usage/cli) and `--scope-allow`, which are enforced; instructions are only read.
+- **Passwords, tokens or keys.** Instruction text goes to the model provider. Use an [auth profile](#auth-profiles) or [`--secret`](#secrets).
+- **Claims that a vulnerability exists**, unless it is a known issue to recheck. Agents treat such a claim as a lead to verify, but it still pulls their attention.
+- **Severity overrides, a wanted number of findings, report language or CVSS version.** The last two have their own flags.
+- **Long pasted documents or real personal data.** Pass documents with `--workspace-file`.
 
 ## Instruction File Example
 
 ```markdown instructions.md
-# Penetration Test Instructions
+# Engagement brief: Acme Billing (staging)
 
-## Credentials
-- Admin: admin@example.com / AdminPass123
-- User: user@example.com / UserPass123
+## Application
+B2B invoicing for small companies. Staging copy of production, seeded test data.
 
-## Focus Areas
-1. IDOR in user profile endpoints
-2. Privilege escalation between roles
-3. JWT token manipulation
+## Stack
+Django 5, PostgreSQL, Keycloak SSO, Cloudflare in front.
 
-## Out of Scope
-- /health endpoints
-- Third-party integrations
+## Roles and tenants
+- owner: manages users and billing settings of one company
+- accountant: creates and sends invoices, cannot change users
+- viewer: reads invoices only
+Companies are tenants; nobody may see another company's data.
+Test accounts: owner-a and viewer-a (company A), owner-b (company B).
+
+## Critical flows
+- invite user, accept invite, change role
+- create invoice, send, mark paid, refund
+
+## Business rules
+- a refund never exceeds the paid amount
+- an invite link works once and only for the invited email
+
+## Worst outcomes
+- one company reads or changes another company's invoices
+- a viewer issues refunds
+
+## Constraints
+- do not send invoices to external email addresses
+- no load testing
 ```
-
-<Tip>
-Be specific. Good instructions help Strix prioritize the most valuable attack paths.
-</Tip>
 
 ## Reusable methodology
 
-Keep a methodology that you reuse across engagements in a version-controlled instruction file. Good content for the file:
-
-- Coordination rules, for example which identities to test as HIGH and LOW privilege
-- Shared artifacts and the format of the evidence you expect
-- Completion criteria
-- The built-in skills to delegate to, by name, for example `idor`, `broken_function_level_authorization`, `mass_assignment`, and `business_logic`
-
-Every agent in the scan sees the instructions. Agents do not see the full text of a skill unless the skill matches their subtask, so a methodology written as a skill is often not loaded. Use `--skills` to load a skill into the root agent at start, and keep custom skills for specialist knowledge the built-in set does not have. See [Skills](/advanced/skills#skills-or-instructions).
+Organization rules you reuse across engagements, for example which identities count as HIGH
+and LOW privilege or the evidence format your team expects, can live in a version-controlled
+file. Keep it short and specific to how your team works: general testing advice repeats what
+Strix already knows. Use `--skills` to load a skill into the root agent at start, and keep
+custom skills for specialist knowledge the built-in set does not have. See
+[Skills](/advanced/skills#skills-or-instructions).
 
 ```bash
 strix --target https://api.example.com \
-  --instruction-file ./methodology.md \
+  --instruction-file ./engagement-brief.md \
   --skills idor,broken_function_level_authorization,mass_assignment,business_logic
 ```
 

@@ -206,6 +206,7 @@ Advanced multi-agent orchestration for comprehensive automated penetration testi
 - **Distributed Pentesting** - Specialized AI agents for recon, exploitation, and post-exploitation
 - **Scalable Security Testing** - Parallel execution across multiple targets for fast, comprehensive coverage
 - **Dynamic Coordination** - Agents share discoveries, chain vulnerabilities, and collaborate like a red team
+- **Engagement brief for every agent** - Your instructions sit verbatim in every agent's system prompt, sub-agents included, and survive long scans. Facts about the target (roles, critical flows, business rules, worst outcomes) feed the threat model, invariants and severity; see [what to write](docs/usage/instructions.mdx#what-to-write)
 - **Lean, cache-friendly prompts** - Each agent gets only the instructions its scan can use: the CVSS version you rate with, white-box guidance only when source code is in scope (a local directory or a cloned repository), and MCP tools only when MCP connections are configured. Every agent of a scan shares the same prompt prefix, so the provider's prompt cache serves it
 
 ---
@@ -357,7 +358,7 @@ What leaves your machine, by default:
 | Prompts to your LLM provider | needed; credentials and found secrets are masked |
 | Usage telemetry (PostHog/Scarf) | **off**; `STRIX_TELEMETRY=1` opts in |
 | Web search (Perplexity/Exa) | only questions that name no target host or IP; `STRIX_WEB_SEARCH_ALLOW_TARGET=true` for OSINT work |
-| OAST callbacks | public interactsh server receives a fixed tag only, never data; self-host with `STRIX_OAST_SERVER` |
+| OAST callbacks | public interactsh server by default; a callback carries what the payload puts in it, so self-host with `STRIX_OAST_SERVER` for real engagements |
 | trufflehog | never verifies found keys against vendor APIs |
 
 Every setting named here and the other user-facing environment variables are listed in the [configuration reference](docs/advanced/configuration.mdx).

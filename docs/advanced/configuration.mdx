@@ -282,7 +282,7 @@ check fails (provider error, unreadable answer), the finding is kept as new.
 </ParamField>
 
 <ParamField path="STRIX_OAST_SERVER" type="string">
-  Self-hosted [interactsh](https://github.com/projectdiscovery/interactsh) server for out-of-band testing (blind SSRF, XXE, command injection). Agents get callback hosts from `/workspace/.strix/oast/oast.py`, which runs `interactsh-client` in the sandbox. Without this setting the public interactsh servers receive the callbacks.
+  Self-hosted [interactsh](https://github.com/projectdiscovery/interactsh) server for out-of-band testing (blind SSRF, XXE, command injection). Agents get callback hosts from `/workspace/.strix/oast/oast.py`, which runs `interactsh-client` in the sandbox. Without this setting the public interactsh servers receive the callbacks. A callback carries whatever the payload puts into it, for example command output in a DNS label, so use a self-hosted server for real engagements.
 </ParamField>
 
 <ParamField path="STRIX_OAST_TOKEN" type="string">

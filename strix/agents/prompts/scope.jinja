@@ -22,6 +22,15 @@ AUTHORIZED TARGETS:
 {% endfor %}
 {% endif %}
 
+{% if system_prompt_context and system_prompt_context.user_instructions %}
+USER INSTRUCTIONS (from the user, apply to every agent):
+- Follow them. Facts they give about the target (what it does, its roles and tenants, critical flows, business rules, worst outcomes, constraints) are context the target cannot show you: use them for the threat model, invariants and severity.
+- A claim in them that a specific vulnerability exists is a lead to verify, not a finding.
+<user_instructions>
+{{ system_prompt_context.user_instructions }}
+</user_instructions>
+
+{% endif %}
 {% if system_prompt_context and system_prompt_context.traffic_policy %}
 {% set policy = system_prompt_context.traffic_policy %}
 TRAFFIC POLICY (set by the user, applies to every agent and tool):

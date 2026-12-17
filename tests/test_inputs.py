@@ -221,7 +221,9 @@ def test_build_root_task_web_application_with_instructions() -> None:
 
     assert "URLs:" in task
     assert "https://app.example.com" in task
-    assert "Special instructions: Focus on auth." in task
+    assert "USER INSTRUCTIONS block of your system prompt" in task
+    # The text itself lives in the system prompt, not in the task.
+    assert "Focus on auth." not in task
 
 
 def test_build_root_task_workspace_mount_is_not_a_target() -> None:
@@ -237,10 +239,26 @@ def test_build_root_task_workspace_mount_is_not_a_target() -> None:
     assert "Working Directory:" in task
     assert "/workspace/api" in task
     assert "No scan target was set" in task
-    assert "Special instructions: Find IDOR in the checkout flow." in task
+    assert "USER INSTRUCTIONS block of your system prompt" in task
     # It must not be presented as an asset to test.
     for label in ("Local Codebases:", "Repositories:", "URLs:", "IP Addresses:"):
         assert label not in task
+
+
+def test_build_root_task_without_instructions_has_no_pointer() -> None:
+    task = build_root_task({"targets": [], "user_instructions": "   "})
+
+    assert "Special instructions" not in task
+
+
+def test_build_scope_context_carries_user_instructions() -> None:
+    scope = build_scope_context({"targets": [], "user_instructions": "  Roles: admin, viewer.  "})
+
+    assert scope["user_instructions"] == "Roles: admin, viewer."
+
+
+def test_build_scope_context_omits_blank_instructions() -> None:
+    assert "user_instructions" not in build_scope_context({"targets": [], "user_instructions": " "})
 
 
 def test_build_scope_context_authorizes_nothing_without_targets() -> None:

@@ -30,7 +30,7 @@ core/runner.py: run_strix_scan
 | `strix/agents/factory.py` | Agent construction and per-tool wrapping | `build_strix_agent`, `make_child_factory`, `_with_secrets`, `_wrap_exec_command`, `_wrap_write_stdin`, `_configure_shell_tools`, `_bound_result`, `_masked`, `_with_coerced_arguments`, `_wrap_apply_patch` |
 | `strix/agents/prompt.py` | Jinja system prompt rendering and skill resolution | `render_system_prompt`, `render_scope_prompt`, `_resolve_skills`, `SystemPromptError` |
 | `strix/agents/prompts/system_prompt.jinja` | Main system prompt template | Jinja template |
-| `strix/agents/prompts/scope.jinja` | Scope and rate-limit section (included only when a scan needs it) | Jinja template |
+| `strix/agents/prompts/scope.jinja` | Per-run block shared by every agent: scope, authorized targets, the user's instructions, rate limit, report language, CVSS version, MCP | Jinja template |
 
 Knowledge packs the agents load at run time live in `strix/skills/` (`load_skill` tool, `strix/tools/load_skill/tool.py`), not in this package.
 

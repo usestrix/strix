@@ -31,7 +31,7 @@ interface/cli.py or tui/runtime.py
 | `execution.py` | Agent loop, retries, child spawning, lifecycle | `run_agent_loop`, `spawn_child_agent`, `respawn_subagents`, `_run_cycle`, `_is_transient_model_error`, `ProviderRefusalError` |
 | `agents.py` | Agent registry and parent/child messaging | `AgentCoordinator`, `AgentRuntime`, `coordinator_from_context`, `notify_parent_on_terminal` |
 | `hooks.py` | Run hooks: budget bands, wrap-up directives | `ReportUsageHooks`, `BudgetExceededError`, `SubagentBudgetReservedError`, `recomputed_budget_flags` |
-| `inputs.py` | Builds the root task and the scope context | `build_root_task`, `build_scope_context`, `build_scan_targets`, `make_model_settings`, `child_initial_input` |
+| `inputs.py` | Builds the root task and the scope context (which carries the user's instructions to every agent) | `build_root_task`, `build_scope_context`, `build_scan_targets`, `make_model_settings`, `child_initial_input` |
 | `sessions.py` | Per-agent SQLite conversation sessions | `open_agent_session`, `replace_session_items`, `enforce_image_budget` |
 | `paths.py` | Run directory layout | `run_dir_for`, `runtime_state_dir`, `latest_run_dir` |
 | `scope_policy.py` | Hard-scope rules and refusals | `ScopePolicy`, `ScopeRule`, `parse_rules`, `hard_scope_config`, `set_scan_scope`, `request_refusal`, `connection_refusal`, `secret_refusal` |
