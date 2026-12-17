@@ -2743,3 +2743,83 @@ def test_contextual_reasoning_without_a_breakdown_is_rejected() -> None:
     errors = reporting_tool._validate_contextual_cvss(None, "It is reachable.")
     assert errors
     assert reporting_tool._validate_contextual_cvss(None, None) == []
+
+
+async def test_create_checks_cited_oast_tag_and_keeps_the_report(
+    report_state: ReportState,
+) -> None:
+    class _NoLogSession:
+        async def exec(self, *_args: Any, **_kwargs: Any) -> Any:
+            payload = {"log": False, "tags": {"ssrf-a": {"hits": 0}}}
+            return type("R", (), {"ok": lambda _s: True, "stdout": json.dumps(payload).encode()})()
+
+    ctx = ToolContext(
+        context={"agent_id": "root", "sandbox_session": _NoLogSession()},
+        tool_name="create_vulnerability_report",
+        tool_call_id="call-1",
+        tool_arguments="{}",
+    )
+    args = {**_CONFIRMED_KWARGS, "oast_tags": ["ssrf-a"], "remediation_summary": "Authorize first."}
+    raw = await create_vulnerability_report.on_invoke_tool(ctx, json.dumps(args))
+    result = json.loads(raw)
+
+    assert result["success"] is True, result
+    assert result["machine_evidence"] == [{"kind": "oast", "ref": "ssrf-a", "status": "no_hits"}]
+    assert "did not check out" in result["machine_evidence_note"]
+    # Only evidence that checked out is kept with the report.
+    assert "machine_evidence" not in report_state.vulnerability_reports[0]
+
+
+async def test_create_rejects_malformed_evidence_refs(report_state: ReportState) -> None:
+    ctx = ToolContext(
+        context={"agent_id": "root"},
+        tool_name="create_vulnerability_report",
+        tool_call_id="call-1",
+        tool_arguments="{}",
+    )
+    args = {
+        **_CONFIRMED_KWARGS,
+        "authz_request_ids": ["not-a-number"],
+        "remediation_summary": "Authorize first.",
+    }
+    result = json.loads(await create_vulnerability_report.on_invoke_tool(ctx, json.dumps(args)))
+
+    assert result["success"] is False
+    assert "authz_request_ids[0]" in result["errors"][0]
+    assert report_state.vulnerability_reports == []
+
+
+async def test_update_adds_verified_evidence_and_keeps_earlier_proofs(
+    report_state: ReportState,
+) -> None:
+    _seed_weak_report(report_state)
+    earlier = {"kind": "authz", "ref": "7", "verified": True, "status": "verified"}
+    report_state.vulnerability_reports[0]["machine_evidence"] = [earlier]
+
+    class _HitSession:
+        async def exec(self, *_args: Any, **_kwargs: Any) -> Any:
+            payload = {"tags": {"ssrf-a": {"hits": 1, "protocols": ["dns"]}, "ssrf-b": {}}}
+            return type("R", (), {"ok": lambda _s: True, "stdout": json.dumps(payload).encode()})()
+
+    ctx = ToolContext(
+        context={"agent_id": "root", "sandbox_session": _HitSession()},
+        tool_name="update_vulnerability_report",
+        tool_call_id="call-1",
+        tool_arguments="{}",
+    )
+    raw = await update_vulnerability_report.on_invoke_tool(
+        ctx,
+        json.dumps(
+            {
+                "report_id": "vuln-0009",
+                "update_reason": "The callback arrived.",
+                "oast_tags": ["ssrf-a", "ssrf-b"],
+            }
+        ),
+    )
+    result = json.loads(raw)
+
+    assert result["success"] is True, result
+    assert "ssrf-b" in result["machine_evidence_note"]
+    stored = report_state.vulnerability_reports[0]["machine_evidence"]
+    assert [(i["kind"], i["ref"]) for i in stored] == [("authz", "7"), ("oast", "ssrf-a")]

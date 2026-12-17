@@ -114,6 +114,7 @@ UPDATABLE_REPORT_FIELDS = frozenset(
         "code_locations",
         "http_exchange_ids",
         "grants",
+        "machine_evidence",
         "fix_verification",
         "fix_pr_body",
         "affected_locations",
@@ -397,6 +398,7 @@ class ReportState:
         code_locations: list[dict[str, Any]] | None = None,
         http_exchange_ids: list[str] | None = None,
         grants: list[dict[str, Any]] | None = None,
+        machine_evidence: list[dict[str, Any]] | None = None,
         fix_verification: str | None = None,
         fix_pr_body: str | None = None,
         finding_class: str | None = None,
@@ -469,6 +471,8 @@ class ReportState:
             report["http_exchange_ids"] = http_exchange_ids
         if grants:
             report["grants"] = grants
+        if machine_evidence:
+            report["machine_evidence"] = machine_evidence
         if fix_verification:
             report["fix_verification"] = fix_verification.strip()
         if fix_pr_body:

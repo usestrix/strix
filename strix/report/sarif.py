@@ -58,6 +58,7 @@ from typing import Any, cast
 
 from strix.core.found_secrets import redact_data_for_report
 from strix.core.retest import as_list, as_mapping
+from strix.report.machine_evidence import verified_items
 from strix.report.writer import neutralize_html
 
 
@@ -584,6 +585,13 @@ def _result_properties(
         if poc_script:
             poc["script_available"] = True
         strix["poc"] = poc
+
+    machine_evidence = verified_items(report)
+    if machine_evidence:
+        strix["machine_evidence"] = [
+            {"kind": i.get("kind"), "ref": i.get("ref"), "detail": i.get("detail", {})}
+            for i in machine_evidence
+        ]
 
     if strix:
         properties["strix"] = strix

@@ -22,6 +22,7 @@ from strix.core.retest import RETEST_FILENAME, as_list, as_mapping
 from strix.report.attack_chains import ATTACK_CHAINS_FILENAME
 from strix.report.compliance import COMPLIANCE_FILENAME, map_finding, owasp_label
 from strix.report.cvss_rating import cvss_ratings, rationale_markdown
+from strix.report.machine_evidence import describe_item, verified_items
 from strix.tools.chaining.capabilities import describe as describe_grants
 
 
@@ -422,6 +423,11 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
     if report.get("evidence"):
         lines.append("## Evidence\n")
         lines.append(str(report["evidence"]))
+        lines.append("")
+
+    if checked := verified_items(report):
+        lines.append("## Machine-checked evidence\n")
+        lines.extend(f"- {describe_item(item)}" for item in checked)
         lines.append("")
 
     if report.get("impact"):

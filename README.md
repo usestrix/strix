@@ -187,6 +187,7 @@ Strix identifies, validates, and exploits a wide range of security vulnerabiliti
 - **Attack Chains** - findings record what they give an attacker (`grants`), and the root agent links them into end-to-end attacks with their own severity (`attack_chains.json`)
 - **Authenticated Multi-Role Scans** - auth profiles per role, session checks and re-login, TOTP, and a secret vault that keeps credentials away from the model ([see below](#authenticated-testing-credentials-never-reach-the-model))
 - **Out-of-Band Testing** - background interactsh helper with tagged callbacks for blind SSRF, XXE and command injection (self-hosted server via `STRIX_OAST_SERVER`)
+- **Machine-Checked Evidence** - a report can cite the callback tags (`oast_tags`) and `diff_replay` requests (`authz_request_ids`) that prove it. The report tool checks each one when the finding is filed: a callback must have arrived, a replay must show another identity, or no login, getting the owner's data. What checks out is listed in the finding as machine-checked evidence, from structured fields only (protocol, source address, time, verdict), and in SARIF. A citation that does not check out never blocks the report; the agent is told and can look again
 - **Gentle on Fragile Targets** - `--rate-limit` ceiling and a `target_health` tool that spots 429s, 5xx and WAF blocks so agents back off
 - **Extra Skills** - CORS, account takeover, and CI/CD pipeline testing
 

@@ -19,6 +19,7 @@ from agents import RunContextWrapper, function_tool
 from strix.core.retest import as_list, as_mapping
 from strix.report.cvss4 import score_cvss4
 from strix.report.cvss_rating import BASE_METRICS, get_cvss_version, validate_rationale
+from strix.report.machine_evidence import merge_machine_evidence
 from strix.tools.chaining.capabilities import (
     merge_grants,
     normalize_grants,
@@ -26,6 +27,11 @@ from strix.tools.chaining.capabilities import (
 )
 from strix.tools.nullish import clean_optional
 from strix.tools.proxy.tools import existing_request_ids
+from strix.tools.reporting.machine_evidence import (
+    check_machine_evidence,
+    normalize_machine_evidence_refs,
+    unverified_note,
+)
 
 
 if TYPE_CHECKING:
@@ -465,6 +471,28 @@ def _with_warning(result: dict[str, Any], warning: str | None) -> dict[str, Any]
     return result
 
 
+async def _checked_machine_evidence(
+    ctx: RunContextWrapper, tags: list[str], request_ids: list[str]
+) -> list[dict[str, Any]] | None:
+    """Snapshot the cited proofs; ``None`` when the agent cited none."""
+    if not tags and not request_ids:
+        return None
+    session = (as_mapping(ctx.context) or {}).get("sandbox_session")
+    return await check_machine_evidence(session, tags, request_ids)
+
+
+def _with_evidence_note(
+    result: dict[str, Any], machine_evidence: list[dict[str, Any]] | None
+) -> dict[str, Any]:
+    if machine_evidence and result.get("success"):
+        result["machine_evidence"] = [
+            {"kind": i["kind"], "ref": i["ref"], "status": i["status"]} for i in machine_evidence
+        ]
+        if note := unverified_note(machine_evidence):
+            result["machine_evidence_note"] = note
+    return result
+
+
 def _validate_cvss_breakdown(breakdown: Any) -> list[str]:
     """Check the 8 CVSS metrics are all present with legal values."""
     if not isinstance(breakdown, dict) or not breakdown:
@@ -654,13 +682,22 @@ def _collect_update_changes(  # noqa: PLR0912
     if raw_http_exchange_ids is not None and not http_exchange_errors:
         changes["http_exchange_ids"] = http_exchange_ids or []
 
+    _apply_proof_changes(fields, changes, errors)
+    return changes, errors
+
+
+def _apply_proof_changes(
+    fields: dict[str, Any], changes: dict[str, Any], errors: list[str]
+) -> None:
+    """Grants and machine-checked evidence: each given list replaces the stored one."""
     raw_grants = fields.get("grants")
     grants, grant_errors = normalize_grants(raw_grants)
     errors.extend(grant_errors)
     if raw_grants is not None and not grant_errors:
         changes["grants"] = grants or []
-
-    return changes, errors
+    # Checked by the tool before this point.
+    if isinstance(fields.get("machine_evidence"), list):
+        changes["machine_evidence"] = fields["machine_evidence"]
 
 
 # Evidence that only a dynamic finding carries. A dependency finding describes a
@@ -672,6 +709,7 @@ _DYNAMIC_ONLY_UPDATE_FIELDS = (
     "poc_script_code",
     "http_exchange_ids",
     "grants",
+    "machine_evidence",
     "cvss_rationale",
 )
 
@@ -802,6 +840,24 @@ def _grant_request_id_error(grants: list[dict[str, Any]], exchange_ids: list[str
     )
 
 
+def _merge_stored_machine_evidence(
+    report_state: ReportState, report_id: str, changes: dict[str, Any]
+) -> None:
+    """New proofs add to the stored ones; a re-check never removes one already made."""
+    if "machine_evidence" not in changes:
+        return
+    stored = [
+        r.get("machine_evidence")
+        for r in report_state.get_existing_vulnerabilities()
+        if r.get("id") == report_id
+    ]
+    merged = merge_machine_evidence(stored[0] if stored else None, changes["machine_evidence"])
+    if merged:
+        changes["machine_evidence"] = merged
+    else:
+        del changes["machine_evidence"]
+
+
 def _revision_grant_error(
     report_state: ReportState, report_id: str, changes: dict[str, Any]
 ) -> dict[str, Any] | None:
@@ -894,6 +950,7 @@ def _do_update(
     ) or _revision_grant_error(report_state, report_id, changes)
     if revision_error is not None:
         return revision_error
+    _merge_stored_machine_evidence(report_state, report_id, changes)
 
     try:
         updated = report_state.update_vulnerability_report(
@@ -1122,6 +1179,10 @@ def _merge_affected_location(
     merged_fields: dict[str, Any] = {"affected_locations": [*locations, location]}
     if report_fields.get("grants"):
         merged_fields["grants"] = merge_grants(existing.get("grants"), report_fields["grants"])
+    if report_fields.get("machine_evidence"):
+        merged_fields["machine_evidence"] = merge_machine_evidence(
+            existing.get("machine_evidence"), report_fields["machine_evidence"]
+        )
     updated = report_state.update_vulnerability_report(
         report_id,
         merged_fields,
@@ -1242,6 +1303,7 @@ async def _do_create(
     grants: list[dict[str, Any]] | None = None,
     cvss_rationale: dict[str, str] | None = None,
     remediation_summary: str | None = None,
+    machine_evidence: list[dict[str, Any]] | None = None,
     agent_id: str | None = None,
     agent_name: str | None = None,
 ) -> dict[str, Any]:
@@ -1369,6 +1431,7 @@ async def _do_create(
             "fix_pr_body": fix_pr_body,
             "http_exchange_ids": normalized_http_exchange_ids,
             "grants": normalized_grants,
+            "machine_evidence": machine_evidence or None,
         }
 
         dedupe, existing = await _check_duplicate_of_filed(report_state, candidate)
@@ -1532,11 +1595,15 @@ async def create_vulnerability_report(
     fix_pr_body: str | None = None,
     cvss4_vector: str | None = None,
     grants: list[dict[str, Any]] | None = None,
+    oast_tags: list[str] | None = None,
+    authz_request_ids: list[str] | None = None,
 ) -> str:
     """File a vulnerability report — one report per fully-verified finding.
 
     **When to file**: you have a concrete vulnerability with a working
-    proof-of-concept and you're 100% sure it's a real issue.
+    proof-of-concept. Set ``confidence`` to what the proof supports; a
+    finding you could not fully execute is filed at ``medium`` or ``low``
+    with the gap named in ``confidence_rationale``, not held back.
 
     **When NOT to file**:
 
@@ -1999,22 +2066,32 @@ async def create_vulnerability_report(
             to 10 leaked ids or emails, never secret values: point at the
             request that carries a secret instead. Omit when the finding
             gives nothing to build on.
+        oast_tags: Optional. The ``oast.py`` tags whose callbacks prove this
+            finding (blind SSRF, XXE, command injection). Checked against
+            the sandbox's interaction log when you file.
+        authz_request_ids: Optional. Proxy request ids you ran through
+            ``diff_replay`` whose verdict shows another identity, or no
+            identity, getting the owner's data. Checked against its results.
     """
     (
         http_exchange_ids,
         http_exchange_errors,
         http_exchange_warning,
     ) = await _verify_http_exchange_ids(ctx, http_exchange_ids)
-    if http_exchange_errors:
+    tags, authz_ids, evidence_ref_errors = normalize_machine_evidence_refs(
+        oast_tags, authz_request_ids
+    )
+    if http_exchange_errors or evidence_ref_errors:
         return json.dumps(
             {
                 "success": False,
                 "error": "Validation failed",
-                "errors": http_exchange_errors,
+                "errors": [*http_exchange_errors, *evidence_ref_errors],
             },
             ensure_ascii=False,
             default=str,
         )
+    machine_evidence = await _checked_machine_evidence(ctx, tags, authz_ids)
 
     agent_id, agent_name = _caller_identity(ctx)
 
@@ -2048,9 +2125,12 @@ async def create_vulnerability_report(
         fix_pr_body=fix_pr_body,
         cvss4_vector=cvss4_vector,
         grants=grants,
+        # Only what checked out is kept; the agent hears about the rest.
+        machine_evidence=merge_machine_evidence(None, machine_evidence),
         agent_id=agent_id,
         agent_name=agent_name,
     )
+    result = _with_evidence_note(result, machine_evidence)
     return json.dumps(_with_warning(result, http_exchange_warning), ensure_ascii=False, default=str)
 
 
@@ -2088,6 +2168,8 @@ async def update_vulnerability_report(
     cvss4_vector: str | None = None,
     cvss_rationale: dict[str, str] | None = None,
     grants: list[dict[str, Any]] | None = None,
+    oast_tags: list[str] | None = None,
+    authz_request_ids: list[str] | None = None,
 ) -> str:
     """Revise a vulnerability report that is already filed, keeping its id.
 
@@ -2177,22 +2259,29 @@ async def update_vulnerability_report(
             is stored beside the rating and never re-rates the finding.
         grants: Replacement grants (same shape as on create). Pass an
             empty list to remove them.
+        oast_tags: Callback tags to check (same as on create). What
+            checks out is added to the report's machine-checked evidence.
+        authz_request_ids: ``diff_replay`` request ids to check again.
     """
     (
         http_exchange_ids,
         http_exchange_errors,
         http_exchange_warning,
     ) = await _verify_http_exchange_ids(ctx, http_exchange_ids)
-    if http_exchange_errors:
+    tags, authz_ids, evidence_ref_errors = normalize_machine_evidence_refs(
+        oast_tags, authz_request_ids
+    )
+    if http_exchange_errors or evidence_ref_errors:
         return json.dumps(
             {
                 "success": False,
                 "error": "Validation failed",
-                "errors": http_exchange_errors,
+                "errors": [*http_exchange_errors, *evidence_ref_errors],
             },
             ensure_ascii=False,
             default=str,
         )
+    machine_evidence = await _checked_machine_evidence(ctx, tags, authz_ids)
 
     fields = {
         "title": title,
@@ -2224,6 +2313,9 @@ async def update_vulnerability_report(
         "cvss4_vector": cvss4_vector,
         "cvss_rationale": cvss_rationale,
         "grants": grants,
+        "machine_evidence": merge_machine_evidence(None, machine_evidence)
+        if machine_evidence
+        else None,
     }
     if http_exchange_warning and all(value is None for value in fields.values()):
         return json.dumps(
@@ -2241,6 +2333,7 @@ async def update_vulnerability_report(
         agent_id=agent_id,
         agent_name=agent_name,
     )
+    result = _with_evidence_note(result, machine_evidence)
     return json.dumps(_with_warning(result, http_exchange_warning), ensure_ascii=False, default=str)
 
 

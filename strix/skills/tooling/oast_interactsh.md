@@ -84,6 +84,8 @@ address, the full id and the start of the raw request.
 2. Send the same request without the payload and confirm no hit arrives.
 3. In the report, give the tag, the exact request (and its proxy request id),
    the poll output (protocol, source, timestamp), and what the hit proves
-   (DNS resolution vs. HTTP egress vs. command execution).
+   (DNS resolution vs. HTTP egress vs. command execution). Pass the tag in
+   `oast_tags`: the report tool checks the hit and lists it as machine-checked
+   evidence.
 4. Do not escalate beyond what the scope allows: proof by DNS lookup is enough
    for command execution; do not exfiltrate data through the channel.

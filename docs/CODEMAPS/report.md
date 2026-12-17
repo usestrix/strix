@@ -47,7 +47,7 @@ agents file findings -> tools/reporting/tool.py -> ReportState (state.py)
 
 ## Data Flow
 
-1. `create_vulnerability_report` (`strix/tools/reporting/tool.py`) validates the finding, scores CVSS, and asks `check_duplicate` whether it repeats an earlier one.
+1. `create_vulnerability_report` (`strix/tools/reporting/tool.py`) validates the finding, scores CVSS, checks cited `oast_tags` and `authz_request_ids` (`tools/reporting/machine_evidence.py`, keeping what checks out), and asks `check_duplicate` whether it repeats an earlier one. `report/machine_evidence.py` renders the kept items in the Markdown and SARIF output.
 2. `ReportState` stores the finding, updates `run.json` and rewrites `report.html`; on failure it rolls back (`ReportRollbackError`).
 3. At the end of the scan, `writer.py` functions write the Markdown report and the side documents (compliance, attack chains, retest, authz matrix, anomalies, app model).
 4. `LLMUsageLedger` (held by `ReportState`) totals per-model usage and cost into `run.json`.
