@@ -31,8 +31,11 @@ fi
 
 # Caido enforces a Host allowlist (DNS-rebinding protection) and rejects requests
 # whose Host header is a hostname it doesn't recognize. To reach Caido over a
-# hostname (rather than an IP literal), set STRIX_CAIDO_ALLOWED_DOMAINS to a
-# comma-separated list of hostnames to allow. Unset by default.
+# hostname (rather than an IP literal), set STRIX_CAIDO_ALLOWED_DOMAINS in the
+# container's environment to a comma-separated list of hostnames to allow.
+# Unset by default. The strix CLI does not pass it through from the host, so it
+# applies only when the image is started directly (docker run -e ...) or from a
+# derived image that sets it.
 # See https://docs.caido.io/app/guides/domain_allowlist
 CAIDO_UI_DOMAIN_ARGS=()
 if [ -n "${STRIX_CAIDO_ALLOWED_DOMAINS:-}" ]; then
