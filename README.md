@@ -184,6 +184,7 @@ Strix identifies, validates, and exploits a wide range of security vulnerabiliti
 - **Anomaly Probing** - `probe_anomalies` mutates each input of a captured request (quotes, template markers, type flips, boundaries, duplicates) against a repeated baseline and keeps only signals that reproduce (`anomalies.json`)
 - **Business-Logic Invariants** - agents record the app's rules (ownership, role gates, step order, single use, ...) and work through the ways each kind of rule usually breaks (`app_model.json`)
 - **Attempt Memory** - agents write down each attempt on an open coverage row (`record_attempt`: what they tried, what happened, what to try next). The attempts stay word for word on the row, come back to the agent after its context is summarized, and reach the next agent that picks the row up, so filtered payloads and failed bypasses are not tried again. A failed attempt never closes a row
+- **Target Facts Across Scans** - agents record what the target is built from (framework, server, auth scheme, API style, hosting) with the evidence they saw it in (`record_target_fact`); security verdicts are refused there. A later scan of the same target can read the facts of the latest completed earlier scan, up to 90 days old, with their date (`get_prior_target_facts`), as leads to verify rather than findings. Facts stay in `strix_runs/<run>/.state/target_facts.json` on your machine; nothing is added to the prompt unless an agent asks
 - **Attack Chains** - findings record what they give an attacker (`grants`), and the root agent links them into end-to-end attacks with their own severity (`attack_chains.json`)
 - **Authenticated Multi-Role Scans** - auth profiles per role, session checks and re-login, TOTP, and a secret vault that keeps credentials away from the model ([see below](#authenticated-testing-credentials-never-reach-the-model))
 - **Out-of-Band Testing** - background interactsh helper with tagged callbacks for blind SSRF, XXE and command injection (self-hosted server via `STRIX_OAST_SERVER`)
@@ -525,7 +526,7 @@ python -m benchmarks.run_bench --variants full,baseline --repeats 3 --scan-mode 
 python -m benchmarks.run_bench --variants brief,brief_min,full --compare brief,full --repeats 3 --scan-mode quick --max-budget 4 --batch-budget 45
 ```
 
-`STRIX_DISABLED_TOOLS` (any of `diff_replay`, `probe_anomalies`, `record_invariant`, `list_invariants`, `record_attempt`) turns individual tools off for such comparisons; the `brief` and `brief_min` variants pass an engagement brief with `--instruction-file`. See [benchmarks/README.md](benchmarks/README.md).
+`STRIX_DISABLED_TOOLS` (any of `diff_replay`, `probe_anomalies`, `record_invariant`, `list_invariants`, `record_attempt`, `record_target_fact`, `get_prior_target_facts`) turns individual tools off for such comparisons; the `brief` and `brief_min` variants pass an engagement brief with `--instruction-file`. See [benchmarks/README.md](benchmarks/README.md).
 
 ---
 

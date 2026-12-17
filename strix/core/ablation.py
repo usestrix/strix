@@ -20,6 +20,8 @@ ABLATABLE_TOOLS: frozenset[str] = frozenset(
         "record_invariant",
         "list_invariants",
         "record_attempt",
+        "record_target_fact",
+        "get_prior_target_facts",
     }
 )
 

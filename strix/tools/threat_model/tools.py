@@ -155,6 +155,18 @@ def _target_identity(target: str) -> str:
     return toplevel or str(directory)
 
 
+def target_identity(target: str) -> str:
+    """The normalized identity target-keyed stores use (see ``_target_identity``)."""
+    return _target_identity(target)
+
+
+def resolve_scan_target(
+    target: str, scan_targets: list[str] | None = None
+) -> tuple[str | None, str | None]:
+    """``target`` in the scan's own spelling, or None and an error (see ``_resolve_target``)."""
+    return _resolve_target(target, scan_targets)
+
+
 def _snap_to_scan_target(raw: str, scan_targets: list[str]) -> str:
     """Pull a target onto the scan's own spelling of it.
 

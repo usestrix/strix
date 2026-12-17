@@ -71,16 +71,19 @@ python -m benchmarks.run_bench --variants full,baseline --repeats 3 \
 ```
 
 - Variants: `full` (every tool), `baseline` (without `diff_replay`,
-  `probe_anomalies`, `record_invariant`, `list_invariants`, `record_attempt`),
-  one variant per tool (`no_diff_replay`, `no_probe_anomalies`,
-  `no_invariants`, `no_attempt_memory`), and two engagement-brief variants
-  (see below).
+  `probe_anomalies`, `record_invariant`, `list_invariants`, `record_attempt`,
+  `record_target_fact`, `get_prior_target_facts`), one variant per tool
+  (`no_diff_replay`, `no_probe_anomalies`, `no_invariants`,
+  `no_attempt_memory`, `no_target_facts`), and two engagement-brief variants
+  (see below). Every bench scan starts in a fresh directory, so
+  `get_prior_target_facts` finds nothing there; `no_target_facts` measures
+  what recording the facts costs.
 - `--compare A,B` picks the two variants the verdict compares, candidate
   first. Without it, the first two of `--variants` are compared.
 - A variant is the environment variable `STRIX_DISABLED_TOOLS`: the named
   tools leave every agent, and every sentence of the system prompt and the
   skills that mentions them goes too, so the agent is never told about a tool
-  it does not have. Only those five tools can be switched off; any other name
+  it does not have. Only those seven tools can be switched off; any other name
   stops the scan. The `grants` field of a report is part of the report tool
   and is in every variant.
 - Both budgets are required. `--max-budget` caps each scan (it is checked

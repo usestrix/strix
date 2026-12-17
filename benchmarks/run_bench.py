@@ -81,6 +81,7 @@ VARIANTS: dict[str, Variant] = {
     "no_probe_anomalies": Variant(disabled=("probe_anomalies",)),
     "no_invariants": Variant(disabled=("list_invariants", "record_invariant")),
     "no_attempt_memory": Variant(disabled=("record_attempt",)),
+    "no_target_facts": Variant(disabled=("get_prior_target_facts", "record_target_fact")),
     # Engagement briefs: what a client tells a tester. brief_min gives the
     # context only; brief adds the shop's business rules, enforced or not.
     "brief_min": Variant(brief="brief_min.md"),

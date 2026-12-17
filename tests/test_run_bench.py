@@ -52,7 +52,10 @@ def switch(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
 
 
 def test_disabled_tools_leave_the_agents_and_their_prompts(switch: Any) -> None:
-    switch(" diff_replay , probe_anomalies,record_invariant,list_invariants,record_attempt ")
+    switch(
+        " diff_replay , probe_anomalies,record_invariant,list_invariants,record_attempt,"
+        "record_target_fact,get_prior_target_facts "
+    )
     assert disabled_tools() == ABLATABLE_TOOLS
     for is_root in (True, False):
         agent = factory.build_strix_agent(
@@ -483,10 +486,12 @@ def test_the_summary_shows_which_tools_the_agents_used(tmp_path: Path) -> None:
     assert batch["runs"][0]["tool_use"] == {
         "calls": {
             "diff_replay": 2,
+            "get_prior_target_facts": 0,
             "list_invariants": 0,
             "probe_anomalies": 0,
             "record_attempt": 0,
             "record_invariant": 0,
+            "record_target_fact": 0,
         },
         "results": {"diff_replay": 1, "probe_anomalies": 0, "record_invariant": 0},
     }
@@ -501,8 +506,8 @@ def test_the_summary_shows_which_tools_the_agents_used(tmp_path: Path) -> None:
     assert full["tools"]["probe_anomalies"]["runs_called"] == 0
     assert summary["variants"]["baseline"]["tool_use"]["tools"] == {}
     assert summary["tool_use_note"].startswith(
-        "called in fewer than half of the full runs: "
-        "list_invariants, probe_anomalies, record_attempt, record_invariant"
+        "called in fewer than half of the full runs: get_prior_target_facts, "
+        "list_invariants, probe_anomalies, record_attempt, record_invariant, record_target_fact"
     )
     markdown = (tmp_path / "summary.md").read_text(encoding="utf-8")
     assert "| diff_replay | 3/3 (2), 3/3 | off |" in markdown

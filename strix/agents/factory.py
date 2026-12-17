@@ -81,6 +81,7 @@ from strix.tools.reporting.tool import (
     list_reports,
     update_vulnerability_report,
 )
+from strix.tools.target_facts.tools import get_prior_target_facts, record_target_fact
 from strix.tools.test_objects.tools import register_test_object, with_registration_reminder
 from strix.tools.thinking.tool import think
 from strix.tools.threat_model.tools import (
@@ -833,6 +834,8 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     get_threat_model,
     save_threat_model,
     amend_threat_model,
+    record_target_fact,
+    get_prior_target_facts,
     web_search,
     web_get_contents,
     create_vulnerability_report,

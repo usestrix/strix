@@ -42,7 +42,8 @@ output_store.bound_and_store  bounds every long result before it returns
 | `test_objects/tools.py` | Registers test accounts and objects | `register_test_object` |
 | `app_model/tools.py` | Application invariants | `record_invariant`, `list_invariants` |
 | `attack_chains/tools.py` | Linked findings | `record_attack_chain`, `list_attack_chains` |
-| `threat_model/tools.py` | Per-target threat model | `get_threat_model`, `save_threat_model`, `amend_threat_model` |
+| `threat_model/tools.py` | Per-target threat model | `get_threat_model`, `save_threat_model`, `amend_threat_model`, `target_identity`, `resolve_scan_target` |
+| `target_facts/tools.py` | What the target is built from, kept for later scans of it | `record_target_fact`, `get_prior_target_facts`, `hydrate_target_facts` |
 | `retest/tools.py` | Records retest outcomes | `record_retest_result` |
 | `output_store.py` | Bounds text by lines and bytes; spills the rest | `bound_text`, `bound_and_store`, `configure_spill_writer` |
 | `nullish.py` | Treats placeholder nulls as absent | `is_nullish` |
