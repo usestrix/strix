@@ -549,6 +549,12 @@ def main() -> None:
         report_state = get_global_report_state()
         if report_state and findings_fail_build(report_state.vulnerability_reports, args.fail_on):
             sys.exit(2)
+        if report_state and report_state.scan_ended_exit_reason == "rate_limited":
+            # The provider's rate limit stopped the scan before it finished,
+            # so the run is incomplete: exit as an execution error rather
+            # than letting CI read it as a clean pass. Findings above keep
+            # their exit 2; this only replaces the would-be 0.
+            sys.exit(1)
 
 
 if __name__ == "__main__":
