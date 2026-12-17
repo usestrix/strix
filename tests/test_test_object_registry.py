@@ -145,3 +145,12 @@ async def test_tool_stores_each_objects_own_details(tmp_path: Path) -> None:
     assert json.loads(rows[0]["details"]) == {"username": "qa7f3"}
     assert rows[0]["agent"] == "Signup Tester"
     assert rows[1]["details"] == ""
+
+
+def test_hydrate_invalid_utf8_starts_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry, "_path", None)
+    (tmp_path / "test_objects.json").write_bytes(b'{"truncated": "\xff\xfe"}')
+
+    registry.hydrate_test_objects_from_disk(tmp_path)
+
+    assert registry._objects == {}
