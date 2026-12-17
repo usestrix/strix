@@ -52,7 +52,7 @@ def switch(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
 
 
 def test_disabled_tools_leave_the_agents_and_their_prompts(switch: Any) -> None:
-    switch(" diff_replay , probe_anomalies,record_invariant,list_invariants ")
+    switch(" diff_replay , probe_anomalies,record_invariant,list_invariants,record_attempt ")
     assert disabled_tools() == ABLATABLE_TOOLS
     for is_root in (True, False):
         agent = factory.build_strix_agent(
@@ -464,6 +464,7 @@ def test_the_summary_shows_which_tools_the_agents_used(tmp_path: Path) -> None:
             "diff_replay": 2,
             "list_invariants": 0,
             "probe_anomalies": 0,
+            "record_attempt": 0,
             "record_invariant": 0,
         },
         "results": {"diff_replay": 1, "probe_anomalies": 0, "record_invariant": 0},
@@ -480,7 +481,7 @@ def test_the_summary_shows_which_tools_the_agents_used(tmp_path: Path) -> None:
     assert summary["variants"]["baseline"]["tool_use"]["tools"] == {}
     assert summary["tool_use_note"].startswith(
         "called in fewer than half of the full runs: "
-        "list_invariants, probe_anomalies, record_invariant"
+        "list_invariants, probe_anomalies, record_attempt, record_invariant"
     )
     markdown = (tmp_path / "summary.md").read_text(encoding="utf-8")
     assert "| diff_replay | 3/3 (2), 3/3 | off |" in markdown

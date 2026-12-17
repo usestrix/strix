@@ -183,6 +183,7 @@ Strix identifies, validates, and exploits a wide range of security vulnerabiliti
 - **Multi-Identity Authorization Testing** - `diff_replay` replays captured requests as every other identity (and anonymously), compares the response content and flags IDOR/BOLA, with results in `authz_matrix.json`
 - **Anomaly Probing** - `probe_anomalies` mutates each input of a captured request (quotes, template markers, type flips, boundaries, duplicates) against a repeated baseline and keeps only signals that reproduce (`anomalies.json`)
 - **Business-Logic Invariants** - agents record the app's rules (ownership, role gates, step order, single use, ...) and work through the ways each kind of rule usually breaks (`app_model.json`)
+- **Attempt Memory** - agents write down each attempt on an open coverage row (`record_attempt`: what they tried, what happened, what to try next). The attempts stay word for word on the row, come back to the agent after its context is summarized, and reach the next agent that picks the row up, so filtered payloads and failed bypasses are not tried again. A failed attempt never closes a row
 - **Attack Chains** - findings record what they give an attacker (`grants`), and the root agent links them into end-to-end attacks with their own severity (`attack_chains.json`)
 - **Authenticated Multi-Role Scans** - auth profiles per role, session checks and re-login, TOTP, and a secret vault that keeps credentials away from the model ([see below](#authenticated-testing-credentials-never-reach-the-model))
 - **Out-of-Band Testing** - background interactsh helper with tagged callbacks for blind SSRF, XXE and command injection (self-hosted server via `STRIX_OAST_SERVER`)
@@ -519,7 +520,7 @@ python -m benchmarks.bench_shop.scorer strix_runs/<run-name>     # score a scan 
 python -m benchmarks.run_bench --variants full,baseline --repeats 3 --scan-mode quick --max-budget 4
 ```
 
-`STRIX_DISABLED_TOOLS` (any of `diff_replay`, `probe_anomalies`, `record_invariant`, `list_invariants`) turns individual tools off for such comparisons. See [benchmarks/README.md](benchmarks/README.md).
+`STRIX_DISABLED_TOOLS` (any of `diff_replay`, `probe_anomalies`, `record_invariant`, `list_invariants`, `record_attempt`) turns individual tools off for such comparisons. See [benchmarks/README.md](benchmarks/README.md).
 
 ---
 

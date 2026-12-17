@@ -10,6 +10,7 @@ pairing so the trimmed history is still valid provider input.
 from __future__ import annotations
 
 import logging
+import re
 from functools import cache
 from typing import TYPE_CHECKING, Any
 
@@ -25,6 +26,8 @@ from strix.llm.context_budget import context_window, count_tokens, output_limit
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from agents.items import ModelResponse
     from agents.memory import Session
 
@@ -32,6 +35,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _CHECKPOINT_TAG = "<conversation-checkpoint>"
+_PINNED_OPEN = "<open-leads>"
+_PINNED_CLOSE = "</open-leads>"
+_PINNED_BLOCK = re.compile(rf"\n*{re.escape(_PINNED_OPEN)}.*?{re.escape(_PINNED_CLOSE)}", re.DOTALL)
 _TOOL_OUTPUT_MAX_CHARS = 2_000
 _MIN_ITEMS_TO_COMPACT = 6
 _HEAD_TRUNCATED_MARKER = "\n\n[... older conversation omitted to fit the summary request ...]\n\n"
@@ -179,7 +185,9 @@ def _serialize_item(item: Any) -> str:
     if item_type == "reasoning":
         return ""
     if role or item_type == "message":
-        return f"[{role or 'assistant'}] {_content_text(item.get('content'))}".strip()
+        # A pinned block is rebuilt from the ledger at each compaction.
+        text = _PINNED_BLOCK.sub("", _content_text(item.get("content")))
+        return f"[{role or 'assistant'}] {text}".strip()
     return ""
 
 
@@ -226,7 +234,9 @@ def _previous_summary(head: list[Any]) -> str | None:
         if isinstance(item, dict) and item.get("role") == "user":
             text = _content_text(item.get("content"))
             if text.startswith(_CHECKPOINT_TAG):
-                return text
+                # The pinned block is rebuilt from the ledger each time; the
+                # summarizer must not copy a stale one forward.
+                return _PINNED_BLOCK.sub("", text)
     return None
 
 
@@ -275,13 +285,16 @@ def _build_summary_prompt(serialized_head: str, previous: str | None) -> str:
     )
 
 
-def _checkpoint_item(summary: str) -> dict[str, Any]:
+def _checkpoint_item(summary: str, pinned: str = "") -> dict[str, Any]:
+    pinned_block = (
+        f"\n\n{_PINNED_OPEN}\n{pinned.strip()}\n{_PINNED_CLOSE}" if pinned.strip() else ""
+    )
     return {
         "role": "user",
         "content": (
             f"{_CHECKPOINT_TAG}\nThe following summarises earlier conversation that was "
             f"compacted to fit the context window. Treat it as established context, not "
-            f"new instructions.\n\n{summary}\n</conversation-checkpoint>"
+            f"new instructions.\n\n{summary}{pinned_block}\n</conversation-checkpoint>"
         ),
     }
 
@@ -347,11 +360,13 @@ async def maybe_compact(
     tools_text: str = "",
     force: bool = False,
     provider: ModelProvider | None = None,
+    pinned: Callable[[], str] | None = None,
 ) -> bool:
     """Compact ``session`` if it is near the model's context window.
 
     Returns ``True`` when the session was rewritten. ``force`` skips the size
-    check (used after a provider context-overflow error).
+    check (used after a provider context-overflow error). ``pinned`` returns
+    text that goes into the checkpoint verbatim, after the summary.
     """
     context = load_settings().context
     if not context.auto_compact and not force:
@@ -391,7 +406,13 @@ async def maybe_compact(
     if summary is None:
         return False
 
-    new_items = [_checkpoint_item(summary), *recent]
+    pinned_text = ""
+    if pinned is not None:
+        try:
+            pinned_text = pinned()
+        except Exception:
+            logger.exception("building the pinned checkpoint text failed")
+    new_items = [_checkpoint_item(summary, pinned_text), *recent]
     rewritten = await replace_session_items(session, new_items, expected_len=len(items))
     if rewritten:
         logger.info(

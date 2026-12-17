@@ -338,3 +338,50 @@ async def test_maybe_compact_skips_when_no_room_to_summarise(
     assert await compaction.maybe_compact(session, model="m", force=True) is False
     assert not captured
     assert await session.get_items() == before
+
+
+@pytest.mark.asyncio
+async def test_pinned_text_goes_into_the_checkpoint_verbatim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_budget(monkeypatch, keep_tokens=30, window=4_000)
+    _patch_summary(monkeypatch, "SUMMARY BODY")
+    session = FakeSession(_turns(12))
+    pinned = "- [abc123] POST /api/x - SQLi\n  tried: ' OR 1=1-- -> 403 from WAF"
+
+    assert await compaction.maybe_compact(session, model="m", force=True, pinned=lambda: pinned)
+
+    checkpoint = (await session.get_items())[0]["content"]
+    assert f"<open-leads>\n{pinned}\n</open-leads>" in checkpoint
+    assert checkpoint.index("SUMMARY BODY") < checkpoint.index("<open-leads>")
+
+
+@pytest.mark.asyncio
+async def test_stale_pinned_text_is_not_fed_to_the_summarizer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_budget(monkeypatch, keep_tokens=30, window=4_000)
+    captured: dict[str, Any] = {}
+    _patch_summary(monkeypatch, "NEW", captured)
+    prior = compaction._checkpoint_item("OLD SUMMARY TEXT", "STALE LEAD")
+    session = FakeSession([prior, *_turns(12)])
+
+    assert await compaction.maybe_compact(session, model="m", force=True)
+
+    assert "OLD SUMMARY TEXT" in captured["input"]
+    assert "STALE LEAD" not in captured["input"]
+
+
+@pytest.mark.asyncio
+async def test_failing_pinned_text_does_not_stop_compaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_budget(monkeypatch, keep_tokens=30, window=4_000)
+    _patch_summary(monkeypatch, "SUMMARY BODY")
+    session = FakeSession(_turns(12))
+
+    def broken() -> str:
+        raise RuntimeError("ledger unavailable")
+
+    assert await compaction.maybe_compact(session, model="m", force=True, pinned=broken)
+    assert "<open-leads>" not in (await session.get_items())[0]["content"]

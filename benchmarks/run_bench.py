@@ -48,6 +48,7 @@ VARIANTS: dict[str, tuple[str, ...]] = {
     "no_diff_replay": ("diff_replay",),
     "no_probe_anomalies": ("probe_anomalies",),
     "no_invariants": ("list_invariants", "record_invariant"),
+    "no_attempt_memory": ("record_attempt",),
 }
 OK_EXIT_CODES = frozenset({0, 2})  # 2: the scan finished and filed findings
 MIN_RUNS_FOR_VERDICT = 3

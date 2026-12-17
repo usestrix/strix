@@ -38,7 +38,12 @@ from strix.tools.agents_graph.tools import (
 )
 from strix.tools.app_model.tools import list_invariants, record_invariant
 from strix.tools.attack_chains.tools import list_attack_chains, record_attack_chain
-from strix.tools.coverage.tools import list_coverage, record_coverage, update_coverage
+from strix.tools.coverage.tools import (
+    list_coverage,
+    record_attempt,
+    record_coverage,
+    update_coverage,
+)
 from strix.tools.diff_replay.tools import diff_replay
 from strix.tools.finish.tool import finish_scan
 from strix.tools.load_skill.tool import load_skill
@@ -723,6 +728,7 @@ _COVERAGE_TOOLS: tuple[Tool, ...] = (
     record_coverage,
     update_coverage,
     list_coverage,
+    record_attempt,
     record_invariant,
     list_invariants,
 )
@@ -821,6 +827,7 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     record_coverage,
     update_coverage,
     list_coverage,
+    record_attempt,
     record_invariant,
     list_invariants,
     get_threat_model,

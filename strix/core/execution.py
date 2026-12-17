@@ -10,7 +10,7 @@ import re
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from functools import cache
+from functools import cache, partial
 from typing import TYPE_CHECKING, Any, cast
 
 from agents import ItemHelpers, MessageOutputItem, RunConfig, Runner
@@ -47,6 +47,7 @@ from strix.core.sessions import (
 from strix.llm import request_log
 from strix.llm.compaction import is_context_overflow, maybe_compact
 from strix.skills import skill_turn_limit
+from strix.tools.coverage.tools import open_leads_block
 
 
 if TYPE_CHECKING:
@@ -130,8 +131,22 @@ def _agent_tools_text(agent: Any) -> str:
     return "\n".join(parts)
 
 
+def _open_leads_for(agent: Any, agent_id: str | None) -> Callable[[], str] | None:
+    """The agent's open coverage rows and attempts, when it has attempt memory."""
+    if not agent_id:
+        return None
+    if not any(getattr(t, "name", "") == "record_attempt" for t in getattr(agent, "tools", [])):
+        return None
+    return partial(open_leads_block, agent_id)
+
+
 async def _compact_session(
-    agent: Any, session: Session, run_config: RunConfig, *, force: bool
+    agent: Any,
+    session: Session,
+    run_config: RunConfig,
+    *,
+    force: bool,
+    agent_id: str | None = None,
 ) -> bool:
     model = _run_config_model(run_config)
     if session is None or model is None:
@@ -144,6 +159,7 @@ async def _compact_session(
         force=force,
         # The root agent's model has its own route, not the process-wide one.
         provider=run_config.model_provider,
+        pinned=_open_leads_for(agent, agent_id),
     )
 
 
@@ -833,7 +849,9 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                     except Exception:
                         logger.exception("image-budget enforcement failed for %s", agent_id)
                 try:
-                    await _compact_session(agent, session, run_config, force=False)
+                    await _compact_session(
+                        agent, session, run_config, force=False, agent_id=agent_id
+                    )
                 except Exception:
                     logger.exception("proactive compaction failed for %s", agent_id)
                 with contextlib.suppress(Exception):
@@ -920,7 +938,9 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                 and is_context_overflow(exc)
             ):
                 try:
-                    compacted = await _compact_session(agent, session, run_config, force=True)
+                    compacted = await _compact_session(
+                        agent, session, run_config, force=True, agent_id=agent_id
+                    )
                 except Exception:
                     logger.exception("overflow compaction recovery failed for %s", agent_id)
                     compacted = False

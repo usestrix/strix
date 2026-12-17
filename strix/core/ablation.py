@@ -19,6 +19,7 @@ ABLATABLE_TOOLS: frozenset[str] = frozenset(
         "probe_anomalies",
         "record_invariant",
         "list_invariants",
+        "record_attempt",
     }
 )
 
