@@ -169,6 +169,44 @@ affecting the agents that do the actual testing.
   baseline when unset.
 </ParamField>
 
+### Dedicated context compaction model
+
+History compaction summarizes older conversation turns when an agent approaches
+its context window. By default it uses the agent's model (`STRIX_LLM`), or you
+can route summarization to a separate, lower-cost model without changing the
+main scan model.
+
+<ParamField path="STRIX_COMPACTION_MODEL" type="string">
+  Optional model used to summarize older conversation turns during context
+  compaction. Falls back to the agent's `STRIX_LLM` when unset.
+</ParamField>
+
+<ParamField path="COMPACTION_LLM_API_KEY" type="string">
+  Optional provider key for the compaction model.
+</ParamField>
+
+<ParamField path="COMPACTION_LLM_API_BASE" type="string">
+  Optional custom API base URL for the compaction model. Use when the
+  compaction model runs on a different endpoint than the main model.
+</ParamField>
+
+<ParamField path="COMPACTION_LLM_EXTRA_HEADERS" type="string">
+  Optional JSON object of extra HTTP headers sent on compaction summary
+  requests, e.g. `{"X-Feature-Key":"value"}`. A dedicated compaction model never
+  inherits `LLM_EXTRA_HEADERS`; set this when its endpoint needs custom headers.
+</ParamField>
+
+<ParamField path="COMPACTION_LLM_EXTRA_BODY" type="string">
+  Optional JSON object of extra request-body fields sent on compaction summary
+  requests. A dedicated compaction model never inherits `LLM_EXTRA_BODY`; set
+  this when its endpoint needs them too.
+</ParamField>
+
+<ParamField path="STRIX_COMPACTION_REASONING_EFFORT" type="string">
+  Reasoning effort for the compaction model. Defaults to the model's own
+  baseline when unset.
+</ParamField>
+
 ## Optional Features
 
 <ParamField path="PERPLEXITY_API_KEY" type="string">

@@ -283,6 +283,35 @@ def make_model_settings(
     return model_settings
 
 
+def make_override_model_settings(
+    model_name: str,
+    *,
+    has_override_model: bool,
+    reasoning_effort: ReasoningEffort | None = None,
+    extra_headers: dict[str, str] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    fallback_extra_headers: dict[str, str] | None = None,
+    fallback_extra_body: dict[str, Any] | None = None,
+    request_timeout: float | None = None,
+    prompt_cache: bool = True,
+) -> ModelSettings:
+    """Resolve ``ModelSettings`` for a secondary task with credential isolation.
+
+    A dedicated model override may route to a separate provider, so it uses only
+    its own headers and body fields rather than inheriting the primary model's.
+    """
+    return make_model_settings(
+        reasoning_effort,
+        model_name=model_name,
+        force_required_tool_choice=False,
+        request_timeout=request_timeout,
+        prompt_cache=prompt_cache,
+        extra_headers=extra_headers if has_override_model else fallback_extra_headers,
+        extra_body=extra_body if has_override_model else fallback_extra_body,
+        has_tools=False,
+    )
+
+
 def _request_headers(
     model_name: str, extra_headers: dict[str, str] | None
 ) -> dict[str, str] | None:

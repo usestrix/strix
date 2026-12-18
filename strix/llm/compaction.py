@@ -19,7 +19,7 @@ from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 
 from strix.config import load_settings
 from strix.config.models import StrixProvider
-from strix.core.inputs import make_model_settings
+from strix.core.inputs import make_override_model_settings
 from strix.core.sessions import replace_session_items, session_write_lock
 from strix.llm.context_budget import context_window, count_tokens, output_limit
 
@@ -27,6 +27,7 @@ from strix.llm.context_budget import context_window, count_tokens, output_limit
 if TYPE_CHECKING:
     from agents.items import ModelResponse
     from agents.memory import Session
+    from agents.models.interface import Model
 
 
 logger = logging.getLogger(__name__)
@@ -299,35 +300,67 @@ def _extract_text(response: ModelResponse) -> str:
     return "".join(parts)
 
 
+def _configured_compaction_model(context: Any) -> str | None:
+    """Return the configured compaction model override, or ``None`` when unset/blank."""
+    raw = getattr(context, "compaction_model", None)
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if stripped:
+            return stripped
+    return None
+
+
+def _compaction_model_settings(model: str, max_tokens: int) -> ModelSettings:
+    """Resolve ``ModelSettings`` for the compaction summarizer call."""
+    settings = load_settings()
+    llm = getattr(settings, "llm", None)
+    context = getattr(settings, "context", None)
+    return make_override_model_settings(
+        model,
+        has_override_model=_configured_compaction_model(context) is not None,
+        reasoning_effort=getattr(context, "compaction_reasoning_effort", None),
+        extra_headers=getattr(context, "compaction_extra_headers", None),
+        extra_body=getattr(context, "compaction_extra_body", None),
+        fallback_extra_headers=getattr(llm, "extra_headers", None),
+        fallback_extra_body=getattr(llm, "extra_body", None),
+        request_timeout=getattr(llm, "timeout", None),
+        prompt_cache=False,
+    ).resolve(ModelSettings(max_tokens=max_tokens))
+
+
+def resolve_compaction_model(
+    context: Any,
+    model_name: str,
+    provider: ModelProvider | None = None,
+) -> Model:
+    """Resolve the compaction model, bound to its own endpoint when configured."""
+    has_override = _configured_compaction_model(context) is not None
+    if not has_override:
+        return (provider or StrixProvider()).get_model(model_name)
+    api_key = (getattr(context, "compaction_api_key", None) or "").strip()
+    api_base = (getattr(context, "compaction_api_base", None) or "").strip()
+    if not (api_key or api_base):
+        return StrixProvider().get_model(model_name)
+    return StrixProvider(api_key=api_key or None, base_url=api_base or None).get_model(model_name)
+
+
 async def _summarize(
     model: str, prompt: str, max_tokens: int, provider: ModelProvider | None = None
 ) -> str | None:
-    llm = load_settings().llm
-    model_settings = make_model_settings(
-        None,
-        model_name=model,
-        request_timeout=llm.timeout,
-        prompt_cache=False,
-        extra_headers=llm.extra_headers,
-        extra_body=llm.extra_body,
-        has_tools=False,
-    ).resolve(ModelSettings(max_tokens=max_tokens))
+    context = getattr(load_settings(), "context", None)
+    model_settings = _compaction_model_settings(model, max_tokens)
     try:
-        response = (
-            await (provider or StrixProvider())
-            .get_model(model)
-            .get_response(
-                system_instructions=None,
-                input=prompt,
-                model_settings=model_settings,
-                tools=[],
-                output_schema=None,
-                handoffs=[],
-                tracing=ModelTracing.DISABLED,
-                previous_response_id=None,
-                conversation_id=None,
-                prompt=None,
-            )
+        response = await resolve_compaction_model(context, model, provider).get_response(
+            system_instructions=None,
+            input=prompt,
+            model_settings=model_settings,
+            tools=[],
+            output_schema=None,
+            handoffs=[],
+            tracing=ModelTracing.DISABLED,
+            previous_response_id=None,
+            conversation_id=None,
+            prompt=None,
         )
     except Exception:
         logger.exception("compaction summary call failed for model %s", model)
@@ -351,7 +384,10 @@ async def maybe_compact(
     """Compact ``session`` if it is near the model's context window.
 
     Returns ``True`` when the session was rewritten. ``force`` skips the size
-    check (used after a provider context-overflow error).
+    check (used after a provider context-overflow error). When
+    ``STRIX_COMPACTION_MODEL`` is configured, that model summarizes the evicted
+    head using its own context window and output cap, while threshold and
+    retained-tail calculations remain sized to the agent's ``model``.
     """
     context = load_settings().context
     if not context.auto_compact and not force:
@@ -371,21 +407,24 @@ async def maybe_compact(
 
     split = _select_split(model, items, context.keep_tokens)
     head, recent = items[:split], items[split:]
+    summary_model = _configured_compaction_model(context) or model
     previous = _previous_summary(head)
-    input_budget = _summary_input_budget(model, previous)
+    input_budget = _summary_input_budget(summary_model, previous)
     if not head or input_budget <= 0:
         # Nothing to summarise, or no room for even the summary request itself.
         if head:
             logger.warning(
-                "skipping compaction for %s: no room to summarise within its context window", model
+                "skipping compaction for %s: no room to summarise within %s context window",
+                model,
+                summary_model,
             )
         return False
 
-    serialized_head = _fit_to_tokens(model, _serialize_items(head), input_budget)
+    serialized_head = _fit_to_tokens(summary_model, _serialize_items(head), input_budget)
     summary = await _summarize(
-        model,
+        summary_model,
         _build_summary_prompt(serialized_head, previous),
-        _summary_output_tokens(model),
+        _summary_output_tokens(summary_model),
         provider,
     )
     if summary is None:
@@ -395,8 +434,9 @@ async def maybe_compact(
     rewritten = await replace_session_items(session, new_items, expected_len=len(items))
     if rewritten:
         logger.info(
-            "compacted %s: %d items (~%d tok) -> %d items (summary + %d recent)",
+            "compacted %s (via %s): %d items (~%d tok) -> %d items (summary + %d recent)",
             model,
+            summary_model,
             len(items),
             used,
             len(new_items),

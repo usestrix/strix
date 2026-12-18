@@ -157,24 +157,45 @@ async def warm_up_llm() -> None:
         await preflight_model_connection(raw_model, settings=settings)
         logger.info("LLM warm-up succeeded for model %s", (llm.model or "").strip())
 
-        if settings.dedupe.model:
-            from strix.report.dedupe import resolve_dedupe_model
+        from strix.llm.compaction import resolve_compaction_model
+        from strix.report.dedupe import resolve_dedupe_model
 
-            dedupe_model = settings.dedupe.model.strip()
-            raw_model = dedupe_model
-            deduper = resolve_dedupe_model(settings.dedupe, dedupe_model)
-            # A dedicated dedupe model may route to another provider, which must
-            # never receive the main endpoint's headers or body fields; it has
-            # its own DEDUPE_LLM_EXTRA_HEADERS and DEDUPE_LLM_EXTRA_BODY.
-            await preflight_request(
-                deduper,
-                model_name=dedupe_model,
-                extra_headers=settings.dedupe.extra_headers,
-                extra_body=settings.dedupe.extra_body,
-                timeout=llm.preflight_timeout,
-                api_base_setting="DEDUPE_LLM_API_BASE",
+        for role_label, raw_override, extra_headers, extra_body, base_setting in (
+            (
+                "dedupe",
+                settings.dedupe.model,
+                settings.dedupe.extra_headers,
+                settings.dedupe.extra_body,
+                "DEDUPE_LLM_API_BASE",
+            ),
+            (
+                "compaction",
+                settings.context.compaction_model,
+                settings.context.compaction_extra_headers,
+                settings.context.compaction_extra_body,
+                "COMPACTION_LLM_API_BASE",
+            ),
+        ):
+            target_model = (raw_override or "").strip()
+            if not target_model:
+                continue
+            raw_model = target_model
+            client = (
+                resolve_dedupe_model(settings.dedupe, target_model)
+                if role_label == "dedupe"
+                else resolve_compaction_model(settings.context, target_model)
             )
-            logger.info("LLM warm-up succeeded for dedupe model %s", dedupe_model)
+            # Dedicated override models may route to another provider, which must
+            # never receive the main endpoint's headers or body fields.
+            await preflight_request(
+                client,
+                model_name=target_model,
+                extra_headers=extra_headers,
+                extra_body=extra_body,
+                timeout=llm.preflight_timeout,
+                api_base_setting=base_setting,
+            )
+            logger.info("LLM warm-up succeeded for %s model %s", role_label, target_model)
 
     except ModelConnectionError:
         logger.debug("Model route warm-up failed", exc_info=True)
