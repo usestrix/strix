@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from agents.model_settings import ModelSettings
 from openai.types.shared import Reasoning
@@ -354,11 +354,21 @@ def child_initial_input(
     one ``{"role": "user"}`` message keeps providers that require strictly
     alternating roles (e.g. Perplexity, llama.cpp) from rejecting consecutive
     user messages.
+
+    The parent's ``reasoning`` items are left out: they carry provider-encrypted
+    blobs the child cannot read, and serialized as text they can push a new
+    child past its context window before compaction ever runs. Every other
+    item, including the scan's user instructions, is kept.
     """
     parts: list[str] = []
-    if parent_history:
+    inherited: list[Any] = [
+        item
+        for item in parent_history
+        if not (isinstance(item, dict) and cast("dict[str, Any]", item).get("type") == "reasoning")
+    ]
+    if inherited:
         rendered = json.dumps(
-            scrub_images_from_items(parent_history),
+            scrub_images_from_items(inherited),
             ensure_ascii=False,
             default=str,
         )

@@ -57,6 +57,34 @@ def test_child_initial_input_single_message_with_history() -> None:
     assert "Audit the login flow." in content
 
 
+def test_child_initial_input_drops_parent_reasoning_items() -> None:
+    blob = "ENCRYPTED" * 50_000
+    history = [
+        {"role": "user", "content": "Do not make destructive requests."},
+        {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": blob},
+        {
+            "type": "reasoning",
+            "provider_data": {"thinking_blocks": [{"type": "redacted_thinking", "data": blob}]},
+        },
+        {"role": "assistant", "content": "mapped the login endpoints"},
+    ]
+
+    content = child_initial_input(**_child_kwargs(history))[0]["content"]
+
+    assert "ENCRYPTED" not in content
+    assert '"reasoning"' not in content
+    assert "Do not make destructive requests." in content
+    assert "mapped the login endpoints" in content
+
+
+def test_child_initial_input_omits_block_when_only_reasoning_inherited() -> None:
+    history = [{"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "x"}]
+
+    content = child_initial_input(**_child_kwargs(history))[0]["content"]
+
+    assert "Inherited context" not in content
+
+
 @pytest.mark.parametrize(
     "parent_history",
     [[], [{"role": "assistant", "content": "previous work"}]],
