@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agents.sandbox.entries import BaseEntry, LocalDir
+from agents.sandbox.errors import WorkspaceArchiveWriteError
 from agents.sandbox.manifest import Environment, Manifest
 
 from strix.config import load_settings
@@ -52,6 +53,14 @@ _PROTECTED_METADATA_NAMES = (".git", ".agents", ".codex")
 _EXTRA_FILE_ARCHIVE_REL = ".strix-extra-files.tar"
 _EXTRA_FILE_ARCHIVE = f"{_WORKSPACE_ROOT}/{_EXTRA_FILE_ARCHIVE_REL}"
 _EXTRA_FILE_EXTRACT_TIMEOUT_S = 120
+# The image entrypoint re-points the sandbox user at the host uid before it
+# chowns /workspace, and only after a recursive chown of the home directory that
+# takes seconds to tens of seconds on a cold container. The upload waits that
+# fix-up out instead of racing it. The budget matches _EXTRA_FILE_EXTRACT_TIMEOUT_S:
+# a slow host is far more likely than an entrypoint that never finishes.
+_EXTRA_FILE_WRITE_TIMEOUT_S = 120
+_EXTRA_FILE_WRITE_PROBE_TIMEOUT_S = 15
+_EXTRA_FILE_WRITE_RETRY_S = 1.0
 _EXTRA_FILE_MODE = 0o644
 
 
@@ -222,7 +231,7 @@ async def stage_extra_files(session: BaseSandboxSession, archive: bytes) -> None
     ``--no-same-owner`` keeps ownership with the extracting user even where
     the session runs as root, so the agent user can always write the files.
     """
-    await session.write(Path(_EXTRA_FILE_ARCHIVE), io.BytesIO(archive))
+    await _write_extra_file_archive(session, archive)
     result = await session.exec(
         "sh",
         "-c",
@@ -237,6 +246,59 @@ async def stage_extra_files(session: BaseSandboxSession, archive: bytes) -> None
         raise RuntimeError(
             f"unpacking extra files in the sandbox failed (exit {result.exit_code}): {stderr}"
         )
+
+
+async def _write_extra_file_archive(session: BaseSandboxSession, archive: bytes) -> None:
+    """Write the extra-file archive once the sandbox user may write ``/workspace``.
+
+    ``docker-entrypoint.sh`` rewrites ``/etc/passwd`` first and only chowns
+    ``/workspace`` after a recursive chown of the home directory, so between
+    those two steps the session already runs as the host uid while the workspace
+    still belongs to the image uid: a write there fails with
+    ``WorkspaceArchiveWriteError``. Probing writability from inside the session
+    sees the same user and filesystem the upload uses; a write that still loses
+    the race is retried for as long as the fix-up budget lasts.
+    """
+    deadline = time.monotonic() + _EXTRA_FILE_WRITE_TIMEOUT_S
+    while True:
+        await _wait_for_writable_workspace(session, deadline)
+        try:
+            await session.write(Path(_EXTRA_FILE_ARCHIVE), io.BytesIO(archive))
+        except WorkspaceArchiveWriteError as err:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                message = (
+                    f"could not write {_EXTRA_FILE_ARCHIVE} in the sandbox within "
+                    f"{_EXTRA_FILE_WRITE_TIMEOUT_S}s: {err}"
+                )
+                raise RuntimeError(message) from err
+            logger.warning("Sandbox workspace rejected the upload (%s); retrying", err)
+            await asyncio.sleep(min(_EXTRA_FILE_WRITE_RETRY_S, remaining))
+        else:
+            return
+
+
+async def _wait_for_writable_workspace(session: BaseSandboxSession, deadline: float) -> None:
+    while True:
+        probe = await session.exec(
+            "sh",
+            "-c",
+            'test -w "$1"',
+            "sh",
+            _WORKSPACE_ROOT,
+            timeout=_EXTRA_FILE_WRITE_PROBE_TIMEOUT_S,
+        )
+        if probe.ok():
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            stderr = probe.stderr.decode("utf-8", errors="replace").strip()
+            message = (
+                f"{_WORKSPACE_ROOT} stayed not writable for the sandbox user for "
+                f"{_EXTRA_FILE_WRITE_TIMEOUT_S}s (exit {probe.exit_code}): {stderr}"
+            )
+            raise RuntimeError(message)
+        await asyncio.sleep(min(_EXTRA_FILE_WRITE_RETRY_S, remaining))
 
 
 def _metadata_mounts(tree: Path, target: str) -> list[dict[str, Any]]:
