@@ -547,3 +547,34 @@ async def test_maybe_compact_caps_summary_to_agent_window_and_rejects_overflow(
     assert await compaction.maybe_compact(oversized_session, model="anthropic/small-agent") is False
     assert await oversized_session.get_items() == before
     assert 0 < oversized_captured["model_settings"].max_tokens <= 600
+
+
+def test_resolve_compaction_model_propagates_responses_api_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STRIX_COMPACTION_MODEL", "openai/gpt-4.1-mini")
+    monkeypatch.setenv("COMPACTION_LLM_API_BASE", "https://compact.example/v1")
+    monkeypatch.setenv("STRIX_API_TYPE", "responses")
+    loader._cached = None
+    captured_inits: list[dict[str, Any]] = []
+
+    class FakeProvider:
+        def __init__(self, **kwargs: Any) -> None:
+            captured_inits.append(kwargs)
+
+        def get_model(self, model_name: str | None) -> Any:
+            return model_name
+
+    monkeypatch.setattr(compaction, "StrixProvider", FakeProvider)
+    try:
+        loaded = loader.load_settings()
+        compaction.resolve_compaction_model(loaded.context, "openai/gpt-4.1-mini")
+    finally:
+        loader._cached = None
+
+    assert captured_inits == [
+        {
+            "base_url": "https://compact.example/v1",
+            "use_responses": True,
+        }
+    ]

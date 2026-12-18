@@ -18,7 +18,7 @@ from agents.models.interface import ModelProvider, ModelTracing
 from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 
 from strix.config import load_settings
-from strix.config.models import StrixProvider
+from strix.config.models import StrixProvider, resolve_api_type
 from strix.core.inputs import make_override_model_settings
 from strix.core.sessions import replace_session_items, session_write_lock
 from strix.llm.context_budget import context_window, count_tokens, output_limit
@@ -348,6 +348,21 @@ def _compaction_model_settings(model: str, max_tokens: int) -> ModelSettings:
     ).resolve(ModelSettings(max_tokens=max_tokens))
 
 
+def _compaction_use_responses(model_name: str, api_base: str) -> bool | None:
+    """Resolve whether the compaction provider should select the Responses API."""
+    settings = load_settings()
+    llm = getattr(settings, "llm", None)
+    if llm is None:
+        return None
+    api_type = getattr(llm, "api_type", None)
+    if api_type is not None:
+        return bool(api_type == "responses")
+    # Leave custom endpoints without STRIX_API_TYPE on StrixProvider's chat-completions default.
+    if api_base or not hasattr(llm, "api_type"):
+        return None
+    return resolve_api_type(model_name, settings) == "responses"
+
+
 def resolve_compaction_model(
     context: Any,
     model_name: str,
@@ -359,9 +374,15 @@ def resolve_compaction_model(
         return (provider or StrixProvider()).get_model(model_name)
     api_key = (getattr(context, "compaction_api_key", None) or "").strip()
     api_base = (getattr(context, "compaction_api_base", None) or "").strip()
-    if not (api_key or api_base):
-        return StrixProvider().get_model(model_name)
-    return StrixProvider(api_key=api_key or None, base_url=api_base or None).get_model(model_name)
+    kwargs: dict[str, Any] = {}
+    if api_key:
+        kwargs["api_key"] = api_key
+    if api_base:
+        kwargs["base_url"] = api_base
+    use_responses = _compaction_use_responses(model_name, api_base)
+    if use_responses is not None:
+        kwargs["use_responses"] = use_responses
+    return StrixProvider(**kwargs).get_model(model_name)
 
 
 async def _summarize(
