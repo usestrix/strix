@@ -1540,6 +1540,78 @@ def test_integration_disconnect_sends_installation_id_query(
     }
 
 
+def test_connector_hostname_help(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cloud.run_cloud(["connectors", "create", "--help"]) == 0
+    output = " ".join(capsys.readouterr().out.split())
+    for text in (
+        "--hostname",
+        "Tailscale machine name or MagicDNS name",
+        "operator must approve this exact name",
+        "credential limited to creating auth keys",
+        "Strix returns no auth key or deploy commands",
+        "New scans cannot use the hostname after the operator removes approval",
+    ):
+        assert text in output
+
+
+@pytest.mark.parametrize("hostname", [None, "private-net.tailnet.ts.net"])
+def test_connector_create_hostname_body(
+    monkeypatch: pytest.MonkeyPatch, hostname: str | None
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_request(_method: str, _path: str, **kwargs: Any) -> FakeResponse:
+        seen.update(method=_method, path=_path, body=kwargs.get("body"))
+        return FakeResponse(payload={"connector": {"name": "Private network"}})
+
+    monkeypatch.setattr(http, "request", fake_request)
+    args = ["connectors", "create", "--name", "Private network", "--json"]
+    expected = {"name": "Private network"}
+    if hostname:
+        args.extend(["--hostname", hostname])
+        expected["hostname"] = hostname
+    assert cloud.run_cloud(args) == 0
+    assert seen == {"method": "POST", "path": "/connectors", "body": expected}
+
+
+@pytest.mark.parametrize("verb", ["create", "get"])
+@pytest.mark.parametrize("deploy_commands", [False, True])
+def test_connector_human_output(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    verb: str,
+    deploy_commands: bool,
+) -> None:
+    connector = {
+        "id": "connector-1",
+        "name": "Private network",
+        "hostname": None if deploy_commands else "private-net.tailnet.ts.net",
+    }
+    commands = {
+        "docker_command": "docker run connector",
+        "docker_command_powershell": "docker run windows-connector",
+        "kubernetes_manifest": "kind: Deployment",
+    }
+    payload: dict[str, Any] = {"connector": connector}
+    if deploy_commands:
+        payload.update(commands)
+    monkeypatch.setattr(http, "request", lambda *_a, **_kw: FakeResponse(payload=payload))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    args = ["connectors", verb]
+    args.extend(["--name", "Private network"] if verb == "create" else ["connector-1"])
+    assert cloud.run_cloud(args) == 0
+    output = capsys.readouterr().out
+    assert "Private network" in output
+    if deploy_commands:
+        for command in commands.values():
+            assert command in output
+    else:
+        assert "private-net.tailnet.ts.net" in output
+        assert "Docker command" not in output
+        assert "Kubernetes manifest" not in output
+        assert "one-time credentials" not in output
+
+
 def test_connector_command_flag_is_boolean_and_warns_that_it_is_sensitive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
