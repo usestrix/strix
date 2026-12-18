@@ -190,6 +190,12 @@ main scan model.
   compaction model runs on a different endpoint than the main model.
 </ParamField>
 
+<ParamField path="COMPACTION_LLM_API_TYPE" type="string">
+  Optional API path override (`responses` or `chat_completions`) for the
+  compaction model. Useful when a custom `COMPACTION_LLM_API_BASE` endpoint
+  uses the Responses API while `STRIX_API_TYPE` is unset, or vice versa.
+</ParamField>
+
 <ParamField path="COMPACTION_LLM_EXTRA_HEADERS" type="string">
   Optional JSON object of extra HTTP headers sent on compaction summary
   requests, e.g. `{"X-Feature-Key":"value"}`. A dedicated compaction model never

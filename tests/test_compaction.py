@@ -555,6 +555,7 @@ def test_resolve_compaction_model_propagates_responses_api_route(
     monkeypatch.setenv("STRIX_COMPACTION_MODEL", "openai/gpt-4.1-mini")
     monkeypatch.setenv("COMPACTION_LLM_API_BASE", "https://compact.example/v1")
     monkeypatch.setenv("STRIX_API_TYPE", "responses")
+    monkeypatch.delenv("COMPACTION_LLM_API_TYPE", raising=False)
     loader._cached = None
     captured_inits: list[dict[str, Any]] = []
 
@@ -567,14 +568,81 @@ def test_resolve_compaction_model_propagates_responses_api_route(
 
     monkeypatch.setattr(compaction, "StrixProvider", FakeProvider)
     try:
+        # Custom base keeps chat completions default unless COMPACTION_LLM_API_TYPE is set.
         loaded = loader.load_settings()
         compaction.resolve_compaction_model(loaded.context, "openai/gpt-4.1-mini")
+
+        monkeypatch.setenv("COMPACTION_LLM_API_TYPE", "RESPONSES")
+        loader._cached = None
+        loaded_resp = loader.load_settings()
+        compaction.resolve_compaction_model(loaded_resp.context, "openai/gpt-4.1-mini")
+
+        monkeypatch.setenv("COMPACTION_LLM_API_TYPE", "chat_completions")
+        loader._cached = None
+        loaded_chat = loader.load_settings()
+        compaction.resolve_compaction_model(loaded_chat.context, "openai/gpt-4.1-mini")
     finally:
         loader._cached = None
 
     assert captured_inits == [
-        {
-            "base_url": "https://compact.example/v1",
-            "use_responses": True,
-        }
+        {"base_url": "https://compact.example/v1"},
+        {"base_url": "https://compact.example/v1", "use_responses": True},
+        {"base_url": "https://compact.example/v1", "use_responses": False},
     ]
+
+
+@pytest.mark.asyncio
+async def test_maybe_compact_counts_full_tool_results_and_requires_min_summary_room(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    windows = {"anthropic/small-agent": 3_000, "openai/big-compact": 16_000}
+    outputs = {"anthropic/small-agent": 200, "openai/big-compact": 8_000}
+    monkeypatch.setattr(compaction, "count_tokens", lambda _m, t: len(t))
+    monkeypatch.setattr(compaction, "context_window", lambda m: windows[m])
+    monkeypatch.setattr(compaction, "output_limit", lambda m: outputs[m])
+
+    context = ContextSettings(STRIX_COMPACTION_MODEL="openai/big-compact")
+    context.keep_tokens = 2_500
+    context.compact_buffer_tokens = 0
+    context.summary_max_tokens = 4_096
+    context.auto_compact = True
+    settings = SimpleNamespace(
+        context=context,
+        llm=SimpleNamespace(
+            api_key=None, api_base=None, timeout=1, extra_headers=None, extra_body=None
+        ),
+    )
+    monkeypatch.setattr(compaction, "load_settings", lambda: settings)
+
+    # Retained tail has an oversized raw tool_result (> _TOOL_OUTPUT_MAX_CHARS) that overflows
+    # if kept; verify full output length is measured and trimmed out of recent tail.
+    big_tool_items = [
+        *[{"role": "user", "content": "h" * 150} for _ in range(6)],
+        {"type": "function_call", "call_id": "c1", "name": "bash", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "c1", "output": "Z" * 3_200},
+    ]
+    captured: dict[str, Any] = {}
+    _patch_summary(monkeypatch, "COMPACT_SUMMARY", captured)
+    session = FakeSession(big_tool_items)
+    assert (
+        await compaction.maybe_compact(session, model="anthropic/small-agent", force=True) is True
+    )
+    final_items = await session.get_items()
+    assert len(final_items) == 1
+
+    # Skip compaction instead of wiping history when remaining room is below minimum floor.
+    tiny_captured: dict[str, Any] = {}
+    _patch_summary(monkeypatch, "S", tiny_captured)
+    small_session = FakeSession([{"role": "user", "content": "h" * 200} for _ in range(8)])
+    before = await small_session.get_items()
+    assert (
+        await compaction.maybe_compact(
+            small_session,
+            model="anthropic/small-agent",
+            instructions="I" * 2_720,
+            force=True,
+        )
+        is False
+    )
+    assert not tiny_captured
+    assert await small_session.get_items() == before

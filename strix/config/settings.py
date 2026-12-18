@@ -206,6 +206,10 @@ class ContextSettings(BaseSettings):
         default=None,
         alias="COMPACTION_LLM_API_BASE",
     )
+    compaction_api_type: ApiType | None = Field(
+        default=None,
+        alias="COMPACTION_LLM_API_TYPE",
+    )
     compaction_extra_headers: dict[str, str] | None = Field(
         default=None,
         alias="COMPACTION_LLM_EXTRA_HEADERS",
@@ -229,7 +233,7 @@ class ContextSettings(BaseSettings):
         default=50 * 1024, ge=1024, alias="STRIX_TOOL_OUTPUT_MAX_BYTES"
     )
 
-    @field_validator("compaction_reasoning_effort", mode="before")
+    @field_validator("compaction_api_type", "compaction_reasoning_effort", mode="before")
     @classmethod
     def _normalize_case(cls, value: object) -> object:
         return _lowercase(value)

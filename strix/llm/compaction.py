@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 _CHECKPOINT_TAG = "<conversation-checkpoint>"
 _TOOL_OUTPUT_MAX_CHARS = 2_000
 _MIN_ITEMS_TO_COMPACT = 6
+_MIN_SUMMARY_OUTPUT_TOKENS = 128
 _HEAD_TRUNCATED_MARKER = "\n\n[... older conversation omitted to fit the summary request ...]\n\n"
 
 
@@ -161,22 +162,24 @@ def _content_text(content: Any) -> str:
     return ""
 
 
-def _truncate(text: str, limit: int) -> str:
-    return text if len(text) <= limit else f"{text[:limit]}\n[truncated]"
+def _truncate(text: str, limit: int | None) -> str:
+    if limit is None or len(text) <= limit:
+        return text
+    return f"{text[:limit]}\n[truncated]"
 
 
-def _serialize_item(item: Any) -> str:
+def _serialize_item(item: Any, *, max_tool_chars: int | None = _TOOL_OUTPUT_MAX_CHARS) -> str:
     if not isinstance(item, dict):
         return str(item)
     item_type = item.get("type")
     role = item.get("role")
     if item_type == "function_call":
-        args = _truncate(str(item.get("arguments", "")), _TOOL_OUTPUT_MAX_CHARS)
+        args = _truncate(str(item.get("arguments", "")), max_tool_chars)
         return f"[tool_call {item.get('name', '?')}] {args}"
     if item_type == "function_call_output":
         output = item.get("output")
         text = output if isinstance(output, str) else _content_text(output)
-        return f"[tool_result] {_truncate(text, _TOOL_OUTPUT_MAX_CHARS)}"
+        return f"[tool_result] {_truncate(text, max_tool_chars)}"
     if item_type == "reasoning":
         return ""
     if role or item_type == "message":
@@ -184,8 +187,12 @@ def _serialize_item(item: Any) -> str:
     return ""
 
 
-def _serialize_items(items: list[Any]) -> str:
-    return "\n".join(s for s in (_serialize_item(item) for item in items) if s)
+def _serialize_items(
+    items: list[Any], *, max_tool_chars: int | None = _TOOL_OUTPUT_MAX_CHARS
+) -> str:
+    return "\n".join(
+        s for s in (_serialize_item(item, max_tool_chars=max_tool_chars) for item in items) if s
+    )
 
 
 def _is_tool_call(item: Any) -> bool:
@@ -252,9 +259,17 @@ def _summary_output_tokens(model: str) -> int:
     return min(load_settings().context.summary_max_tokens, output_limit(model))
 
 
-def _turn_tokens(model: str, instructions: str, tools_text: str, items: list[Any]) -> int:
+def _turn_tokens(
+    model: str,
+    instructions: str,
+    tools_text: str,
+    items: list[Any],
+    *,
+    max_tool_chars: int | None = _TOOL_OUTPUT_MAX_CHARS,
+) -> int:
     """Count total tokens sent for a turn with the given session items."""
-    return count_tokens(model, "\n".join((instructions, tools_text, _serialize_items(items))))
+    serialized = _serialize_items(items, max_tool_chars=max_tool_chars)
+    return count_tokens(model, f"{instructions}\n{tools_text}\n{serialized}")
 
 
 def _agent_summary_room(
@@ -266,10 +281,44 @@ def _agent_summary_room(
     reserve: int,
 ) -> int:
     """Summary token headroom remaining inside the agent model's context window."""
-    base_used = _turn_tokens(model, instructions, tools_text, [_checkpoint_item(""), *recent])
+    # Measure full retained items (no 2,000-char tool cap) to match real turn size.
+    base_used = _turn_tokens(
+        model,
+        instructions,
+        tools_text,
+        [_checkpoint_item(""), *recent],
+        max_tool_chars=None,
+    )
     # Preserve the agent's next-reply reserve when kept turns still leave room for it.
     room = window - reserve - base_used
     return room if room > 0 else window - base_used
+
+
+def _fit_recent_for_room(
+    model: str,
+    instructions: str,
+    tools_text: str,
+    items: list[Any],
+    split: int,
+    window: int,
+    reserve: int,
+    min_room: int,
+) -> tuple[int, int]:
+    """Trim retained recent turns at safe tool boundaries until ``min_room`` fits."""
+    room = _agent_summary_room(model, instructions, tools_text, items[split:], window, reserve)
+    if room >= min_room:
+        return split, room
+    open_calls = _open_calls_at(items)
+    for candidate in range(split + 1, len(items) + 1):
+        if open_calls[candidate] != 0:
+            continue
+        candidate_room = _agent_summary_room(
+            model, instructions, tools_text, items[candidate:], window, reserve
+        )
+        if candidate_room >= min_room:
+            return candidate, candidate_room
+        room = max(room, candidate_room)
+    return split, room
 
 
 def _summary_input_budget(model: str, previous: str | None) -> int:
@@ -348,8 +397,15 @@ def _compaction_model_settings(model: str, max_tokens: int) -> ModelSettings:
     ).resolve(ModelSettings(max_tokens=max_tokens))
 
 
-def _compaction_use_responses(model_name: str, api_base: str) -> bool | None:
+def _compaction_use_responses(context: Any, model_name: str, api_base: str) -> bool | None:
     """Resolve whether the compaction provider should select the Responses API."""
+    override_type = getattr(context, "compaction_api_type", None)
+    if override_type is not None:
+        return bool(override_type == "responses")
+    # Leave custom endpoints on StrixProvider's chat-completions default unless
+    # COMPACTION_LLM_API_TYPE explicitly opts into Responses.
+    if api_base:
+        return None
     settings = load_settings()
     llm = getattr(settings, "llm", None)
     if llm is None:
@@ -357,8 +413,7 @@ def _compaction_use_responses(model_name: str, api_base: str) -> bool | None:
     api_type = getattr(llm, "api_type", None)
     if api_type is not None:
         return bool(api_type == "responses")
-    # Leave custom endpoints without STRIX_API_TYPE on StrixProvider's chat-completions default.
-    if api_base or not hasattr(llm, "api_type"):
+    if not hasattr(llm, "api_type"):
         return None
     return resolve_api_type(model_name, settings) == "responses"
 
@@ -379,7 +434,7 @@ def resolve_compaction_model(
         kwargs["api_key"] = api_key
     if api_base:
         kwargs["base_url"] = api_base
-    use_responses = _compaction_use_responses(model_name, api_base)
+    use_responses = _compaction_use_responses(context, model_name, api_base)
     if use_responses is not None:
         kwargs["use_responses"] = use_responses
     return StrixProvider(**kwargs).get_model(model_name)
@@ -447,13 +502,22 @@ async def maybe_compact(
         return False
 
     split = _select_split(model, items, context.keep_tokens)
-    head, recent = items[:split], items[split:]
     summary_model = _configured_compaction_model(context) or model
+    summary_output = _summary_output_tokens(summary_model)
+    min_summary = min(summary_output, _MIN_SUMMARY_OUTPUT_TOKENS) if summary_model != model else 0
+    if min_summary > 0:
+        split, agent_room = _fit_recent_for_room(
+            model, instructions, tools_text, items, split, window, reserve, min_summary
+        )
+    else:
+        agent_room = _agent_summary_room(
+            model, instructions, tools_text, items[split:], window, reserve
+        )
+    head, recent = items[:split], items[split:]
     previous = _previous_summary(head)
-    agent_room = _agent_summary_room(model, instructions, tools_text, recent, window, reserve)
     input_budget = _summary_input_budget(summary_model, previous)
-    if not head or input_budget <= 0 or agent_room <= 0:
-        # Nothing to summarise, or no room for even the summary request / checkpoint.
+    if not head or input_budget <= 0 or agent_room <= 0 or agent_room < min_summary:
+        # Nothing to summarise, or insufficient room for a meaningful checkpoint.
         if head:
             logger.warning(
                 "skipping compaction for %s: no room to summarise within %s/%s context windows",
@@ -463,7 +527,6 @@ async def maybe_compact(
             )
         return False
 
-    summary_output = _summary_output_tokens(summary_model)
     if summary_model != model:
         summary_output = min(summary_output, agent_room)
 
@@ -476,7 +539,9 @@ async def maybe_compact(
     )
     new_items = [_checkpoint_item(summary), *recent] if summary is not None else None
     if new_items is not None:
-        rewritten_used = _turn_tokens(model, instructions, tools_text, new_items)
+        rewritten_used = _turn_tokens(
+            model, instructions, tools_text, new_items, max_tool_chars=None
+        )
         if rewritten_used > window:
             logger.warning(
                 "skipping compaction for %s: rewritten session (%d tok) exceeds window (%d)",
