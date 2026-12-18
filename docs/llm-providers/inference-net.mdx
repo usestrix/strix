@@ -1,0 +1,51 @@
+---
+title: "Inference.net"
+description: "Configure Strix with Inference.net models"
+---
+
+[Inference.net](https://inference.net) serves open-weight models through an OpenAI-compatible API, including `kimi-k3.1-pro-cyber` (1M context, open access, tools, vision, reasoning, and zero data retention) for authorized security testing.
+
+## Setup
+
+```bash
+export STRIX_LLM="openai/kimi-k3.1-pro-cyber"
+export LLM_API_KEY="your-inference-net-api-key"
+export LLM_API_BASE="https://api.inference.net/v1"
+```
+
+For US-only data residency on eligible Inference.net-hosted models carrying the `US` badge in the model catalog, use `https://us.api.inference.net/v1`.
+
+### Budget and Cost Tracking
+
+Because custom `LLM_API_BASE` model IDs may not exist in LiteLLM's built-in price map, you can set per-million-token overrides so `--max-budget` and scan reports reflect exact token cost (for example, `kimi-k3.1-pro-cyber` at `$2.00` input, `$0.20` cached input, `$10.00` output per 1M tokens):
+
+```bash
+export STRIX_LLM_INPUT_COST_PER_MTOK=2.00
+export STRIX_LLM_CACHED_INPUT_COST_PER_MTOK=0.20
+export STRIX_LLM_OUTPUT_COST_PER_MTOK=10.00
+```
+
+## Available Models
+
+| Model | Configuration | Notes |
+|-------|---------------|-------|
+| Kimi K3.1 Pro Cyber | `openai/kimi-k3.1-pro-cyber` | 1M context, open access, tools, vision, reasoning, ZDR |
+| DeepSeek V4.1 Flash Cyber | `openai/deepseek-v4.1-flash-1017-cyber` | 1M context, tools, vision (requires Privileged Model Access) |
+| Kimi K3.1 Pro | `openai/moonshotai/kimi-k3.1-pro` | 1M context, tools, vision, reasoning |
+| DeepSeek V4.1 Flash | `openai/deepseek-v4.1-flash-1017` | 1M context, tools, vision |
+| GLM-5.3 | `openai/glm-5.3` | Tools and reasoning |
+
+Check live model IDs and current pricing at [inference.net/models](https://inference.net/models) or via `GET https://api.inference.net/v1/models`.
+
+## Get API Key
+
+1. Sign up at [inference.net](https://inference.net)
+2. Create an API key in the dashboard
+3. Export it as `LLM_API_KEY`
+
+## Benefits
+
+- **Open-access cyber model**: `kimi-k3.1-pro-cyber` is available immediately with 1M context, tool calling, vision, reasoning, and zero data retention
+- **OpenAI-compatible**: Works directly via `LLM_API_BASE` with standard `openai/<model-id>` names
+- **Prompt caching**: Reduced pricing on cached input tokens for multi-step agent loops
+- **Regional option**: US-only routing via `https://us.api.inference.net/v1` for eligible US-hosted models
