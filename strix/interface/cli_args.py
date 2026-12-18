@@ -16,6 +16,7 @@ from strix.interface.update_check import self_update
 from strix.interface.utils import (
     check_mountable_dir,
     collect_local_sources,
+    is_run_clone_path,
     resolve_workspace_files,
     validate_config_file,
 )
@@ -534,11 +535,20 @@ def load_resume_state(args: argparse.Namespace) -> None:
         cloned = details.get("cloned_repo_path")
         if not cloned:
             continue
-        if not Path(cloned).expanduser().exists():
+        cloned_path = Path(cloned).expanduser()
+        if not cloned_path.exists():
             raise ResumeError(
                 f"--resume {args.resume}: cloned repo at {cloned} is missing. "
                 f"It was deleted between runs. Pick a fresh --run-name to "
                 f"re-clone, or restore the directory before resuming."
+            )
+        # A sandbox may have rewritten run.json; a real clone only lives in the
+        # run's own clone directory.
+        if not is_run_clone_path(cloned_path, args.resume):
+            raise ResumeError(
+                f"--resume {args.resume}: refusing to mount {cloned} — it is "
+                f"not in this run's clone directory. The run record may have "
+                f"been tampered with; start a fresh run."
             )
 
     if args.instruction is None:
@@ -550,8 +560,7 @@ def load_resume_state(args: argparse.Namespace) -> None:
         args.user_instruction = state.get("user_instruction") or None
     args.local_sources = collect_local_sources(args.targets_info)
     # Remount the workspace the run was started with. The user already confirmed
-    # this directory, so the target mount guard does not apply to it; it only has
-    # to still be there.
+    # this directory, so the target mount guard does not apply to it.
     args.workspace_mount = workspace_mount
 
     # Replace the workspace files the run started with, unless this resume names
@@ -571,10 +580,19 @@ def load_resume_state(args: argparse.Namespace) -> None:
         except ValueError as error:
             raise ResumeError(f"--resume {args.resume}: invalid workspace file: {error}") from error
     if workspace_mount:
-        if not Path(workspace_mount).expanduser().is_dir():
+        mount_path = Path(workspace_mount).expanduser()
+        if not mount_path.is_dir():
             raise ResumeError(
                 f"--resume {args.resume}: the working directory {workspace_mount} "
                 f"is missing. Restore it before resuming, or start a fresh run."
+            )
+        # A run only ever mounts the directory it was started in, which is
+        # also where its record lives, so anything else is not what was confirmed.
+        if mount_path.resolve() != Path.cwd().resolve():
+            raise ResumeError(
+                f"--resume {args.resume}: refusing to mount {workspace_mount} — "
+                f"it is not the directory this run was started in. The run record "
+                f"may have been tampered with; start a fresh run."
             )
         attach_workspace_mount(args)
     if state.get("diff_scope"):
