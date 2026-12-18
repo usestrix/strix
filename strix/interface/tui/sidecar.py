@@ -36,10 +36,6 @@ def tui_executable() -> str:
     return "strix-tui.exe" if os.name == "nt" else "strix-tui"
 
 
-def project_root() -> Path:
-    return Path(__file__).resolve().parents[3]
-
-
 def tui_source_dir() -> Path:
     return Path(__file__).resolve().parent
 
