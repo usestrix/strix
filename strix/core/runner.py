@@ -183,17 +183,11 @@ def _compose_root_instructions_override(
     root_instructions_override: str | None,
     *,
     skills: list[str],
-    scan_mode: str,
-    is_whitebox: bool,
-    is_diff_scoped: bool,
-    interactive: bool,
-    parallel_tool_calls: bool,
     system_prompt_context: dict[str, Any],
     supports_images: bool,
     report_tool: str,
-    coverage_tools: bool,
-    proxy_tools: bool,
     replace_scan_prompt: bool = False,
+    **prompt_options: Any,
 ) -> str | None:
     if root_instructions_override is None:
         return None
@@ -202,18 +196,12 @@ def _compose_root_instructions_override(
 
     base_instructions = render_system_prompt(
         skills=skills,
-        scan_mode=scan_mode,
-        is_whitebox=is_whitebox,
         is_root=True,
-        is_diff_scoped=is_diff_scoped,
-        interactive=interactive,
-        parallel_tool_calls=parallel_tool_calls,
         system_prompt_context=system_prompt_context,
         include_scope=False,
         supports_images=supports_images,
         report_tool=report_tool,
-        coverage_tools=coverage_tools,
-        proxy_tools=proxy_tools,
+        **prompt_options,
     )
     return (
         f"{base_instructions}\n\n"
@@ -491,6 +479,16 @@ async def run_strix_scan(
         is_diff_scoped = bool(isinstance(diff_scope, dict) and diff_scope.get("active"))
         skills = list(scan_config.get("skills") or [])
         root_task = build_root_task(scan_config)
+        # Shared by the root agent and every sub-agent.
+        prompt_options: dict[str, Any] = {
+            "scan_mode": scan_mode,
+            "is_whitebox": is_whitebox,
+            "is_diff_scoped": is_diff_scoped,
+            "interactive": interactive,
+            "parallel_tool_calls": settings.llm.parallel_tool_calls,
+            "coverage_tools": coverage_tools,
+            "proxy_tools": proxy,
+        }
         model_settings_for = functools.partial(
             make_model_settings,
             settings.llm.reasoning_effort,
@@ -596,28 +594,17 @@ async def run_strix_scan(
         root_instructions = _compose_root_instructions_override(
             root_instructions_override,
             skills=skills,
-            scan_mode=scan_mode,
-            is_whitebox=is_whitebox,
-            is_diff_scoped=is_diff_scoped,
-            interactive=interactive,
-            parallel_tool_calls=settings.llm.parallel_tool_calls,
             system_prompt_context=root_context,
             supports_images=supports_images,
             report_tool=report_tool.name,
-            coverage_tools=coverage_tools,
-            proxy_tools=proxy,
             replace_scan_prompt=replace_root_scan_prompt,
+            **prompt_options,
         )
 
         root_agent = build_strix_agent(
             name="Root Agent",
             skills=skills,
             is_root=True,
-            scan_mode=scan_mode,
-            is_whitebox=is_whitebox,
-            is_diff_scoped=is_diff_scoped,
-            interactive=interactive,
-            parallel_tool_calls=settings.llm.parallel_tool_calls,
             chat_completions_tools=chat_completions_tools,
             strict_tool_schemas=strict_tool_schemas,
             system_prompt_context=root_context,
@@ -625,10 +612,9 @@ async def run_strix_scan(
             supports_images=supports_images,
             finish_tool=root_finish_tool,
             report_tool=report_tool,
-            coverage_tools=coverage_tools,
-            proxy_tools=proxy,
             select_tools=select_tools,
             effort_levels=effort_levels,
+            **prompt_options,
         )
 
         if not is_resume:
@@ -642,18 +628,12 @@ async def run_strix_scan(
 
         child_factory_for = functools.partial(
             make_child_factory,
-            scan_mode=scan_mode,
-            is_whitebox=is_whitebox,
-            is_diff_scoped=is_diff_scoped,
-            interactive=interactive,
-            parallel_tool_calls=settings.llm.parallel_tool_calls,
             system_prompt_context=scope_context,
             report_tool=report_tool,
-            coverage_tools=coverage_tools,
-            proxy_tools=proxy,
             select_tools=select_tools,
             # A sub-agent picks an effort for each of its own sub-agents too.
             effort_levels=effort_levels,
+            **prompt_options,
         )
         child_agent_builder = child_factory_for(
             chat_completions_tools=chat_completions_tools,
