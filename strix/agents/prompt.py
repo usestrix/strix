@@ -7,6 +7,7 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from strix.i18n import get_language_directive
 from strix.skills import get_available_skills, load_skills, skill_search_dirs
 from strix.utils.resource_paths import get_strix_resource_path
 
@@ -91,73 +92,73 @@ def render_system_prompt(
     coverage_tools: bool = True,
     proxy_tools: bool = True,
 ) -> str:
-    """Render the system prompt. Returns empty string on template failure.
+    """Render a nonempty system prompt, propagating rendering errors.
 
     The per-run scope (targets, MCP connections) goes last so the rest of the
     prompt is an identical prefix across runs and can be served from cache.
     """
-    try:
-        prompt_dir = get_strix_resource_path("agents", _PROMPT_DIRNAME)
-        loader_dirs = [prompt_dir, *skill_search_dirs()]
-        env = Environment(
-            loader=FileSystemLoader(loader_dirs),
-            autoescape=select_autoescape(
-                enabled_extensions=(),
-                default_for_string=False,
-            ),
-        )
+    prompt_dir = get_strix_resource_path("agents", _PROMPT_DIRNAME)
+    loader_dirs = [prompt_dir, *skill_search_dirs()]
+    env = Environment(
+        loader=FileSystemLoader(loader_dirs),
+        autoescape=select_autoescape(
+            enabled_extensions=(),
+            default_for_string=False,
+        ),
+    )
 
-        shared = {
-            name.split("/")[-1]
-            for name in _resolve_skills(
-                requested=None,
-                scan_mode=scan_mode,
-                is_whitebox=is_whitebox,
-                is_root=is_root,
-                is_diff_scoped=is_diff_scoped,
-            )
-        }
-        skills_to_load = _resolve_skills(
-            requested=skills,
+    shared = {
+        name.split("/")[-1]
+        for name in _resolve_skills(
+            requested=None,
             scan_mode=scan_mode,
             is_whitebox=is_whitebox,
             is_root=is_root,
             is_diff_scoped=is_diff_scoped,
         )
-        skill_content = load_skills(
-            skills_to_load, supports_images=supports_images, coverage_tools=coverage_tools
-        )
-        env.globals["get_skill"] = lambda name: skill_content.get(name, "")
+    }
+    skills_to_load = _resolve_skills(
+        requested=skills,
+        scan_mode=scan_mode,
+        is_whitebox=is_whitebox,
+        is_root=is_root,
+        is_diff_scoped=is_diff_scoped,
+    )
+    skill_content = load_skills(
+        skills_to_load, supports_images=supports_images, coverage_tools=coverage_tools
+    )
+    # Skill filenames must not become keys in the application-owned context.
+    env.globals["get_skill"] = lambda name: skill_content.get(name, "")
 
-        # Skills every agent of this kind loads come first, so siblings share them
-        # as a cached prefix; the ones the caller asked for vary and go after.
-        rendered = env.get_template("system_prompt.jinja").render(
-            shared_skill_names=[name for name in skill_content if name in shared],
-            requested_skill_names=[name for name in skill_content if name not in shared],
-            available_skills=get_available_skills(),
-            interactive=interactive,
-            parallel_tool_calls=parallel_tool_calls,
-            is_root=is_root,
-            system_prompt_context=system_prompt_context or {},
-            include_scope=include_scope,
-            report_tool=report_tool,
-            coverage_tools=coverage_tools,
-            proxy_tools=proxy_tools,
-            **skill_content,
-        )
-    except Exception:
-        logger.exception("render_system_prompt failed; returning empty prompt")
-        return ""
-    else:
-        logger.debug(
-            "render_system_prompt: scan_mode=%s root=%s whitebox=%s skills=%d prompt_len=%d",
-            scan_mode,
-            is_root,
-            is_whitebox,
-            len(skill_content),
-            len(rendered),
-        )
-        return str(rendered)
+    # Skills every agent of this kind loads come first, so siblings share them
+    # as a cached prefix; the ones the caller asked for vary and go after.
+    template_context = {
+        "shared_skill_names": [name for name in skill_content if name in shared],
+        "requested_skill_names": [name for name in skill_content if name not in shared],
+        "available_skills": get_available_skills(),
+        "interactive": interactive,
+        "parallel_tool_calls": parallel_tool_calls,
+        "is_root": is_root,
+        "system_prompt_context": system_prompt_context or {},
+        "include_scope": include_scope,
+        "report_tool": report_tool,
+        "coverage_tools": coverage_tools,
+        "proxy_tools": proxy_tools,
+        "language_directive": get_language_directive(),
+    }
+    rendered = env.get_template("system_prompt.jinja").render(template_context)
+    if not rendered.strip():
+        raise ValueError("Rendered system prompt is empty")
+
+    logger.debug(
+        "render_system_prompt: scan_mode=%s root=%s whitebox=%s skills=%d prompt_len=%d",
+        scan_mode,
+        is_root,
+        is_whitebox,
+        len(skill_content),
+        len(rendered),
+    )
+    return str(rendered)
 
 
 def render_scope_prompt(system_prompt_context: dict[str, Any] | None) -> str:
