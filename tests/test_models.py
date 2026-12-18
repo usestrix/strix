@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import tomllib
+from pathlib import Path
+
 import litellm
 import pytest
 from agents.extensions.models.litellm_model import LitellmModel
@@ -9,6 +13,10 @@ from agents.model_settings import ModelSettings
 from agents.models import _openai_shared
 from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
 from agents.models.openai_responses import OpenAIResponsesModel
+from litellm.types.utils import LlmProviders
+from litellm.utils import ProviderConfigManager
+from packaging.requirements import Requirement
+from packaging.version import Version
 
 from strix.config import models
 from strix.config.models import (
@@ -254,3 +262,53 @@ def test_image_support_follows_the_catalog(monkeypatch: pytest.MonkeyPatch) -> N
     assert model_supports_images("acme-text") is False
     assert model_supports_images("litellm/openai/acme-vision") is True
     assert model_supports_images("acme-unknown-model") is True
+
+
+def test_ollama_stream_keeps_parallel_tool_calls_separate() -> None:
+    """LiteLLM < 1.111.0 gave every streamed Ollama tool call ``index=0``, so
+    parallel calls merged into one call with concatenated, invalid JSON."""
+    config = ProviderConfigManager.get_provider_chat_config(
+        model="llama3", provider=LlmProviders.OLLAMA_CHAT
+    )
+    assert config is not None
+    handler = config.get_model_response_iterator(streaming_response=iter([]), sync_stream=True)
+
+    calls: dict[int, dict[str, str]] = {}
+    for name, args in [("list_files", {"path": "/"}), ("exec_command", {"cmd": "id"})]:
+        chunk = {
+            "model": "llama3",
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"function": {"name": name, "arguments": args}}],
+            },
+            "done": False,
+        }
+        for tc in handler.chunk_parser(chunk).choices[0].delta.tool_calls or []:
+            call = calls.setdefault(tc.index, {"name": "", "arguments": ""})
+            call["name"] = tc.function.name or call["name"]
+            call["arguments"] += tc.function.arguments or ""
+
+    assert sorted(calls) == [0, 1]
+    assert calls[0]["name"] == "list_files"
+    assert json.loads(calls[0]["arguments"]) == {"path": "/"}
+    assert calls[1]["name"] == "exec_command"
+    assert json.loads(calls[1]["arguments"]) == {"cmd": "id"}
+
+
+def test_pyproject_enforces_litellm_minimum_version() -> None:
+    pyproject = tomllib.loads(
+        (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    project = pyproject["project"]
+    assert isinstance(project, dict)
+    litellm_reqs = [
+        Requirement(dep)
+        for dep in project["dependencies"]
+        if Requirement(dep).name.lower() == "litellm"
+    ]
+    assert len(litellm_reqs) == 1
+    spec = litellm_reqs[0].specifier
+    assert not spec.contains("1.101.0")
+    assert not spec.contains("1.110.99")
+    assert any(s.operator == ">=" and Version(s.version) >= Version("1.111.0") for s in spec)
