@@ -365,3 +365,61 @@ def test_different_repositories_on_one_host_stay_separate(tmp_path: Path) -> Non
     _git(second, "remote", "add", "origin", "git@github.com:acme/payments.git")
 
     assert _get_impl(str(second))["found"] is False
+
+
+def test_direct_ssh_and_git_remote_urls_match_checkout(tmp_path: Path) -> None:
+    """Calling the tool with an scp-style, ssh://, or git:// remote converges with the checkout."""
+    repo = _make_repo(tmp_path)
+    _git(repo, "remote", "add", "origin", "https://github.com/acme/billing.git")
+    _save_impl(str(repo), _MODEL, "root")
+
+    for remote in (
+        "git@github.com:acme/billing.git",
+        "git@github.com:acme/billing",
+        "github.com:acme/billing.git",
+        "github.com:acme/billing",
+        "ssh://git@github.com/acme/billing.git",
+        "git://github.com/acme/billing.git",
+        "git+ssh://git@github.com/acme/billing.git",
+    ):
+        assert _get_impl(remote)["found"] is True, remote
+
+    assert _get_impl("git@github.com:acme/payments.git")["found"] is False
+
+    # Userless single-label host ending in .git also converges with its checkout origin.
+    internal = _make_repo(tmp_path, "internal")
+    _git(internal, "remote", "add", "origin", "gitserver:acme/billing.git")
+    _save_impl(str(internal), _MODEL, "root")
+    assert _get_impl("gitserver:acme/billing.git")["found"] is True
+
+
+def test_colon_scoped_and_malformed_targets_do_not_crash() -> None:
+    """Named scopes containing colons and malformed URLs fall back cleanly without ValueError."""
+    for target in (
+        "my-service:staging",
+        "http://[::1",
+        "https://example.com:99999/api",
+    ):
+        assert _save_impl(target, _BLACKBOX_MODEL, "recon")["success"] is True, target
+        assert _get_impl(target)["found"] is True, target
+
+    # A colon-scoped scan target alongside a web target must not break host snapping.
+    scan_targets = ["https://app.example.com", "my-service:staging"]
+    _save_impl("https://app.example.com", _BLACKBOX_MODEL, "root", scan_targets)
+    assert _get_impl("https://app.example.com/admin/login", scan_targets)["found"] is True
+
+    # Explicit numeric ports (including .git) stay distinct from scp git syntax.
+    for explicit_port in ("user@app.example.com:8443/api", "user@app.example.com:8443/api.git"):
+        threat_model_tools._MODELS.clear()
+        _save_impl(explicit_port, _BLACKBOX_MODEL, "recon")
+        assert _get_impl("https://app.example.com:8443/api")["found"] is True, explicit_port
+        assert _get_impl("https://app.example.com/8443/api")["found"] is False, explicit_port
+
+
+def test_scp_remote_in_scan_targets_prevents_cross_repo_host_snapping() -> None:
+    """Two repositories on the same host stay separate even when one scan target uses scp syntax."""
+    scan_targets = ["https://github.com/acme/billing", "git@github.com:acme/payments.git"]
+    _save_impl("https://github.com/acme/billing", _MODEL, "root", scan_targets)
+
+    assert _get_impl("https://github.com/acme/payments/issues", scan_targets)["found"] is False
+    assert _get_impl("https://github.com/acme/billing", scan_targets)["found"] is True
