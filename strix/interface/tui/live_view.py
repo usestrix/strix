@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -495,12 +496,27 @@ def _parse_json_object(value: Any) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _parse_finite_float(raw: str) -> float:
+    parsed = float(raw)
+    if not math.isfinite(parsed):
+        raise ValueError(f"Non-finite JSON float: {raw}")
+    return parsed
+
+
+def _reject_non_finite_constant(raw: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant: {raw}")
+
+
 def _parse_json_value(value: Any) -> Any:
     if not isinstance(value, str):
         return value
     try:
-        return json.loads(value)
-    except json.JSONDecodeError:
+        return json.loads(
+            value,
+            parse_float=_parse_finite_float,
+            parse_constant=_reject_non_finite_constant,
+        )
+    except (json.JSONDecodeError, ValueError):
         return value
 
 
