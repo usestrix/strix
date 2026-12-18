@@ -81,9 +81,14 @@ def get_upgrade_command(method: str | None = None) -> str:
 def _parse_version(value: str) -> tuple[int, ...] | None:
     parts = value.strip().lstrip("v").split(".")
     try:
-        return tuple(int(part) for part in parts)
+        parsed = tuple(int(part) for part in parts)
     except ValueError:
         return None
+    # Release tags and installed package versions may pad with trailing zeros
+    # (``1.9`` vs ``1.9.0``); treat those as the same version.
+    while len(parsed) > 1 and parsed[-1] == 0:
+        parsed = parsed[:-1]
+    return parsed
 
 
 def _is_newer(latest: str, current: str) -> bool:
