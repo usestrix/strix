@@ -371,3 +371,17 @@ def test_calibration_metadata_survives_into_result_properties(tmp_path: Path) ->
     assert strix["confidence_rationale"] == "Reproduced once out of three attempts."
     assert strix["severity_change_conditions"] == "Critical if the WAF rule is removed."
     assert strix["fix_verification"] == "Not retested."
+
+
+def test_rule_severity_takes_max_across_findings_sharing_a_cwe(tmp_path: Path) -> None:
+    # GitHub code-scanning ranks alerts by the rule's security-severity,
+    # so a critical finding must not be masked by a low finding with the
+    # same CWE filed first, and the rule must not depend on filing order.
+    low = _finding(id="vuln-0001", severity="low", cvss=3.1)
+    critical = _finding(id="vuln-0002", severity="critical", cvss=9.8)
+    for findings in ([low, critical], [critical, low]):
+        write_sarif(tmp_path, findings)
+        rules = _read(tmp_path)["runs"][0]["tool"]["driver"]["rules"]
+        assert len(rules) == 1
+        assert rules[0]["properties"]["security-severity"] == "9.8"
+        assert rules[0]["defaultConfiguration"]["level"] == "error"
