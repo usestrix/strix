@@ -24,7 +24,10 @@ Design notes:
     distinguish CRITICAL vs HIGH.
   * GitHub code-scanning uses ``rule.properties['security-severity']``
     (a 0.0-10.0 string) to rank alerts. We populate it from CVSS when
-    available, otherwise from a conservative label -> score map.
+    available, otherwise from a conservative label -> score map. When
+    several findings share one rule, the rule takes the highest
+    severity among them so a later critical finding is never masked by
+    an earlier low one with the same CWE.
   * File locations must be repo-relative POSIX paths. Paths that look
     like URIs, absolute paths, or traversal patterns are rejected rather
     than emitted as invalid code-scanning alerts.
@@ -98,6 +101,10 @@ _SEVERITY_TO_SCORE = {
     "info": "1.0",
     "informational": "1.0",
 }
+
+# Ordering of SARIF levels, for taking the max across findings that
+# share one rule (see ``_upgrade_rule_severity``).
+_LEVEL_RANK = {"none": 0, "note": 1, "warning": 2, "error": 3}
 
 
 # CWE → STRIDE-leg mapping for SARIF rule tagging. Each finding's rule gets one
@@ -247,6 +254,8 @@ def build_sarif_report(
         if rule_id not in rules_by_id:
             rule_index_by_id[rule_id] = len(rules_by_id)
             rules_by_id[rule_id] = _build_rule(rule_id, report)
+        else:
+            _upgrade_rule_severity(rules_by_id[rule_id], report)
         results.append(
             _build_result(
                 rule_id,
@@ -454,6 +463,34 @@ def _build_rule(rule_id: str, report: dict[str, Any]) -> dict[str, Any]:
         rule["helpUri"] = help_uri
 
     return rule
+
+
+def _upgrade_rule_severity(rule: dict[str, Any], report: dict[str, Any]) -> None:
+    """Raise a shared rule's severity to cover a later finding.
+
+    One rule serves every finding with the same CWE, and GitHub
+    code-scanning ranks alerts by the rule's ``security-severity``, not
+    the per-result one. Without this, a critical finding filed after a
+    low one with the same CWE is ranked at the low finding's severity,
+    and the output depends on filing order. Taking the max makes the
+    rule order-independent and never ranks a finding below its real
+    severity.
+    """
+    properties = rule.setdefault("properties", {})
+    candidate = _security_severity(report)
+    try:
+        current = float(properties.get("security-severity", "0.0"))
+    except (TypeError, ValueError):
+        current = 0.0
+    if float(candidate) > current:
+        properties["security-severity"] = candidate
+
+    default_configuration = rule.setdefault("defaultConfiguration", {})
+    candidate_level = _sarif_level(report.get("severity"))
+    if _LEVEL_RANK.get(candidate_level, 0) > _LEVEL_RANK.get(
+        default_configuration.get("level", "none"), 0
+    ):
+        default_configuration["level"] = candidate_level
 
 
 def _build_result(
