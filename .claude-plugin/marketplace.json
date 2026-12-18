@@ -1,0 +1,21 @@
+{
+  "name": "strix",
+  "owner": {
+    "name": "Strix",
+    "url": "https://strix.ai"
+  },
+  "metadata": {
+    "description": "Strix agent skills for Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "strix",
+      "source": "./",
+      "description": "Autonomous AI pentesting with Strix: run pentests against code, web apps and APIs, fix validated findings, and add security scanning to CI/CD.",
+      "version": "1.8.0",
+      "category": "security",
+      "homepage": "https://docs.strix.ai",
+      "license": "Apache-2.0"
+    }
+  ]
+}
