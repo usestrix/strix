@@ -63,7 +63,7 @@ Structure agents by function:
 **Exploitation and Validation**
 - Proof-of-concept development
 - Impact demonstration
-- Vulnerability chaining
+- Vulnerability chaining — when a subagent's foothold or credential reaches beyond its task, spawn a dedicated next-hop agent for it rather than letting that agent wander past its assigned scope (see the attack-chaining and `lateral_movement` skills)
 
 **Reporting**
 - Finding documentation
