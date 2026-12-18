@@ -54,6 +54,7 @@ import time
 import weakref
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from strix.tools.mcp.auth import RefreshingBearerAuth
 from strix.tools.mcp.config import DEFAULT_MAX_CONCURRENT_CALLS
 from strix.tools.mcp.failures import FailureInfo, HttpStatusRecorder, classify
 
@@ -157,9 +158,19 @@ class SupervisedMcpSession:
     :attr:`name`, :attr:`server`, :attr:`config`, :attr:`is_dead`.
     """
 
-    def __init__(self, config: McpConnectionConfig) -> None:
+    def __init__(
+        self,
+        config: McpConnectionConfig,
+        *,
+        refresh_token: Callable[[], Awaitable[str | None]] | None = None,
+    ) -> None:
         self._name = config.name
         self._config: McpConnectionConfig | None = config
+        self._bearer_auth = (
+            RefreshingBearerAuth(config.auth.token if config.auth else None, refresh_token)
+            if refresh_token is not None and config.transport == "http"
+            else None
+        )
         self._server: MCPServer | None = None
         self._supervised = True
         self._task: asyncio.Task[None] | None = None
@@ -193,6 +204,7 @@ class SupervisedMcpSession:
         self = cls.__new__(cls)
         self._name = name
         self._config = config
+        self._bearer_auth = None
         self._server = server
         self._supervised = False
         self._task = None
@@ -365,6 +377,7 @@ class SupervisedMcpSession:
         *,
         label: str,
         result_transform: ResultTransform | None = None,
+        supports_images: bool = True,
     ) -> Any:
         """Run one tool call with bounded retries for transient session failures.
 
@@ -382,6 +395,7 @@ class SupervisedMcpSession:
                 arguments,
                 label=label,
                 result_transform=result_transform,
+                supports_images=supports_images,
             )
 
         outcome = await self._run_job(job, phase="call")
@@ -621,10 +635,11 @@ class SupervisedMcpSession:
 
     def _log_retry(self, failure: FailureInfo, attempt: int, delay: float) -> None:
         logger.warning(
-            "MCP connection %r retryable failure kind=%s status=%s attempt=%d delay=%.2f",
+            "MCP connection %r retryable failure kind=%s status=%s reason=%s attempt=%d delay=%.2f",
             self._name,
             failure.kind,
             failure.status,
+            failure.reason,
             attempt,
             delay,
         )
@@ -638,10 +653,11 @@ class SupervisedMcpSession:
         cooldown = 30.0 * (2 ** (self._quarantine_count - 1))
         self._unavailable_until = time.monotonic() + cooldown
         logger.warning(
-            "MCP connection %r quarantined kind=%s status=%s attempt=%d delay=%.2f",
+            "MCP connection %r quarantined kind=%s status=%s reason=%s attempt=%d delay=%.2f",
             self._name,
             failure.kind,
             failure.status,
+            failure.reason,
             attempt,
             cooldown,
         )
@@ -699,7 +715,11 @@ class SupervisedMcpSession:
 
         if self._config is None:
             raise RuntimeError(f"MCP connection {self._name!r} has no config to connect")
-        built = _build_server(self._config)
+        built = (
+            _build_server(self._config, self._bearer_auth)
+            if self._bearer_auth is not None
+            else _build_server(self._config)
+        )
         server = built.server
         self._recorder = built.recorder
         try:
@@ -800,11 +820,13 @@ class SupervisedMcpSession:
             remaining = max(0.0, self._unavailable_until - time.monotonic())
             return (
                 f"MCP connection {self._name!r} is temporarily unavailable "
-                f"(kind={self._last_failure.kind}, status={self._last_failure.status}); "
+                f"(kind={self._last_failure.kind}, status={self._last_failure.status}, "
+                f"reason={self._last_failure.reason}); "
                 f"retrying in about {remaining:.0f} seconds."
             )
         return (
             f"MCP connection {self._name!r} is unavailable "
-            f"(kind={self._last_failure.kind}, status={self._last_failure.status}); "
+            f"(kind={self._last_failure.kind}, status={self._last_failure.status}, "
+            f"reason={self._last_failure.reason}); "
             "it will not be retried."
         )

@@ -18,7 +18,17 @@ if TYPE_CHECKING:
 
 
 _LLM_ENV_KEYS = [
+    "STRIX_ACTION_APPROVALS",
+    "STRIX_ACTION_APPROVAL_MODE",
+    "STRIX_ACTION_APPROVAL_TOOLS",
+    "STRIX_ACTION_APPROVAL_MODEL",
+    "STRIX_ACTION_APPROVAL_THRESHOLD",
+    "STRIX_ACTION_APPROVAL_TIMEOUT_SECONDS",
+    "STRIX_ACTION_APPROVAL_ON_TIMEOUT",
+    "ACTION_APPROVAL_API_KEY",
+    "ACTION_APPROVAL_API_BASE",
     "STRIX_LLM",
+    "STRIX_EFFORT_LLMS",
     "LLM_API_KEY",
     "OPENAI_API_KEY",
     "LLM_API_BASE",
@@ -37,6 +47,12 @@ _LLM_ENV_KEYS = [
     "STRIX_RUNTIME_BACKEND",
     # TelemetrySettings
     "STRIX_TELEMETRY",
+    # JSON-object settings
+    "LLM_EXTRA_HEADERS",
+    "LLM_EXTRA_BODY",
+    "STRIX_DEDUPE_MODEL",
+    "DEDUPE_LLM_EXTRA_HEADERS",
+    "DEDUPE_LLM_EXTRA_BODY",
 ]
 
 
@@ -264,6 +280,7 @@ def test_linked_llm_model_change_drops_stored_key_and_base(
             {
                 "env": {
                     "STRIX_LLM": "file-model",
+                    "STRIX_EFFORT_LLMS": "low,high",
                     "LLM_API_KEY": "file-key",
                     "LLM_API_BASE": "http://file-base",
                     "PERPLEXITY_API_KEY": "pplx",
@@ -279,11 +296,41 @@ def test_linked_llm_model_change_drops_stored_key_and_base(
     assert llm.model == "env-model"
     assert llm.api_key is None
     assert llm.api_base is None
+    assert llm.effort_models == []
 
     loader.persist_current()
 
     assert json.loads(target.read_text(encoding="utf-8")) == {
         "env": {"STRIX_LLM": "env-model", "PERPLEXITY_API_KEY": "pplx"}
+    }
+
+
+def test_effort_models_change_keeps_the_stored_llm_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "cli-config.json"
+    target.write_text(
+        json.dumps({"env": {"STRIX_LLM": "file-model", "LLM_API_KEY": "file-key"}}),
+        encoding="utf-8",
+    )
+    loader.apply_config_override(target)
+    monkeypatch.setenv("STRIX_EFFORT_LLMS", "env-low,env-high")
+
+    llm = loader.load_settings().llm
+    assert (llm.model, llm.api_key, llm.effort_models) == (
+        "file-model",
+        "file-key",
+        ["env-low", "env-high"],
+    )
+
+    loader.persist_current()
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {
+        "env": {
+            "STRIX_LLM": "file-model",
+            "LLM_API_KEY": "file-key",
+            "STRIX_EFFORT_LLMS": "env-low,env-high",
+        }
     }
 
 
@@ -404,6 +451,57 @@ def test_persist_current_replaces_corrupt_file(
     loader.persist_current()
 
     assert json.loads(target.read_text(encoding="utf-8")) == {"env": {"STRIX_LLM": "env-model"}}
+
+
+@pytest.mark.parametrize(
+    ("env_var", "section", "field"),
+    [
+        ("LLM_EXTRA_HEADERS", "llm", "extra_headers"),
+        ("LLM_EXTRA_BODY", "llm", "extra_body"),
+        ("DEDUPE_LLM_EXTRA_HEADERS", "dedupe", "extra_headers"),
+        ("DEDUPE_LLM_EXTRA_BODY", "dedupe", "extra_body"),
+    ],
+)
+def test_persisted_json_object_setting_reloads_without_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env_var: str, section: str, field: str
+) -> None:
+    loader.apply_config_override(tmp_path / "cli-config.json")
+    monkeypatch.setenv(env_var, '{"X-Tenant": "acme"}')
+    loader.load_settings()
+    loader.persist_current()
+    monkeypatch.delenv(env_var)
+    loader.apply_config_override(tmp_path / "cli-config.json")
+
+    settings = loader.load_settings()
+
+    assert getattr(getattr(settings, section), field) == {"X-Tenant": "acme"}
+
+
+def test_json_object_setting_saved_as_object_still_loads(tmp_path: Path) -> None:
+    target = tmp_path / "cli-config.json"
+    target.write_text(
+        json.dumps({"env": {"LLM_EXTRA_BODY": {"service_tier": "flex"}}}), encoding="utf-8"
+    )
+    loader.apply_config_override(target)
+
+    assert loader.load_settings().llm.extra_body == {"service_tier": "flex"}
+
+
+def test_invalid_saved_json_object_setting_is_rejected(tmp_path: Path) -> None:
+    target = tmp_path / "cli-config.json"
+    target.write_text(json.dumps({"env": {"LLM_EXTRA_BODY": "not json"}}), encoding="utf-8")
+    loader.apply_config_override(target)
+
+    with pytest.raises(ValidationError):
+        loader.load_settings()
+
+
+def test_saved_string_setting_is_not_json_decoded(tmp_path: Path) -> None:
+    target = tmp_path / "cli-config.json"
+    target.write_text(json.dumps({"env": {"STRIX_LLM": '{"not": "decoded"}'}}), encoding="utf-8")
+    loader.apply_config_override(target)
+
+    assert loader.load_settings().llm.model == '{"not": "decoded"}'
 
 
 def test_persist_current_sets_0600_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

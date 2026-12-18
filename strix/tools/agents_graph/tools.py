@@ -12,8 +12,9 @@ from typing import Any, Literal, get_args
 
 from agents import RunContextWrapper, function_tool
 
+from strix.core.agent_processes import KEEP_PROCESSES_KEY
 from strix.core.agents import ACTIVE_STATUSES, Status, coordinator_from_context
-from strix.core.execution import notify_parent_on_terminal
+from strix.core.execution import notify_parent_on_terminal, reap_stopped_agents
 from strix.core.hooks import LLM_TURN_KEY
 from strix.report.state import get_global_report_state
 from strix.skills import validate_requested_skills
@@ -498,6 +499,7 @@ async def create_agent(
     task: str,
     inherit_context: bool = True,
     skills: list[str] | None = None,
+    effort: int | None = None,
 ) -> str:
     """Spawn a specialist child agent to run in parallel.
 
@@ -535,14 +537,21 @@ async def create_agent(
             success looks like, any constraints. Name the target the
             child should call ``get_threat_model`` on, and any shared
             state it should build on rather than rediscover — what
-            recon already mapped, which surfaces are already covered,
-            which coverage entry it is picking up. A child that is not
-            told what is already known repeats it.
+            recon already mapped, which surfaces are already covered.
+            A child that is not told what is already known repeats it.
         inherit_context: Default ``True``. The child receives the
             parent's input history as background; only set ``False``
             when starting a clean-slate task.
         skills: List of skill names (e.g. ``["xss", "sql_injection"]``).
             Max 5; prefer 1-3.
+        effort: How capable a model the child runs on, from 1 (lowest) to
+            the highest value allowed. Judge it from the task, not from
+            its importance. 1 is for mechanical, well-specified work:
+            running a known tool, enumerating, crawling, checking one
+            fixed thing. The highest is for the hardest reasoning: subtle
+            business logic, multi-step exploit chains, reading unfamiliar
+            code for non-obvious flaws. Use the lowest effort that can do
+            the task well; higher effort costs more and is slower.
     """
     inner = _ctx(ctx)
     coordinator = coordinator_from_context(inner)
@@ -582,6 +591,7 @@ async def create_agent(
             task=task,
             skills=skill_list,
             parent_history=parent_history,
+            **({} if effort is None else {"effort": effort}),
         )
     except Exception as e:
         logger.exception("create_agent: scan runner failed to spawn child '%s'", name)
@@ -616,6 +626,7 @@ async def agent_finish(
     success: bool = True,
     report_to_parent: bool = True,
     final_recommendations: list[str] | None = None,
+    keep_background_processes: bool = False,
 ) -> str:
     """Subagent termination — post a completion report to the parent.
 
@@ -626,6 +637,9 @@ async def agent_finish(
     2. Posts a structured completion report to the parent's inbox
        (when ``report_to_parent`` is true).
     3. Stops this subagent's execution.
+    4. Stops every process this subagent left running in the sandbox
+       (servers, listeners, anything started in the background), unless
+       ``keep_background_processes`` is true.
 
     **Vulnerability findings must already be filed via
     ``create_vulnerability_report`` (or ``create_dependency_report``
@@ -637,9 +651,8 @@ async def agent_finish(
     doing: what did you test, what did you find/confirm/rule out,
     what's still open.
 
-    **Close out honestly.** Before calling this, every surface you
-    assessed should have a ``record_coverage`` entry, and anything you
-    could neither confirm nor rule out belongs in ``open_items`` — an
+    **Close out honestly.** Before calling this, anything you could
+    neither confirm nor rule out belongs in ``open_items`` — an
     unresolved candidate handed up to the parent is useful, a silently
     dropped one is a missed vulnerability. Reporting nothing and
     listing no open items asserts the area is clean; only say that if
@@ -666,6 +679,10 @@ async def agent_finish(
         final_recommendations: Optional next-step suggestions for the
             parent (e.g., "prioritize testing X", "spawn an agent to
             cover Y").
+        keep_background_processes: Leave the processes you started
+            running after you finish. Default ``False``: they are stopped
+            so they do not hold memory for the rest of the scan. Set
+            ``True`` only for a service other agents were told to use.
     """
     inner = _ctx(ctx)
     coordinator = coordinator_from_context(inner)
@@ -683,7 +700,8 @@ async def agent_finish(
             {
                 "success": False,
                 "error": (
-                    "agent_finish is for subagents. Root/main agents must call finish_scan instead"
+                    "agent_finish is for subagents. Root/main agents must call "
+                    f"{coordinator.root_finish_tool} instead"
                 ),
             },
             ensure_ascii=False,
@@ -721,6 +739,7 @@ async def agent_finish(
         )
         parent_notified = True
 
+    inner[KEEP_PROCESSES_KEY] = bool(keep_background_processes)
     await coordinator.set_status(me, "completed")
     if not parent_notified:
         # Silence here would leave a parent waiting on a report that is never coming.
@@ -836,6 +855,10 @@ async def stop_agent(
         orphaned = [aid for aid in stopped if coordinator.parent_of.get(aid) not in (None, me)]
     for aid in orphaned:
         await notify_parent_on_terminal(coordinator, aid, "stopped")
+
+    # A running agent cleans up as its turn ends; a parked one never runs again.
+    parked = [aid for aid in stopped if statuses.get(aid) in ACTIVE_STATUSES - {"running"}]
+    await reap_stopped_agents(coordinator, inner, parked)
 
     logger.info(
         "stop_agent: target=%s cascade=%s reason=%r",

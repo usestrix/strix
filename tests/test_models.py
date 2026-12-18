@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import tomllib
+from pathlib import Path
+
 import litellm
 import pytest
 from agents.extensions.models.litellm_model import LitellmModel
@@ -9,6 +13,10 @@ from agents.model_settings import ModelSettings
 from agents.models import _openai_shared
 from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
 from agents.models.openai_responses import OpenAIResponsesModel
+from litellm.types.utils import LlmProviders
+from litellm.utils import ProviderConfigManager
+from packaging.requirements import Requirement
+from packaging.version import Version
 
 from strix.config import models
 from strix.config.models import (
@@ -16,6 +24,7 @@ from strix.config.models import (
     _NonStreamingModel,
     _TurnGuardModel,
     configure_sdk_model_defaults,
+    model_supports_images,
     request_timeout_extra_args,
     resolve_api_type,
     routes_through_litellm,
@@ -58,10 +67,53 @@ def test_claude_routes_reject_strict_tool_schemas(model_name: str) -> None:
 
 @pytest.mark.parametrize(
     "model_name",
-    ["openai/gpt-5.4", "gpt-5.4", "gemini/gemini-3.1-pro-preview", "deepseek/deepseek-v4"],
+    ["openai/gpt-5.4", "gpt-5.4", "gemini/gemini-3.1-pro-preview"],
 )
 def test_other_routes_keep_strict_tool_schemas(model_name: str) -> None:
     assert supports_strict_tool_schemas(model_name)
+
+
+@pytest.mark.parametrize(
+    ("model_name", "api_base"),
+    [
+        ("DeepSeek-V4-Flash", "https://example-resource.openai.azure.com/openai/v1"),
+        ("scan-primary", "https://example-resource.openai.azure.com/openai/v1"),
+        ("deepseek-v4-flash", "https://example.services.ai.azure.com/models"),
+        ("azure/DeepSeek-V4-Flash", None),
+        ("azure/scan-primary", None),
+        ("litellm/azure/DeepSeek-V4-Flash", None),
+        ("any-llm/azure_ai/deepseek-v4", None),
+    ],
+)
+def test_azure_routes_reject_strict_tool_schemas(model_name: str, api_base: str | None) -> None:
+    assert not supports_strict_tool_schemas(model_name, api_base)
+
+
+@pytest.mark.parametrize(
+    ("model_name", "api_base"),
+    [
+        ("DeepSeek-V4-Flash", None),
+        ("deepseek/deepseek-v4", "https://openrouter.ai/api/v1"),
+        ("openrouter/deepseek/deepseek-v4-flash", "https://openrouter.ai/api/v1"),
+        ("vercel_ai_gateway/deepseek/deepseek-v4-flash", "https://ai-gateway.vercel.sh/v1"),
+        ("litellm/deepseek/deepseek-v4", None),
+        ("any-llm/deepseek/deepseek-chat", None),
+    ],
+)
+def test_deepseek_routes_reject_strict_tool_schemas(model_name: str, api_base: str | None) -> None:
+    assert not supports_strict_tool_schemas(model_name, api_base)
+
+
+@pytest.mark.parametrize(
+    ("model_name", "api_base"),
+    [
+        ("openrouter/openai/gpt-5.4", "https://openrouter.ai/api/v1"),
+        ("vercel_ai_gateway/openai/gpt-5.4", "https://ai-gateway.vercel.sh/v1"),
+        ("gpt-5.4", "https://api.openai.com/v1"),
+    ],
+)
+def test_non_azure_routes_keep_strict_tool_schemas(model_name: str, api_base: str | None) -> None:
+    assert supports_strict_tool_schemas(model_name, api_base)
 
 
 @pytest.mark.parametrize(
@@ -202,3 +254,61 @@ def test_configure_sdk_api_route_follows_the_given_model(
     models.configure_sdk_api_route("my-private-model", settings)
 
     assert routes == ["responses", "chat_completions"]
+
+
+def test_image_support_follows_the_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(litellm.model_cost, "acme-text", {})
+    monkeypatch.setitem(litellm.model_cost, "acme-vision", {"supports_vision": True})
+    assert model_supports_images("acme-text") is False
+    assert model_supports_images("litellm/openai/acme-vision") is True
+    assert model_supports_images("acme-unknown-model") is True
+
+
+def test_ollama_stream_keeps_parallel_tool_calls_separate() -> None:
+    """LiteLLM < 1.111.0 gave every streamed Ollama tool call ``index=0``, so
+    parallel calls merged into one call with concatenated, invalid JSON."""
+    config = ProviderConfigManager.get_provider_chat_config(
+        model="llama3", provider=LlmProviders.OLLAMA_CHAT
+    )
+    assert config is not None
+    handler = config.get_model_response_iterator(streaming_response=iter([]), sync_stream=True)
+
+    calls: dict[int, dict[str, str]] = {}
+    for name, args in [("list_files", {"path": "/"}), ("exec_command", {"cmd": "id"})]:
+        chunk = {
+            "model": "llama3",
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"function": {"name": name, "arguments": args}}],
+            },
+            "done": False,
+        }
+        for tc in handler.chunk_parser(chunk).choices[0].delta.tool_calls or []:
+            call = calls.setdefault(tc.index, {"name": "", "arguments": ""})
+            call["name"] = tc.function.name or call["name"]
+            call["arguments"] += tc.function.arguments or ""
+
+    assert sorted(calls) == [0, 1]
+    assert calls[0]["name"] == "list_files"
+    assert json.loads(calls[0]["arguments"]) == {"path": "/"}
+    assert calls[1]["name"] == "exec_command"
+    assert json.loads(calls[1]["arguments"]) == {"cmd": "id"}
+
+
+def test_pyproject_enforces_litellm_minimum_version() -> None:
+    pyproject = tomllib.loads(
+        (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    project = pyproject["project"]
+    assert isinstance(project, dict)
+    litellm_reqs = [
+        Requirement(dep)
+        for dep in project["dependencies"]
+        if Requirement(dep).name.lower() == "litellm"
+    ]
+    assert len(litellm_reqs) == 1
+    spec = litellm_reqs[0].specifier
+    assert not spec.contains("1.101.0")
+    assert not spec.contains("1.110.99")
+    assert any(s.operator == ">=" and Version(s.version) >= Version("1.111.0") for s in spec)
