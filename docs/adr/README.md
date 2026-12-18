@@ -1,0 +1,17 @@
+# Architecture Decision Records
+
+Decisions that are hard to reverse, with the context, the alternatives that were rejected and the trade-offs. Records marked "recorded" later than their date were written down after the change landed; the date is when the decision took effect.
+
+New records use [template.md](template.md) and the next free number. A record that is replaced stays here with status `superseded by ADR-NNNN`.
+
+| ADR | Title | Status | Date |
+|-----|-------|--------|------|
+| [0001](0001-fork-sandbox-image-extends-upstream.md) | The fork sandbox image extends the upstream image | accepted | 2026-12-16 |
+| [0002](0002-secrets-never-reach-the-model.md) | Secrets never reach the model | accepted | 2026-12-15 |
+| [0003](0003-engagement-data-stays-local-by-default.md) | Engagement data stays away from third parties by default | accepted | 2026-12-16 |
+| [0004](0004-hard-scope-is-opt-in-and-enforced-at-two-layers.md) | Hard scope is opt-in and enforced in tools and at the network | accepted | 2026-12-16 |
+| [0005](0005-machine-checked-evidence-never-blocks-a-report.md) | Machine-checked evidence adds proof but never blocks a report | accepted | 2026-12-17 |
+| [0006](0006-engagement-brief-verbatim-in-every-agent.md) | Every agent reads the user's instructions verbatim | accepted | 2026-12-17 |
+| [0007](0007-target-facts-are-evidence-backed-and-pulled.md) | Target facts are evidence-backed and read only on request | accepted | 2026-12-17 |
+| [0008](0008-provided-accounts-protected-by-prompt-rule.md) | Provided test accounts are protected by a prompt rule | accepted | 2026-12-18 |
+| [0009](0009-measure-changes-with-an-interleaved-bench.md) | Measure scan changes with an interleaved A/B bench | accepted | 2026-12-14 |
