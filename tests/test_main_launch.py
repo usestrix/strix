@@ -113,7 +113,11 @@ def test_direct_launch_with_a_bad_key_prints_the_panel_and_exits_before_the_tui(
 
 def test_tui_startup_failure_marks_the_prepared_run_failed(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
-    report_state = SimpleNamespace(cleanup=lambda status: calls.append(f"cleanup:{status}"))
+    report_state = SimpleNamespace(
+        cleanup=lambda status: calls.append(f"cleanup:{status}"),
+        scan_ended_exit_reason=None,
+        scan_ended_error_type=None,
+    )
     args = argparse.Namespace(
         non_interactive=False, needs_setup=False, resume_picker=False, run_name="run", fail_on=None
     )
@@ -166,6 +170,8 @@ def test_no_terminal_fallback_keeps_the_fail_on_gate(monkeypatch: pytest.MonkeyP
     report_state = SimpleNamespace(
         cleanup=lambda status: calls.append(f"cleanup:{status}"),
         vulnerability_reports=[{"id": "vuln-0001", "severity": "high"}],
+        scan_ended_exit_reason=None,
+        scan_ended_error_type=None,
     )
     args = argparse.Namespace(
         non_interactive=False,
@@ -251,7 +257,11 @@ def test_tui_process_dying_after_startup_prints_a_panel_instead_of_a_traceback(
 ) -> None:
     calls: list[str] = []
     panels: list[tuple[str, str]] = []
-    report_state = SimpleNamespace(cleanup=lambda status: calls.append(f"cleanup:{status}"))
+    report_state = SimpleNamespace(
+        cleanup=lambda status: calls.append(f"cleanup:{status}"),
+        scan_ended_exit_reason=None,
+        scan_ended_error_type=None,
+    )
     args = argparse.Namespace(
         non_interactive=False, needs_setup=False, resume_picker=False, run_name="run", fail_on=None
     )

@@ -496,6 +496,7 @@ def main() -> None:
     from strix.report.state import get_global_report_state
 
     exit_reason = "user_exit"
+    exit_error_type: str | None = None
     try:
         if args.non_interactive:
             from strix.interface.cli import run_cli
@@ -508,11 +509,13 @@ def main() -> None:
             asyncio.run(run_tui(args))
     except InteractiveSetupUnavailableError as exc:
         exit_reason = "error"
+        exit_error_type = type(exc).__name__
         report_error("interactive_setup_unavailable", exc)
         _print_error_panel("INTERACTIVE SETUP UNAVAILABLE", str(exc))
         sys.exit(1)
     except InteractiveInterfaceExitedError as exc:
         exit_reason = "error"
+        exit_error_type = type(exc).__name__
         report_error("interactive_interface_exited", exc)
         _print_error_panel("INTERACTIVE INTERFACE STOPPED", f"{exc}.\n{HEADLESS_HINT}")
         sys.exit(1)
@@ -520,11 +523,19 @@ def main() -> None:
         exit_reason = "interrupted"
     except Exception as exc:
         exit_reason = "error"
+        exit_error_type = type(exc).__name__
         report_error("unhandled_exception", exc)
         raise
     finally:
         report_state = get_global_report_state()
         if report_state:
+            # run.json is written by cleanup below, so the reason must be on the
+            # state first; the earlier paths (finish tool, budget, rate limit,
+            # crash) have already claimed it and win over this fallback.
+            if report_state.scan_ended_exit_reason is None:
+                report_state.scan_ended_exit_reason = exit_reason
+            if exit_error_type is not None and report_state.scan_ended_error_type is None:
+                report_state.scan_ended_error_type = exit_error_type
             status = {"interrupted": "interrupted", "error": "failed"}.get(
                 exit_reason,
                 "stopped",

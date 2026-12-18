@@ -263,6 +263,7 @@ class GoTuiRuntime:
             report_error("unhandled_exception", exc)
             if self.report_state is not None and self.report_state.scan_ended_exit_reason is None:
                 self.report_state.scan_ended_exit_reason = "error"
+                self.report_state.scan_ended_error_type = type(exc).__name__
             self.scan_error = exc
             self.controller.error = str(exc)
             self.controller.scan_state = "failed"

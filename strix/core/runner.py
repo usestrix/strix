@@ -149,6 +149,13 @@ def _note_exit_reason(reason: str) -> None:
         report_state.scan_ended_exit_reason = reason
 
 
+def _note_error_type(error_type: str) -> None:
+    """Record which exception class ended the run, never its message."""
+    report_state = get_global_report_state()
+    if report_state is not None and report_state.scan_ended_error_type is None:
+        report_state.scan_ended_error_type = error_type
+
+
 def _persist_mcp_status(roster: list[dict[str, Any]]) -> None:
     """Write the run's non-secret MCP connection status roster to run.json.
 
@@ -821,8 +828,10 @@ async def run_strix_scan(
             with contextlib.suppress(Exception):
                 await coordinator.set_status(root_id, "running")
         raise
-    except BaseException:
+    except BaseException as exc:
         logger.exception("Strix scan %s failed", scan_id)
+        _note_exit_reason("error")
+        _note_error_type(type(exc).__name__)
         if root_id is not None:
             with contextlib.suppress(Exception):
                 await coordinator.set_status(root_id, "failed")
