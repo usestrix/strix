@@ -241,6 +241,7 @@ _ENVELOPE_METADATA_KEYS = frozenset(
 )
 
 _VIEW_COLUMNS: dict[str, tuple[str, ...]] = {
+    "GET /containers/images": ("id", "name", "latest_tag"),
     "GET /scans": (
         "title",
         "target",
@@ -544,6 +545,7 @@ _VIEW_COLUMNS: dict[str, tuple[str, ...]] = {
 }
 
 _VIEW_LIST_KEYS: dict[str, str] = {
+    "GET /containers/images": "images",
     "GET /chat": "chats",
     "GET /chat/{chatId}/files": "files",
     "GET /chat/{chatId}/findings": "findings",
