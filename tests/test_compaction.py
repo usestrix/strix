@@ -5,6 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+import httpx
+import openai
 import pytest
 from litellm.exceptions import BadRequestError, ContextWindowExceededError, RateLimitError
 from openai.types.responses import ResponseOutputMessage, ResponseOutputText
@@ -109,6 +111,49 @@ def test_is_context_overflow_ignores_rate_limit_shaped_bad_request() -> None:
         message="Invalid value for 'temperature'", model="m", llm_provider="openrouter"
     )
     assert not compaction.is_context_overflow(unrelated)
+
+
+def _openai_sdk_error(cls: type[openai.APIStatusError], status: int, message: str) -> Exception:
+    request = httpx.Request("POST", "http://model.invalid/v1/chat/completions")
+    return cls(message, response=httpx.Response(status, request=request), body=None)
+
+
+def test_is_context_overflow_matches_openai_sdk_bad_request() -> None:
+    # Models on the openai/ route (OpenAI, vLLM and other OpenAI-compatible
+    # servers) are called through the OpenAI SDK, not LiteLLM, so their
+    # overflow arrives as openai.BadRequestError.
+    vllm = _openai_sdk_error(
+        openai.BadRequestError,
+        400,
+        "Error code: 400 - {'error': {'message': \"This model's maximum context length is "
+        "262144 tokens. However, you requested 0 output tokens and your prompt contains at "
+        "least 262145 input tokens, for a total of at least 262145 tokens. Please reduce the "
+        "length of the input prompt or the number of requested output tokens. "
+        "(parameter=input_tokens, value=262145)\", 'type': 'BadRequestError', "
+        "'param': 'input_tokens', 'code': 400}}",
+    )
+    assert compaction.is_context_overflow(vllm)
+    openai_api = _openai_sdk_error(
+        openai.BadRequestError,
+        400,
+        "Error code: 400 - {'error': {'message': 'Your input exceeds the context window of "
+        "this model.', 'type': 'invalid_request_error', 'code': 'context_length_exceeded'}}",
+    )
+    assert compaction.is_context_overflow(openai_api)
+
+
+def test_is_context_overflow_ignores_other_openai_sdk_errors() -> None:
+    unrelated = _openai_sdk_error(
+        openai.BadRequestError,
+        400,
+        "Error code: 400 - {'error': {'message': 'tool_choice is not supported'}}",
+    )
+    assert not compaction.is_context_overflow(unrelated)
+    # Only a 400 is matched on its message, whatever the text says.
+    throttled = _openai_sdk_error(
+        openai.RateLimitError, 429, "Error code: 429 - rate limit reached, context length"
+    )
+    assert not compaction.is_context_overflow(throttled)
 
 
 def test_select_split_never_orphans_tool_output(monkeypatch: pytest.MonkeyPatch) -> None:
