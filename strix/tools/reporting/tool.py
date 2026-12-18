@@ -27,6 +27,7 @@ from strix.tools.chaining.capabilities import (
 )
 from strix.tools.nullish import clean_optional
 from strix.tools.proxy.tools import existing_request_ids
+from strix.tools.reporting.evidence_links import link_coverage, with_replay_exchanges
 from strix.tools.reporting.machine_evidence import (
     check_machine_evidence,
     normalize_machine_evidence_refs,
@@ -479,6 +480,53 @@ async def _checked_machine_evidence(
         return None
     session = (as_mapping(ctx.context) or {}).get("sandbox_session")
     return await check_machine_evidence(session, tags, request_ids)
+
+
+_REPLAY_CHECK_TIMEOUT_SECONDS = 10
+
+
+async def _add_replay_exchanges(
+    ctx: RunContextWrapper, base: list[str], machine_evidence: list[dict[str, Any]] | None
+) -> list[str] | None:
+    """``base`` plus the replays that prove verified ``diff_replay`` results, or ``None``."""
+
+    async def known(ids: list[str]) -> set[str]:
+        # Bounded: a slow proxy must not use up the report tool's own timeout.
+        return await asyncio.wait_for(
+            existing_request_ids(ctx, ids), timeout=_REPLAY_CHECK_TIMEOUT_SECONDS
+        )
+
+    return await with_replay_exchanges(
+        base, machine_evidence, cap=_MAX_HTTP_EXCHANGE_IDS, known_ids=known
+    )
+
+
+def _stored_http_exchange_ids(report_id: str) -> list[str]:
+    from strix.report.state import get_global_report_state
+
+    report_state = get_global_report_state()
+    if report_state is None:
+        return []
+    for report in report_state.get_existing_vulnerabilities():
+        if report.get("id") == report_id:
+            return [str(i) for i in as_list(report.get("http_exchange_ids"))]
+    return []
+
+
+def _linked_to_coverage(
+    ctx: RunContextWrapper,
+    result: dict[str, Any],
+    machine_evidence: list[dict[str, Any]] | None,
+    agent_id: str | None,
+    agent_name: str | None,
+) -> dict[str, Any]:
+    if not (as_mapping(ctx.context) or {}).get("coverage_tools", True):
+        return result
+    try:
+        return link_coverage(result, machine_evidence, agent_id=agent_id, agent_name=agent_name)
+    except Exception:  # noqa: BLE001 - the report is filed; coverage links are best effort
+        logger.warning("Could not link the report to the coverage ledger", exc_info=True)
+        return result
 
 
 def _with_evidence_note(
@@ -2068,10 +2116,13 @@ async def create_vulnerability_report(
             gives nothing to build on.
         oast_tags: Optional. The ``oast.py`` tags whose callbacks prove this
             finding (blind SSRF, XXE, command injection). Checked against
-            the sandbox's interaction log when you file.
+            the sandbox's interaction log when you file. If none has fired
+            yet, a coverage row stays open until an update proves one.
         authz_request_ids: Optional. Proxy request ids you ran through
             ``diff_replay`` whose verdict shows another identity, or no
-            identity, getting the owner's data. Checked against its results.
+            identity, getting the owner's data. Checked against its results;
+            a verified one adds its proving replay to ``http_exchange_ids``
+            and closes the coverage row ``diff_replay`` opened for it.
     """
     (
         http_exchange_ids,
@@ -2092,6 +2143,10 @@ async def create_vulnerability_report(
             default=str,
         )
     machine_evidence = await _checked_machine_evidence(ctx, tags, authz_ids)
+    http_exchange_ids = (
+        await _add_replay_exchanges(ctx, http_exchange_ids or [], machine_evidence)
+        or http_exchange_ids
+    )
 
     agent_id, agent_name = _caller_identity(ctx)
 
@@ -2130,6 +2185,7 @@ async def create_vulnerability_report(
         agent_id=agent_id,
         agent_name=agent_name,
     )
+    result = _linked_to_coverage(ctx, result, machine_evidence, agent_id, agent_name)
     result = _with_evidence_note(result, machine_evidence)
     return json.dumps(_with_warning(result, http_exchange_warning), ensure_ascii=False, default=str)
 
@@ -2282,6 +2338,15 @@ async def update_vulnerability_report(
             default=str,
         )
     machine_evidence = await _checked_machine_evidence(ctx, tags, authz_ids)
+    base_ids = (
+        http_exchange_ids
+        if http_exchange_ids is not None
+        else await asyncio.to_thread(_stored_http_exchange_ids, (report_id or "").strip())
+    )
+    if http_exchange_ids != []:  # an explicit [] clears the ids and stays cleared
+        http_exchange_ids = (
+            await _add_replay_exchanges(ctx, base_ids, machine_evidence) or http_exchange_ids
+        )
 
     fields = {
         "title": title,
@@ -2333,6 +2398,7 @@ async def update_vulnerability_report(
         agent_id=agent_id,
         agent_name=agent_name,
     )
+    result = _linked_to_coverage(ctx, result, machine_evidence, agent_id, agent_name)
     result = _with_evidence_note(result, machine_evidence)
     return json.dumps(_with_warning(result, http_exchange_warning), ensure_ascii=False, default=str)
 

@@ -356,7 +356,11 @@ def _update_impl(
     evidence: str,
     agent_id: str | None,
     agent_name: str | None,
+    expected_outcome: str | None = None,
 ) -> dict[str, Any]:
+    """Move a row to a new outcome. ``expected_outcome`` makes the move conditional:
+    a tool closing a row it did not write must not overwrite a conclusion an
+    agent reached in the meantime."""
     key = (entry_id or "").strip()
     with _coverage_lock:
         existing = _coverage_storage.get(key)
@@ -367,6 +371,11 @@ def _update_impl(
                     f"No coverage entry {entry_id!r}. Call list_coverage to find the "
                     "entry you mean - filter by surface if you only know the name."
                 ),
+            }
+        if expected_outcome is not None and existing.get("outcome") != expected_outcome:
+            return {
+                "success": False,
+                "error": f"Coverage entry {key} is no longer {expected_outcome}",
             }
         surface = str(existing.get("surface", ""))
         risk_area = str(existing.get("risk_area", ""))
@@ -428,6 +437,16 @@ def _update_impl(
             "The previous state is kept as history."
         ),
     }
+
+
+def find_coverage_entry(surface: str, risk_area: str) -> tuple[str, str] | None:
+    """``(entry_id, outcome)`` of the row with exactly this surface and risk area."""
+    with _coverage_lock:
+        found = _duplicate_of_locked(surface, risk_area)
+    if found is None:
+        return None
+    entry_id, entry = found
+    return entry_id, str(entry.get("outcome", ""))
 
 
 # Public names for tools that add coverage rows themselves (e.g. ``diff_replay``).

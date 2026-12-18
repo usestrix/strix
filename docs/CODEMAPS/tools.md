@@ -28,6 +28,7 @@ output_store.bound_and_store  bounds every long result before it returns
 | `proxy/caido_api.py` | Caido GraphQL client | `get_client`, `call_with_client`, `list_requests_with_client`, `build_raw_request` |
 | `proxy/replay_transport.py` | Replay transport; hard-scope and vault hooks | `request_refusal` and `get_vault().substitute_request` call sites |
 | `reporting/tool.py` | Files, updates and deletes findings; CVSS and CWE checks | `create_vulnerability_report`, `update_vulnerability_report`, `delete_vulnerability_report`, `create_dependency_report`, `list_reports`, `get_report` |
+| `reporting/evidence_links.py` | Ties verified evidence to request ids and the coverage ledger | `with_replay_exchanges`, `link_coverage` |
 | `agents_graph/tools.py` | Sub-agent graph and messaging | `view_agent_graph`, `send_message_to_agent`, `wait_for_agents`, `create_agent`, `agent_finish`, `stop_agent` |
 | `finish/tool.py` | Ends the scan with a coverage summary | `finish_scan` |
 | `coverage/tools.py` | Records which surfaces were tested, and the attempts made on open ones | `record_coverage`, `update_coverage`, `list_coverage`, `record_attempt`, `open_leads_block` |

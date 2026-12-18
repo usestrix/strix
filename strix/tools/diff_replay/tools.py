@@ -111,6 +111,15 @@ def _store(targets: list[dict[str, Any]]) -> None:
             logger.exception("could not persist the authz matrix to %s", _path)
 
 
+def coverage_key(target: dict[str, Any]) -> tuple[str, str] | None:
+    """The surface and risk area of the coverage row a candidate verdict opens."""
+    verdict = str(target.get("verdict") or "")
+    if verdict not in _RISK_AREAS or not target.get("method") or not target.get("url"):
+        return None
+    surface = f"{target['method']} {urlsplit(str(target['url'])).path}"
+    return surface, _RISK_AREAS[verdict] + " (diff_replay)"
+
+
 def _record_candidates(ctx: RunContextWrapper[Any], targets: list[dict[str, Any]]) -> list[str]:
     raw_context: object = ctx.context
     inner = cast("dict[str, Any]", raw_context) if isinstance(raw_context, dict) else {}
@@ -128,9 +137,12 @@ def _record_candidates(ctx: RunContextWrapper[Any], targets: list[dict[str, Any]
             for r in target.get("results", [])
             if r["access"] == "same_data"
         ]
+        key = coverage_key(target)
+        if key is None:
+            continue
         recorded = record_coverage_entry(
-            surface=f"{target['method']} {urlsplit(str(target['url'])).path}",
-            risk_area=_RISK_AREAS[verdict] + " (diff_replay)",
+            surface=key[0],
+            risk_area=key[1],
             outcome="needs_follow_up",
             evidence=(
                 f"diff_replay on request {target['request_id']}: {', '.join(leaks)} received "

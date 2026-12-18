@@ -86,6 +86,7 @@ address, the full id and the start of the raw request.
    the poll output (protocol, source, timestamp), and what the hit proves
    (DNS resolution vs. HTTP egress vs. command execution). Pass the tag in
    `oast_tags`: the report tool checks the hit and lists it as machine-checked
-   evidence.
+   evidence. If no callback has arrived yet, a coverage row stays open; poll
+   later and pass the tag again with `update_vulnerability_report`.
 4. Do not escalate beyond what the scope allows: proof by DNS lookup is enough
    for command execution; do not exfiltrate data through the channel.

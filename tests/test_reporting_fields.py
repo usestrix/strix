@@ -20,6 +20,12 @@ from strix.report.dedupe import (
 from strix.report.docx_report import _finding_context
 from strix.report.state import ReportRollbackError, ReportState, set_global_report_state
 from strix.report.writer import write_run_record, write_vulnerabilities
+from strix.tools.coverage.tools import (
+    get_coverage_entries,
+    hydrate_coverage_from_disk,
+    record_coverage_entry,
+)
+from strix.tools.diff_replay.tools import AUTHZ_MATRIX_FILENAME, hydrate_authz_matrix
 from strix.tools.finish.tool import finish_scan
 from strix.tools.reporting import tool as reporting_tool
 from strix.tools.reporting.tool import (
@@ -2823,3 +2829,95 @@ async def test_update_adds_verified_evidence_and_keeps_earlier_proofs(
     assert "ssrf-b" in result["machine_evidence_note"]
     stored = report_state.vulnerability_reports[0]["machine_evidence"]
     assert [(i["kind"], i["ref"]) for i in stored] == [("authz", "7"), ("oast", "ssrf-a")]
+
+
+async def test_verified_authz_adds_the_proving_replay_and_closes_its_coverage_row(
+    report_state: ReportState, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    leak = {
+        "request_id": "41",
+        "method": "GET",
+        "url": "https://app.example.com/api/files/7",
+        "verdict": "other_identity_gets_owner_data",
+        "results": [{"identity": "12", "access": "same_data", "replay_request_id": "901"}],
+    }
+    (tmp_path / AUTHZ_MATRIX_FILENAME).write_text(json.dumps([leak]), encoding="utf-8")
+    hydrate_authz_matrix(tmp_path)
+    hydrate_coverage_from_disk(tmp_path)
+    row = record_coverage_entry(
+        surface="GET /api/files/7",
+        risk_area="authorization: another identity gets the owner's data (diff_replay)",
+        outcome="needs_follow_up",
+        evidence="diff_replay on request 41",
+        agent_id="a1",
+        agent_name="authz agent",
+    )
+
+    async def known(_ctx: object, ids: list[str]) -> set[str]:
+        return set(ids)
+
+    monkeypatch.setattr(reporting_tool, "existing_request_ids", known)
+    ctx = ToolContext(
+        context={"agent_id": "root"},
+        tool_name="create_vulnerability_report",
+        tool_call_id="call-1",
+        tool_arguments="{}",
+    )
+    args = {
+        **_CONFIRMED_KWARGS,
+        "http_exchange_ids": ["41"],
+        "authz_request_ids": ["41"],
+        "remediation_summary": "Authorize first.",
+    }
+    try:
+        raw = await create_vulnerability_report.on_invoke_tool(ctx, json.dumps(args))
+    finally:
+        hydrate_authz_matrix(None)
+    result = json.loads(raw)
+
+    assert result["success"] is True, result
+    assert report_state.vulnerability_reports[0]["http_exchange_ids"] == ["41", "901"]
+    assert result["coverage_closed"] == [row["entry_id"]]
+    assert get_coverage_entries()[0]["outcome"] == "reported"
+
+
+async def test_update_adds_the_proving_replay_to_the_stored_ids(
+    report_state: ReportState, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_weak_report(report_state)
+    report = report_state.vulnerability_reports[0]
+    report["http_exchange_ids"] = ["41"]
+    leak = {
+        "request_id": "41",
+        "method": "GET",
+        "url": "https://app.example.com/api/files/7",
+        "verdict": "other_identity_gets_owner_data",
+        "results": [{"identity": "12", "access": "same_data", "replay_request_id": "901"}],
+    }
+    (tmp_path / AUTHZ_MATRIX_FILENAME).write_text(json.dumps([leak]), encoding="utf-8")
+    hydrate_authz_matrix(tmp_path)
+    hydrate_coverage_from_disk(tmp_path)
+
+    async def known(_ctx: object, ids: list[str]) -> set[str]:
+        return set(ids)
+
+    monkeypatch.setattr(reporting_tool, "existing_request_ids", known)
+    ctx = ToolContext(
+        context={"agent_id": "root"},
+        tool_name="update_vulnerability_report",
+        tool_call_id="call-1",
+        tool_arguments="{}",
+    )
+    args = {
+        "report_id": report["id"],
+        "update_reason": "diff_replay proves the cross-user read",
+        "authz_request_ids": ["41"],
+    }
+    try:
+        raw = await update_vulnerability_report.on_invoke_tool(ctx, json.dumps(args))
+    finally:
+        hydrate_authz_matrix(None)
+    result = json.loads(raw)
+
+    assert result["success"] is True, result
+    assert report_state.vulnerability_reports[0]["http_exchange_ids"] == ["41", "901"]
