@@ -507,3 +507,43 @@ def test_compaction_model_isolated_headers_and_env_config(
     assert loaded.context.compaction_model == "openai/gpt-4.1-mini"
     assert loaded.context.compaction_reasoning_effort == "minimal"
     assert loaded.llm.model == "openai/root"
+
+
+@pytest.mark.asyncio
+async def test_maybe_compact_caps_summary_to_agent_window_and_rejects_overflow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    windows = {"anthropic/small-agent": 1_000, "openai/big-compact": 16_000}
+    outputs = {"anthropic/small-agent": 200, "openai/big-compact": 8_000}
+    monkeypatch.setattr(compaction, "count_tokens", lambda _m, t: len(t))
+    monkeypatch.setattr(compaction, "context_window", lambda m: windows[m])
+    monkeypatch.setattr(compaction, "output_limit", lambda m: outputs[m])
+
+    context = ContextSettings(STRIX_COMPACTION_MODEL="openai/big-compact")
+    context.keep_tokens = 250
+    context.compact_buffer_tokens = 0
+    context.summary_max_tokens = 4_096
+    context.auto_compact = True
+    settings = SimpleNamespace(
+        context=context,
+        llm=SimpleNamespace(
+            api_key=None, api_base=None, timeout=1, extra_headers=None, extra_body=None
+        ),
+    )
+    monkeypatch.setattr(compaction, "load_settings", lambda: settings)
+
+    captured: dict[str, Any] = {}
+    _patch_summary(monkeypatch, "OK", captured)
+    # Kept tail leaves positive headroom (< summary_max_tokens), so max_tokens is capped down.
+    session = FakeSession([{"role": "user", "content": "h" * 180} for _ in range(10)])
+    assert await compaction.maybe_compact(session, model="anthropic/small-agent") is True
+    assert 0 < captured["model_settings"].max_tokens <= 600
+
+    # Oversized summary exceeding the agent window keeps the original session intact.
+    oversized_captured: dict[str, Any] = {}
+    _patch_summary(monkeypatch, "X" * 1_500, oversized_captured)
+    oversized_session = FakeSession([{"role": "user", "content": "h" * 180} for _ in range(10)])
+    before = await oversized_session.get_items()
+    assert await compaction.maybe_compact(oversized_session, model="anthropic/small-agent") is False
+    assert await oversized_session.get_items() == before
+    assert 0 < oversized_captured["model_settings"].max_tokens <= 600

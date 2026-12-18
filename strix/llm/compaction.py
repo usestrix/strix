@@ -252,6 +252,26 @@ def _summary_output_tokens(model: str) -> int:
     return min(load_settings().context.summary_max_tokens, output_limit(model))
 
 
+def _turn_tokens(model: str, instructions: str, tools_text: str, items: list[Any]) -> int:
+    """Count total tokens sent for a turn with the given session items."""
+    return count_tokens(model, "\n".join((instructions, tools_text, _serialize_items(items))))
+
+
+def _agent_summary_room(
+    model: str,
+    instructions: str,
+    tools_text: str,
+    recent: list[Any],
+    window: int,
+    reserve: int,
+) -> int:
+    """Summary token headroom remaining inside the agent model's context window."""
+    base_used = _turn_tokens(model, instructions, tools_text, [_checkpoint_item(""), *recent])
+    # Preserve the agent's next-reply reserve when kept turns still leave room for it.
+    room = window - reserve - base_used
+    return room if room > 0 else window - base_used
+
+
 def _summary_input_budget(model: str, previous: str | None) -> int:
     """Token room left for the head after instructions and the summary output."""
     overhead = count_tokens(model, _SUMMARY_INSTRUCTIONS)
@@ -401,7 +421,7 @@ async def maybe_compact(
     window = context_window(model)
     reserve = max(context.compact_buffer_tokens, output_limit(model))
     budget = max(context.keep_tokens, window - reserve)
-    used = count_tokens(model, "\n".join((instructions, tools_text, _serialize_items(items))))
+    used = _turn_tokens(model, instructions, tools_text, items)
     if not force and used <= budget:
         return False
 
@@ -409,28 +429,44 @@ async def maybe_compact(
     head, recent = items[:split], items[split:]
     summary_model = _configured_compaction_model(context) or model
     previous = _previous_summary(head)
+    agent_room = _agent_summary_room(model, instructions, tools_text, recent, window, reserve)
     input_budget = _summary_input_budget(summary_model, previous)
-    if not head or input_budget <= 0:
-        # Nothing to summarise, or no room for even the summary request itself.
+    if not head or input_budget <= 0 or agent_room <= 0:
+        # Nothing to summarise, or no room for even the summary request / checkpoint.
         if head:
             logger.warning(
-                "skipping compaction for %s: no room to summarise within %s context window",
+                "skipping compaction for %s: no room to summarise within %s/%s context windows",
                 model,
                 summary_model,
+                model,
             )
         return False
+
+    summary_output = _summary_output_tokens(summary_model)
+    if summary_model != model:
+        summary_output = min(summary_output, agent_room)
 
     serialized_head = _fit_to_tokens(summary_model, _serialize_items(head), input_budget)
     summary = await _summarize(
         summary_model,
         _build_summary_prompt(serialized_head, previous),
-        _summary_output_tokens(summary_model),
+        summary_output,
         provider,
     )
-    if summary is None:
+    new_items = [_checkpoint_item(summary), *recent] if summary is not None else None
+    if new_items is not None:
+        rewritten_used = _turn_tokens(model, instructions, tools_text, new_items)
+        if rewritten_used > window:
+            logger.warning(
+                "skipping compaction for %s: rewritten session (%d tok) exceeds window (%d)",
+                model,
+                rewritten_used,
+                window,
+            )
+            new_items = None
+    if new_items is None:
         return False
 
-    new_items = [_checkpoint_item(summary), *recent]
     rewritten = await replace_session_items(session, new_items, expected_len=len(items))
     if rewritten:
         logger.info(
