@@ -69,6 +69,8 @@ default prompt ([Baselines Before Architecture](https://arxiv.org/abs/2607.13085
 are narrow, so treat them as direction, not proof. Write what Strix cannot learn by
 probing the target, and leave the methodology to Strix.
 
+Every agent reads the brief in its system prompt, so its length is paid once per agent, and on every turn with models that do not cache prompts. Strix prints a note at start when the instructions pass about 12,000 characters (about 3,000 tokens).
+
 Aim for one or two pages with these sections:
 
 1. **Application** - what it does, who uses it, production or staging.
@@ -79,7 +81,7 @@ Aim for one or two pages with these sections:
 6. **Worst outcomes** - three to five outcomes the owner fears most, in their words. They set severity.
 7. **Entry points that are not linked** - API base paths, an admin host, a mobile API, spec files.
 8. **Known or accepted issues** - what not to report again. To recheck earlier findings, use [`--retest`](/usage/cli).
-9. **Constraints** - actions that are off limits (no deletes on real data, no emails to real users, no load tests), third parties not to touch, time windows.
+9. **Constraints** - actions that are off limits (no deletes on real data, no emails to real users, no load tests), third parties not to touch, accounts that must survive the scan, time windows.
 10. **Environment notes** - CAPTCHA off for testing, an MFA test code in the auth profile, a mailbox for reset links.
 
 Leave these out:
@@ -124,6 +126,7 @@ Test accounts: owner-a and viewer-a (company A), owner-b (company B).
 ## Constraints
 - do not send invoices to external email addresses
 - no load testing
+- owner-a must stay usable: do not delete it or change its password
 ```
 
 ## Questions to ask the client
@@ -163,12 +166,13 @@ Send these before the engagement. Each answer goes into the matching section of 
 
 **Constraints**
 15. Which actions are off limits, for example deleting data, sending emails or SMS to real people, payments or load tests?
-16. Which third-party services must not be touched?
-17. Are there time windows, or people to notify before testing?
+16. Which test accounts must stay usable for the whole test (not deleted, password not changed), and can testers sign up their own throwaway accounts?
+17. Which third-party services must not be touched?
+18. Are there time windows, or people to notify before testing?
 
 **Environment**
-18. Is a CAPTCHA, MFA or email verification active, and how can testers get past it on this environment (a test mailbox, a TOTP seed)? Seeds and codes go into an auth profile, not the brief.
-19. Does anything reset automatically, for example nightly data resets?
+19. Is a CAPTCHA, MFA or email verification active, and how can testers get past it on this environment (a test mailbox, a TOTP seed)? Seeds and codes go into an auth profile, not the brief.
+20. Does anything reset automatically, for example nightly data resets?
 
 ## Drafting a brief from documents
 

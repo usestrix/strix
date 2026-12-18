@@ -71,6 +71,24 @@ def _positive_int(value: str) -> int:
     return parsed
 
 
+# About 3k tokens. Every agent reads the instructions in its system prompt, so the
+# cost grows with the number of agents, and much more on models without a prompt cache.
+INSTRUCTION_NOTE_CHARS = 12_000
+
+
+def instruction_size_note(instruction: str | None) -> str | None:
+    """A note for the user when the instructions are long enough to cost noticeably."""
+    size = len(instruction or "")
+    if size <= INSTRUCTION_NOTE_CHARS:
+        return None
+    return (
+        f"the instructions are {size:,} characters (about {size // 4:,} tokens). Every agent "
+        "reads them in its system prompt, so they are paid for once per agent, and on every "
+        "turn with models that do not cache prompts. One or two pages are usually enough: "
+        "see docs/usage/instructions.mdx."
+    )
+
+
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Strix Multi-Agent Cybersecurity Penetration Testing Tool",

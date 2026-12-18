@@ -470,7 +470,10 @@ def render_auth_profiles_section(summaries: list[Any] | None) -> list[str]:
         "request that worked before, or a login form in a response means the session is "
         "gone, not that the target is safe. Re-authenticate and repeat the request before "
         "you conclude a test is negative, and check the session again before reporting "
-        "that an authenticated endpoint is not vulnerable."
+        "that an authenticated endpoint is not vulnerable. If logging in again fails because "
+        "the account is gone or its password changed, record that in notes, keep testing "
+        "with an account you registered yourself, and do not count authenticated tests as "
+        "negative because of it."
     )
     if len(usable) > 1:
         lines.append(

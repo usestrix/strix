@@ -20,6 +20,7 @@ from strix.core.paths import RUNS_DIR_NAME, run_dir_for
 from strix.interface.cli_args import (
     FAIL_ON_SEVERITIES,
     ResumeError,
+    instruction_size_note,
     load_resume_state,
     parse_arguments,
     resume_run_list_message,
@@ -501,6 +502,10 @@ def main() -> None:
 
     args = parse_arguments()
     _fall_back_to_headless(args)
+    if note := instruction_size_note(getattr(args, "instruction", None)):
+        Console(stderr=True, soft_wrap=True).print(
+            f"strix: note: {note}", markup=False, highlight=False
+        )
 
     start_background_check()
     if not args.non_interactive and prompt_update_if_available(Console()):

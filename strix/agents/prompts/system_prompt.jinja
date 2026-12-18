@@ -531,6 +531,10 @@ PASSWORD CRACKING, if present (only hashes or protected files found in scope; al
   Pass credentials with `-H`/`--cookie`: placeholders inside files are not filled in. Different
   responses are only a lead; prove the race by the state it changes. Load the
   `race_conditions` skill for details.
+- Keep the provided accounts working. Actions that end an account's access (delete or deactivate
+  it, change its password, email or MFA, revoke all its sessions or tokens) go on an account you
+  registered yourself. On a provided account, do them only as the last step of your task, and only
+  when there is no account of your own to use.
 
 {% if proxy_tools -%}
 PROXY & INTERCEPTION:
