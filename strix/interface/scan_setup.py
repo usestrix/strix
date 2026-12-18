@@ -83,10 +83,18 @@ def _header_candidates(
 def check_header_safe_credentials(settings: Settings) -> None:
     llm = settings.llm
     dedupe = settings.dedupe
+    context = settings.context
     candidates = _header_candidates("", llm.model, llm.api_key, llm.extra_headers)
     if dedupe.model:
         candidates += _header_candidates(
             "DEDUPE_", dedupe.model, (dedupe.api_key or "").strip(), dedupe.extra_headers
+        )
+    if context.compaction_model and context.compaction_model.strip():
+        candidates += _header_candidates(
+            "COMPACTION_",
+            context.compaction_model.strip(),
+            (context.compaction_api_key or "").strip(),
+            context.compaction_extra_headers,
         )
     for setting, value in candidates:
         found = _first_non_ascii(value)

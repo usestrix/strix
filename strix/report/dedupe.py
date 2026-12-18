@@ -16,7 +16,7 @@ from strix.config.models import (
     StrixProvider,
     configure_sdk_model_defaults,
 )
-from strix.core.inputs import make_model_settings
+from strix.core.inputs import make_override_model_settings
 from strix.report.state import get_global_report_state
 
 
@@ -35,19 +35,16 @@ def _dedupe_model_settings(
     dedupe: DedupeSettings, model_name: str, request_timeout: float | None
 ) -> ModelSettings:
     llm = load_settings().llm
-    return make_model_settings(
-        dedupe.reasoning_effort,
-        model_name=model_name,
-        force_required_tool_choice=False,
+    return make_override_model_settings(
+        model_name,
+        has_override_model=bool((dedupe.model or "").strip()),
+        reasoning_effort=dedupe.reasoning_effort,
+        extra_headers=dedupe.extra_headers,
+        extra_body=dedupe.extra_body,
+        fallback_extra_headers=llm.extra_headers,
+        fallback_extra_body=llm.extra_body,
         request_timeout=request_timeout,
-        # The main model's headers and body fields apply only when dedupe falls
-        # back to the main model; a dedicated dedupe model may route to another
-        # provider, which must never receive the main endpoint's credentials or
-        # identifiers. A dedicated model gets its own DEDUPE_LLM_EXTRA_HEADERS
-        # and DEDUPE_LLM_EXTRA_BODY instead.
-        extra_headers=dedupe.extra_headers if dedupe.model else llm.extra_headers,
-        extra_body=dedupe.extra_body if dedupe.model else llm.extra_body,
-        has_tools=False,
+        prompt_cache=True,
     )
 
 
