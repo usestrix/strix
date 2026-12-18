@@ -16,6 +16,7 @@ from strix.config import load_settings
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.agents import AgentCoordinator
 from strix.core.runner import run_strix_scan
+from strix.interface.scan_setup import build_scan_config
 from strix.report.state import ReportState, set_global_report_state
 from strix.runtime import session_manager
 
@@ -84,23 +85,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
     console.print(startup_panel)
     console.print()
 
-    scan_mode = getattr(args, "scan_mode", "deep")
-
-    scan_config: dict[str, Any] = {
-        "scan_id": args.run_name,
-        "targets": args.targets_info,
-        "user_instructions": args.instruction or "",
-        "run_name": args.run_name,
-        "diff_scope": getattr(args, "diff_scope", {"active": False}),
-        "scan_mode": scan_mode,
-        "non_interactive": bool(getattr(args, "non_interactive", False)),
-        "local_sources": getattr(args, "local_sources", None) or [],
-        "workspace_files": getattr(args, "workspace_files", None) or [],
-        "scope_mode": getattr(args, "scope_mode", "auto"),
-        "skills": list(getattr(args, "skills", None) or []),
-        "diff_base": getattr(args, "diff_base", None),
-        "resume_instruction": getattr(args, "user_explicit_instruction", None) or "",
-    }
+    scan_config = build_scan_config(args)
 
     report_state = ReportState(args.run_name)
     report_state.hydrate_from_run_dir()
