@@ -34,6 +34,8 @@ async def test_persistent_rate_limit_stops_gracefully(
     monkeypatch.setattr(runner, "runtime_state_dir", lambda _run_dir: tmp_path)
     monkeypatch.setattr(runner, "setup_scan_logging", lambda _run_dir: lambda: None)
     monkeypatch.setattr(runner, "set_scan_id", lambda _scan_id: None)
+    exit_reasons: list[str] = []
+    monkeypatch.setattr(runner, "_note_exit_reason", exit_reasons.append)
 
     settings = types.SimpleNamespace(
         action_approvals=ActionApprovalSettings(),
@@ -93,6 +95,7 @@ async def test_persistent_rate_limit_stops_gracefully(
         )
 
     assert result is None
+    assert exit_reasons == ["rate_limited"]
     root_ids = [aid for aid, parent in coordinator.parent_of.items() if parent is None]
     assert len(root_ids) == 1
     assert coordinator.statuses[root_ids[0]] == "stopped"

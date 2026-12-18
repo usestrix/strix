@@ -76,6 +76,27 @@ def test_start_screen_launch_defers_the_model_check_to_the_tui(
     assert _launch(monkeypatch, needs_setup=True) == ["tui"]
 
 
+@pytest.mark.parametrize("reason", ["rate_limited", "finished_by_tool"])
+def test_headless_exit_reflects_rate_limit(monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
+    report = SimpleNamespace(
+        scan_ended_exit_reason=reason,
+        vulnerability_reports=[],
+        cleanup=lambda **_kwargs: None,
+    )
+    args = argparse.Namespace(
+        non_interactive=True, needs_setup=False, resume_picker=False, run_name="run", fail_on=None
+    )
+    monkeypatch.setattr(report_state_module, "get_global_report_state", lambda: report)
+    monkeypatch.setattr(cli_main.posthog, "end", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(cli_main.scarf, "end", lambda *_args, **_kwargs: None)
+    if reason == "rate_limited":
+        with pytest.raises(SystemExit) as exit_info:
+            _launch(monkeypatch, needs_setup=False, args=args)
+        assert exit_info.value.code == 1
+    else:
+        assert _launch(monkeypatch, needs_setup=False, args=args) == ["bootstrap", "cli"]
+
+
 def test_bare_resume_picks_a_run_before_the_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _launch(monkeypatch, needs_setup=False, resume_picker=True) == [
         "pick",
@@ -166,6 +187,7 @@ def test_no_terminal_fallback_keeps_the_fail_on_gate(monkeypatch: pytest.MonkeyP
     report_state = SimpleNamespace(
         cleanup=lambda status: calls.append(f"cleanup:{status}"),
         vulnerability_reports=[{"id": "vuln-0001", "severity": "high"}],
+        scan_ended_exit_reason=None,
     )
     args = argparse.Namespace(
         non_interactive=False,
