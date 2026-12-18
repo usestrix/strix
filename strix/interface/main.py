@@ -64,6 +64,7 @@ Additional commands:
   strix cloud ...          Use the managed Strix platform
   strix auth ...           Manage model-subscription sign-in
   strix view [RUN]         View a completed or running scan
+  strix blue LOG           Triage a saved Caddy access log
   strix completions SHELL  Generate zsh, bash, or fish tab completion
 """
 
@@ -448,6 +449,11 @@ def main() -> None:
 
         run_view(sys.argv[2:])
         return
+
+    if len(sys.argv) > 1 and sys.argv[1] == "blue":
+        from strix.interface.blue_cli import run_blue
+
+        sys.exit(run_blue(sys.argv[2:]))
 
     # `strix auth …` manages model-subscription sign-in and exits; it needs no
     # target, Docker, or scan setup.

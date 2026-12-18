@@ -209,6 +209,19 @@ See the [viewer documentation](https://docs.strix.ai/usage/viewer) for the optio
 
 ---
 
+## Local access-log triage
+
+Use `strix blue` to review a saved Caddy JSON access log. Strix counts HTTP responses by status and flags peer IPs with repeated `401` or `403` responses across the supplied file.
+
+```bash
+strix blue access.jsonl
+strix blue access.jsonl --threshold 10 --json
+```
+
+Each line needs a `status` code and a `request.remote_ip` address. Strix reports how many malformed or unsupported records it skipped. The address is the direct HTTP peer, which may be a reverse proxy. Treat repeated denials as leads for investigation.
+
+Inspired by [Decepticon’s Blue Cell workflow](https://github.com/BitterSecurity/Decepticon/blob/main/docs/features/blue-cell.md).
+
 ## Usage Examples
 
 ### Basic Usage
