@@ -5,6 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+import httpx
+import openai
 import pytest
 from litellm.exceptions import BadRequestError, ContextWindowExceededError, RateLimitError
 from openai.types.responses import ResponseOutputMessage, ResponseOutputText
@@ -109,6 +111,24 @@ def test_is_context_overflow_ignores_rate_limit_shaped_bad_request() -> None:
         message="Invalid value for 'temperature'", model="m", llm_provider="openrouter"
     )
     assert not compaction.is_context_overflow(unrelated)
+
+
+@pytest.mark.parametrize(
+    ("error_type", "status", "message", "overflow"),
+    [
+        (openai.BadRequestError, 400, "Error code: 400 - context_length_exceeded", True),
+        (openai.APIStatusError, 413, "Error code: 413 - Request Entity Too Large", True),
+        (openai.BadRequestError, 400, "Invalid value for 'temperature'", False),
+        (openai.RateLimitError, 429, "Rate limit reached: too many tokens", False),
+    ],
+)
+def test_is_context_overflow_on_native_openai_errors(
+    error_type: type[openai.APIStatusError], status: int, message: str, overflow: bool
+) -> None:
+    request = httpx.Request("POST", "https://api.openai.com/v1/responses")
+    error = error_type(message, response=httpx.Response(status, request=request), body=None)
+
+    assert compaction.is_context_overflow(error) is overflow
 
 
 def test_select_split_never_orphans_tool_output(monkeypatch: pytest.MonkeyPatch) -> None:
