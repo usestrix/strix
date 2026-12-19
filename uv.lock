@@ -2819,7 +2819,7 @@ requires-dist = [
     { name = "docxtpl", specifier = ">=0.20,<1" },
     { name = "google-auth", specifier = ">=2.0.0" },
     { name = "jinja2", specifier = ">=3.1.6" },
-    { name = "litellm", specifier = ">=1.102.0" },
+    { name = "litellm", specifier = ">=1.111.0" },
     { name = "markdown-it-py", specifier = ">=3.0.0" },
     { name = "openai", specifier = ">=2.45.0,<3" },
     { name = "openai-agents", extras = ["litellm"], specifier = ">=0.19.0,<0.20" },
