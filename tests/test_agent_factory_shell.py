@@ -256,6 +256,48 @@ async def test_chat_completions_filesystem_custom_tool_becomes_function_tool() -
     assert isinstance(toolset.read_file, FunctionTool)
 
 
+@pytest.mark.asyncio
+async def test_responses_shell_and_filesystem_function_tools_return_errors_as_results() -> None:
+    async def boom(_ctx: Any, _inp: str) -> str:
+        raise ConnectionError("peer closed connection")
+
+    shell_toolset = SimpleNamespace(
+        exec_command=FunctionTool(
+            name="exec_command",
+            description="exec",
+            params_json_schema={"type": "object", "properties": {"cmd": {"type": "string"}}},
+            on_invoke_tool=boom,
+        ),
+        write_stdin=FunctionTool(
+            name="write_stdin",
+            description="stdin",
+            params_json_schema={"type": "object", "properties": {"chars": {"type": "string"}}},
+            on_invoke_tool=boom,
+        ),
+    )
+    factory._configure_shell_tools(shell_toolset)
+
+    assert "peer closed connection" in await shell_toolset.exec_command.on_invoke_tool(
+        cast("Any", None), json.dumps({"cmd": "ls"})
+    )
+    assert "peer closed connection" in await shell_toolset.write_stdin.on_invoke_tool(
+        cast("Any", None), json.dumps({"chars": ""})
+    )
+
+    fs_toolset = SimpleNamespace(
+        read_file=FunctionTool(
+            name="read_file",
+            description="read",
+            params_json_schema={"type": "object", "properties": {}},
+            on_invoke_tool=boom,
+        )
+    )
+    factory._configure_filesystem_tools(fs_toolset, chat_completions=False)
+    assert "peer closed connection" in await fs_toolset.read_file.on_invoke_tool(
+        cast("Any", None), "{}"
+    )
+
+
 def test_function_tools_are_result_bounded() -> None:
     agent = factory.build_strix_agent(is_root=True)
     by_name = {t.name: t for t in agent.tools}

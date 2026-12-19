@@ -600,10 +600,16 @@ def _build_fixes(report: dict[str, Any]) -> list[dict[str, Any]] | None:
         if not isinstance(location, dict):
             continue
         file_path = _string_value(location.get("file"))
-        fix_before = _string_value(location.get("fix_before"))
-        fix_after = _string_value(location.get("fix_after"))
+        # fix_after replaces whole lines verbatim, so keep leading indentation
+        # (significant in Python/YAML); only blank values are rejected.
+        fix_before = location.get("fix_before")
+        fix_after = location.get("fix_after")
         start_line = location.get("start_line")
-        if not (file_path and fix_before and fix_after):
+        if not file_path:
+            continue
+        if not (isinstance(fix_before, str) and fix_before.strip()):
+            continue
+        if not (isinstance(fix_after, str) and fix_after.strip()):
             continue
         if type(start_line) is not int or start_line < 1:
             continue
