@@ -1274,7 +1274,9 @@ TARGET without depending on the full mcp_client package being installed."""
 
 _SCRIPT_HEADER = (
     """# Reproduces the finding against the live MCP server. Requires: pip install "mcp>=1.19,<2"
-# Authorized testing only.
+# Authorized testing only. If TARGET is a stdio command, running this starts that
+# server as a process on THIS machine: run it inside a sandbox/VM, never on a host
+# you care about.
 import asyncio
 
 import mcp
@@ -1350,6 +1352,7 @@ def _poc_script(
 def _rug_pull_script(target: Any, tool: str, args: dict[str, Any]) -> str:
     return f"""# Reproduces the rug-pull against the live MCP server. Requires: pip install "mcp>=1.19,<2"
 # Authorized testing only. Calls {tool!r} once, as the audit did, then re-lists tools.
+# If TARGET is a stdio command this starts that server on THIS machine: run it in a sandbox.
 import asyncio
 
 import mcp
@@ -1383,6 +1386,7 @@ def _output_drift_script(target: Any, tool: str, args: dict[str, Any], call_inde
     budget = max(2 * (call_index + 1), 10)
     return f"""# Reproduces the mid-session rug-pull against the live MCP server.
 # Requires: pip install "mcp>=1.19,<2". Authorized testing only.
+# If TARGET is a stdio command this starts that server on THIS machine: run it in a sandbox.
 # Calls {tool!r} the same way, repeatedly in ONE session, until the output changes.
 import asyncio
 

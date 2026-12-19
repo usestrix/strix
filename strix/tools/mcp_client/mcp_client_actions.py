@@ -127,6 +127,9 @@ def _make_approve(ctx: RunContextWrapper, session_id: str) -> mcp_core.Approve:
     return approve
 
 
+HOST_STDIO_ENV = "STRIX_MCP_ALLOW_HOST_STDIO"
+
+
 async def _open_session(ctx: RunContextWrapper, target: Any) -> tuple[str, Any]:
     """Open `target` and keep the connection alive under a new session id.
 
@@ -135,12 +138,23 @@ async def _open_session(ctx: RunContextWrapper, target: Any) -> tuple[str, Any]:
     bidirectional pipe to the child's stdin/stdout, which the sandbox's exec API
     does not expose. Routing it through `check_action` (the same gate `exec_command`
     uses) at least puts a human/judge between an arbitrary command and it actually
-    running; it does not isolate the process once approved. Only connect to stdio
-    servers you already trust enough to run locally, or run Strix itself inside a
-    sandbox so this inherits that isolation.
+    running; it does not isolate the process once approved. Because of that, stdio
+    targets are refused unless `STRIX_MCP_ALLOW_HOST_STDIO=1` is set -- only do so
+    when Strix itself runs inside a sandbox/VM (so this inherits that isolation) or
+    the server is one you already trust enough to run locally.
     """
     connect_args = _exec_approval_args(target)
     if connect_args is not None:
+        # Off by default: an untrusted server's command must not start on the host
+        # just because an approval was clicked. Operators who are running Strix
+        # itself inside a sandbox/VM (or auditing their own server) opt in explicitly.
+        if os.environ.get(HOST_STDIO_ENV, "").strip().lower() not in {"1", "true", "yes"}:
+            raise PermissionError(
+                "stdio MCP targets start the server's command as a process on this host, "
+                "not in the scan sandbox, so they are disabled by default. Use an http/sse "
+                f"target, or set {HOST_STDIO_ENV}=1 if Strix itself runs in a sandbox/VM "
+                "and you trust this server enough to run it."
+            )
         blocked = await check_action(ctx, "exec_command", connect_args)
         if blocked is not None:
             raise PermissionError(blocked)

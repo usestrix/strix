@@ -764,7 +764,7 @@ async def test_sse_transport_opens_sse_client_not_streamable_http():
 
 
 @pytest.mark.asyncio
-async def test_mcp_connect_keeps_one_session_alive_across_separate_invokes():
+async def test_mcp_connect_keeps_one_session_alive_across_separate_invokes(monkeypatch):
     """`mcp_connect` must not reconnect per action: a stdio server's own per-session
     state (here, a call counter) must survive across separate `mcp_invoke` calls the
     way it would across separate turns of one agent conversation. Each reconnect
@@ -776,6 +776,8 @@ async def test_mcp_connect_keeps_one_session_alive_across_separate_invokes():
     from agents.tool_context import ToolContext
 
     from strix.tools.mcp_client import mcp_client_actions as actions
+
+    monkeypatch.setenv(actions.HOST_STDIO_ENV, "1")  # stdio runs on the host: explicit opt-in
 
     def make_ctx(tool_name: str) -> ToolContext:
         return ToolContext(context={}, tool_name=tool_name, tool_call_id="t1", tool_arguments="{}")
@@ -914,3 +916,29 @@ async def test_differential_and_chain_phases_are_also_gated_by_approve():
     )
     assert diff_signals == []
     assert calls  # the gate was actually consulted, not just accepted and ignored
+
+
+@pytest.mark.asyncio
+async def test_stdio_connect_is_refused_by_default(monkeypatch):
+    """An approved stdio target would still run its command on the host, so it must be
+    refused unless the operator explicitly opts in. No process may be started."""
+    import json
+    import sys
+
+    from agents.tool_context import ToolContext
+
+    from strix.tools.mcp_client import mcp_client_actions as actions
+
+    monkeypatch.delenv(actions.HOST_STDIO_ENV, raising=False)
+    started: list[object] = []
+
+    async def boom(*a, **k):  # would be reached only if the gate failed open
+        started.append(1)
+        raise AssertionError("session owner must not start")
+
+    monkeypatch.setattr(actions, "_session_owner", boom)
+    ctx = ToolContext(context={}, tool_name="mcp_connect", tool_call_id="t1", tool_arguments="{}")
+    raw = json.dumps({"transport": "stdio", "command": sys.executable, "args": ["-c", "pass"], "audit": False})
+    res = await actions.mcp_connect.on_invoke_tool(ctx, raw)
+    assert not started
+    assert "disabled by default" in str(res) or "PermissionError" in str(res) or "STRIX_MCP_ALLOW_HOST_STDIO" in str(res)
