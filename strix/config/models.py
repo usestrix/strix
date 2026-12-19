@@ -565,13 +565,14 @@ def _response_usage(usage: Usage | None) -> ResponseUsage | None:
 def _replays_reasoning(context: ReasoningContentReplayContext) -> bool:
     """Whether a past reasoning item is sent back with its assistant message.
 
-    The SDK does this for DeepSeek only. GLM on OpenRouter also continues from
-    its earlier reasoning, and without it starts every step with none.
+    The SDK does this for DeepSeek only. On OpenRouter every model can take it:
+    those that continue from their earlier reasoning get it, and OpenRouter
+    drops it for the rest.
     """
     model = context.model.lower()
-    if model.startswith("openrouter/") and "glm" in model:
+    if model.startswith("openrouter/"):
         origin = (context.reasoning.origin_model or "").lower()
-        return not origin or "glm" in origin
+        return origin in ("", model)
     return default_should_replay_reasoning_content(context)
 
 

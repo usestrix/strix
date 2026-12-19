@@ -157,15 +157,15 @@ def test_routes_through_litellm_matches_the_provider(
     ("model_name", "origin", "replayed"),
     [
         ("openrouter/z-ai/glm-5.4", "openrouter/z-ai/glm-5.4", True),
+        ("openrouter/moonshotai/kimi-k2", "openrouter/moonshotai/kimi-k2", True),
         ("openrouter/z-ai/glm-5.4", "openrouter/moonshotai/kimi-k2", False),
-        ("openrouter/moonshotai/kimi-k2", "openrouter/moonshotai/kimi-k2", False),
-        ("openrouter/deepseek/deepseek-chat", "openrouter/deepseek/deepseek-chat", True),
+        ("ollama/llama3", "ollama/llama3", False),
     ],
 )
-def test_glm_on_openrouter_gets_its_earlier_reasoning_back(
+def test_models_on_openrouter_get_their_earlier_reasoning_back(
     monkeypatch: pytest.MonkeyPatch, model_name: str, origin: str, replayed: bool
 ) -> None:
-    """The SDK sends past reasoning back to DeepSeek only; GLM on OpenRouter uses it too."""
+    """The SDK sends past reasoning back to DeepSeek only; on OpenRouter any model takes it."""
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     model = StrixProvider().get_model(model_name)
     while isinstance(model, _NonStreamingModel | _TurnGuardModel | RequestLoggingModel):
