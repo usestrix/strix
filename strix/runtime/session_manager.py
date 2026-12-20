@@ -19,7 +19,12 @@ from agents.sandbox.manifest import Environment, Manifest
 
 from strix.config import load_settings
 from strix.runtime.backends import backend_supports_bind_mounts, get_backend
-from strix.runtime.caido_bootstrap import bootstrap_caido, start_proxy_fallback
+from strix.runtime.caido_bootstrap import (
+    bootstrap_caido,
+    refresh_caido,
+    selected_project_id,
+    start_proxy_fallback,
+)
 from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.runtime.deferred_session import DeferredSandboxClient, DeferredSandboxSession
 
@@ -280,6 +285,27 @@ async def _resolve_extra_file_archive(
     return build_extra_file_archive(files, local_sources) if files else None
 
 
+async def _refresh_caido_client(
+    session: Any,
+    *,
+    host_caido_url: str,
+    container_caido_url: str,
+    client: Any,
+) -> Any:
+    """Re-authenticate an expired Caido client, keeping its project."""
+    # Reselect the project the expired client was using; never create one.
+    project_id = selected_project_id(client)
+    if project_id is None:
+        raise RuntimeError("Caido project id is unknown; cannot re-authenticate")
+    logger.warning("Caido guest session expired; re-authenticating for project %s", project_id)
+    return await refresh_caido(
+        session,
+        host_url=host_caido_url,
+        container_url=container_caido_url,
+        project_id=project_id,
+    )
+
+
 async def _bootstrap_or_fall_back(
     session: Any, *, host_url: str, container_url: str, upstream: str | None
 ) -> Any:
@@ -302,7 +328,7 @@ async def _start_pass_through(session: Any, upstream: str | None) -> None:
         logger.error("Caido bootstrap failed and the pass-through proxy did not start")
 
 
-async def create_or_reuse(
+async def create_or_reuse(  # noqa: PLR0915
     scan_id: str,
     *,
     image: str,
@@ -422,16 +448,34 @@ async def create_or_reuse(
             manifest=manifest,
             exposed_ports=exposed_ports,
         )
+        resolved_caido: dict[str, Any] = {}
 
         async def _caido_when_up() -> Any:
             session = await deferred.resolve()
-            return await _caido(session, await _caido_url(session))
+            host_caido_url = await _caido_url(session)
+            resolved_caido["session"] = session
+            resolved_caido["host_url"] = host_caido_url
+            return await _caido(session, host_caido_url)
+
+        async def _refresh_when_up(client: Any) -> Any:
+            session = resolved_caido.get("session")
+            host_caido_url = resolved_caido.get("host_url")
+            if session is None or host_caido_url is None:
+                session = await deferred.resolve()
+                host_caido_url = await _caido_url(session)
+            return await _refresh_caido_client(
+                session,
+                host_caido_url=host_caido_url,
+                container_caido_url=container_caido_url,
+                client=client,
+            )
 
         bundle = {
             "client": DeferredSandboxClient(deferred),
             "session": deferred,
             "caido_client": CaidoBootstrapHandle(
-                asyncio.create_task(_caido_when_up(), name=f"caido-bootstrap-{scan_id}")
+                asyncio.create_task(_caido_when_up(), name=f"caido-bootstrap-{scan_id}"),
+                refresh=_refresh_when_up,
             )
             if proxy
             else None,
@@ -441,16 +485,26 @@ async def create_or_reuse(
         return bundle
 
     client, session = await _bring_up()
+    caido_handle: CaidoBootstrapHandle | None = None
+    if proxy:
+        host_caido_url = await _caido_url(session)
+
+        async def _refresh_ready(client: Any) -> Any:
+            return await _refresh_caido_client(
+                session,
+                host_caido_url=host_caido_url,
+                container_caido_url=container_caido_url,
+                client=client,
+            )
+
+        caido_handle = CaidoBootstrapHandle(
+            asyncio.create_task(_caido(session, host_caido_url), name=f"caido-bootstrap-{scan_id}"),
+            refresh=_refresh_ready,
+        )
     bundle = {
         "client": client,
         "session": session,
-        "caido_client": CaidoBootstrapHandle(
-            asyncio.create_task(
-                _caido(session, await _caido_url(session)), name=f"caido-bootstrap-{scan_id}"
-            )
-        )
-        if proxy
-        else None,
+        "caido_client": caido_handle,
     }
     _SESSION_CACHE[scan_id] = bundle
     logger.info("Sandbox session for scan %s ready and cached", scan_id)

@@ -8,6 +8,7 @@ import functools
 import json
 import logging
 import re
+from contextvars import ContextVar
 from dataclasses import is_dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
@@ -15,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from agents import RunContextWrapper, function_tool
 from agents.tool import default_tool_timeout_error_message
 from caido_sdk_client import BaseError
+from caido_sdk_client.errors import AuthorizationUserError, TokenRefreshError
 
 from strix.core.action_approvals import check_action
 from strix.runtime.caido_handle import CaidoBootstrapHandle
@@ -53,6 +55,15 @@ ScopeAction = Literal["get", "list", "create", "update", "delete"]
 # connected"). Serialize every host-side proxy call through this lock.
 _CAIDO_CALL_LOCK = asyncio.Lock()
 
+# Set by _ctx_client so _call can re-authenticate through the same handle when
+# the guest session expires, without threading the handle through every call site.
+_CAIDO_HANDLE: ContextVar[CaidoBootstrapHandle | None] = ContextVar(
+    "caido_bootstrap_handle", default=None
+)
+
+# Errors that mean the guest token/session is no longer usable.
+_AUTH_ERRORS = (AuthorizationUserError, TokenRefreshError)
+
 
 def _secrets(value: str) -> set[str]:
     """The secrets in a credential header: each cookie value, the token after a scheme."""
@@ -71,17 +82,36 @@ async def _ctx_client(ctx: RunContextWrapper) -> Client | None:
     client: Client | CaidoBootstrapHandle | None = inner.get("caido_client")
     if isinstance(client, CaidoBootstrapHandle):
         try:
-            return await client.get()
+            resolved = await client.get()
         except Exception:  # noqa: BLE001
             logger.warning("Caido bootstrap failed; proxy tools unavailable", exc_info=True)
+            _CAIDO_HANDLE.set(None)
             return None
+        _CAIDO_HANDLE.set(client)
+        return resolved
+    _CAIDO_HANDLE.set(None)
     return client
 
 
 async def _call[T](client: Client, fn: Callable[[Client], Awaitable[T]]) -> T:
-    """Run ``fn`` against the shared client, serialized under ``_CAIDO_CALL_LOCK``."""
+    """Run ``fn`` against the shared client, serialized under ``_CAIDO_CALL_LOCK``.
+
+    When an expired guest session is detected and the client came from a
+    refreshable bootstrap handle, re-authenticate (same project) and retry
+    ``fn`` once. Other errors, and handles without a refresh callable, are
+    raised unchanged.
+    """
+    handle = _CAIDO_HANDLE.get()
+    if handle is not None:
+        client = await handle.get()
     async with _CAIDO_CALL_LOCK:
-        return await fn(client)
+        try:
+            return await fn(client)
+        except _AUTH_ERRORS:
+            if handle is None or not handle.can_refresh:
+                raise
+            client = await handle.refresh()
+            return await fn(client)
 
 
 _REQUEST_EXISTS_QUERY = "query RequestExists($id: ID!) { request(id: $id) { id } }"
