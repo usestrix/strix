@@ -22,6 +22,18 @@ def _handle(coro: Any) -> CaidoBootstrapHandle:
     return CaidoBootstrapHandle(asyncio.ensure_future(coro))
 
 
+async def _start_caller(handle: CaidoBootstrapHandle) -> asyncio.Task[Any]:
+    started = asyncio.Event()
+
+    async def _get() -> Any:
+        started.set()
+        return await handle.get()
+
+    caller = asyncio.create_task(_get())
+    await started.wait()
+    return caller
+
+
 async def test_get_waits_for_the_bootstrap() -> None:
     client = _FakeClient()
     release = asyncio.Event()
@@ -31,8 +43,7 @@ async def test_get_waits_for_the_bootstrap() -> None:
         return client
 
     handle = _handle(_bootstrap())
-    caller = asyncio.create_task(handle.get())
-    await asyncio.sleep(0)
+    caller = await _start_caller(handle)
     assert not caller.done()
     assert handle.peek() is None
     release.set()
@@ -61,8 +72,8 @@ async def test_caller_cancellation_does_not_cancel_the_shared_bootstrap() -> Non
 
     handle = _handle(_bootstrap())
 
-    caller = asyncio.create_task(handle.get())
-    await asyncio.sleep(0)
+    caller = await _start_caller(handle)
+    assert not caller.done()
     caller.cancel()
     with pytest.raises(asyncio.CancelledError):
         await caller
