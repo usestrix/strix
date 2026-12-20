@@ -24,17 +24,19 @@ def _handle(coro: Any) -> CaidoBootstrapHandle:
 
 async def test_get_waits_for_the_bootstrap() -> None:
     client = _FakeClient()
-    started = asyncio.Event()
+    release = asyncio.Event()
 
     async def _bootstrap() -> Any:
-        started.set()
-        await asyncio.sleep(0.01)
+        await release.wait()
         return client
 
     handle = _handle(_bootstrap())
-    await started.wait()
+    caller = asyncio.create_task(handle.get())
+    await asyncio.sleep(0)
+    assert not caller.done()
     assert handle.peek() is None
-    assert await handle.get() is client
+    release.set()
+    assert await caller is client
     assert handle.peek() is client
 
 
@@ -51,16 +53,21 @@ async def test_get_reraises_bootstrap_failure_to_every_caller() -> None:
 
 async def test_caller_cancellation_does_not_cancel_the_shared_bootstrap() -> None:
     client = _FakeClient()
+    release = asyncio.Event()
 
     async def _bootstrap() -> Any:
-        await asyncio.sleep(0.05)
+        await release.wait()
         return client
 
     handle = _handle(_bootstrap())
 
-    with pytest.raises(TimeoutError):
-        await asyncio.wait_for(handle.get(), timeout=0.01)
+    caller = asyncio.create_task(handle.get())
+    await asyncio.sleep(0)
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
 
+    release.set()
     assert await handle.get() is client
 
 
@@ -77,18 +84,20 @@ async def test_aclose_closes_a_finished_client() -> None:
 
 
 async def test_aclose_cancels_an_in_flight_bootstrap() -> None:
+    started = asyncio.Event()
     cancelled = asyncio.Event()
 
     async def _bootstrap() -> Any:
         try:
-            await asyncio.sleep(10)
+            started.set()
+            await asyncio.Event().wait()
         except asyncio.CancelledError:
             cancelled.set()
             raise
         return _FakeClient()
 
     handle = _handle(_bootstrap())
-    await asyncio.sleep(0)
+    await started.wait()
     await handle.aclose()
     assert cancelled.is_set()
 
