@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" role="img" aria-labelledby="t d">
+<title id="t">strix-fork</title>
+<desc id="d">Autonomous AI pentesting: secrets stay local, scope enforced, authorization tested across roles, race conditions, attack chains, evidence checked by machine, client-ready reports.</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f7f8fc"/><stop offset="1" stop-color="#eceffa"/></linearGradient>
+<linearGradient id="ac" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6d4aff"/><stop offset="1" stop-color="#0891b2"/></linearGradient>
+<pattern id="g" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#0b102012" stroke-width="1"/></pattern>
+</defs>
+<rect width="1280" height="320" rx="20" fill="url(#bg)"/>
+<rect width="1280" height="320" rx="20" fill="url(#g)"/>
+<circle cx="1118" cy="160" r="146" fill="none" stroke="url(#ac)" stroke-width="2" stroke-dasharray="6 8"/>
+<circle cx="1118" cy="160" r="96" fill="none" stroke="#0b102012" stroke-width="1.5"/>
+<g stroke="#4a5272" stroke-opacity="0.55" stroke-width="1.5"><line x1="1118.0" y1="160.0" x2="1185.6" y2="178.1"/><line x1="1118.0" y1="160.0" x2="1136.1" y2="227.6"/><line x1="1118.0" y1="160.0" x2="1068.5" y2="209.5"/><line x1="1118.0" y1="160.0" x2="1050.4" y2="141.9"/><line x1="1118.0" y1="160.0" x2="1099.9" y2="92.4"/><line x1="1118.0" y1="160.0" x2="1167.5" y2="110.5"/><line x1="1185.6" y1="178.1" x2="1239.5" y2="170.6"/><line x1="1185.6" y1="178.1" x2="1210.1" y2="240.0"/><line x1="1136.1" y1="227.6" x2="1145.4" y2="278.9"/><line x1="1136.1" y1="227.6" x2="1070.3" y2="272.3"/><line x1="1068.5" y1="209.5" x2="1013.4" y2="222.8"/><line x1="1068.5" y1="209.5" x2="996.5" y2="149.4"/><line x1="1050.4" y1="141.9" x2="1025.9" y2="80.0"/><line x1="1050.4" y1="141.9" x2="1090.6" y2="41.1"/><line x1="1099.9" y1="92.4" x2="1165.7" y2="47.7"/><line x1="1099.9" y1="92.4" x2="1222.6" y2="97.2"/><line x1="1185.6" y1="178.1" x2="1136.1" y2="227.6"/><line x1="1068.5" y1="209.5" x2="1050.4" y2="141.9"/><line x1="1099.9" y1="92.4" x2="1167.5" y2="110.5"/></g>
+<g fill="#0891b2"><circle cx="1185.6" cy="178.1" r="6"/><circle cx="1136.1" cy="227.6" r="6"/><circle cx="1068.5" cy="209.5" r="6"/><circle cx="1050.4" cy="141.9" r="6"/><circle cx="1099.9" cy="92.4" r="6"/><circle cx="1167.5" cy="110.5" r="6"/><circle cx="1239.5" cy="170.6" r="4.5"/><circle cx="1210.1" cy="240.0" r="4.5"/><circle cx="1145.4" cy="278.9" r="4.5"/><circle cx="1070.3" cy="272.3" r="4.5"/><circle cx="1013.4" cy="222.8" r="4.5"/><circle cx="996.5" cy="149.4" r="4.5"/><circle cx="1025.9" cy="80.0" r="4.5"/><circle cx="1090.6" cy="41.1" r="4.5"/><circle cx="1165.7" cy="47.7" r="4.5"/><circle cx="1222.6" cy="97.2" r="4.5"/></g>
+<circle cx="1118" cy="160" r="14" fill="url(#ac)"/>
+<circle cx="1118" cy="160" r="5" fill="#f7f8fc"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<text x="80" y="124" font-size="68" font-weight="700" fill="#0b1020">strix<tspan fill="#6d4aff">-fork</tspan></text>
+<text x="82" y="170" font-size="20" fill="#4a5272">autonomous AI pentesting · secrets stay local · scope enforced</text>
+<text x="82" y="200" font-size="20" fill="#4a5272">authorization tested across roles · race conditions · attack chains</text>
+<text x="82" y="230" font-size="20" fill="#4a5272">evidence checked by machine · client-ready reports</text>
+</g>
+<rect x="82" y="256" width="180" height="4" rx="2" fill="url(#ac)"/>
+</svg>

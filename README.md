@@ -1,4 +1,326 @@
 <p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/fork-banner-dark.svg">
+    <img src="docs/images/fork-banner-light.svg" alt="strix-fork: autonomous AI pentesting, secrets stay local, scope enforced, authorization tested across roles, race conditions, attack chains, evidence checked by machine, client-ready reports" width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/jakobkretz/strix-fork/actions/workflows/ci.yml"><img src="https://github.com/jakobkretz/strix-fork/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-0891b2?style=flat-square" alt="License: Apache 2.0"></a>
+  <a href="https://github.com/usestrix/strix"><img src="https://img.shields.io/badge/based%20on-usestrix%2Fstrix-4a5272?style=flat-square" alt="Based on usestrix/strix"></a>
+</p>
+
+> [!IMPORTANT]
+> **This is a modified version of [Strix](https://github.com/usestrix/strix)**, the open-source AI pentesting tool by OmniSecure Inc., distributed under the [Apache License 2.0](LICENSE). It is an independent fork: it is not affiliated with or endorsed by the Strix project, and "Strix" and its logos belong to their owners. The changes made here are summarised in [What this fork changes](#what-this-fork-changes) and in [NOTICE](NOTICE); every individual change is in the git history (`git log --stat upstream/main..main`). The original upstream README follows unchanged [at the end of this page](#upstream-strix-readme).
+
+Strix runs a team of AI agents that probe your application like a human pentester, validate what they find with real proof-of-concepts and write it up. This fork keeps everything upstream Strix does and makes it fit for real client engagements: your data stays yours, the scope holds, the agents test deeper, and the report carries proof.
+
+## Highlights
+
+**🔐 Passwords are kept from the model.** Give Strix your test accounts and API keys; agents only ever see `{{secret:admin.password}}`, and the real value is filled in locally right before a request leaves. Keys the scan *finds* in the target (cloud keys, private keys, tokens) are vaulted the moment they appear, and every report shows only their kind and fingerprint. → [Authenticated testing](#authenticated-testing-credentials-never-reach-the-model)
+
+**🧱 A scope you can sign off on.** `--hard-scope` is enforced twice: the request tools refuse other hosts, and a warden container drops every connection outside the agreed hosts at the network level, so not even a shell command in the sandbox gets out. Your SSO can be visited to log in but is never tested, and `run.json` lists everything that was blocked. → [Hard scope](#hard-scope-and-data-egress)
+
+**👥 Finds the bugs scanners miss: broken authorization.** With two or more accounts, `diff_replay` replays each captured request as every other identity and without a login, compares the content, and builds an authorization matrix of who can read whose data (IDOR/BOLA, privilege escalation). Business-logic rules from your brief, such as "only an approver may approve", are recorded as invariants and tested one by one. → [Deeper testing](#deeper-testing)
+
+**✅ Proof, not prose.** When a finding cites the callback or the authorization replay that proves it, the tool checks it while the finding is filed and adds a *machine-checked evidence* section to the report and to SARIF. A reviewer sees at a glance which findings are proven by the tool. → [Reporting](#reporting)
+
+**⚡ Race conditions and anomalies.** A sandbox helper releases up to 30 copies of a request at the same instant (an HTTP/2 single-packet attack when the server supports it) to catch double redemption, limit bypasses and other races. `probe_anomalies` mutates every input of a captured request against a repeated baseline and keeps only signals that reproduce, so you get leads instead of noise. → [Deeper testing](#deeper-testing)
+
+**🔗 Attack chains.** Each finding records what it gives an attacker, and the root agent links findings into end-to-end attacks with their own severity, such as an information leak that feeds an IDOR that ends in account takeover. → [Deeper testing](#deeper-testing)
+
+**🧯 Considerate with the target.** Agents keep the test accounts you provide working: deleting an account or changing its password happens on an account they registered themselves. `--rate-limit` caps the request rate, and agents back off when the target answers with 429s, 5xx errors or WAF blocks. This lowers the risk of a scan; it does not make testing a live system risk-free. → [Re-tests and rate limits](#re-tests-rate-limits-and-report-language)
+
+**📋 A brief every agent reads.** Your instructions (roles, critical flows, business rules, accounts that must survive) reach every agent word for word, sub-agents included, and survive long scans. A client questionnaire and a prompt that drafts the brief from your documents help you write it. → [Instructions guide](docs/usage/instructions.mdx)
+
+**🧠 Agents that do not go in circles.** Every agent writes down what it tried on an open coverage item, so the next one does not repeat a payload the WAF already blocked. Open items go back to the agents before the scan ends, and anything still open is published as open rather than dropped, and what the target is built from is kept for the next scan of the same target.
+
+**📄 Client-ready output.** CVSS 4.0 with the reason for every metric, OWASP Top 10 and CWE Top 25 mapping, findings in German or any other language, encrypted PDF, your own Word template, and `--retest` to check fixes later. Less noise: the same flaw at several endpoints becomes one finding, and dependency CVEs stay informational until an exploit proves them. → [Reports & exports](#reports--exports)
+
+## What this fork changes
+
+| Area | Change | Details |
+| --- | --- | --- |
+| Credentials and found secrets | Secret vault with placeholders; found keys vaulted on sight; every report format and every model request masked | [Authenticated testing](#authenticated-testing-credentials-never-reach-the-model), [ADR-0002](docs/adr/0002-secrets-never-reach-the-model.md) |
+| Data egress | Telemetry off by default; web search refuses queries that name a target; skills send only a tag to the OAST server, out-of-band data only to your own (`STRIX_OAST_SERVER`) | [Data egress](#hard-scope-and-data-egress), [ADR-0003](docs/adr/0003-engagement-data-stays-local-by-default.md) |
+| Scope | Opt-in `--hard-scope`, enforced in the request tools and by a network warden | [Hard scope](#hard-scope-and-data-egress), [ADR-0004](docs/adr/0004-hard-scope-is-opt-in-and-enforced-at-two-layers.md) |
+| Testing depth | `diff_replay`, `probe_anomalies`, invariants, attempt memory, target facts, race helper, attack chains, account-safe multi-role scans | [Deeper testing](#deeper-testing) |
+| Engagement brief | Your instructions reach every agent verbatim, sub-agents included | [Instructions guide](docs/usage/instructions.mdx), [ADR-0006](docs/adr/0006-engagement-brief-verbatim-in-every-agent.md) |
+| Reporting | Machine-checked evidence, CVSS 4.0 with reasons, compliance mapping, root-cause merging, re-tests, report language, HTML/PDF/Word export | [Reporting](#reporting), [ADR-0005](docs/adr/0005-machine-checked-evidence-never-blocks-a-report.md) |
+| Sandbox | Image built on the upstream image plus wordlists, cracking and metadata tools, with pinned versions | [Sandbox image](#sandbox-image-and-password-cracking), [ADR-0001](docs/adr/0001-fork-sandbox-image-extends-upstream.md) |
+| Bench tooling | A seeded test app, a scorer, an A/B runner and switchable tools (`STRIX_DISABLED_TOOLS`) | [Benchmark](#-benchmark) |
+
+## Quick install
+
+**You need:** Docker (running), Python 3.12+, [pipx](https://pipx.pypa.io/), git, and an API key for an [LLM provider](https://docs.strix.ai/llm-providers/overview).
+
+```bash
+git clone https://github.com/jakobkretz/strix-fork.git
+cd strix-fork
+pipx install --editable .        # installs the `strix` command from this checkout
+strix --version                  # prints "<upstream version> (fork <fork version>)"
+```
+
+Already have upstream Strix installed? Install the fork beside it as `strix-dev`:
+
+```bash
+pipx install --editable --suffix=-dev . --force
+strix-dev --version
+```
+
+Configure the model (any [LiteLLM model id](https://docs.strix.ai/llm-providers/overview)) and, optionally, web search:
+
+```bash
+export STRIX_LLM="openrouter/z-ai/glm-5.3"
+export LLM_API_KEY="your-api-key"
+export EXA_API_KEY="your-exa-key"     # optional: lets agents look up CVEs and docs (or PERPLEXITY_API_KEY)
+export STRIX_NO_UPDATE_CHECK=1        # the update check looks at upstream releases, not this fork
+```
+
+The first scan pulls the fork sandbox image `ghcr.io/jakobkretz/strix-sandbox` automatically.
+
+> [!WARNING]
+> The `curl -sSL https://strix.ai/install | bash` installer in the upstream section below installs **upstream** Strix, without the changes of this fork. `strix --update` and the update notice suggest upstream's upgrade command, which would do the same.
+
+**Updating the fork:** `git pull` in the checkout is enough for an editable install. When dependencies changed (`pyproject.toml`), reinstall with `pipx install --editable . --force`.
+
+## First steps
+
+**1. Review a codebase** (white-box, quick and cheap):
+
+```bash
+strix --target ./my-app --scan-mode quick --max-budget 5
+```
+
+**2. Test a running web app with an engagement brief.** Facts about the target help the agents far more than generic methodology. Write a short brief, ideally with the [client questionnaire](docs/usage/instructions.mdx#questions-to-ask-the-client):
+
+```markdown
+<!-- brief.md -->
+Online shop for B2B customers. Roles: buyer, approver, admin.
+Critical flows: checkout, order approval, invoice download.
+Rules: a buyer sees only orders of their own company; orders above 10,000 EUR need an approver.
+Worst outcome: one company reads or approves another company's orders.
+buyer-a must stay usable: do not delete it or change its password.
+```
+
+```bash
+strix --target https://staging.shop.example.com --instruction-file ./brief.md
+```
+
+**3. Add test accounts without giving the passwords to the model.** Describe them in an auth profile file (see [Authenticated testing](#authenticated-testing-credentials-never-reach-the-model)); with two or more roles the agents also test authorization between them:
+
+```bash
+export STRIX_BUYER_PASSWORD=... STRIX_ADMIN_PASSWORD=...
+strix --target https://staging.shop.example.com --instruction-file ./brief.md \
+  --auth-profile ./auth-profiles.yaml
+```
+
+**4. Keep the scan inside the agreed scope** for engagements with a strict scope:
+
+```bash
+strix --target https://staging.shop.example.com --hard-scope \
+  --scope-allow '*.api.shop.example.com' --scope-passage login.idp.example.net
+```
+
+**5. Read the results** in `strix_runs/<run-name>/`: `penetration_test_report.md` (or `report.html`), one file per finding in `vulnerabilities/`, `findings.sarif`, and `run.json` with status and cost. Findings that a callback or an authorization replay proves carry a **machine-checked evidence** section. `strix report <run-name> --format pdf` writes an encrypted PDF.
+
+**6. Re-test after a fix:**
+
+```bash
+strix --retest strix_runs/<run-name>
+```
+
+For CI and scripts add `-n` (headless): exit code `2` means findings at the gate (`--fail-on` sets it; informational findings do not fail by default), `1` a fatal error, `0` neither. A `0` also follows a budget stop, so check `status` in `run.json` before calling a run clean. Every option is in the [CLI reference](docs/usage/cli.mdx) and the main environment variables in the [configuration reference](docs/advanced/configuration.mdx).
+
+## Fork features in detail
+
+### Deeper Testing
+
+- **Multi-Identity Authorization Testing** - `diff_replay` replays captured requests as every other identity (and anonymously), compares the response content and flags IDOR/BOLA, with results in `authz_matrix.json`
+- **Anomaly Probing** - `probe_anomalies` mutates each input of a captured request (quotes, template markers, type flips, boundaries, duplicates) against a repeated baseline and keeps only signals that reproduce (`anomalies.json`)
+- **Business-Logic Invariants** - agents record the app's rules (ownership, role gates, step order, single use, ...) and work through the ways each kind of rule usually breaks (`app_model.json`)
+- **Attempt Memory** - agents write down each attempt on an open coverage row (`record_attempt`: what they tried, what happened, what to try next). The attempts stay word for word on the row, come back to the agent after its context is summarized, and reach the next agent that picks the row up, so filtered payloads and failed bypasses are not tried again. A failed attempt never closes a row
+- **Target Facts Across Scans** - agents record what the target is built from (framework, server, auth scheme, API style, hosting) with the evidence they saw it in (`record_target_fact`); security verdicts are refused there. A later scan of the same target can read the facts of the latest completed earlier scan, up to 90 days old, with their date (`get_prior_target_facts`), as leads to verify rather than findings. Facts stay in `strix_runs/<run>/.state/target_facts.json` on your machine; nothing is added to the prompt unless an agent asks
+- **Attack Chains** - findings record what they give an attacker (`grants`), and the root agent links them into end-to-end attacks with their own severity (`attack_chains.json`)
+- **Authenticated Multi-Role Scans** - auth profiles per role, session checks and re-login, TOTP, and a secret vault that keeps credentials away from the model ([see below](#authenticated-testing-credentials-never-reach-the-model)). Agents keep the provided accounts working: deleting an account, changing its password, email or MFA, or revoking its sessions is done on an account they registered themselves, and on a provided account only as the last step. If a provided account is lost anyway, they note it and carry on with their own account instead of reading the failed login as a clean result
+- **Out-of-Band Testing** - background interactsh helper with tagged callbacks for blind SSRF, XXE and command injection (self-hosted server via `STRIX_OAST_SERVER`)
+- **Race-Condition Testing** - a sandbox helper releases up to 30 copies of a request at the same instant: an HTTP/2 single-packet attack when the server speaks HTTP/2, otherwise HTTP/1.1 last-byte sync. It can race several requests, such as the same action from two accounts. Output groups identical responses without echoing request content; agents confirm a race by the state it changed
+- **Machine-Checked Evidence** - a report can cite the callback tags (`oast_tags`) and `diff_replay` requests (`authz_request_ids`) that prove it. The report tool checks each one when the finding is filed: a callback must have arrived, a replay must show another identity, or no login, getting the owner's data. What checks out is listed in the finding as machine-checked evidence, from structured fields only (protocol, source address, time, verdict), and in SARIF. A citation that does not check out never blocks the report; the agent is told and can look again. A verified `diff_replay` citation also adds the replay that proves it to the finding's request ids (if the proxy still has it and the 10-id limit leaves room) and closes the open coverage row `diff_replay` left for that endpoint; a report whose callback tags have not fired yet keeps one open coverage row until an update proves a callback
+- **Gentle on Fragile Targets** - `--rate-limit` ceiling and a `target_health` tool that spots 429s, 5xx and WAF blocks so agents back off
+- **Extra Skills** - CORS, account takeover, and CI/CD pipeline testing
+
+### Reporting
+
+- **Exports** - self-contained `report.html` once a scan has findings or a final result; `strix report` writes an encrypted PDF or fills your own Word template
+- **Compliance Mapping** - findings mapped by CWE to OWASP Top 10 (2021) and CWE Top 25 (2024) in `compliance.json` and the report
+- **Root-Cause Merging** - the same flaw at several endpoints becomes one finding with all affected locations, not many reports
+- **CVSS 4.0 or 3.1** - findings are rated with CVSS 4.0 by default (`--cvss-version 3.1` to switch); the score is computed from the vector, and each metric carries the reason it was chosen
+- **Report Language** - `--report-language German` (or `de`, `fr`, `pt-BR`, ...) writes findings and the summary in that language
+- **Re-Tests** - `--retest` checks the findings of an earlier run and marks each `fixed`, `still_vulnerable`, `not_reproducible` or `inconclusive`
+
+### Agents and Prompts
+
+- **Engagement brief for every agent** - Your instructions sit verbatim in every agent's system prompt, sub-agents included, and survive long scans. Facts about the target (roles, critical flows, business rules, worst outcomes) feed the threat model, invariants and severity; see [what to write](docs/usage/instructions.mdx#what-to-write), with [questions to ask the client](docs/usage/instructions.mdx#questions-to-ask-the-client) and a [prompt that drafts the brief from documents](docs/usage/instructions.mdx#drafting-a-brief-from-documents). Strix prints a note at start when the instructions pass about 12,000 characters, since every agent pays for them (once per agent with prompt caching, every turn without)
+- **Lean, cache-friendly prompts** - Each agent gets only the instructions its scan can use: the CVSS version you rate with, white-box guidance only when source code is in scope (a local directory or a cloned repository), and MCP tools only when MCP connections are configured. Every agent of a scan shares the same prompt prefix, so the provider's prompt cache serves it
+
+### Authenticated Testing: Credentials Never Reach the Model
+
+Don't write passwords or API keys into `--instruction` or an instruction file: that text is sent to your LLM provider as-is. Give credentials to Strix instead. Agents then only see placeholders such as `{{secret:admin.password}}`, and Strix swaps in the real value locally, by plain string replacement, right before a command runs or a request is sent. Everything that comes back (tool output, reports, `run.json`, logs) is masked again, and a final check scrubs every request to the model.
+
+**Test accounts:** describe them in an auth profile file. Use `*_env` to keep the secrets out of the file:
+
+```yaml
+# auth-profiles.yaml
+profiles:
+  - name: admin
+    role: administrator
+    login_url: https://your-app.com/login
+    username: qa.admin@example.com
+    password_env: STRIX_ADMIN_PASSWORD   # read from the environment
+    totp_secret_env: STRIX_ADMIN_TOTP    # optional, base32 TOTP seed
+  - name: user
+    role: regular user
+    username: qa.user@example.com
+    password_env: STRIX_USER_PASSWORD
+```
+
+```bash
+export STRIX_ADMIN_PASSWORD=... STRIX_ADMIN_TOTP=... STRIX_USER_PASSWORD=...
+strix --target https://your-app.com --auth-profile ./auth-profiles.yaml
+```
+
+Agents receive `{{secret:admin.password}}`, `{{totp:admin}}` (a fresh code each time), `{{secret:<profile>.header.<Name>}}` and `{{secret:<profile>.cookie.<name>}}`. With two or more roles, Strix also tests authorization between them (IDOR, privilege escalation).
+
+**Single secrets** such as API keys: pass them with `--secret NAME=env:VAR` (or `NAME=file:PATH`) and refer to them as `{{secret:NAME}}`:
+
+```bash
+export STAGING_API_KEY=...
+strix --target https://staging.your-app.com --secret api_key=env:STAGING_API_KEY \
+  --instruction "Send the API key {{secret:api_key}} in the X-Api-Key header."
+```
+
+A value written directly on the command line is rejected, so it never ends up in your shell history. Values live in memory only: export the variables again before `--resume`. A registered value that also appears in your instructions is replaced with its placeholder before the scan starts.
+
+**Secrets found in the target** (private keys, cloud and API tokens, database URL passwords, signing secrets) are vaulted the same way the moment a tool output shows them: agents see `{{secret:found.<kind>.<n>}}`, can still use the value against in-scope targets, and reports show only the kind and a fingerprint.
+
+> This protects your credentials from the model provider. It is not a defence against an agent that deliberately re-encodes a value, and session tokens the target issues during the test are not masked yet. Use dedicated test accounts. Details: [Auth profiles and secrets](docs/usage/instructions.mdx#secrets).
+
+### Re-Tests, Rate Limits and Report Language
+
+```bash
+# Re-test the findings of an earlier run after a fix (uses that run's targets)
+strix --retest strix_runs/<run-name>
+
+# Fragile or production system: at most 5 requests per second
+strix --target https://your-app.com --rate-limit 5
+
+# Findings and summary in German
+strix --target https://your-app.com --report-language German
+```
+
+### Hard Scope and Data Egress
+
+By default scope is advisory, as in upstream Strix: the targets are the starting point and agents are told to stay on them. For engagements with a strict scope, turn on `--hard-scope`:
+
+```bash
+# Only shop.example.com, its API subdomains and one internal port may be tested;
+# the SSO it redirects to may be visited to log in, never tested
+strix --target https://shop.example.com --hard-scope \
+  --scope-allow '*.api.example.com,10.0.0.0/24:8443' \
+  --scope-passage login.idp.example.net
+```
+
+- The request tools (`repeat_request`, `diff_replay`, anomaly probing) refuse every host outside the targets and `--scope-allow`. Patterns: `host`, `*.example.com` (subdomains), `host:8443` (one port), `10.0.0.0/24`, `[2001:db8::1]:443`. A target host is in scope on every port; hosts an API spec declares as servers join the scope too.
+- `--scope-passage` hosts (identity providers, SSO) may be opened in the browser to sign in. The request tools refuse them and agents are told never to test them.
+- Stored and found secrets are not filled into requests to hosts outside the scope and its passage hosts, nor into shell commands whose URLs name such hosts.
+- **The network enforces it too**, so no shell tool can get around it: the sandbox runs without `NET_ADMIN`/`NET_RAW` (even root in it cannot change firewall rules, send raw packets or open a tunnel), and a small warden container in the sandbox's network namespace drops every connection outside the scope. In-scope names are resolved by the warden, so rotating CDN addresses and wildcard subdomains keep working; a name that suddenly resolves to a private or link-local address (cloud metadata, your LAN) is refused unless you allowed that address. Passage hosts are reachable on ports 80/443 at a browsing rate. The OAST server stays reachable for blind-callback detection.
+- Refused connections land in `run.json` under `scope.blocked`, with the host name a tool asked for, so you can see what a scan needed and widen the scope next time.
+- `--resume` keeps a hard scope hard. Without `--hard-scope` nothing changes.
+
+Limits under hard scope: raw-socket scans do not work (agents use `nmap -sT` and `naabu -s c`; `masscan` and SYN scans fail), VPN tunnels in the sandbox, FUSE mounts and an upstream proxy are refused, it needs the Docker runtime and the fork sandbox image `1.4.2-fork.2` or newer, JavaScript or assets from third-party CDNs load only if you allow those hosts, DNS lookups still go to your resolver (so DNS tunnelling stays possible), and the host kernel needs nftables concatenated sets (Linux 5.6+, which Docker Desktop and WSL2 have). An exact host rule also opens its subdomains at the network level (the request tools still check the exact host), and allowing a host on a shared CDN address opens that address.
+
+What leaves your machine, by default:
+
+| Traffic | Default |
+| --- | --- |
+| Prompts to your LLM provider | needed; credentials and found secrets are masked |
+| Usage telemetry (PostHog/Scarf) | **off**; `STRIX_TELEMETRY=1` opts in |
+| Web search (Perplexity/Exa) | only questions that name no target host or IP; `STRIX_WEB_SEARCH_ALLOW_TARGET=true` for OSINT work |
+| OAST callbacks | public interactsh server by default; a callback carries what the payload puts in it, so self-host with `STRIX_OAST_SERVER` for real engagements |
+| trufflehog | never verifies found keys against vendor APIs |
+
+Every setting named here and the main user-facing environment variables are listed in the [configuration reference](docs/advanced/configuration.mdx).
+
+### Sandbox Image and Password Cracking
+
+The sandbox image is `ghcr.io/jakobkretz/strix-sandbox` (`STRIX_IMAGE` overrides it): the upstream image plus SecLists, rockyou, exiftool, john (jumbo), hashcat and testssl.sh, with every tool that upstream pulls unpinned locked to a checked version. hashcat runs on the CPU; to give it an NVIDIA GPU, install the NVIDIA Container Toolkit and set:
+
+```bash
+export STRIX_SANDBOX_GPU=nvidia   # falls back to the CPU with a warning when no toolkit is found
+```
+
+### Reports & Exports
+
+Every run directory under `strix_runs/<run-name>/` holds:
+
+| File | Content |
+| --- | --- |
+| `penetration_test_report.md`, `report.html` | Full report; the HTML is self-contained |
+| `vulnerabilities.json`, `vulnerabilities/*.md` | Findings with PoCs and CVSS 4.0 (`--cvss-version 3.1` to switch); dependency CVEs stay informational until an exploit proves them |
+| `findings.sarif` | SARIF 2.1.0 for code-scanning UIs |
+| `compliance.json` | OWASP Top 10 / CWE Top 25 mapping |
+| `attack_chains.json` | Findings linked into end-to-end attacks |
+| `authz_matrix.json`, `anomalies.json`, `app_model.json` | Results of authorization testing, anomaly probing and business-logic invariants |
+| `retest.json` | Verdicts of a `--retest` run |
+| `run.json` | Run metadata: status, cost, configuration |
+
+```bash
+strix report                                   # latest run as HTML
+strix report my-run --format pdf               # AES-256 encrypted PDF, password printed once
+strix report my-run --format docx --template ./our-template.docx   # fill your own Word template
+```
+
+See [Word templates](docs/usage/docx-templates.mdx) for the fields a template can use.
+
+## 🧪 Benchmark
+
+`benchmarks/bench_shop` is a small, seeded vulnerable shop with a scorer, so changes to Strix can be measured instead of guessed:
+
+```bash
+python -m benchmarks.bench_shop --port 8088                      # start the app
+python -m benchmarks.bench_shop.scorer strix_runs/<run-name>     # score a scan of it
+
+# A/B comparison: full toolset vs. agents without the newer tools
+python -m benchmarks.run_bench --variants full,baseline --repeats 3 --scan-mode quick --max-budget 4 --batch-budget 30
+
+# Does an engagement brief help? Scans with a client-style brief vs. without
+python -m benchmarks.run_bench --variants brief,brief_min,full --compare brief,full --repeats 3 --scan-mode quick --max-budget 4 --batch-budget 45
+```
+
+`STRIX_DISABLED_TOOLS` (any of `diff_replay`, `probe_anomalies`, `record_invariant`, `list_invariants`, `record_attempt`, `record_target_fact`, `get_prior_target_facts`) turns individual tools off for such comparisons; the `brief` and `brief_min` variants pass an engagement brief with `--instruction-file`. See [benchmarks/README.md](benchmarks/README.md).
+
+## For Contributors to This Fork
+
+Start with the [fork onboarding guide](docs/FORK_ONBOARDING.md), then the [module codemaps](docs/CODEMAPS/INDEX.md). For a guided walk through the fork's features, open [`.tours/feature-explainer-fork-features.tour`](.tours/feature-explainer-fork-features.tour) with the CodeTour extension. Why the fork's guarantees are built the way they are is recorded in the [architecture decision records](docs/adr/README.md). Pull requests and issues for the fork go to [jakobkretz/strix-fork](https://github.com/jakobkretz/strix-fork).
+
+## License and Modifications
+
+Strix is licensed under the [Apache License 2.0](LICENSE), Copyright 2025 OmniSecure Inc. This fork is distributed under the same license. As the license asks of modified versions:
+
+- the full license text is in [LICENSE](LICENSE), unchanged;
+- [NOTICE](NOTICE) states that this is a modified version and summarises what was changed;
+- the table [What this fork changes](#what-this-fork-changes) lists the changed areas, and `git log --stat upstream/main..main` shows every changed file;
+- all copyright and attribution notices of the original remain in place;
+- the Strix name and logos are used only to describe where this fork comes from.
+
+---
+
+## Upstream Strix README
+
+The rest of this page is the README of [usestrix/strix](https://github.com/usestrix/strix), kept unchanged. Its install and update commands install upstream Strix, not this fork, and its Cloud, Enterprise and community links belong to the upstream project.
+
+<p align="center">
   <a href="https://strix.ai/">
     <img src="https://github.com/usestrix/.github/raw/main/imgs/cover.png" alt="Strix Banner" width="100%">
   </a>
@@ -178,31 +500,6 @@ Strix identifies, validates, and exploits a wide range of security vulnerabiliti
 - **Infrastructure & Cloud** - Misconfigurations, exposed services, cloud security issues
 - **API Security** - Broken authentication, mass assignment, rate limiting bypass
 
-### Deeper Testing
-
-- **Multi-Identity Authorization Testing** - `diff_replay` replays captured requests as every other identity (and anonymously), compares the response content and flags IDOR/BOLA, with results in `authz_matrix.json`
-- **Anomaly Probing** - `probe_anomalies` mutates each input of a captured request (quotes, template markers, type flips, boundaries, duplicates) against a repeated baseline and keeps only signals that reproduce (`anomalies.json`)
-- **Business-Logic Invariants** - agents record the app's rules (ownership, role gates, step order, single use, ...) and work through the ways each kind of rule usually breaks (`app_model.json`)
-- **Attempt Memory** - agents write down each attempt on an open coverage row (`record_attempt`: what they tried, what happened, what to try next). The attempts stay word for word on the row, come back to the agent after its context is summarized, and reach the next agent that picks the row up, so filtered payloads and failed bypasses are not tried again. A failed attempt never closes a row
-- **Target Facts Across Scans** - agents record what the target is built from (framework, server, auth scheme, API style, hosting) with the evidence they saw it in (`record_target_fact`); security verdicts are refused there. A later scan of the same target can read the facts of the latest completed earlier scan, up to 90 days old, with their date (`get_prior_target_facts`), as leads to verify rather than findings. Facts stay in `strix_runs/<run>/.state/target_facts.json` on your machine; nothing is added to the prompt unless an agent asks
-- **Attack Chains** - findings record what they give an attacker (`grants`), and the root agent links them into end-to-end attacks with their own severity (`attack_chains.json`)
-- **Authenticated Multi-Role Scans** - auth profiles per role, session checks and re-login, TOTP, and a secret vault that keeps credentials away from the model ([see below](#authenticated-testing-credentials-never-reach-the-model)). Agents keep the provided accounts working: deleting an account, changing its password, email or MFA, or revoking its sessions is done on an account they registered themselves, and on a provided account only as the last step. If a provided account is lost anyway, they note it and carry on with their own account instead of reading the failed login as a clean result
-- **Out-of-Band Testing** - background interactsh helper with tagged callbacks for blind SSRF, XXE and command injection (self-hosted server via `STRIX_OAST_SERVER`)
-- **Race-Condition Testing** - a sandbox helper releases up to 30 copies of a request at the same instant: an HTTP/2 single-packet attack when the server speaks HTTP/2, otherwise HTTP/1.1 last-byte sync. It can race several requests, such as the same action from two accounts. Output groups identical responses without echoing request content; agents confirm a race by the state it changed
-- **Machine-Checked Evidence** - a report can cite the callback tags (`oast_tags`) and `diff_replay` requests (`authz_request_ids`) that prove it. The report tool checks each one when the finding is filed: a callback must have arrived, a replay must show another identity, or no login, getting the owner's data. What checks out is listed in the finding as machine-checked evidence, from structured fields only (protocol, source address, time, verdict), and in SARIF. A citation that does not check out never blocks the report; the agent is told and can look again. A verified `diff_replay` citation also adds the replay that proves it to the finding's request ids (if the proxy still has it and the 10-id limit leaves room) and closes the open coverage row `diff_replay` left for that endpoint; a report whose callback tags have not fired yet keeps one open coverage row until an update proves a callback
-- **Gentle on Fragile Targets** - `--rate-limit` ceiling and a `target_health` tool that spots 429s, 5xx and WAF blocks so agents back off
-- **Extra Skills** - CORS, account takeover, and CI/CD pipeline testing
-
-### Reporting
-
-- **Exports** - self-contained `report.html` on every save; `strix report` writes an encrypted PDF or fills your own Word template
-- **Compliance Mapping** - findings mapped by CWE to OWASP Top 10 (2021) and CWE Top 25 (2024) in `compliance.json` and the report
-- **CVSS 4.0** - optional CVSS 4.0 vector next to the CVSS 3.1 rating
-- **Root-Cause Merging** - the same flaw at several endpoints becomes one finding with all affected locations, not many reports
-- **CVSS 4.0 or 3.1** - findings are rated with CVSS 4.0 by default (`--cvss-version 3.1` to switch); the score is computed from the vector, and each metric carries the reason it was chosen
-- **Report Language** - `--report-language German` (or `de`, `fr`, `pt-BR`, ...) writes findings and the summary in that language
-- **Re-Tests** - `--retest` checks the findings of an earlier run and marks each `fixed`, `still_vulnerable`, `not_reproducible` or `inconclusive`
-
 ### Graph of Agents (Multi-Agent Pentesting)
 
 Advanced multi-agent orchestration for comprehensive automated penetration testing:
@@ -210,8 +507,6 @@ Advanced multi-agent orchestration for comprehensive automated penetration testi
 - **Distributed Pentesting** - Specialized AI agents for recon, exploitation, and post-exploitation
 - **Scalable Security Testing** - Parallel execution across multiple targets for fast, comprehensive coverage
 - **Dynamic Coordination** - Agents share discoveries, chain vulnerabilities, and collaborate like a red team
-- **Engagement brief for every agent** - Your instructions sit verbatim in every agent's system prompt, sub-agents included, and survive long scans. Facts about the target (roles, critical flows, business rules, worst outcomes) feed the threat model, invariants and severity; see [what to write](docs/usage/instructions.mdx#what-to-write), with [questions to ask the client](docs/usage/instructions.mdx#questions-to-ask-the-client) and a [prompt that drafts the brief from documents](docs/usage/instructions.mdx#drafting-a-brief-from-documents). Strix prints a note at start when the instructions pass about 12,000 characters, since every agent pays for them (once per agent with prompt caching, every turn without)
-- **Lean, cache-friendly prompts** - Each agent gets only the instructions its scan can use: the CVSS version you rate with, white-box guidance only when source code is in scope (a local directory or a cloned repository), and MCP tools only when MCP connections are configured. Every agent of a scan shares the same prompt prefix, so the provider's prompt cache serves it
 
 ---
 
@@ -267,8 +562,8 @@ strix --target postman://<collection-uuid> --target https://api.your-app.com
 ### Advanced Testing Scenarios
 
 ```bash
-# Grey-box authenticated testing (credentials stay local, see below)
-strix --target https://your-app.com --auth-profile ./auth-profiles.yaml
+# Grey-box authenticated testing
+strix --target https://your-app.com --instruction "Perform authenticated testing using credentials: user:pass"
 
 # Multi-target testing (source code + deployed app)
 strix -t https://github.com/org/app -t https://your-app.com
@@ -278,125 +573,6 @@ strix --target-list ./targets.txt
 ```
 
 See the [CLI reference](https://docs.strix.ai/usage/cli) for every option, including scan modes, diff scope, instruction files, and budgets.
-
-### Authenticated Testing: Credentials Never Reach the Model
-
-Don't write passwords or API keys into `--instruction` or an instruction file: that text is sent to your LLM provider as-is. Give credentials to Strix instead. Agents then only see placeholders such as `{{secret:admin.password}}`, and Strix swaps in the real value locally, by plain string replacement, right before a command runs or a request is sent. Everything that comes back (tool output, reports, `run.json`, logs) is masked again, and a final check scrubs every request to the model.
-
-**Test accounts:** describe them in an auth profile file. Use `*_env` to keep the secrets out of the file:
-
-```yaml
-# auth-profiles.yaml
-profiles:
-  - name: admin
-    role: administrator
-    login_url: https://your-app.com/login
-    username: qa.admin@example.com
-    password_env: STRIX_ADMIN_PASSWORD   # read from the environment
-    totp_secret_env: STRIX_ADMIN_TOTP    # optional, base32 TOTP seed
-  - name: user
-    role: regular user
-    username: qa.user@example.com
-    password_env: STRIX_USER_PASSWORD
-```
-
-```bash
-export STRIX_ADMIN_PASSWORD=... STRIX_ADMIN_TOTP=... STRIX_USER_PASSWORD=...
-strix --target https://your-app.com --auth-profile ./auth-profiles.yaml
-```
-
-Agents receive `{{secret:admin.password}}`, `{{totp:admin}}` (a fresh code each time), `{{secret:<profile>.header.<Name>}}` and `{{secret:<profile>.cookie.<name>}}`. With two or more roles, Strix also tests authorization between them (IDOR, privilege escalation).
-
-**Single secrets** such as API keys: pass them with `--secret NAME=env:VAR` (or `NAME=file:PATH`) and refer to them as `{{secret:NAME}}`:
-
-```bash
-export STAGING_API_KEY=...
-strix --target https://staging.your-app.com --secret api_key=env:STAGING_API_KEY \
-  --instruction "Send the API key {{secret:api_key}} in the X-Api-Key header."
-```
-
-A value written directly on the command line is rejected, so it never ends up in your shell history. Values live in memory only: export the variables again before `--resume`. A registered value that also appears in your instructions is replaced with its placeholder before the scan starts.
-
-**Secrets found in the target** (private keys, cloud and API tokens, database URL passwords, signing secrets) are vaulted the same way the moment a tool output shows them: agents see `{{secret:found.<kind>.<n>}}`, can still use the value against in-scope targets, and reports show only the kind and a fingerprint.
-
-> This protects your credentials from the model provider. It is not a defence against an agent that deliberately re-encodes a value, and session tokens the target issues during the test are not masked yet. Use dedicated test accounts. Details: [Auth profiles and secrets](docs/usage/instructions.mdx#secrets).
-
-### Re-Tests, Rate Limits and Report Language
-
-```bash
-# Re-test the findings of an earlier run after a fix (uses that run's targets)
-strix --retest strix_runs/<run-name>
-
-# Fragile or production system: at most 5 requests per second
-strix --target https://your-app.com --rate-limit 5
-
-# Findings and summary in German
-strix --target https://your-app.com --report-language German
-```
-
-### Hard Scope and Data Egress
-
-By default scope is advisory, as in upstream Strix: the targets are the starting point and agents are told to stay on them. For engagements with a strict scope, turn on `--hard-scope`:
-
-```bash
-# Only shop.example.com, its API subdomains and one internal port may be tested;
-# the SSO it redirects to may be visited to log in, never tested
-strix --target https://shop.example.com --hard-scope \
-  --scope-allow '*.api.example.com,10.0.0.0/24:8443' \
-  --scope-passage login.idp.example.net
-```
-
-- The request tools (`repeat_request`, `diff_replay`, anomaly probing) refuse every host outside the targets and `--scope-allow`. Patterns: `host`, `*.example.com` (subdomains), `host:8443` (one port), `10.0.0.0/24`, `[2001:db8::1]:443`. A target host is in scope on every port; hosts an API spec declares as servers join the scope too.
-- `--scope-passage` hosts (identity providers, SSO) may be opened in the browser to sign in. The request tools refuse them and agents are told never to test them.
-- Stored and found secrets are not filled into requests for other hosts, nor into shell commands whose URLs name other hosts.
-- **The network enforces it too**, so no shell tool can get around it: the sandbox runs without `NET_ADMIN`/`NET_RAW` (even root in it cannot change firewall rules, send raw packets or open a tunnel), and a small warden container in the sandbox's network namespace drops every connection outside the scope. In-scope names are resolved by the warden, so rotating CDN addresses and wildcard subdomains keep working; a name that suddenly resolves to a private or link-local address (cloud metadata, your LAN) is refused unless you allowed that address. Passage hosts are reachable on ports 80/443 at a browsing rate. The OAST server stays reachable for blind-callback detection.
-- Refused connections land in `run.json` under `scope.blocked`, with the host name a tool asked for, so you can see what a scan needed and widen the scope next time.
-- `--resume` keeps a hard scope hard. Without `--hard-scope` nothing changes.
-
-Limits under hard scope: raw-socket scans do not work (agents use `nmap -sT` and `naabu -s c`; `masscan` and SYN scans fail), VPN tunnels in the sandbox, FUSE mounts and an upstream proxy are refused, it needs the Docker runtime and the fork sandbox image `1.4.2-fork.2` or newer, JavaScript or assets from third-party CDNs load only if you allow those hosts, DNS lookups still go to your resolver (so DNS tunnelling stays possible), and the host kernel needs nftables concatenated sets (Linux 5.6+, which Docker Desktop and WSL2 have). An exact host rule also opens its subdomains at the network level (the request tools still check the exact host), and allowing a host on a shared CDN address opens that address.
-
-What leaves your machine, by default:
-
-| Traffic | Default |
-| --- | --- |
-| Prompts to your LLM provider | needed; credentials and found secrets are masked |
-| Usage telemetry (PostHog/Scarf) | **off**; `STRIX_TELEMETRY=1` opts in |
-| Web search (Perplexity/Exa) | only questions that name no target host or IP; `STRIX_WEB_SEARCH_ALLOW_TARGET=true` for OSINT work |
-| OAST callbacks | public interactsh server by default; a callback carries what the payload puts in it, so self-host with `STRIX_OAST_SERVER` for real engagements |
-| trufflehog | never verifies found keys against vendor APIs |
-
-Every setting named here and the other user-facing environment variables are listed in the [configuration reference](docs/advanced/configuration.mdx).
-
-### Sandbox Image and Password Cracking
-
-The sandbox image is `ghcr.io/jakobkretz/strix-sandbox` (`STRIX_IMAGE` overrides it): the upstream image plus SecLists, rockyou, exiftool, john (jumbo), hashcat and testssl.sh, with every tool that upstream pulls unpinned locked to a checked version. hashcat runs on the CPU; to give it an NVIDIA GPU, install the NVIDIA Container Toolkit and set:
-
-```bash
-export STRIX_SANDBOX_GPU=nvidia   # falls back to the CPU with a warning when no toolkit is found
-```
-
-### Reports & Exports
-
-Every run directory under `strix_runs/<run-name>/` holds:
-
-| File | Content |
-| --- | --- |
-| `penetration_test_report.md`, `report.html` | Full report; the HTML is self-contained |
-| `vulnerabilities.json`, `vulnerabilities/*.md` | Findings with PoCs and CVSS 4.0 (`--cvss-version 3.1` to switch); dependency CVEs stay informational until an exploit proves them |
-| `findings.sarif` | SARIF 2.1.0 for code-scanning UIs |
-| `compliance.json` | OWASP Top 10 / CWE Top 25 mapping |
-| `attack_chains.json` | Findings linked into end-to-end attacks |
-| `authz_matrix.json`, `anomalies.json`, `app_model.json` | Results of authorization testing, anomaly probing and business-logic invariants |
-| `retest.json` | Verdicts of a `--retest` run |
-| `run.json` | Run metadata: status, cost, configuration |
-
-```bash
-strix report                                   # latest run as HTML
-strix report my-run --format pdf               # AES-256 encrypted PDF, password printed once
-strix report my-run --format docx --template ./our-template.docx   # fill your own Word template
-```
-
-See [Word templates](docs/usage/docx-templates.mdx) for the fields a template can use.
 
 ### Headless Mode
 
@@ -453,7 +629,7 @@ export LLM_API_BASE="your-api-base-url"  # if using a local model, e.g. Ollama, 
 
 > [!NOTE]
 > Strix automatically saves your configuration to `~/.strix/cli-config.json`, so you don't have to re-enter it on every run.
-> See the [configuration reference](docs/advanced/configuration.mdx) for every user-facing environment variable.
+> See the [configuration reference](https://docs.strix.ai/advanced/configuration) for every environment variable.
 
 #### Sign in with a ChatGPT subscription
 
@@ -511,25 +687,6 @@ Each server's tools are namespaced by `name`, for example `github_list_issues`. 
 
 See the [LLM Providers documentation](https://docs.strix.ai/llm-providers/overview) for all supported providers including Vertex AI, Bedrock, Azure, and local models.
 
-## 🧪 Benchmark
-
-`benchmarks/bench_shop` is a small, seeded vulnerable shop with a scorer, so changes to Strix can be measured instead of guessed:
-
-```bash
-python -m benchmarks.bench_shop --port 8088                      # start the app
-python -m benchmarks.bench_shop.scorer strix_runs/<run-name>     # score a scan of it
-
-# A/B comparison: full toolset vs. agents without the newer tools
-python -m benchmarks.run_bench --variants full,baseline --repeats 3 --scan-mode quick --max-budget 4 --batch-budget 30
-
-# Does an engagement brief help? Scans with a client-style brief vs. without
-python -m benchmarks.run_bench --variants brief,brief_min,full --compare brief,full --repeats 3 --scan-mode quick --max-budget 4 --batch-budget 45
-```
-
-`STRIX_DISABLED_TOOLS` (any of `diff_replay`, `probe_anomalies`, `record_invariant`, `list_invariants`, `record_attempt`, `record_target_fact`, `get_prior_target_facts`) turns individual tools off for such comparisons; the `brief` and `brief_min` variants pass an engagement brief with `--instruction-file`. See [benchmarks/README.md](benchmarks/README.md).
-
----
-
 ## Documentation
 
 Full documentation is available at **[docs.strix.ai](https://docs.strix.ai)** - including detailed guides for usage, CI/CD integrations, skills, and advanced configuration.
@@ -537,8 +694,6 @@ Full documentation is available at **[docs.strix.ai](https://docs.strix.ai)** - 
 ## Contributing
 
 We welcome contributions of code, docs, and new skills - check out our [Contributing Guide](https://docs.strix.ai/contributing) to get started or open a [pull request](https://github.com/usestrix/strix/pulls)/[issue](https://github.com/usestrix/strix/issues).
-
-**For contributors to this fork:** start with the [fork onboarding guide](docs/FORK_ONBOARDING.md), then the [module codemaps](docs/CODEMAPS/INDEX.md). For a guided walk through the fork's features, open [`.tours/feature-explainer-fork-features.tour`](.tours/feature-explainer-fork-features.tour) with the CodeTour extension. Why the fork's guarantees are built the way they are is recorded in the [architecture decision records](docs/adr/README.md).
 
 ## Join Our Community
 

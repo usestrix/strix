@@ -1,0 +1,23 @@
+strix-fork
+https://github.com/jakobkretz/strix-fork
+
+This product is a modified version of Strix (https://github.com/usestrix/strix),
+Copyright 2025 OmniSecure Inc., licensed under the Apache License, Version 2.0.
+It is not affiliated with or endorsed by the Strix project.
+
+Modifications in this fork include:
+- a secret vault that keeps user credentials and secrets found in the target
+  out of model requests, logs and reports;
+- data egress defaults (telemetry off, no target names in web search, skills
+  send only a tag to OAST servers and out-of-band data only to a self-hosted one);
+- an opt-in hard scope enforced in the request tools and by a network warden;
+- additional testing tools (multi-identity authorization replay, anomaly
+  probing, business-logic invariants, attempt memory, target facts, race
+  helper, attack chains) and prompt changes for every agent;
+- reporting changes (machine-checked evidence, CVSS 4.0, compliance mapping,
+  root-cause merging, re-tests, report language, HTML/PDF/Word export);
+- a sandbox image built on the upstream image with additional tools;
+- a benchmark app, scorer and A/B runner.
+
+Changed files are recorded in the git history of the repository above
+(git log --stat upstream/main..main).
