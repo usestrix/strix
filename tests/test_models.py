@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import litellm
 import pytest
 from agents.extensions.models.litellm_model import LitellmModel
 from agents.model_settings import ModelSettings
 from agents.models import _openai_shared
+from agents.models.chatcmpl_converter import Converter
 from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
 from agents.models.openai_responses import OpenAIResponsesModel
 from litellm.types.utils import LlmProviders
@@ -149,6 +151,44 @@ def test_routes_through_litellm_matches_the_provider(
     while isinstance(model, _NonStreamingModel | _TurnGuardModel | RequestLoggingModel):
         model = model._inner
     assert isinstance(model, LitellmModel) is litellm
+
+
+@pytest.mark.parametrize(
+    ("model_name", "origin", "replayed"),
+    [
+        ("openrouter/z-ai/glm-5.4", "openrouter/z-ai/glm-5.4", True),
+        ("openrouter/moonshotai/kimi-k2", "openrouter/moonshotai/kimi-k2", True),
+        ("openrouter/z-ai/glm-5.4", "openrouter/moonshotai/kimi-k2", False),
+        ("ollama/llama3", "ollama/llama3", False),
+    ],
+)
+def test_models_on_openrouter_get_their_earlier_reasoning_back(
+    monkeypatch: pytest.MonkeyPatch, model_name: str, origin: str, replayed: bool
+) -> None:
+    """The SDK sends past reasoning back to DeepSeek only; on OpenRouter any model takes it."""
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    model = StrixProvider().get_model(model_name)
+    while isinstance(model, _NonStreamingModel | _TurnGuardModel | RequestLoggingModel):
+        model = model._inner
+    assert isinstance(model, LitellmModel)
+    items: list[Any] = [
+        {"role": "user", "content": "hi"},
+        {
+            "type": "reasoning",
+            "id": "rs_1",
+            "summary": [{"type": "summary_text", "text": "thinking"}],
+            "provider_data": {"model": origin},
+        },
+        {"type": "function_call", "call_id": "c1", "name": "f", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "c1", "output": "ok"},
+    ]
+    messages = Converter.items_to_messages(
+        items,
+        model=model_name,
+        should_replay_reasoning_content=model.should_replay_reasoning_content,
+    )
+    assistant = next(message for message in messages if message["role"] == "assistant")
+    assert assistant.get("reasoning_content") == ("thinking" if replayed else None)
 
 
 def test_api_type_override_settings(monkeypatch: pytest.MonkeyPatch) -> None:
