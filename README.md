@@ -7,8 +7,8 @@
 
 <p align="center">
   <a href="https://github.com/jakobkretz/strix-fork/actions/workflows/ci.yml"><img src="https://github.com/jakobkretz/strix-fork/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-0891b2?style=flat-square" alt="License: Apache 2.0"></a>
-  <a href="https://github.com/usestrix/strix"><img src="https://img.shields.io/badge/based%20on-usestrix%2Fstrix-4a5272?style=flat-square" alt="Based on usestrix/strix"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-0891b2?style=flat" alt="License: Apache 2.0"></a>
+  <a href="https://github.com/usestrix/strix"><img src="https://img.shields.io/badge/based%20on-usestrix%2Fstrix-4a5272?style=flat" alt="Based on usestrix/strix"></a>
 </p>
 
 > [!IMPORTANT]
@@ -85,7 +85,7 @@ The first scan pulls the fork sandbox image `ghcr.io/jakobkretz/strix-sandbox` a
 
 ### Updating the fork
 
-Strix tells you when a newer fork version is on `main` (it checks at most once a day; `STRIX_NO_UPDATE_CHECK=1` turns that off). At an interactive terminal, answer `y` at the prompt; `strix --update` works from any shell. In a checkout on `main` either one runs `git pull --ff-only`, which only moves forward and stops if the history has diverged or local changes are in the way; on another branch it only tells you what to run. If `pyproject.toml` changed, it prints the reinstall command (`pipx install --editable "<checkout>" --force`). Other installs get the command to run; standalone binaries are not replaced by this fork.
+Strix tells you when a newer fork version is on `main` (it checks at most once a day; `STRIX_NO_UPDATE_CHECK=1` turns that off). At an interactive terminal, answer `y` at the prompt; `strix --update` works from any shell. In a checkout on `main` either one runs `git pull --ff-only`, which only moves forward and stops if the history has diverged or local changes are in the way; on another branch it only tells you what to run. If `pyproject.toml` changed, it prints the reinstall command (`pipx install --editable "<checkout>" --force`). An install made with pipx, `uv tool` or pip is reinstalled from this repository with the same tool, keeping a pipx `--suffix` you chose (on Windows it prints the command to run after closing strix). Standalone binaries are not replaced by this fork. The examples in `--help` use the name you started strix with.
 
 ## First steps
 

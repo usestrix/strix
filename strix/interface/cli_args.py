@@ -146,6 +146,10 @@ Strix Cloud:
   Try Strix Enterprise             https://strix.ai/demo
         """,
     )
+    # Show the examples under the name strix was started as (a pipx --suffix,
+    # an alias): argparse fills in %(prog)s from argv[0]. A literal percent sign
+    # in the epilog must therefore be written as %%.
+    parser.epilog = (parser.epilog or "").replace("\n  strix ", "\n  %(prog)s ")
 
     parser.add_argument(
         "-v",
@@ -158,8 +162,8 @@ Strix Cloud:
         "--update",
         action="store_true",
         help="Update this strix fork to the latest version on main and exit. "
-        "A checkout on main is fast-forwarded with git pull --ff-only; other "
-        "installs print the command to run.",
+        "A checkout on main is fast-forwarded with git pull --ff-only; pipx, uv "
+        "and pip installs are reinstalled from the fork's repository.",
     )
 
     parser.add_argument(

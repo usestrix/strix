@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import subprocess  # nosec B404
 import sys
@@ -59,6 +60,8 @@ _MAX_BYTES = 8 * 1024
 _REMOTE_RE = re.compile(r'^FORK_VERSION = "(\d+\.\d+\.\d+)"\r?$', re.MULTILINE)
 _CACHE_PATH = Path.home() / ".strix" / "fork-update-check.json"
 _MAIN_BRANCH = "main"
+_DIST_NAME = "strix-agent"
+_SUFFIX_RE = re.compile(r"^[\w.-]*$")
 _GIT_INFO_TIMEOUT_SECONDS = 10
 
 _cache_lock = threading.Lock()
@@ -171,23 +174,59 @@ def checkout_root() -> Path | None:
     return None
 
 
+def _pipx_suffix() -> str:
+    """The ``--suffix`` this strix was installed with by pipx, "" without one.
+
+    pipx names the venv ``strix-agent<suffix>`` and records the suffix in
+    ``pipx_metadata.json``; whatever the user chose is kept on reinstall.
+    """
+    venv = Path(sys.prefix)
+    suffix: object = None
+    try:
+        meta = json.loads((venv / "pipx_metadata.json").read_text(encoding="utf-8"))
+        suffix = meta["main_package"]["suffix"]
+    except (OSError, ValueError, KeyError, TypeError):
+        if venv.name.startswith(_DIST_NAME):
+            suffix = venv.name[len(_DIST_NAME) :]
+    if isinstance(suffix, str) and _SUFFIX_RE.match(suffix):
+        return suffix
+    return ""
+
+
+def _pipx_install(*args: str) -> list[str]:
+    suffix = _pipx_suffix()
+    return ["pipx", "install", *args, *([f"--suffix={suffix}"] if suffix else []), "--force"]
+
+
+def _package_upgrade_argv() -> list[str]:
+    """Reinstall this fork from its repository with the tool that installed it."""
+    source = f"git+{FORK_GIT_URL}"
+    method = get_install_method()
+    if method == "pipx":
+        return _pipx_install(source)
+    # The package keeps upstream's version number, so uv and pip would call
+    # the fork "already satisfied" without an explicit reinstall.
+    if method == "uv":
+        return ["uv", "tool", "install", source, "--reinstall-package", _DIST_NAME, "--force"]
+    return [sys.executable, "-m", "pip", "install", "--upgrade", "--force-reinstall", source]
+
+
 def get_upgrade_command() -> str:
     if is_binary_install():
         return f"install from source, see https://github.com/{FORK_REPO}#quick-install"
     root = checkout_root()
     if root is not None:
         return f'git -C "{root}" pull --ff-only'
-    commands = {
-        "pipx": f"pipx install --force git+{FORK_GIT_URL}",
-        "uv": f"uv tool install --force git+{FORK_GIT_URL}",
-        "pip": f"pip install --upgrade git+{FORK_GIT_URL}",
-    }
-    return commands.get(get_install_method(), commands["pip"])
+    return shlex.join(_package_upgrade_argv())
 
 
 def _reinstall_command(root: Path) -> str:
-    suffix = " --suffix=-dev" if Path(sys.argv[0]).stem.endswith("-dev") else ""
-    return f'pipx install --editable "{root}"{suffix} --force'
+    method = get_install_method()
+    if method == "pipx":
+        return shlex.join(_pipx_install("--editable", str(root)))
+    if method == "uv":
+        return shlex.join(["uv", "tool", "install", "--editable", str(root), "--force"])
+    return shlex.join([sys.executable, "-m", "pip", "install", "--editable", str(root)])
 
 
 def notify_update(console: Console) -> None:
@@ -314,15 +353,75 @@ def run_checkout_update(console: Console, root: Path, latest: str | None = None)
     return True
 
 
+def _installed_fork_version() -> str | None:
+    """FORK_VERSION of the installed package, read in a fresh interpreter."""
+    try:
+        result = subprocess.run(  # nosec B603
+            # -I: ignore the working directory, so a checkout there cannot answer.
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                "from strix.fork_version import FORK_VERSION as v; print(v)",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_GIT_INFO_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout.strip() or None if result.returncode == 0 else None
+
+
+def run_package_update(console: Console, latest: str) -> bool:
+    """Reinstall the fork with pipx, uv or pip. True when ``latest`` is installed."""
+    argv = _package_upgrade_argv()
+    command = escape(shlex.join(argv))
+    console.print(f"[dim]Running[/] [#60a5fa]{command}[/]", soft_wrap=True)
+    try:
+        result = subprocess.run(argv, check=False)  # noqa: S603  # nosec B603
+    except (OSError, subprocess.SubprocessError) as exc:
+        console.print(
+            f"[bold red]Could not run it:[/] {escape(str(exc))}. Run it manually: "
+            f"[#60a5fa]{command}[/]",
+            soft_wrap=True,
+        )
+        return False
+    if result.returncode != 0:
+        console.print(
+            f"[bold red]Update failed[/] [dim](exit code {result.returncode}; see the "
+            f"output above).[/] Run it manually: [#60a5fa]{command}[/]",
+            soft_wrap=True,
+        )
+        return False
+    installed = _installed_fork_version()
+    if installed != latest:
+        console.print(
+            f"[#eab308]The install finished, but strix reports fork "
+            f"{installed or 'unknown'}, not {latest}.[/] Check with [#60a5fa]strix --version[/].",
+            soft_wrap=True,
+        )
+        return False
+    console.print("[#22c55e]✓ strix fork updated — restart strix to use the new version[/]")
+    return True
+
+
 def _apply_update(console: Console, latest: str) -> bool:
     root = checkout_root()
     if root is not None and not is_binary_install():
         return run_checkout_update(console, root, latest)
-    console.print(
-        f"[#eab308]Update this strix fork with:[/] [#60a5fa]{escape(get_upgrade_command())}[/]",
-        soft_wrap=True,
-    )
-    return False
+    if is_binary_install() or sys.platform == "win32":
+        # Windows keeps a running strix.exe locked, so a reinstall from inside
+        # strix would fail; the user runs the command after closing strix.
+        note = " (close strix first)" if sys.platform == "win32" else ""
+        console.print(
+            f"[#eab308]Update this strix fork with{note}:[/] "
+            f"[#60a5fa]{escape(get_upgrade_command())}[/]",
+            soft_wrap=True,
+        )
+        return False
+    return run_package_update(console, latest)
 
 
 def prompt_update_if_available(console: Console) -> bool:

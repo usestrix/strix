@@ -1,7 +1,9 @@
 import ast
 import importlib
 import json
+import shlex
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, Self
@@ -35,6 +37,10 @@ def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for key in ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "BUILDKITE", "CIRCLECI"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(fork_update, "is_binary_install", lambda: False)
+    # A pipx venv without a suffix, unless a test says otherwise.
+    venv = tmp_path / "venvs" / "strix-agent"
+    venv.mkdir(parents=True)
+    monkeypatch.setattr(fork_update.sys, "prefix", str(venv))
 
 
 def _console() -> Console:
@@ -260,20 +266,82 @@ def test_upgrade_command_for_a_checkout(tmp_path: Path, monkeypatch: pytest.Monk
     assert fork_update.get_upgrade_command() == f'git -C "{root}" pull --ff-only'
 
 
+FORK_SOURCE = "git+https://github.com/jakobkretz/strix-fork.git"
+
+
 @pytest.mark.parametrize(
     ("method", "expected"),
     [
-        ("pipx", "pipx install --force git+https://github.com/jakobkretz/strix-fork.git"),
-        ("uv", "uv tool install --force git+https://github.com/jakobkretz/strix-fork.git"),
-        ("pip", "pip install --upgrade git+https://github.com/jakobkretz/strix-fork.git"),
+        ("pipx", ["pipx", "install", FORK_SOURCE, "--force"]),
+        (
+            "uv",
+            ["uv", "tool", "install", FORK_SOURCE, "--reinstall-package", "strix-agent", "--force"],
+        ),
+        (
+            "pip",
+            [sys.executable, "-m", "pip", "install", "--upgrade", "--force-reinstall", FORK_SOURCE],
+        ),
     ],
 )
 def test_upgrade_command_for_package_installs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, expected: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, expected: list[str]
 ) -> None:
     monkeypatch.setattr(fork_update, "_package_root", lambda: tmp_path)
     monkeypatch.setattr(fork_update, "get_install_method", lambda: method)
-    assert fork_update.get_upgrade_command() == expected
+    assert fork_update._package_upgrade_argv() == expected
+    assert fork_update.get_upgrade_command() == shlex.join(expected)
+
+
+def _pipx_venv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> Path:
+    venv = tmp_path / "pipx" / name
+    venv.mkdir(parents=True)
+    monkeypatch.setattr(fork_update.sys, "prefix", str(venv))
+    return venv
+
+
+@pytest.mark.parametrize("suffix", ["-dev", "_mine", "2", ""])
+def test_pipx_suffix_is_read_from_the_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    venv = _pipx_venv(tmp_path, monkeypatch, f"strix-agent{suffix}")
+    meta = {"main_package": {"package": "strix-agent", "suffix": suffix}}
+    (venv / "pipx_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+    assert fork_update._pipx_suffix() == suffix
+
+
+def test_pipx_suffix_falls_back_to_the_venv_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pipx_venv(tmp_path, monkeypatch, "strix-agent-work")
+    assert fork_update._pipx_suffix() == "-work"
+
+
+@pytest.mark.parametrize("bad", ["; rm -rf ~", "--force --pip-args=x y", "a/b"])
+def test_odd_suffixes_are_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    venv = _pipx_venv(tmp_path, monkeypatch, "strix-agent")
+    meta = {"main_package": {"suffix": bad}}
+    (venv / "pipx_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+    assert fork_update._pipx_suffix() == ""
+
+
+def test_pipx_reinstall_keeps_the_users_suffix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pipx_venv(tmp_path, monkeypatch, "strix-agent-mine")
+    monkeypatch.setattr(fork_update, "get_install_method", lambda: "pipx")
+    assert fork_update._package_upgrade_argv() == [
+        "pipx",
+        "install",
+        FORK_SOURCE,
+        "--suffix=-mine",
+        "--force",
+    ]
+    root = tmp_path / "strix fork"
+    assert fork_update._reinstall_command(root) == shlex.join(
+        ["pipx", "install", "--editable", str(root), "--suffix=-mine", "--force"]
+    )
 
 
 def test_upgrade_command_for_a_binary(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -446,15 +514,10 @@ def test_checkout_update_asks_for_reinstall_when_dependencies_change(
     git.on_pull = lambda: (root / "pyproject.toml").write_text("changed", encoding="utf-8")
     _with_git(monkeypatch, git)
     console = _console()
+    monkeypatch.setattr(fork_update, "get_install_method", lambda: "pipx")
     assert fork_update.run_checkout_update(console, root) is True
-    assert f'pipx install --editable "{root}" --force' in console.export_text()
-
-
-def test_reinstall_hint_keeps_the_dev_suffix(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(fork_update.sys, "argv", ["/home/me/.local/bin/strix-dev"])
-    assert fork_update._reinstall_command(tmp_path).endswith("--suffix=-dev --force")
+    expected = shlex.join(["pipx", "install", "--editable", str(root), "--force"])
+    assert expected in console.export_text()
 
 
 def test_paths_with_brackets_are_printed_as_text(
@@ -534,18 +597,125 @@ def test_binary_inside_a_checkout_never_runs_git(
     assert "install from source" in console.export_text()
 
 
-@pytest.mark.parametrize("binary", [True, False])
-def test_prompt_yes_outside_a_checkout_only_prints(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, binary: bool
+class _Installer:
+    """Stands in for pipx/uv/pip and the version probe afterwards."""
+
+    def __init__(self, rc: int = 0, installed: str = "1.17.0") -> None:
+        self.rc = rc
+        self.installed = installed
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        assert isinstance(argv, list)
+        assert kwargs.get("shell") in (None, False)
+        self.calls.append(argv)
+        if "-c" in argv:
+            assert "-I" in argv
+            return subprocess.CompletedProcess(argv, 0, stdout=f"{self.installed}\n", stderr="")
+        return subprocess.CompletedProcess(argv, self.rc, stdout="", stderr="")
+
+
+def _package_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installer: _Installer
 ) -> None:
     monkeypatch.setattr(fork_update, "_package_root", lambda: tmp_path)
-    monkeypatch.setattr(fork_update, "is_binary_install", lambda: binary)
+    monkeypatch.setattr(fork_update, "get_install_method", lambda: "pipx")
+    monkeypatch.setattr(fork_update.subprocess, "run", installer)
+    _forbid_upstream(monkeypatch)
+
+
+def test_prompt_yes_reinstalls_a_package_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installer = _Installer()
+    _package_install(tmp_path, monkeypatch, installer)
+    fork_update._write_cache(latest_version="1.17.0", checked_at=time.time())
+    _tty(monkeypatch, "y")
+    assert fork_update.prompt_update_if_available(_console()) is True
+    assert installer.calls[0] == ["pipx", "install", FORK_SOURCE, "--force"]
+
+
+def test_package_update_reports_a_failed_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _package_install(tmp_path, monkeypatch, _Installer(rc=1))
+    console = _console()
+    assert fork_update.run_package_update(console, "1.17.0") is False
+    text = console.export_text().lower()
+    assert "failed" in text
+    assert "restart" not in text
+
+
+def test_package_update_checks_the_installed_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _package_install(tmp_path, monkeypatch, _Installer(installed="1.16.3"))
+    console = _console()
+    assert fork_update.run_package_update(console, "1.17.0") is False
+    assert "1.16.3" in console.export_text()
+
+
+def test_package_update_when_the_tool_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _package_install(tmp_path, monkeypatch, _Installer())
+
+    def missing(*_: Any, **__: Any) -> Any:
+        raise FileNotFoundError("pipx")
+
+    monkeypatch.setattr(fork_update.subprocess, "run", missing)
+    console = _console()
+    assert fork_update.run_package_update(console, "1.17.0") is False
+    assert "manually" in console.export_text()
+
+
+def test_windows_package_install_only_prints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _package_install(tmp_path, monkeypatch, _Installer())
+
+    def no_run(*_: Any, **__: Any) -> Any:
+        raise AssertionError("a running strix.exe is locked on Windows")
+
+    monkeypatch.setattr(fork_update.subprocess, "run", no_run)
+    monkeypatch.setattr(fork_update.sys, "platform", "win32")
+    console = _console()
+    assert fork_update._apply_update(console, "1.17.0") is False
+    assert "close strix first" in console.export_text()
+
+
+@pytest.mark.parametrize("method", ["uv", "pip"])
+def test_uv_and_pip_installs_are_reinstalled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    installer = _Installer()
+    _package_install(tmp_path, monkeypatch, installer)
+    monkeypatch.setattr(fork_update, "get_install_method", lambda: method)
+    assert fork_update.run_package_update(_console(), "1.17.0") is True
+    assert installer.calls[0] == fork_update._package_upgrade_argv()
+
+
+def test_self_update_reinstalls_a_package_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installer = _Installer()
+    _package_install(tmp_path, monkeypatch, installer)
+    monkeypatch.setattr(fork_update, "_fetch_latest_fork_version", lambda: "1.17.0")
+    assert fork_update.self_update(_console()) is True
+    assert installer.calls[0][:2] == ["pipx", "install"]
+
+
+def test_prompt_yes_for_a_binary_only_prints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fork_update, "_package_root", lambda: tmp_path)
+    monkeypatch.setattr(fork_update, "is_binary_install", lambda: True)
     fork_update._write_cache(latest_version="1.17.0", checked_at=time.time())
     _forbid_upstream(monkeypatch)
     _tty(monkeypatch, "y")
 
     def no_run(*_: Any, **__: Any) -> Any:
-        raise AssertionError("must not run anything outside a checkout")
+        raise AssertionError("a binary install must not run anything")
 
     monkeypatch.setattr(fork_update.subprocess, "run", no_run)
     assert fork_update.prompt_update_if_available(_console()) is False
