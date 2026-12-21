@@ -164,14 +164,32 @@ def _apply_run_labels(create_kwargs: dict[str, Any]) -> None:
         labels["strix-run-type"] = run_type
 
 
-# Signals the processes whose whole command line is ``$1``. The comparison is
-# literal: the command line never becomes a pattern.
+# Signals the processes whose whole command line is ``$1``, and what they
+# started. The comparison is literal: the command line never becomes a pattern.
 _KILL_EXACT_SCRIPT = """\
+targets=" "
+table=""
 for dir in /proc/[0-9]*; do
   pid=${dir#/proc/}
   [ "$pid" = "$$" ] && continue
+  parent=$(sed -n 's/^PPid:[[:space:]]*//p' "$dir/status" 2>/dev/null) || continue
+  [ -n "$parent" ] || continue
+  table="$table$pid:$parent "
   line=$(tr '\\0' ' ' < "$dir/cmdline" 2>/dev/null; echo .) || continue
-  [ "$line" = "$1 ." ] && kill -TERM "$pid" 2>/dev/null
+  [ "$line" = "$1 ." ] && targets="$targets$pid "
+done
+grown=1
+while [ -n "$grown" ]; do
+  grown=""
+  for entry in $table; do
+    pid=${entry%:*}
+    parent=${entry#*:}
+    case "$targets" in *" $pid "*) continue ;; esac
+    case "$targets" in *" $parent "*) targets="$targets$pid "; grown=1 ;; esac
+  done
+done
+for pid in $targets; do
+  kill -TERM "$pid" 2>/dev/null
 done
 exit 0
 """

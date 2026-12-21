@@ -37,6 +37,12 @@ def test_kill_script_signals_only_the_exact_command() -> None:
         )
         target.wait(timeout=5)
         assert target.returncode == -15
+        children = subprocess.run(
+            ["pgrep", "-x", "-f", "sleep 60"],  # noqa: S607
+            check=False,
+            capture_output=True,
+        )
+        assert children.stdout.strip() == b""
         assert _alive(bystander)
     finally:
         for proc in (target, bystander):
