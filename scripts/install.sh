@@ -4,7 +4,7 @@ set -euo pipefail
 
 APP=strix
 REPO="usestrix/strix"
-STRIX_IMAGE="ghcr.io/jakobkretz/strix-sandbox:1.4.2-fork.2"
+STRIX_IMAGE="ghcr.io/jakobkretz/strix-sandbox:1.4.2-fork.2@sha256:9b1f0c48ae556344b6aa8adb1144f9938a5fd844cd01df7a021af875724d9822"
 
 MUTED='\033[0;2m'
 RED='\033[0;31m'

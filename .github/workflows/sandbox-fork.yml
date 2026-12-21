@@ -1,9 +1,12 @@
 name: Fork sandbox image
 
 # Builds containers/Dockerfile.fork natively on amd64 and arm64 and publishes
-# ghcr.io/<owner>/strix-sandbox:<IMAGE_TAG> from main only. No third-party
-# actions: plain docker CLI on GitHub-hosted runners. Never pushes git tags.
+# ghcr.io/<owner>/strix-sandbox:<IMAGE_TAG> from main only, with a build
+# provenance attestation. No third-party actions: plain docker CLI plus
+# GitHub's own attest action. Never pushes git tags.
 # A published IMAGE_TAG is never overwritten: change the image, bump the tag.
+# New image = two PRs: bump IMAGE_TAG here (publishes on merge), then pin the
+# published digest in strix/config/settings.py and scripts/install.sh.
 
 on:
   pull_request:
@@ -32,7 +35,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Keep in step with RuntimeSettings.image in strix/config/settings.py.
+  # RuntimeSettings.image pins this tag's digest once it is published.
   IMAGE_TAG: 1.4.2-fork.2
 
 jobs:
@@ -129,8 +132,11 @@ jobs:
     timeout-minutes: 10
     permissions:
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - name: Publish multi-arch tag
+        id: manifest
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OWNER: ${{ github.repository_owner }}
@@ -141,5 +147,17 @@ jobs:
           echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
           docker buildx imagetools create -t "${image}" -t "ghcr.io/${OWNER,,}/strix-sandbox:sha-${COMMIT}" \
             "${image}-amd64" "${image}-arm64"
-          docker buildx imagetools inspect "${image}"
-          docker logout ghcr.io
+          digest="$(docker buildx imagetools inspect "${image}" --format '{{json .Manifest}}' | jq -r .digest)"
+          echo "Pin this in strix/config/settings.py: ${image}@${digest}"
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+          echo "name=${image%:*}" >> "${GITHUB_OUTPUT}"
+      # The registry login from the step above stays for the attestation push.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ${{ steps.manifest.outputs.name }}
+          subject-digest: ${{ steps.manifest.outputs.digest }}
+          push-to-registry: true
+      - name: Log out
+        if: always()
+        run: docker logout ghcr.io

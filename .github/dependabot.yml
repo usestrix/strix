@@ -1,5 +1,8 @@
 version: 2
 
+# Security updates arrive as one grouped PR per ecosystem instead of one PR
+# per vulnerable package; cooldown applies to version updates only.
+
 updates:
   - package-ecosystem: github-actions
     directory: /
@@ -9,6 +12,10 @@ updates:
       default-days: 7
     groups:
       actions:
+        patterns:
+          - '*'
+      actions-security:
+        applies-to: security-updates
         patterns:
           - '*'
 
@@ -23,6 +30,10 @@ updates:
         update-types:
           - minor
           - patch
+      python-security:
+        applies-to: security-updates
+        patterns:
+          - '*'
 
   - package-ecosystem: gomod
     directory: /strix/interface/tui
@@ -35,6 +46,10 @@ updates:
         update-types:
           - minor
           - patch
+      go-security:
+        applies-to: security-updates
+        patterns:
+          - '*'
 
   - package-ecosystem: npm
     directory: /strix/interface/viewer/frontend
@@ -47,3 +62,7 @@ updates:
         update-types:
           - minor
           - patch
+      viewer-security:
+        applies-to: security-updates
+        patterns:
+          - '*'

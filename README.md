@@ -256,7 +256,7 @@ Every setting named here and the main user-facing environment variables are list
 
 ### Sandbox Image and Password Cracking
 
-The sandbox image is `ghcr.io/jakobkretz/strix-sandbox` (`STRIX_IMAGE` overrides it): the upstream image plus SecLists, rockyou, exiftool, john (jumbo), hashcat and testssl.sh, with every tool that upstream pulls unpinned locked to a checked version. hashcat runs on the CPU; to give it an NVIDIA GPU, install the NVIDIA Container Toolkit and set:
+The sandbox image is `ghcr.io/jakobkretz/strix-sandbox` (`STRIX_IMAGE` overrides it): the upstream image plus SecLists, rockyou, exiftool, john (jumbo), hashcat and testssl.sh, with every tool that upstream pulls unpinned locked to a checked version. Strix pulls it by digest, not by tag, so the image cannot be swapped under a published tag; CI checks that the tag still points to the pinned digest, and images built from now on carry a build provenance attestation (`gh attestation verify oci://ghcr.io/jakobkretz/strix-sandbox:<tag> --owner jakobkretz`). hashcat runs on the CPU; to give it an NVIDIA GPU, install the NVIDIA Container Toolkit and set:
 
 ```bash
 export STRIX_SANDBOX_GPU=nvidia   # falls back to the CPU with a warning when no toolkit is found

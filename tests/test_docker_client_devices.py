@@ -83,8 +83,27 @@ def test_without_the_toolkit_the_sandbox_starts_on_the_cpu(
     assert "no NVIDIA Container Toolkit" in caplog.text
 
 
-def test_default_image_matches_the_fork_image_workflow() -> None:
-    workflow = Path(__file__).parents[1] / ".github/workflows/sandbox-fork.yml"
-    tag = re.search(r"IMAGE_TAG: (\S+)", workflow.read_text()).group(1)  # type: ignore[union-attr]
+def test_default_image_is_pinned_by_digest() -> None:
     default = RuntimeSettings.model_fields["image"].default
-    assert default == f"ghcr.io/jakobkretz/strix-sandbox:{tag}"
+    assert re.fullmatch(
+        r"ghcr\.io/jakobkretz/strix-sandbox:[\w.-]+@sha256:[0-9a-f]{64}", default
+    ), default
+
+
+def test_default_image_is_a_published_fork_tag() -> None:
+    # The pin may trail IMAGE_TAG while a new image is being published, never lead it.
+    workflow = Path(__file__).parents[1] / ".github/workflows/sandbox-fork.yml"
+    newest = re.search(r"IMAGE_TAG: (\S+)", workflow.read_text()).group(1)  # type: ignore[union-attr]
+    tag = RuntimeSettings.model_fields["image"].default.split(":", 1)[1].split("@")[0]
+
+    def key(value: str) -> tuple[int, ...]:
+        return tuple(int(n) for n in re.findall(r"\d+", value))
+
+    assert key(tag) <= key(newest)
+
+
+def test_installer_pulls_the_same_pinned_image() -> None:
+    script = (Path(__file__).parents[1] / "scripts/install.sh").read_text()
+    pinned = re.search(r'^STRIX_IMAGE="([^"]+)"$', script, re.MULTILINE)
+    assert pinned is not None
+    assert pinned.group(1) == RuntimeSettings.model_fields["image"].default

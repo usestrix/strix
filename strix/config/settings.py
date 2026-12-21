@@ -209,8 +209,13 @@ class ContextSettings(BaseSettings):
 class RuntimeSettings(BaseSettings):
     model_config = _BASE_CONFIG
 
+    # Pinned by digest: a tag can be moved to another image, a digest cannot.
+    # CI (job sandbox-pin) checks that the tag still points to this digest.
     image: str = Field(
-        default="ghcr.io/jakobkretz/strix-sandbox:1.4.2-fork.2",
+        default=(
+            "ghcr.io/jakobkretz/strix-sandbox:1.4.2-fork.2"
+            "@sha256:9b1f0c48ae556344b6aa8adb1144f9938a5fd844cd01df7a021af875724d9822"
+        ),
         alias="STRIX_IMAGE",
     )
     backend: str = Field(default="docker", alias="STRIX_RUNTIME_BACKEND")
