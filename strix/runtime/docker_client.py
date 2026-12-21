@@ -22,13 +22,15 @@ re-merging the parent body. Track upstream for an injection hook.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
 import uuid
+from pathlib import Path
 from typing import Any, cast
 
-from agents.sandbox.errors import ExposedPortUnavailableError
+from agents.sandbox.errors import ExecTimeoutError, ExposedPortUnavailableError
 from agents.sandbox.manifest import Manifest
 from agents.sandbox.sandboxes.docker import (
     DockerSandboxClient,
@@ -39,7 +41,7 @@ from agents.sandbox.sandboxes.docker import (
     _manifest_requires_sys_admin,
 )
 from agents.sandbox.session.sandbox_session import SandboxSession
-from agents.sandbox.types import ExposedPortEndpoint
+from agents.sandbox.types import ExecResult, ExposedPortEndpoint
 from docker import errors as docker_errors  # type: ignore[import-untyped, unused-ignore]
 from docker.models.containers import Container  # type: ignore[import-untyped, unused-ignore]
 from docker.types import LogConfig  # type: ignore[import-untyped, unused-ignore]
@@ -150,10 +152,69 @@ def _apply_run_labels(create_kwargs: dict[str, Any]) -> None:
         labels["strix-run-type"] = run_type
 
 
+# Signals the processes whose whole command line is ``$1``. The comparison is
+# literal: the command line never becomes a pattern.
+_KILL_EXACT_SCRIPT = """\
+for dir in /proc/[0-9]*; do
+  pid=${dir#/proc/}
+  [ "$pid" = "$$" ] && continue
+  line=$(tr '\\0' ' ' < "$dir/cmdline" 2>/dev/null; echo .) || continue
+  [ "$line" = "$1 ." ] && kill -TERM "$pid" 2>/dev/null
+done
+exit 0
+"""
+_KILL_TIMEOUT_SECONDS = 10
+
+
 class StrixDockerSandboxSession(DockerSandboxSession):
     sandbox_network: str = ""
 
+    async def _exec_run(
+        self,
+        *,
+        cmd: list[str],
+        workdir: str | None,
+        user: str | None,
+        timeout: float | None,
+        command_for_errors: tuple[str | Path, ...],
+        kill_on_timeout: bool,
+    ) -> ExecResult:
+        """Run a command, stopping only that command when it times out.
+
+        The SDK stops a timed-out command with ``pkill -f`` and the command line
+        as the pattern. ``pkill`` reads it as a regular expression, so a shell
+        script containing ``||`` matches every process and the whole sandbox is
+        signalled, the proxy included.
+        """
+        try:
+            return await super()._exec_run(
+                cmd=cmd,
+                workdir=workdir,
+                user=user,
+                timeout=timeout,
+                command_for_errors=command_for_errors,
+                kill_on_timeout=False,
+            )
+        except ExecTimeoutError:
+            if kill_on_timeout:
+                await self._kill_exact(cmd, user)
+            raise
+
+    async def _kill_exact(self, cmd: list[str], user: str | None) -> None:
+        def run() -> None:
+            self._container.exec_run(
+                cmd=["sh", "-c", _KILL_EXACT_SCRIPT, "kill-exact", " ".join(cmd)],
+                user=user or "",
+            )
+
+        try:
+            await asyncio.wait_for(asyncio.to_thread(run), timeout=_KILL_TIMEOUT_SECONDS)
+        except Exception:  # noqa: BLE001 - best effort; the caller still gets the timeout.
+            logger.debug("could not stop a timed-out sandbox command", exc_info=True)
+
     async def _resolve_exposed_port(self, port: int) -> ExposedPortEndpoint:
+        if not self.sandbox_network:
+            return await super()._resolve_exposed_port(port)
         try:
             self._container.reload()
         except docker_errors.APIError as e:
@@ -298,9 +359,9 @@ class StrixDockerSandboxClient(DockerSandboxClient):
         session = await super().create(**kwargs)
         network = _sandbox_network()
         inner = session._inner
-        if network and isinstance(inner, DockerSandboxSession):
+        if isinstance(inner, DockerSandboxSession):
             inner.__class__ = StrixDockerSandboxSession
-            cast("StrixDockerSandboxSession", inner).sandbox_network = network
+            cast("StrixDockerSandboxSession", inner).sandbox_network = network or ""
         return session
 
     async def delete(self, session: SandboxSession) -> SandboxSession:
