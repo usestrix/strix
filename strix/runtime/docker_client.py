@@ -119,6 +119,18 @@ def _apply_resource_limits(create_kwargs: dict[str, Any]) -> None:
             create_kwargs["pids_limit"] = int(pids_limit)
 
 
+def _apply_init(create_kwargs: dict[str, Any]) -> None:
+    """Run an init as PID 1 so exited orphans are reaped.
+
+    The keep-alive command does not reap, so a process that outlives its parent
+    stays a zombie and counts against the container's process limit until
+    nothing can fork. ``STRIX_SANDBOX_INIT=0`` turns it off for a runtime that
+    ships no init binary.
+    """
+    if os.environ.get("STRIX_SANDBOX_INIT", "").strip().lower() not in ("0", "false", "no"):
+        create_kwargs["init"] = True
+
+
 def _apply_log_limits(create_kwargs: dict[str, Any]) -> None:
     """Bound the container's json-file log so a runaway process in the sandbox
     (e.g. a tool that busy-loops writing to stdout) cannot fill the host disk
@@ -323,6 +335,7 @@ class StrixDockerSandboxClient(DockerSandboxClient):
         _apply_sandbox_network(create_kwargs)
         _apply_sandbox_devices(create_kwargs)
         _apply_resource_limits(create_kwargs)
+        _apply_init(create_kwargs)
         _apply_log_limits(create_kwargs)
         _apply_run_labels(create_kwargs)
 
