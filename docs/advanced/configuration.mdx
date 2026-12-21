@@ -391,10 +391,6 @@ Action approvals check shell commands, patches, MCP calls, and request replays b
   Comma-separated host device paths to pass into the sandbox, e.g. `/dev/net/tun` for a VPN or `/dev/dri` for a GPU. Each device is mapped to the same path with read, write and mknod access. Under `--hard-scope`, `/dev/net/tun` is refused, because a tunnel would bypass the scope warden, and the scan fails to start.
 </ParamField>
 
-<ParamField path="STRIX_DOCKER_SANDBOX_NETWORK" type="string">
-  Name of the Docker network the sandbox joins. Unset uses Docker's default network. When set, published ports are not used. Exposed ports are reached on the sandbox's address on this network.
-</ParamField>
-
 <ParamField path="DOCKER_HOST" type="string">
   Docker daemon address, for example `unix:///var/run/docker.sock` or `tcp://10.0.0.5:2375`. When not set, Strix connects to the same daemon as the `docker` CLI: the current docker context (`docker context use`), then the default socket. Docker Desktop, OrbStack and Colima register their sockets as contexts, so no extra configuration is needed for them.
 </ParamField>
