@@ -12,7 +12,7 @@ features, major for breaking changes to reports or the CLI.
 from __future__ import annotations
 
 
-FORK_VERSION = "1.17.3"
+FORK_VERSION = "1.17.4"
 
 
 def display_version(upstream: str) -> str:
