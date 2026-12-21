@@ -241,6 +241,10 @@ When remote vars are set, Strix dual-writes telemetry to both local JSONL and th
   Runtime backend for the sandbox environment.
 </ParamField>
 
+<ParamField path="STRIX_DOCKER_SANDBOX_NETWORK" type="string">
+  Name of an existing Docker network for the sandbox container. The sandbox can then reach other containers on that network by container name or network alias. Strix connects to the sandbox through its address on that network, so the machine that runs Strix must reach that address. A Linux host can do this. With Docker Desktop, run Strix in a container on the same network. When not set, the sandbox uses the default bridge network. See [Local Docker targets](/integrations/ci-cd#local-docker-targets).
+</ParamField>
+
 ## Sandbox Configuration
 
 <ParamField path="STRIX_SANDBOX_EXECUTION_TIMEOUT" default="120" type="integer">
