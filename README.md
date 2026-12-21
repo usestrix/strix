@@ -1,8 +1,14 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/fork-banner-dark.svg">
-    <img src="docs/images/fork-banner-light.svg" alt="strix-fork: autonomous AI pentesting, secrets stay local, scope enforced, authorization tested across roles, race conditions, attack chains, evidence checked by machine, client-ready reports" width="100%">
+    <img src="docs/images/fork-banner-light.svg" alt="strix-fork: autonomous AI pentesting, finds the bugs scanners miss" width="100%">
   </picture>
+</p>
+
+<p align="center">
+  autonomous AI pentesting · secrets stay local · scope enforced<br>
+  authorization tested across roles · race conditions · attack chains<br>
+  evidence checked by machine · client-ready reports
 </p>
 
 <p align="center">
