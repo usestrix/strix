@@ -24,6 +24,7 @@ from agents.models.fake_id import FAKE_RESPONSES_ID
 from agents.models.interface import Model, ModelProvider
 from agents.models.multi_provider import MultiProvider
 from agents.models.openai_responses import OpenAIResponsesModel
+from agents.models.reasoning_content_replay import default_should_replay_reasoning_content
 from agents.retry import (
     ModelRetryBackoffSettings,
     ModelRetrySettings,
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
     from agents.handoffs import Handoff
     from agents.items import ModelResponse, TResponseInputItem, TResponseStreamEvent
     from agents.models.interface import ModelTracing
+    from agents.models.reasoning_content_replay import ReasoningContentReplayContext
     from agents.retry import ModelRetryAdvice, ModelRetryAdviceRequest
     from agents.tool import Tool
     from agents.usage import Usage
@@ -560,11 +562,25 @@ def _response_usage(usage: Usage | None) -> ResponseUsage | None:
     )
 
 
-class _CredentialedLitellmProvider(ModelProvider):
-    """LiteLLM route bound to one endpoint's credentials.
+def _replays_reasoning(context: ReasoningContentReplayContext) -> bool:
+    """Whether a past reasoning item is sent back with its assistant message.
 
-    ``LitellmProvider`` reads them from the process-wide LiteLLM globals, which
-    belong to the main model; a secondary endpoint needs its own.
+    The SDK does this for DeepSeek only. On OpenRouter every model can take it:
+    those that continue from their earlier reasoning get it, and OpenRouter
+    drops it for the rest.
+    """
+    model = context.model.lower()
+    if model.startswith("openrouter/"):
+        origin = (context.reasoning.origin_model or "").lower()
+        return origin in ("", model)
+    return default_should_replay_reasoning_content(context)
+
+
+class _CredentialedLitellmProvider(ModelProvider):
+    """LiteLLM route, bound to one endpoint's credentials when given.
+
+    Without them LiteLLM reads its process-wide globals, which belong to the
+    main model; a secondary endpoint needs its own.
     """
 
     def __init__(self, api_key: str | None, base_url: str | None) -> None:
@@ -579,6 +595,7 @@ class _CredentialedLitellmProvider(ModelProvider):
             model=model_name or get_default_model(),
             api_key=self._api_key,
             base_url=self._base_url,
+            should_replay_reasoning_content=_replays_reasoning,
         )
 
 
@@ -617,7 +634,7 @@ class StrixProvider(MultiProvider):
         self._override_base_url = base_url
 
     def _create_fallback_provider(self, prefix: str) -> ModelProvider:
-        if prefix == "litellm" and (self._override_api_key or self._override_base_url):
+        if prefix == "litellm":
             return _CredentialedLitellmProvider(self._override_api_key, self._override_base_url)
         return super()._create_fallback_provider(prefix)
 
