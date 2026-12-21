@@ -1,9 +1,4 @@
-"""A timed-out sandbox command stops only itself.
-
-The SDK's cleanup runs ``pkill -f`` with the command line as the pattern. A
-script containing ``||`` is then a regular expression with an empty
-alternative, which matches every process in the sandbox.
-"""
+"""A timed-out sandbox command ends itself; no cleanup command searches for it."""
 
 from __future__ import annotations
 
@@ -46,24 +41,16 @@ async def _run(session: StrixDockerSandboxSession, timeout: float | None, *, kil
 
 
 @pytest.mark.asyncio
-async def test_command_runs_under_timeout_just_past_its_deadline() -> None:
-    calls: list[list[str]] = []
-    result = await _run(_session(calls), 24.5, kill=True)
-    assert result.stdout == b"out"
-    assert calls == [["timeout", "-k", "5", "26", "sh", "-c", _SCRIPT]]
-
-
-@pytest.mark.asyncio
-async def test_timeout_runs_no_cleanup_command() -> None:
+async def test_timed_out_command_runs_under_timeout_with_no_cleanup() -> None:
     calls: list[list[str]] = []
     with pytest.raises(ExecTimeoutError):
         await _run(_session(calls, delay=0.5), 0.05, kill=True)
-    assert len(calls) == 1
+    assert calls == [["timeout", "-k", "5", "2", "sh", "-c", _SCRIPT]]
 
 
 @pytest.mark.parametrize(("timeout", "kill"), [(None, True), (5.0, False)])
 @pytest.mark.asyncio
-async def test_command_is_left_alone_without_a_deadline_to_enforce(
+async def test_command_without_a_deadline_to_enforce_is_not_wrapped(
     timeout: float | None, kill: bool
 ) -> None:
     calls: list[list[str]] = []

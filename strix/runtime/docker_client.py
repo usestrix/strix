@@ -119,18 +119,6 @@ def _apply_resource_limits(create_kwargs: dict[str, Any]) -> None:
             create_kwargs["pids_limit"] = int(pids_limit)
 
 
-def _apply_init(create_kwargs: dict[str, Any]) -> None:
-    """Run an init as PID 1 so exited orphans are reaped.
-
-    The keep-alive command does not reap, so a process that outlives its parent
-    stays a zombie and counts against the container's process limit until
-    nothing can fork. ``STRIX_SANDBOX_INIT=0`` turns it off for a runtime that
-    ships no init binary.
-    """
-    if os.environ.get("STRIX_SANDBOX_INIT", "").strip().lower() not in ("0", "false", "no"):
-        create_kwargs["init"] = True
-
-
 def _apply_log_limits(create_kwargs: dict[str, Any]) -> None:
     """Bound the container's json-file log so a runaway process in the sandbox
     (e.g. a tool that busy-loops writing to stdout) cannot fill the host disk
@@ -164,12 +152,6 @@ def _apply_run_labels(create_kwargs: dict[str, Any]) -> None:
         labels["strix-run-type"] = run_type
 
 
-# How long past its deadline a sandbox command may run before ``timeout`` ends
-# it, and how long it then has to exit before it is killed.
-_TIMEOUT_SLACK_SECONDS = 1
-_TIMEOUT_KILL_AFTER_SECONDS = 5
-
-
 class StrixDockerSandboxSession(DockerSandboxSession):
     sandbox_network: str = ""
 
@@ -183,17 +165,13 @@ class StrixDockerSandboxSession(DockerSandboxSession):
         command_for_errors: tuple[str | Path, ...],
         kill_on_timeout: bool,
     ) -> ExecResult:
-        """Run a command that ends itself, and what it started, at its deadline.
+        """End a timed-out command with ``timeout`` instead of the SDK's cleanup.
 
-        The SDK stops a timed-out command with ``pkill -f`` and the command line
-        as the pattern. ``pkill`` reads it as a regular expression, so a shell
-        script containing ``||`` matches every process and the whole sandbox is
-        signalled, the proxy included. Running the command under ``timeout``
-        needs no search for processes afterwards.
+        The SDK runs ``pkill -f`` with the command line as a regular expression,
+        so a script containing ``||`` matches every process in the sandbox.
         """
         if kill_on_timeout and timeout is not None:
-            deadline = math.ceil(timeout) + _TIMEOUT_SLACK_SECONDS
-            cmd = ["timeout", "-k", str(_TIMEOUT_KILL_AFTER_SECONDS), str(deadline), *cmd]
+            cmd = ["timeout", "-k", "5", str(math.ceil(timeout) + 1), *cmd]
         return await super()._exec_run(
             cmd=cmd,
             workdir=workdir,
@@ -314,7 +292,9 @@ class StrixDockerSandboxClient(DockerSandboxClient):
         _apply_sandbox_network(create_kwargs)
         _apply_sandbox_devices(create_kwargs)
         _apply_resource_limits(create_kwargs)
-        _apply_init(create_kwargs)
+        # An init as PID 1 reaps orphans; without one they stay zombies until
+        # the container's process limit is reached and nothing can fork.
+        create_kwargs["init"] = True
         _apply_log_limits(create_kwargs)
         _apply_run_labels(create_kwargs)
 
