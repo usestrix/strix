@@ -22,15 +22,15 @@ re-merging the parent body. Track upstream for an injection hook.
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import logging
+import math
 import os
 import uuid
 from pathlib import Path
 from typing import Any, cast
 
-from agents.sandbox.errors import ExecTimeoutError, ExposedPortUnavailableError
+from agents.sandbox.errors import ExposedPortUnavailableError
 from agents.sandbox.manifest import Manifest
 from agents.sandbox.sandboxes.docker import (
     DockerSandboxClient,
@@ -164,36 +164,10 @@ def _apply_run_labels(create_kwargs: dict[str, Any]) -> None:
         labels["strix-run-type"] = run_type
 
 
-# Signals the processes whose whole command line is ``$1``, and what they
-# started. The comparison is literal: the command line never becomes a pattern.
-_KILL_EXACT_SCRIPT = """\
-targets=" "
-table=""
-for dir in /proc/[0-9]*; do
-  pid=${dir#/proc/}
-  [ "$pid" = "$$" ] && continue
-  parent=$(sed -n 's/^PPid:[[:space:]]*//p' "$dir/status" 2>/dev/null) || continue
-  [ -n "$parent" ] || continue
-  table="$table$pid:$parent "
-  line=$(tr '\\0' ' ' < "$dir/cmdline" 2>/dev/null; echo .) || continue
-  [ "$line" = "$1 ." ] && targets="$targets$pid "
-done
-grown=1
-while [ -n "$grown" ]; do
-  grown=""
-  for entry in $table; do
-    pid=${entry%:*}
-    parent=${entry#*:}
-    case "$targets" in *" $pid "*) continue ;; esac
-    case "$targets" in *" $parent "*) targets="$targets$pid "; grown=1 ;; esac
-  done
-done
-for pid in $targets; do
-  kill -TERM "$pid" 2>/dev/null
-done
-exit 0
-"""
-_KILL_TIMEOUT_SECONDS = 10
+# How long past its deadline a sandbox command may run before ``timeout`` ends
+# it, and how long it then has to exit before it is killed.
+_TIMEOUT_SLACK_SECONDS = 1
+_TIMEOUT_KILL_AFTER_SECONDS = 5
 
 
 class StrixDockerSandboxSession(DockerSandboxSession):
@@ -209,38 +183,25 @@ class StrixDockerSandboxSession(DockerSandboxSession):
         command_for_errors: tuple[str | Path, ...],
         kill_on_timeout: bool,
     ) -> ExecResult:
-        """Run a command, stopping only that command when it times out.
+        """Run a command that ends itself, and what it started, at its deadline.
 
         The SDK stops a timed-out command with ``pkill -f`` and the command line
         as the pattern. ``pkill`` reads it as a regular expression, so a shell
         script containing ``||`` matches every process and the whole sandbox is
-        signalled, the proxy included.
+        signalled, the proxy included. Running the command under ``timeout``
+        needs no search for processes afterwards.
         """
-        try:
-            return await super()._exec_run(
-                cmd=cmd,
-                workdir=workdir,
-                user=user,
-                timeout=timeout,
-                command_for_errors=command_for_errors,
-                kill_on_timeout=False,
-            )
-        except ExecTimeoutError:
-            if kill_on_timeout:
-                await self._kill_exact(cmd, user)
-            raise
-
-    async def _kill_exact(self, cmd: list[str], user: str | None) -> None:
-        def run() -> None:
-            self._container.exec_run(
-                cmd=["sh", "-c", _KILL_EXACT_SCRIPT, "kill-exact", " ".join(cmd)],
-                user=user or "",
-            )
-
-        try:
-            await asyncio.wait_for(asyncio.to_thread(run), timeout=_KILL_TIMEOUT_SECONDS)
-        except Exception:  # noqa: BLE001 - best effort; the caller still gets the timeout.
-            logger.debug("could not stop a timed-out sandbox command", exc_info=True)
+        if kill_on_timeout and timeout is not None:
+            deadline = math.ceil(timeout) + _TIMEOUT_SLACK_SECONDS
+            cmd = ["timeout", "-k", str(_TIMEOUT_KILL_AFTER_SECONDS), str(deadline), *cmd]
+        return await super()._exec_run(
+            cmd=cmd,
+            workdir=workdir,
+            user=user,
+            timeout=timeout,
+            command_for_errors=command_for_errors,
+            kill_on_timeout=False,
+        )
 
     async def _resolve_exposed_port(self, port: int) -> ExposedPortEndpoint:
         if not self.sandbox_network:

@@ -7,7 +7,6 @@ alternative, which matches every process in the sandbox.
 
 from __future__ import annotations
 
-import subprocess
 import time
 from typing import Any
 from unittest.mock import MagicMock
@@ -15,43 +14,18 @@ from unittest.mock import MagicMock
 import pytest
 from agents.sandbox.errors import ExecTimeoutError
 
-from strix.runtime.docker_client import _KILL_EXACT_SCRIPT, StrixDockerSandboxSession
+from strix.runtime.docker_client import StrixDockerSandboxSession
 
 
 _SCRIPT = "command -v sleep >/dev/null || exit 3\nsleep 60 || exit 4\n"
 
 
-def _alive(proc: subprocess.Popen[bytes]) -> bool:
-    return proc.poll() is None
+def _session(calls: list[list[str]], delay: float = 0.0) -> StrixDockerSandboxSession:
+    def exec_run(*, cmd: list[str], **_: Any) -> Any:
+        calls.append(cmd)
+        time.sleep(delay)
+        return MagicMock(output=(b"out", b""), exit_code=0)
 
-
-def test_kill_script_signals_only_the_exact_command() -> None:
-    target = subprocess.Popen(["sh", "-c", _SCRIPT])  # noqa: S603, S607
-    bystander = subprocess.Popen(["sh", "-c", "sleep 61 || exit 4"])  # noqa: S607
-    try:
-        time.sleep(0.3)
-        subprocess.run(  # noqa: S603
-            ["sh", "-c", _KILL_EXACT_SCRIPT, "kill-exact", f"sh -c {_SCRIPT}"],  # noqa: S607
-            check=True,
-            timeout=30,
-        )
-        target.wait(timeout=5)
-        assert target.returncode == -15
-        children = subprocess.run(
-            ["pgrep", "-x", "-f", "sleep 60"],  # noqa: S607
-            check=False,
-            capture_output=True,
-        )
-        assert children.stdout.strip() == b""
-        assert _alive(bystander)
-    finally:
-        for proc in (target, bystander):
-            if _alive(proc):
-                proc.kill()
-            proc.wait()
-
-
-def _session(exec_run: Any) -> StrixDockerSandboxSession:
     session = StrixDockerSandboxSession.__new__(StrixDockerSandboxSession)
     container = MagicMock()
     container.exec_run.side_effect = exec_run
@@ -59,28 +33,39 @@ def _session(exec_run: Any) -> StrixDockerSandboxSession:
     return session
 
 
-@pytest.mark.asyncio
-async def test_timeout_never_runs_a_pattern_kill() -> None:
-    calls: list[list[str]] = []
-
-    def exec_run(*, cmd: list[str], **_: Any) -> Any:
-        calls.append(cmd)
-        if len(calls) == 1:
-            time.sleep(0.5)
-        return MagicMock(output=(b"", b""), exit_code=0)
-
-    session = _session(exec_run)
+async def _run(session: StrixDockerSandboxSession, timeout: float | None, *, kill: bool) -> Any:
     cmd = ["sh", "-c", _SCRIPT]
-    with pytest.raises(ExecTimeoutError):
-        await session._exec_run(
-            cmd=cmd,
-            workdir=None,
-            user=None,
-            timeout=0.05,
-            command_for_errors=tuple(cmd),
-            kill_on_timeout=True,
-        )
+    return await session._exec_run(
+        cmd=cmd,
+        workdir=None,
+        user=None,
+        timeout=timeout,
+        command_for_errors=tuple(cmd),
+        kill_on_timeout=kill,
+    )
 
-    assert len(calls) == 2
-    assert calls[1] == ["sh", "-c", _KILL_EXACT_SCRIPT, "kill-exact", " ".join(cmd)]
-    assert not any("pkill" in part for part in calls[1])
+
+@pytest.mark.asyncio
+async def test_command_runs_under_timeout_just_past_its_deadline() -> None:
+    calls: list[list[str]] = []
+    result = await _run(_session(calls), 24.5, kill=True)
+    assert result.stdout == b"out"
+    assert calls == [["timeout", "-k", "5", "26", "sh", "-c", _SCRIPT]]
+
+
+@pytest.mark.asyncio
+async def test_timeout_runs_no_cleanup_command() -> None:
+    calls: list[list[str]] = []
+    with pytest.raises(ExecTimeoutError):
+        await _run(_session(calls, delay=0.5), 0.05, kill=True)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("timeout", "kill"), [(None, True), (5.0, False)])
+@pytest.mark.asyncio
+async def test_command_is_left_alone_without_a_deadline_to_enforce(
+    timeout: float | None, kill: bool
+) -> None:
+    calls: list[list[str]] = []
+    await _run(_session(calls), timeout, kill=kill)
+    assert calls == [["sh", "-c", _SCRIPT]]
