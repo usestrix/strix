@@ -247,6 +247,9 @@ ignore = [
 "tests/test_stream_idle_timeout.py" = ["N802", "SLF001"]
 "tests/test_unknown_tool_recovery.py" = ["N802"]
 "tests/test_report_pdf.py" = ["S105", "S106"]
+# Notification tests use a fake bot token and MockTransport handlers that ignore
+# the request, so the token never leaves the process.
+"tests/test_notify_telegram.py" = ["S105", "ARG001", "ARG005"]
 # Fake MCP server matches the SDK's MCPServer signature; its args are unused.
 "tests/test_mcp_client.py" = ["S105", "S106", "ARG002"]
 # MCP connection request in a test carries a dummy bearer token.

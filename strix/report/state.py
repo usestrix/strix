@@ -244,6 +244,7 @@ class ReportState:
         }
         self._run_dir: Path | None = None
         self._saved_vuln_ids: set[str] = set()
+        self._notified_vuln_ids: set[str] = set()
         self._llm_usage_record_stale = False
         self._last_save_at: float | None = None
         self._last_save_seconds = 0.0
@@ -449,6 +450,21 @@ class ReportState:
 
         self.save_run_data()
         return report_id
+
+    def mark_notified(self, vuln_id: str) -> bool:
+        """True once per run per id, so a report edit does not notify twice."""
+        if vuln_id in self._notified_vuln_ids:
+            return False
+        self._notified_vuln_ids.add(vuln_id)
+        return True
+
+    def severity_counts(self) -> dict[str, int]:
+        """Findings filed this run, counted per severity."""
+        counts: dict[str, int] = {}
+        for report in self.vulnerability_reports:
+            name = str(report.get("severity") or "").strip().lower()
+            counts[name] = counts.get(name, 0) + 1
+        return counts
 
     def _deleted_vulnerability_reports(self) -> list[dict[str, Any]]:
         raw = self.run_record.get("deleted_vulnerability_reports")

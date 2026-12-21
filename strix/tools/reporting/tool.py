@@ -975,6 +975,7 @@ async def _do_create(
             cvss_score,
             title,
         )
+        _notify_filed(report_state, report_id, report_fields)
         return {
             "success": True,
             "message": f"Vulnerability report '{title}' created successfully",
@@ -997,6 +998,19 @@ def _caller_identity(ctx: RunContextWrapper) -> tuple[str | None, str | None]:
             raw_agent_name = names.get(agent_id)
             agent_name = raw_agent_name if isinstance(raw_agent_name, str) else None
     return agent_id, agent_name
+
+
+def _notify_filed(report_state: ReportState, report_id: str, report_fields: dict[str, Any]) -> None:
+    """Push a filed finding to the configured chat channel, without blocking the tool."""
+    from strix.notify import build_vulnerability_event, notify_async
+
+    if not report_state.mark_notified(report_id):
+        return
+    notify_async(
+        build_vulnerability_event(
+            {**report_fields, "id": report_id}, run_name=report_state.run_name
+        )
+    )
 
 
 @function_tool(timeout=180, strict_mode=False)

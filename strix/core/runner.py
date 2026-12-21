@@ -149,6 +149,25 @@ def _note_exit_reason(reason: str) -> None:
         report_state.scan_ended_exit_reason = reason
 
 
+async def _notify_scan_finished() -> None:
+    """Push the scan summary to the configured channel.
+
+    Awaited at the very end of the scan so the message leaves before the
+    process exits; every failure is swallowed by the notifier itself.
+    """
+    from strix.notify import build_scan_finished_event, send_event
+
+    report_state = get_global_report_state()
+    if report_state is None:
+        return
+    event = build_scan_finished_event(
+        run_name=report_state.run_name,
+        counts=report_state.severity_counts(),
+    )
+    with contextlib.suppress(Exception):
+        await send_event(event)
+
+
 def _persist_mcp_status(roster: list[dict[str, Any]]) -> None:
     """Write the run's non-secret MCP connection status roster to run.json.
 
@@ -830,6 +849,8 @@ async def run_strix_scan(
     finally:
         coordinator.action_approvals.block_pending()
         configure_spill_writer(None)
+        with contextlib.suppress(Exception):
+            await _notify_scan_finished()
         # Settle descendants before closing sessions: on a clean finish a child
         # can still be mid-turn, and closing its session underneath it crashes it.
         if root_id is not None:

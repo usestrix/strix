@@ -41,7 +41,7 @@ def load_settings() -> Settings:
     """
     global _cached  # noqa: PLW0603
     if _cached is None:
-        source_path = _override or _DEFAULT_PATH
+        source_path = active_config_path()
         init_kwargs: dict[str, Any] = _read_json_overrides(source_path)
         _cached = Settings(**init_kwargs)
         logger.debug(
@@ -51,6 +51,11 @@ def load_settings() -> Settings:
             sum(len(v) for v in init_kwargs.values()),
         )
     return _cached
+
+
+def active_config_path() -> Path:
+    """The JSON file ``load_settings`` reads: the override, else the default."""
+    return _override or _DEFAULT_PATH
 
 
 def apply_config_override(path: Path) -> None:
@@ -70,7 +75,7 @@ def persist_current() -> None:
     any linked LLM connection var drops the whole stored connection first.
     """
     s = load_settings()
-    target = _override or _DEFAULT_PATH
+    target = active_config_path()
     target.parent.mkdir(parents=True, exist_ok=True)
 
     env_block = _drop_stale_llm_connection(_read_env_block(target))
