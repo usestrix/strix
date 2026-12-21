@@ -31,6 +31,11 @@ from strix.interface.environment import (
     pull_docker_image,
     validate_environment,
 )
+from strix.interface.fork_update import (
+    notify_update,
+    prompt_update_if_available,
+    start_background_check,
+)
 from strix.interface.interactive import (
     InteractiveInterfaceExitedError,
     InteractiveSetupUnavailableError,
@@ -43,13 +48,7 @@ from strix.interface.scan_setup import (
     prepare_run,
     telemetry_start,
 )
-from strix.interface.update_check import (
-    is_binary_install,
-    notify_update,
-    prompt_update_if_available,
-    restart_after_update,
-    start_background_check,
-)
+from strix.interface.update_check import is_binary_install, restart_after_update
 from strix.interface.utils import (
     build_final_stats_text,
 )

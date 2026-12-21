@@ -1,0 +1,649 @@
+import ast
+import importlib
+import json
+import subprocess
+import time
+from pathlib import Path
+from typing import Any, Self
+
+import pytest
+import requests
+from rich.console import Console
+
+from strix.fork_version import FORK_VERSION as REAL_FORK_VERSION
+from strix.interface import cli_args, fork_update, update_check
+
+
+# The real cache locations, captured before the fixture redirects them.
+REAL_FORK_CACHE = fork_update._CACHE_PATH
+REAL_UPSTREAM_CACHE = update_check._CACHE_PATH
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _no_network(*_: Any, **__: Any) -> Any:
+    raise AssertionError("unexpected network request")
+
+
+@pytest.fixture(autouse=True)
+def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fork_update.requests, "get", _no_network)
+    monkeypatch.setattr(fork_update, "_CACHE_PATH", tmp_path / "fork-update-check.json")
+    monkeypatch.setattr(update_check, "_CACHE_PATH", tmp_path / "update-check.json")
+    monkeypatch.setattr(fork_update, "_background_thread", None)
+    monkeypatch.setattr(fork_update, "FORK_VERSION", "1.16.3")
+    monkeypatch.delenv("STRIX_NO_UPDATE_CHECK", raising=False)
+    for key in ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "BUILDKITE", "CIRCLECI"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(fork_update, "is_binary_install", lambda: False)
+
+
+def _console() -> Console:
+    return Console(record=True, width=200)
+
+
+class _Response:
+    def __init__(self, body: bytes, status: int = 200) -> None:
+        self._body = body
+        self.status_code = status
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"status {self.status_code}")
+
+    def iter_content(self, chunk_size: int = 1024) -> Any:
+        for i in range(0, len(self._body), chunk_size):
+            yield self._body[i : i + chunk_size]
+
+
+def _serve(monkeypatch: pytest.MonkeyPatch, body: bytes, status: int = 200) -> list[str]:
+    urls: list[str] = []
+
+    def fake_get(url: str, **_: Any) -> _Response:
+        urls.append(url)
+        return _Response(body, status)
+
+    monkeypatch.setattr(fork_update.requests, "get", fake_get)
+    return urls
+
+
+# --- fetching the published fork version --------------------------------------
+
+
+def test_fetch_reads_fork_version_from_the_fork_main_branch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = b'"""Doc."""\n\nFORK_VERSION = "1.17.0"\n\n\ndef display_version(x): ...\n'
+    urls = _serve(monkeypatch, body)
+    assert fork_update._fetch_latest_fork_version() == "1.17.0"
+    assert urls == [
+        "https://raw.githubusercontent.com/jakobkretz/strix-fork/main/strix/fork_version.py"
+    ]
+
+
+def test_the_real_fork_version_file_matches_what_the_check_reads() -> None:
+    text = (REPO_ROOT / "strix" / "fork_version.py").read_text(encoding="utf-8")
+    match = fork_update._REMOTE_RE.search(text)
+    assert match is not None
+    assert match.group(1) == REAL_FORK_VERSION
+
+
+def test_fetch_accepts_crlf_line_endings(monkeypatch: pytest.MonkeyPatch) -> None:
+    _serve(monkeypatch, b'"""Doc."""\r\nFORK_VERSION = "1.17.0"\r\n')
+    assert fork_update._fetch_latest_fork_version() == "1.17.0"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"nothing here",
+        b'FORK_VERSION = "1.17"\n',
+        b'FORK_VERSION = "1.17.0; rm -rf /"\n',
+        b'FORK_VERSION = "1.17.0-rc.1"\n',
+    ],
+)
+def test_fetch_rejects_missing_or_malformed_versions(
+    monkeypatch: pytest.MonkeyPatch, body: bytes
+) -> None:
+    _serve(monkeypatch, body)
+    assert fork_update._fetch_latest_fork_version() is None
+
+
+def test_fetch_reads_at_most_the_size_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    padding = b"#" * (fork_update._MAX_BYTES + 10) + b"\n"
+    _serve(monkeypatch, padding + b'FORK_VERSION = "9.0.0"\n')
+    assert fork_update._fetch_latest_fork_version() is None
+
+
+def test_fetch_returns_none_on_http_error_and_exceptions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _serve(monkeypatch, b'FORK_VERSION = "1.17.0"\n', status=404)
+    assert fork_update._fetch_latest_fork_version() is None
+
+    def boom(*_: Any, **__: Any) -> Any:
+        raise requests.ConnectionError("offline")
+
+    monkeypatch.setattr(fork_update.requests, "get", boom)
+    assert fork_update._fetch_latest_fork_version() is None
+
+
+# --- comparing against the local fork version ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("latest", "expected"),
+    [("1.17.0", "1.17.0"), ("1.16.3", None), ("1.16.2", None), ("2.0.0", "2.0.0")],
+)
+def test_available_update_compares_with_fork_version(latest: str, expected: str | None) -> None:
+    fork_update._write_cache(latest_version=latest, checked_at=time.time())
+    assert fork_update.get_available_update() == expected
+
+
+def test_skipped_version_is_quiet_until_a_newer_one() -> None:
+    fork_update._write_cache(latest_version="1.17.0", checked_at=time.time())
+    fork_update.skip_version("1.17.0")
+    assert fork_update.get_available_update() is None
+    assert fork_update.get_available_update(respect_skip=False) == "1.17.0"
+    fork_update._write_cache(latest_version="1.18.0")
+    assert fork_update.get_available_update() == "1.18.0"
+
+
+@pytest.mark.parametrize(("key", "value"), [("STRIX_NO_UPDATE_CHECK", "1"), ("CI", "true")])
+def test_disabled_by_env(monkeypatch: pytest.MonkeyPatch, key: str, value: str) -> None:
+    fork_update._write_cache(latest_version="9.0.0", checked_at=time.time())
+    monkeypatch.setenv(key, value)
+    assert fork_update.get_available_update() is None
+    called: list[bool] = []
+    monkeypatch.setattr(fork_update, "_refresh_cache", lambda: called.append(True))
+    fork_update.start_background_check()
+    assert fork_update._background_thread is None
+    assert called == []
+
+
+def test_upstream_cache_never_triggers_a_fork_notice() -> None:
+    update_check._write_cache(latest_version="9.9.9", checked_at=time.time())
+    assert fork_update.get_available_update() is None
+
+
+def test_fork_cache_is_a_separate_file() -> None:
+    assert REAL_FORK_CACHE != REAL_UPSTREAM_CACHE
+    assert REAL_FORK_CACHE.parent == REAL_UPSTREAM_CACHE.parent
+    assert REAL_FORK_CACHE.name == "fork-update-check.json"
+
+
+def test_corrupt_cache_is_ignored_and_rewritten() -> None:
+    fork_update._CACHE_PATH.write_text("[1, 2", encoding="utf-8")
+    assert fork_update.get_available_update() is None
+    assert fork_update._write_cache(latest_version="1.17.0") is True
+    assert fork_update.get_available_update() == "1.17.0"
+
+
+def test_a_failed_check_waits_a_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fork_update, "_fetch_latest_fork_version", lambda: None)
+    fork_update._refresh_cache()
+    calls: list[bool] = []
+    monkeypatch.setattr(fork_update, "_refresh_cache", lambda: calls.append(True))
+    fork_update.start_background_check()
+    assert fork_update._background_thread is None
+    assert calls == []
+
+
+def test_background_check_respects_the_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[bool] = []
+    monkeypatch.setattr(fork_update, "_refresh_cache", lambda: calls.append(True))
+    fork_update._write_cache(checked_at=time.time())
+    fork_update.start_background_check()
+    assert fork_update._background_thread is None
+
+    fork_update._write_cache(checked_at=time.time() - fork_update.CHECK_INTERVAL_SECONDS - 1)
+    fork_update.start_background_check()
+    assert fork_update._background_thread is not None
+    fork_update._background_thread.join(timeout=2)
+    assert calls == [True]
+
+
+def test_refresh_writes_the_fork_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fork_update, "_fetch_latest_fork_version", lambda: "1.17.0")
+    fork_update._refresh_cache()
+    cache = json.loads(fork_update._CACHE_PATH.read_text(encoding="utf-8"))
+    assert cache["latest_version"] == "1.17.0"
+    assert isinstance(cache["checked_at"], float)
+
+
+# --- where the install lives and what to run ----------------------------------
+
+
+def _set_version(root: Path, version: str) -> None:
+    (root / "strix").mkdir(exist_ok=True)
+    (root / "strix" / "fork_version.py").write_text(
+        f'FORK_VERSION = "{version}"\n', encoding="utf-8"
+    )
+
+
+def _checkout(tmp_path: Path, *, git_as_file: bool = False, version: str = "1.17.0") -> Path:
+    root = tmp_path / "strix fork"  # a space, as on many Windows and macOS paths
+    root.mkdir()
+    (root / "pyproject.toml").write_text("[project]\nname='strix-agent'\n", encoding="utf-8")
+    _set_version(root, version)
+    if git_as_file:
+        (root / ".git").write_text("gitdir: /elsewhere/.git/worktrees/x\n", encoding="utf-8")
+    else:
+        (root / ".git").mkdir()
+    return root
+
+
+@pytest.mark.parametrize("git_as_file", [False, True])
+def test_checkout_root_finds_a_git_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, git_as_file: bool
+) -> None:
+    root = _checkout(tmp_path, git_as_file=git_as_file)
+    monkeypatch.setattr(fork_update, "_package_root", lambda: root)
+    assert fork_update.checkout_root() == root
+
+
+def test_checkout_root_is_none_outside_a_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fork_update, "_package_root", lambda: tmp_path)
+    assert fork_update.checkout_root() is None
+
+
+def test_upgrade_command_for_a_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _checkout(tmp_path)
+    monkeypatch.setattr(fork_update, "_package_root", lambda: root)
+    assert fork_update.get_upgrade_command() == f'git -C "{root}" pull --ff-only'
+
+
+@pytest.mark.parametrize(
+    ("method", "expected"),
+    [
+        ("pipx", "pipx install --force git+https://github.com/jakobkretz/strix-fork.git"),
+        ("uv", "uv tool install --force git+https://github.com/jakobkretz/strix-fork.git"),
+        ("pip", "pip install --upgrade git+https://github.com/jakobkretz/strix-fork.git"),
+    ],
+)
+def test_upgrade_command_for_package_installs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, expected: str
+) -> None:
+    monkeypatch.setattr(fork_update, "_package_root", lambda: tmp_path)
+    monkeypatch.setattr(fork_update, "get_install_method", lambda: method)
+    assert fork_update.get_upgrade_command() == expected
+
+
+def test_upgrade_command_for_a_binary(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fork_update, "is_binary_install", lambda: True)
+    command = fork_update.get_upgrade_command()
+    assert "source" in command
+    assert "https://github.com/jakobkretz/strix-fork" in command
+
+
+def test_notice_shows_fork_versions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _checkout(tmp_path)
+    monkeypatch.setattr(fork_update, "_package_root", lambda: root)
+    fork_update._write_cache(latest_version="1.17.0", checked_at=time.time())
+    console = _console()
+    fork_update.notify_update(console)
+    text = console.export_text()
+    assert "fork 1.16.3" in text
+    assert "1.17.0" in text
+    assert "pull --ff-only" in text
+    assert "strix-agent" not in text
+
+
+# --- running the update in a checkout -----------------------------------------
+
+
+class _Git:
+    """Records git invocations and answers them like git would."""
+
+    def __init__(self, branch: str = "main", pull_rc: int = 0, rev_rc: int = 0) -> None:
+        self.branch = branch
+        self.pull_rc = pull_rc
+        self.rev_rc = rev_rc
+        self.calls: list[list[str]] = []
+        self.on_pull: Any = None
+
+    def __call__(self, argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        assert isinstance(argv, list)
+        assert kwargs.get("shell") in (None, False)
+        self.calls.append(argv)
+        if "rev-parse" in argv:
+            return subprocess.CompletedProcess(
+                argv, self.rev_rc, stdout=f"{self.branch}\n", stderr="fatal: not a git repository"
+            )
+        if "config" in argv or "get-url" in argv:
+            out = "origin" if "config" in argv else "https://github.com/usestrix/strix.git"
+            return subprocess.CompletedProcess(argv, 0, stdout=f"{out}\n", stderr="")
+        if "pull" in argv:
+            if self.on_pull:
+                self.on_pull()
+            return subprocess.CompletedProcess(argv, self.pull_rc, stdout="", stderr="")
+        raise AssertionError(f"unexpected command {argv}")
+
+
+def _which_git(_name: str) -> str:
+    return "/usr/bin/git"
+
+
+def _which_none(_name: str) -> None:
+    return None
+
+
+def _with_git(monkeypatch: pytest.MonkeyPatch, git: _Git) -> None:
+    monkeypatch.setattr(fork_update.shutil, "which", _which_git)
+    monkeypatch.setattr(fork_update.subprocess, "run", git)
+
+
+def test_checkout_update_pulls_main_fast_forward_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _checkout(tmp_path)
+    git = _Git()
+    _with_git(monkeypatch, git)
+    console = _console()
+    assert fork_update.run_checkout_update(console, root) is True
+    assert git.calls[-1] == ["git", "-C", str(root), "pull", "--ff-only"]
+    text = console.export_text()
+    assert "restart" in text.lower()
+    assert "reinstall" not in text.lower()
+
+
+@pytest.mark.parametrize(
+    ("branch", "shown"),
+    [
+        ("feat/something", "feat/something"),
+        ("feature/main", "feature/main"),
+        ("main-old", "main-old"),
+        ("HEAD", "detached HEAD"),
+    ],
+)
+def test_checkout_update_refuses_other_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, branch: str, shown: str
+) -> None:
+    root = _checkout(tmp_path)
+    git = _Git(branch=branch)
+    _with_git(monkeypatch, git)
+    console = _console()
+    assert fork_update.run_checkout_update(console, root) is False
+    assert not any("pull" in call for call in git.calls)
+    assert shown in console.export_text()
+
+
+def test_checkout_update_shows_why_git_cannot_read_the_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _checkout(tmp_path)
+    git = _Git(rev_rc=128)
+    _with_git(monkeypatch, git)
+    console = _console()
+    assert fork_update.run_checkout_update(console, root) is False
+    assert not any("pull" in call for call in git.calls)
+    assert "not a git repository" in console.export_text()
+
+
+def test_checkout_update_reports_a_failed_pull(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _checkout(tmp_path)
+    _with_git(monkeypatch, _Git(pull_rc=1))
+    console = _console()
+    assert fork_update.run_checkout_update(console, root, "1.17.0") is False
+    text = console.export_text().lower()
+    assert "failed" in text
+    assert "updated" not in text
+    assert "restart" not in text
+
+
+def test_checkout_update_when_git_cannot_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _checkout(tmp_path)
+    monkeypatch.setattr(fork_update.shutil, "which", _which_git)
+
+    def broken(*_: Any, **__: Any) -> Any:
+        raise PermissionError("permission denied")
+
+    monkeypatch.setattr(fork_update.subprocess, "run", broken)
+    console = _console()
+    assert fork_update.run_checkout_update(console, root) is False
+    assert "permission denied" in console.export_text()
+
+
+def test_checkout_update_notices_a_pull_from_the_wrong_remote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _checkout(tmp_path, version="1.16.3")
+    _with_git(monkeypatch, _Git())
+    console = _console()
+    assert fork_update.run_checkout_update(console, root, "1.17.0") is False
+    text = console.export_text()
+    assert "usestrix/strix" in text
+    assert "jakobkretz/strix-fork" in text
+    assert "restart" not in text.lower()
+
+
+def test_checkout_update_reaches_the_new_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _checkout(tmp_path, version="1.16.3")
+    git = _Git()
+    git.on_pull = lambda: _set_version(root, "1.17.0")
+    _with_git(monkeypatch, git)
+    assert fork_update.run_checkout_update(_console(), root, "1.17.0") is True
+
+
+def test_checkout_update_asks_for_reinstall_when_dependencies_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _checkout(tmp_path)
+    git = _Git()
+    git.on_pull = lambda: (root / "pyproject.toml").write_text("changed", encoding="utf-8")
+    _with_git(monkeypatch, git)
+    console = _console()
+    assert fork_update.run_checkout_update(console, root) is True
+    assert f'pipx install --editable "{root}" --force' in console.export_text()
+
+
+def test_reinstall_hint_keeps_the_dev_suffix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fork_update.sys, "argv", ["/home/me/.local/bin/strix-dev"])
+    assert fork_update._reinstall_command(tmp_path).endswith("--suffix=-dev --force")
+
+
+def test_paths_with_brackets_are_printed_as_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "[work]" / "strix"
+    root.mkdir(parents=True)
+    (root / "pyproject.toml").write_text("", encoding="utf-8")
+    (root / ".git").mkdir()
+    monkeypatch.setattr(fork_update, "_package_root", lambda: root)
+    fork_update._write_cache(latest_version="1.17.0", checked_at=time.time())
+    console = _console()
+    fork_update.notify_update(console)
+    assert "[work]" in console.export_text()
+
+
+def test_checkout_update_without_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _checkout(tmp_path)
+    monkeypatch.setattr(fork_update.shutil, "which", _which_none)
+
+    def no_run(*_: Any, **__: Any) -> Any:
+        raise AssertionError("must not run anything without git")
+
+    monkeypatch.setattr(fork_update.subprocess, "run", no_run)
+    assert fork_update.run_checkout_update(_console(), root) is False
+
+
+# --- interactive prompt and `strix --update` ----------------------------------
+
+
+def _forbid_upstream(monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*_: Any, **__: Any) -> Any:
+        raise AssertionError("upstream update path must not run in the fork")
+
+    monkeypatch.setattr(update_check, "_download_and_replace", forbidden)
+    monkeypatch.setattr(update_check, "run_package_upgrade", forbidden)
+    monkeypatch.setattr(update_check, "_fetch_latest_version", forbidden)
+
+
+def _tty(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    monkeypatch.setattr(fork_update.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(fork_update.sys.stdout, "isatty", lambda: True)
+
+    def ask(*_args: object, **_kwargs: object) -> str:
+        return answer
+
+    monkeypatch.setattr(fork_update.Prompt, "ask", ask)
+
+
+def test_prompt_yes_in_a_checkout_pulls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _checkout(tmp_path)
+    monkeypatch.setattr(fork_update, "_package_root", lambda: root)
+    fork_update._write_cache(latest_version="1.17.0", checked_at=time.time())
+    _forbid_upstream(monkeypatch)
+    _tty(monkeypatch, "y")
+    git = _Git()
+    _with_git(monkeypatch, git)
+    assert fork_update.prompt_update_if_available(_console()) is True
+    assert ["git", "-C", str(root), "pull", "--ff-only"] in git.calls
+
+
+def test_binary_inside_a_checkout_never_runs_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _checkout(tmp_path)
+    monkeypatch.setattr(fork_update, "_package_root", lambda: root)
+    monkeypatch.setattr(fork_update, "is_binary_install", lambda: True)
+    monkeypatch.setattr(fork_update, "_fetch_latest_fork_version", lambda: "1.17.0")
+    _forbid_upstream(monkeypatch)
+
+    def no_run(*_: Any, **__: Any) -> Any:
+        raise AssertionError("a binary install must not run git")
+
+    monkeypatch.setattr(fork_update.subprocess, "run", no_run)
+    console = _console()
+    assert fork_update.self_update(console) is False
+    assert "install from source" in console.export_text()
+
+
+@pytest.mark.parametrize("binary", [True, False])
+def test_prompt_yes_outside_a_checkout_only_prints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, binary: bool
+) -> None:
+    monkeypatch.setattr(fork_update, "_package_root", lambda: tmp_path)
+    monkeypatch.setattr(fork_update, "is_binary_install", lambda: binary)
+    fork_update._write_cache(latest_version="1.17.0", checked_at=time.time())
+    _forbid_upstream(monkeypatch)
+    _tty(monkeypatch, "y")
+
+    def no_run(*_: Any, **__: Any) -> Any:
+        raise AssertionError("must not run anything outside a checkout")
+
+    monkeypatch.setattr(fork_update.subprocess, "run", no_run)
+    assert fork_update.prompt_update_if_available(_console()) is False
+
+
+def test_prompt_skip_remembers_the_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    fork_update._write_cache(latest_version="1.17.0", checked_at=time.time())
+    _tty(monkeypatch, "s")
+    assert fork_update.prompt_update_if_available(_console()) is False
+    assert fork_update.get_available_update() is None
+
+
+def test_self_update_when_current(monkeypatch: pytest.MonkeyPatch) -> None:
+    _forbid_upstream(monkeypatch)
+    monkeypatch.setattr(fork_update, "_fetch_latest_fork_version", lambda: "1.16.3")
+    console = _console()
+    assert fork_update.self_update(console) is True
+    assert "latest" in console.export_text()
+
+
+def test_self_update_pulls_a_newer_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _checkout(tmp_path)
+    monkeypatch.setattr(fork_update, "_package_root", lambda: root)
+    monkeypatch.setattr(fork_update, "_fetch_latest_fork_version", lambda: "1.17.0")
+    _forbid_upstream(monkeypatch)
+    git = _Git()
+    _with_git(monkeypatch, git)
+    assert fork_update.self_update(_console()) is True
+    assert ["git", "-C", str(root), "pull", "--ff-only"] in git.calls
+
+
+def test_self_update_when_the_check_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    _forbid_upstream(monkeypatch)
+    monkeypatch.setattr(fork_update, "_fetch_latest_fork_version", lambda: None)
+    console = _console()
+    assert fork_update.self_update(console) is False
+    assert "could not" in console.export_text().lower()
+
+
+def test_self_update_reports_a_failed_pull(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _checkout(tmp_path, version="1.16.3")
+    monkeypatch.setattr(fork_update, "_package_root", lambda: root)
+    monkeypatch.setattr(fork_update, "_fetch_latest_fork_version", lambda: "1.17.0")
+    _with_git(monkeypatch, _Git(pull_rc=1))
+    assert fork_update.self_update(_console()) is False
+
+
+def test_cli_and_main_use_the_fork_updater() -> None:
+    # strix.interface re-exports a main() function, so load the module itself.
+    main = importlib.import_module("strix.interface.main")
+    assert cli_args.self_update is fork_update.self_update
+    assert main.notify_update is fork_update.notify_update
+    assert main.prompt_update_if_available is fork_update.prompt_update_if_available
+    assert main.start_background_check is fork_update.start_background_check
+
+
+@pytest.mark.parametrize(("result", "code"), [(True, 0), (False, 1)])
+def test_update_flag_exit_code(monkeypatch: pytest.MonkeyPatch, result: bool, code: int) -> None:
+    monkeypatch.setattr(cli_args, "self_update", lambda: result)
+    monkeypatch.setattr(cli_args.sys, "argv", ["strix", "--update"])
+    with pytest.raises(SystemExit) as exc:
+        cli_args.parse_arguments()
+    assert exc.value.code == code
+
+
+# --- guard against upstream syncs re-adding upstream update notices -----------
+
+
+def test_only_allowed_imports_from_the_upstream_update_module() -> None:
+    allowed: dict[str, set[str] | None] = {
+        "strix/interface/main.py": {"is_binary_install", "restart_after_update"},
+        "strix/interface/fork_update.py": None,  # may import helpers
+    }
+    module = "strix.interface.update_check"
+    offenders: list[str] = []
+    for path in (REPO_ROOT / "strix").rglob("*.py"):
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                if any(alias.name == module for alias in node.names):
+                    offenders.append(f"{rel}: import {module}")
+                continue
+            if not isinstance(node, ast.ImportFrom):
+                if isinstance(node, ast.Constant) and node.value == module:
+                    offenders.append(f"{rel}: dynamic import of {module}")
+                continue
+            parent = (node.module or "") if node.level == 0 else f".{node.module or ''}"
+            names = {alias.name for alias in node.names}
+            if parent in {"strix.interface", "."} and "update_check" in names:
+                offenders.append(f"{rel}: imports the update_check module")
+                continue
+            if parent not in {module, ".update_check"}:
+                continue
+            if rel not in allowed:
+                offenders.append(f"{rel}: {sorted(names)}")
+                continue
+            permitted = allowed[rel]
+            if permitted is not None and not names <= permitted:
+                offenders.append(f"{rel}: {sorted(names - permitted)}")
+    assert offenders == []

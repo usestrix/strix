@@ -18,12 +18,12 @@ from strix.core.scope_policy import parse_rules
 from strix.core.secrets_vault import get_vault, register_secret_specs
 from strix.core.traffic import MAX_RATE_LIMIT, MIN_RATE_LIMIT
 from strix.fork_version import display_version
+from strix.interface.fork_update import self_update
 from strix.interface.scan_setup import (
     HOST_GATEWAY_HOSTNAME,
     attach_workspace_mount,
     build_targets_info,
 )
-from strix.interface.update_check import self_update
 from strix.interface.utils import (
     check_mountable_dir,
     collect_local_sources,
@@ -157,9 +157,9 @@ Strix Cloud:
     parser.add_argument(
         "--update",
         action="store_true",
-        help="Update strix to the latest version and exit. Self-updates the "
-        "standalone binary install; for pip/pipx/uv installs, prints the "
-        "matching upgrade command instead.",
+        help="Update this strix fork to the latest version on main and exit. "
+        "A checkout on main is fast-forwarded with git pull --ff-only; other "
+        "installs print the command to run.",
     )
 
     parser.add_argument(

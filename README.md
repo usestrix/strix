@@ -50,6 +50,7 @@ Strix runs a team of AI agents that probe your application like a human penteste
 | Reporting | Machine-checked evidence, CVSS 4.0 with reasons, compliance mapping, root-cause merging, re-tests, report language, HTML/PDF/Word export | [Reporting](#reporting), [ADR-0005](docs/adr/0005-machine-checked-evidence-never-blocks-a-report.md) |
 | Sandbox | Image built on the upstream image plus wordlists, cracking and metadata tools, with pinned versions | [Sandbox image](#sandbox-image-and-password-cracking), [ADR-0001](docs/adr/0001-fork-sandbox-image-extends-upstream.md) |
 | Bench tooling | A seeded test app, a scorer, an A/B runner and switchable tools (`STRIX_DISABLED_TOOLS`) | [Benchmark](#-benchmark) |
+| Updates | The update notice and `strix --update` follow this fork (`git pull --ff-only` on `main`), never upstream releases | [Updating the fork](#updating-the-fork) |
 
 ## Quick install
 
@@ -75,15 +76,16 @@ Configure the model (any [LiteLLM model id](https://docs.strix.ai/llm-providers/
 export STRIX_LLM="openrouter/z-ai/glm-5.3"
 export LLM_API_KEY="your-api-key"
 export EXA_API_KEY="your-exa-key"     # optional: lets agents look up CVEs and docs (or PERPLEXITY_API_KEY)
-export STRIX_NO_UPDATE_CHECK=1        # the update check looks at upstream releases, not this fork
 ```
 
 The first scan pulls the fork sandbox image `ghcr.io/jakobkretz/strix-sandbox` automatically.
 
 > [!WARNING]
-> The `curl -sSL https://strix.ai/install | bash` installer in the upstream section below installs **upstream** Strix, without the changes of this fork. `strix --update` and the update notice suggest upstream's upgrade command, which would do the same.
+> The upstream section below describes upstream's installer and upgrade commands (`curl -sSL https://strix.ai/install | bash`, `strix --update` for its binary, `pipx upgrade strix-agent`). They install **upstream** Strix, without the changes of this fork; for this fork use [Updating the fork](#updating-the-fork) below.
 
-**Updating the fork:** `git pull` in the checkout is enough for an editable install. When dependencies changed (`pyproject.toml`), reinstall with `pipx install --editable . --force`.
+### Updating the fork
+
+Strix tells you when a newer fork version is on `main` (it checks at most once a day; `STRIX_NO_UPDATE_CHECK=1` turns that off). At an interactive terminal, answer `y` at the prompt; `strix --update` works from any shell. In a checkout on `main` either one runs `git pull --ff-only`, which only moves forward and stops if the history has diverged or local changes are in the way; on another branch it only tells you what to run. If `pyproject.toml` changed, it prints the reinstall command (`pipx install --editable "<checkout>" --force`). Other installs get the command to run; standalone binaries are not replaced by this fork.
 
 ## First steps
 

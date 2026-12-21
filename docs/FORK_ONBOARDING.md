@@ -91,6 +91,7 @@ One agent action, from decision to result:
 - **Commits**: Conventional Commits (`feat(scope): ...`, `fix(report): ...`, `chore: ...`) with a plain-language subject.
 - **Branches and PRs**: one feature per branch and PR; upstream syncs land as merge commits so upstream stays an ancestor. Every PR bumps `FORK_VERSION` and updates README and docs for new flags and env vars.
 - **Before pushing**: ruff, mypy, bandit, pyright on changed files, targeted tests and the full suite.
+- **README**: the top of `README.md` is the fork's own part (highlights, changed areas, quick install, first steps, feature details, license notice); the upstream README follows verbatim below "Upstream Strix README". New features go into the fork part, and into `NOTICE` when they change a new area; the upstream block changes only through upstream syncs.
 - **Decisions**: hard-to-reverse choices (scope, secrets, reporting, prompts) are recorded in [`docs/adr/`](adr/README.md) with the alternatives that were rejected. Read the matching record before changing one of them; replace it with a new record rather than editing history.
 
 ## Common Tasks

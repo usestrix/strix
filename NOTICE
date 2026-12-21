@@ -17,7 +17,9 @@ Modifications in this fork include:
 - reporting changes (machine-checked evidence, CVSS 4.0, compliance mapping,
   root-cause merging, re-tests, report language, HTML/PDF/Word export);
 - a sandbox image built on the upstream image with additional tools;
-- a benchmark app, scorer and A/B runner.
+- a benchmark app, scorer and A/B runner;
+- an update notice and `strix --update` that follow this fork instead of
+  upstream releases.
 
 Changed files are recorded in the git history of the repository above
 (git log --stat upstream/main..main).
