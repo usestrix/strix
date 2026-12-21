@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/fork-banner-dark.svg">
-    <img src="docs/images/fork-banner-light.svg" alt="strix-fork: autonomous AI pentesting, finds the bugs scanners miss" width="100%">
+    <img src="docs/images/fork-banner-light.svg" alt="amberowl: autonomous AI pentesting, finds the bugs scanners miss" width="100%">
   </picture>
 </p>
 
@@ -12,19 +12,19 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jakobkretz/strix-fork/actions/workflows/ci.yml"><img src="https://github.com/jakobkretz/strix-fork/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/jakobkretz/amberowl/actions/workflows/ci.yml"><img src="https://github.com/jakobkretz/amberowl/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-0891b2?style=flat" alt="License: Apache 2.0"></a>
   <a href="https://github.com/usestrix/strix"><img src="https://img.shields.io/badge/based%20on-usestrix%2Fstrix-4a5272?style=flat" alt="Based on usestrix/strix"></a>
 </p>
 
 > [!IMPORTANT]
-> **This is a modified version of [Strix](https://github.com/usestrix/strix)**, the open-source AI pentesting tool by OmniSecure Inc., distributed under the [Apache License 2.0](LICENSE). It is an independent fork: it is not affiliated with or endorsed by the Strix project, and "Strix" and its logos belong to their owners. The changes made here are summarised in [What this fork changes](#what-this-fork-changes) and in [NOTICE](NOTICE); every individual change is in the git history (`git log --stat upstream/main..main`). The original upstream README follows unchanged [at the end of this page](#upstream-strix-readme).
+> **amberowl is an independent fork of Strix. This is a modified version of [Strix](https://github.com/usestrix/strix)**, the open-source AI pentesting tool by OmniSecure Inc., distributed under the [Apache License 2.0](LICENSE). It is not affiliated with or endorsed by the Strix project, and "Strix" and its logos belong to their owners. The changes made here are summarised in [What this fork changes](#what-this-fork-changes) and in [NOTICE](NOTICE); every individual change is in the git history (`git log --stat upstream/main..main`). The original upstream README follows unchanged [at the end of this page](#upstream-strix-readme).
 
-Strix runs a team of AI agents that probe your application like a human pentester, validate what they find with real proof-of-concepts and write it up. This fork keeps everything upstream Strix does and makes it fit for real client engagements: your data stays yours, the scope holds, the agents test deeper, and the report carries proof.
+amberowl runs a team of AI agents that probe your application like a human pentester, validate what they find with real proof-of-concepts and write it up. It keeps everything upstream Strix does and makes it fit for real client engagements: your data stays yours, the scope holds, the agents test deeper, and the report carries proof.
 
 ## Highlights
 
-**🔐 Passwords are kept from the model.** Give Strix your test accounts and API keys; agents only ever see `{{secret:admin.password}}`, and the real value is filled in locally right before a request leaves. Keys the scan *finds* in the target (cloud keys, private keys, tokens) are vaulted the moment they appear, and every report shows only their kind and fingerprint. → [Authenticated testing](#authenticated-testing-credentials-never-reach-the-model)
+**🔐 Passwords are kept from the model.** Give amberowl your test accounts and API keys; agents only ever see `{{secret:admin.password}}`, and the real value is filled in locally right before a request leaves. Keys the scan *finds* in the target (cloud keys, private keys, tokens) are vaulted the moment they appear, and every report shows only their kind and fingerprint. → [Authenticated testing](#authenticated-testing-credentials-never-reach-the-model)
 
 **🧱 A scope you can sign off on.** `--hard-scope` is enforced twice: the request tools refuse other hosts, and a warden container drops every connection outside the agreed hosts at the network level, so not even a shell command in the sandbox gets out. Your SSO can be visited to log in but is never tested, and `run.json` lists everything that was blocked. → [Hard scope](#hard-scope-and-data-egress)
 
@@ -56,24 +56,24 @@ Strix runs a team of AI agents that probe your application like a human penteste
 | Reporting | Machine-checked evidence, CVSS 4.0 with reasons, compliance mapping, root-cause merging, re-tests, report language, HTML/PDF/Word export | [Reporting](#reporting), [ADR-0005](docs/adr/0005-machine-checked-evidence-never-blocks-a-report.md) |
 | Sandbox | Image built on the upstream image plus wordlists, cracking and metadata tools, with pinned versions | [Sandbox image](#sandbox-image-and-password-cracking), [ADR-0001](docs/adr/0001-fork-sandbox-image-extends-upstream.md) |
 | Bench tooling | A seeded test app, a scorer, an A/B runner and switchable tools (`STRIX_DISABLED_TOOLS`) | [Benchmark](#-benchmark) |
-| Updates | The update notice and `strix --update` follow this fork (`git pull --ff-only` on `main`), never upstream releases; each fork version has a `fork-v` release to pin to | [Updating the fork](#updating-the-fork) |
+| Updates | The update notice and `amberowl --update` follow this fork (`git pull --ff-only` on `main`), never upstream releases; each fork version has a `fork-v` release to pin to | [Updating the fork](#updating-the-fork) |
 
 ## Quick install
 
 **You need:** Docker (running), Python 3.12+, [pipx](https://pipx.pypa.io/), git, and an API key for an [LLM provider](https://docs.strix.ai/llm-providers/overview).
 
 ```bash
-git clone https://github.com/jakobkretz/strix-fork.git
-cd strix-fork
-pipx install --editable .        # installs the `strix` command from this checkout
-strix --version                  # prints "<upstream version> (fork <fork version>)"
+git clone https://github.com/jakobkretz/amberowl.git
+cd amberowl
+pipx install --editable .        # installs the `amberowl` command from this checkout
+amberowl --version               # prints "strix <upstream version> (amberowl <version>)"
 ```
 
-Already have upstream Strix installed? Install the fork beside it as `strix-dev`:
+`strix` is installed as a second name for the same command, so everything in the documentation works with either one. Already have upstream Strix installed? Install amberowl beside it with a suffix, which gives you `amberowl-dev` and `strix-dev`:
 
 ```bash
 pipx install --editable --suffix=-dev . --force
-strix-dev --version
+amberowl-dev --version
 ```
 
 Configure the model (any [LiteLLM model id](https://docs.strix.ai/llm-providers/overview)) and, optionally, web search:
@@ -91,16 +91,18 @@ The first scan pulls the fork sandbox image `ghcr.io/jakobkretz/strix-sandbox` a
 
 ### Updating the fork
 
-Strix tells you when a newer fork version is on `main` (it checks at most once a day; `STRIX_NO_UPDATE_CHECK=1` turns that off). At an interactive terminal, answer `y` at the prompt; `strix --update` works from any shell. In a checkout on `main` either one runs `git pull --ff-only`, which only moves forward and stops if the history has diverged or local changes are in the way; on another branch it only tells you what to run. If `pyproject.toml` changed, it prints the reinstall command (`pipx install --editable "<checkout>" --force`). An install made with pipx, `uv tool` or pip is reinstalled from this repository with the same tool, keeping a pipx `--suffix` you chose (on Windows it prints the command to run after closing strix). Standalone binaries are not replaced by this fork. The examples in `--help` use the name you started strix with.
+amberowl tells you when a newer version is on `main` (it checks at most once a day; `STRIX_NO_UPDATE_CHECK=1` turns that off). At an interactive terminal, answer `y` at the prompt; `amberowl --update` works from any shell. In a checkout on `main` either one runs `git pull --ff-only`, which only moves forward and stops if the history has diverged or local changes are in the way; on another branch it only tells you what to run. If `pyproject.toml` changed, it prints the reinstall command (`pipx install --editable "<checkout>" --force`). An install made with pipx, `uv tool` or pip is reinstalled from this repository with the same tool, keeping a pipx `--suffix` you chose (on Windows it prints the command to run after closing strix). Standalone binaries are not replaced by this fork. The examples in `--help` use the name you started strix with.
 
-Every fork version also has a release on the [releases page](https://github.com/jakobkretz/strix-fork/releases), tagged `fork-v<version>` (for example `fork-v1.17.5`). To stay on one version instead of following `main`, install its tag: `pipx install "git+https://github.com/jakobkretz/strix-fork.git@fork-v1.17.5"`. `strix --update` keeps tracking `main`.
+Every fork version also has a release on the [releases page](https://github.com/jakobkretz/amberowl/releases), tagged `fork-v<version>` (for example `fork-v1.18.0`). To stay on one version instead of following `main`, install its tag: `pipx install "git+https://github.com/jakobkretz/amberowl.git@fork-v1.18.0"`. `amberowl --update` keeps tracking `main`.
+
+Installed before 1.18.0, when the project was called strix-fork? Update once with `strix --update`; if it asks for a reinstall, run the command it prints, and the `amberowl` command is there. If you ran `git pull` yourself, run `pipx install --editable . --force` in the checkout (with your `--suffix`, if you use one). `strix` keeps working either way.
 
 ## First steps
 
 **1. Review a codebase** (white-box, quick and cheap):
 
 ```bash
-strix --target ./my-app --scan-mode quick --max-budget 5
+amberowl --target ./my-app --scan-mode quick --max-budget 5
 ```
 
 **2. Test a running web app with an engagement brief.** Facts about the target help the agents far more than generic methodology. Write a short brief, ideally with the [client questionnaire](docs/usage/instructions.mdx#questions-to-ask-the-client):
@@ -115,30 +117,30 @@ buyer-a must stay usable: do not delete it or change its password.
 ```
 
 ```bash
-strix --target https://staging.shop.example.com --instruction-file ./brief.md
+amberowl --target https://staging.shop.example.com --instruction-file ./brief.md
 ```
 
 **3. Add test accounts without giving the passwords to the model.** Describe them in an auth profile file (see [Authenticated testing](#authenticated-testing-credentials-never-reach-the-model)); with two or more roles the agents also test authorization between them:
 
 ```bash
 export STRIX_BUYER_PASSWORD=... STRIX_ADMIN_PASSWORD=...
-strix --target https://staging.shop.example.com --instruction-file ./brief.md \
+amberowl --target https://staging.shop.example.com --instruction-file ./brief.md \
   --auth-profile ./auth-profiles.yaml
 ```
 
 **4. Keep the scan inside the agreed scope** for engagements with a strict scope:
 
 ```bash
-strix --target https://staging.shop.example.com --hard-scope \
+amberowl --target https://staging.shop.example.com --hard-scope \
   --scope-allow '*.api.shop.example.com' --scope-passage login.idp.example.net
 ```
 
-**5. Read the results** in `strix_runs/<run-name>/`: `penetration_test_report.md` (or `report.html`), one file per finding in `vulnerabilities/`, `findings.sarif`, and `run.json` with status and cost. Findings that a callback or an authorization replay proves carry a **machine-checked evidence** section. `strix report <run-name> --format pdf` writes an encrypted PDF.
+**5. Read the results** in `strix_runs/<run-name>/`: `penetration_test_report.md` (or `report.html`), one file per finding in `vulnerabilities/`, `findings.sarif`, and `run.json` with status and cost. Findings that a callback or an authorization replay proves carry a **machine-checked evidence** section. `amberowl report <run-name> --format pdf` writes an encrypted PDF.
 
 **6. Re-test after a fix:**
 
 ```bash
-strix --retest strix_runs/<run-name>
+amberowl --retest strix_runs/<run-name>
 ```
 
 For CI and scripts add `-n` (headless): exit code `2` means findings at the gate (`--fail-on` sets it; informational findings do not fail by default), `1` a fatal error, `0` neither. A `0` also follows a budget stop, so check `status` in `run.json` before calling a run clean. Every option is in the [CLI reference](docs/usage/cli.mdx) and the main environment variables in the [configuration reference](docs/advanced/configuration.mdx).
@@ -162,7 +164,7 @@ For CI and scripts add `-n` (headless): exit code `2` means findings at the gate
 
 ### Reporting
 
-- **Exports** - self-contained `report.html` once a scan has findings or a final result; `strix report` writes an encrypted PDF or fills your own Word template
+- **Exports** - self-contained `report.html` once a scan has findings or a final result; `amberowl report` writes an encrypted PDF or fills your own Word template
 - **Compliance Mapping** - findings mapped by CWE to OWASP Top 10 (2021) and CWE Top 25 (2024) in `compliance.json` and the report
 - **Root-Cause Merging** - the same flaw at several endpoints becomes one finding with all affected locations, not many reports
 - **CVSS 4.0 or 3.1** - findings are rated with CVSS 4.0 by default (`--cvss-version 3.1` to switch); the score is computed from the vector, and each metric carries the reason it was chosen
@@ -171,12 +173,12 @@ For CI and scripts add `-n` (headless): exit code `2` means findings at the gate
 
 ### Agents and Prompts
 
-- **Engagement brief for every agent** - Your instructions sit verbatim in every agent's system prompt, sub-agents included, and survive long scans. Facts about the target (roles, critical flows, business rules, worst outcomes) feed the threat model, invariants and severity; see [what to write](docs/usage/instructions.mdx#what-to-write), with [questions to ask the client](docs/usage/instructions.mdx#questions-to-ask-the-client) and a [prompt that drafts the brief from documents](docs/usage/instructions.mdx#drafting-a-brief-from-documents). Strix prints a note at start when the instructions pass about 12,000 characters, since every agent pays for them (once per agent with prompt caching, every turn without)
+- **Engagement brief for every agent** - Your instructions sit verbatim in every agent's system prompt, sub-agents included, and survive long scans. Facts about the target (roles, critical flows, business rules, worst outcomes) feed the threat model, invariants and severity; see [what to write](docs/usage/instructions.mdx#what-to-write), with [questions to ask the client](docs/usage/instructions.mdx#questions-to-ask-the-client) and a [prompt that drafts the brief from documents](docs/usage/instructions.mdx#drafting-a-brief-from-documents). amberowl prints a note at start when the instructions pass about 12,000 characters, since every agent pays for them (once per agent with prompt caching, every turn without)
 - **Lean, cache-friendly prompts** - Each agent gets only the instructions its scan can use: the CVSS version you rate with, white-box guidance only when source code is in scope (a local directory or a cloned repository), and MCP tools only when MCP connections are configured. Every agent of a scan shares the same prompt prefix, so the provider's prompt cache serves it
 
 ### Authenticated Testing: Credentials Never Reach the Model
 
-Don't write passwords or API keys into `--instruction` or an instruction file: that text is sent to your LLM provider as-is. Give credentials to Strix instead. Agents then only see placeholders such as `{{secret:admin.password}}`, and Strix swaps in the real value locally, by plain string replacement, right before a command runs or a request is sent. Everything that comes back (tool output, reports, `run.json`, logs) is masked again, and a final check scrubs every request to the model.
+Don't write passwords or API keys into `--instruction` or an instruction file: that text is sent to your LLM provider as-is. Give credentials to amberowl instead. Agents then only see placeholders such as `{{secret:admin.password}}`, and amberowl swaps in the real value locally, by plain string replacement, right before a command runs or a request is sent. Everything that comes back (tool output, reports, `run.json`, logs) is masked again, and a final check scrubs every request to the model.
 
 **Test accounts:** describe them in an auth profile file. Use `*_env` to keep the secrets out of the file:
 
@@ -197,16 +199,16 @@ profiles:
 
 ```bash
 export STRIX_ADMIN_PASSWORD=... STRIX_ADMIN_TOTP=... STRIX_USER_PASSWORD=...
-strix --target https://your-app.com --auth-profile ./auth-profiles.yaml
+amberowl --target https://your-app.com --auth-profile ./auth-profiles.yaml
 ```
 
-Agents receive `{{secret:admin.password}}`, `{{totp:admin}}` (a fresh code each time), `{{secret:<profile>.header.<Name>}}` and `{{secret:<profile>.cookie.<name>}}`. With two or more roles, Strix also tests authorization between them (IDOR, privilege escalation).
+Agents receive `{{secret:admin.password}}`, `{{totp:admin}}` (a fresh code each time), `{{secret:<profile>.header.<Name>}}` and `{{secret:<profile>.cookie.<name>}}`. With two or more roles, amberowl also tests authorization between them (IDOR, privilege escalation).
 
 **Single secrets** such as API keys: pass them with `--secret NAME=env:VAR` (or `NAME=file:PATH`) and refer to them as `{{secret:NAME}}`:
 
 ```bash
 export STAGING_API_KEY=...
-strix --target https://staging.your-app.com --secret api_key=env:STAGING_API_KEY \
+amberowl --target https://staging.your-app.com --secret api_key=env:STAGING_API_KEY \
   --instruction "Send the API key {{secret:api_key}} in the X-Api-Key header."
 ```
 
@@ -220,13 +222,13 @@ A value written directly on the command line is rejected, so it never ends up in
 
 ```bash
 # Re-test the findings of an earlier run after a fix (uses that run's targets)
-strix --retest strix_runs/<run-name>
+amberowl --retest strix_runs/<run-name>
 
 # Fragile or production system: at most 5 requests per second
-strix --target https://your-app.com --rate-limit 5
+amberowl --target https://your-app.com --rate-limit 5
 
 # Findings and summary in German
-strix --target https://your-app.com --report-language German
+amberowl --target https://your-app.com --report-language German
 ```
 
 ### Hard Scope and Data Egress
@@ -236,7 +238,7 @@ By default scope is advisory, as in upstream Strix: the targets are the starting
 ```bash
 # Only shop.example.com, its API subdomains and one internal port may be tested;
 # the SSO it redirects to may be visited to log in, never tested
-strix --target https://shop.example.com --hard-scope \
+amberowl --target https://shop.example.com --hard-scope \
   --scope-allow '*.api.example.com,10.0.0.0/24:8443' \
   --scope-passage login.idp.example.net
 ```
@@ -264,7 +266,7 @@ Every setting named here and the main user-facing environment variables are list
 
 ### Sandbox Image and Password Cracking
 
-The sandbox image is `ghcr.io/jakobkretz/strix-sandbox` (`STRIX_IMAGE` overrides it): the upstream image plus SecLists, rockyou, exiftool, john (jumbo), hashcat and testssl.sh, with every tool that upstream pulls unpinned locked to a checked version. Strix pulls it by digest, not by tag, so the image cannot be swapped under a published tag; CI checks that the tag still points to the pinned digest, and images built from now on carry a build provenance attestation (`gh attestation verify oci://ghcr.io/jakobkretz/strix-sandbox:<tag> --owner jakobkretz`). hashcat runs on the CPU; to give it an NVIDIA GPU, install the NVIDIA Container Toolkit and set:
+The sandbox image is `ghcr.io/jakobkretz/strix-sandbox` (`STRIX_IMAGE` overrides it): the upstream image plus SecLists, rockyou, exiftool, john (jumbo), hashcat and testssl.sh, with every tool that upstream pulls unpinned locked to a checked version. amberowl pulls it by digest, not by tag, so the image cannot be swapped under a published tag; CI checks that the tag still points to the pinned digest, and images built from now on carry a build provenance attestation (`gh attestation verify oci://ghcr.io/jakobkretz/strix-sandbox:<tag> --owner jakobkretz`). hashcat runs on the CPU; to give it an NVIDIA GPU, install the NVIDIA Container Toolkit and set:
 
 ```bash
 export STRIX_SANDBOX_GPU=nvidia   # falls back to the CPU with a warning when no toolkit is found
@@ -286,9 +288,9 @@ Every run directory under `strix_runs/<run-name>/` holds:
 | `run.json` | Run metadata: status, cost, configuration |
 
 ```bash
-strix report                                   # latest run as HTML
-strix report my-run --format pdf               # AES-256 encrypted PDF, password printed once
-strix report my-run --format docx --template ./our-template.docx   # fill your own Word template
+amberowl report                                   # latest run as HTML
+amberowl report my-run --format pdf               # AES-256 encrypted PDF, password printed once
+amberowl report my-run --format docx --template ./our-template.docx   # fill your own Word template
 ```
 
 See [Word templates](docs/usage/docx-templates.mdx) for the fields a template can use.
@@ -312,11 +314,11 @@ python -m benchmarks.run_bench --variants brief,brief_min,full --compare brief,f
 
 ## For Contributors to This Fork
 
-Start with the [fork onboarding guide](docs/FORK_ONBOARDING.md), then the [module codemaps](docs/CODEMAPS/INDEX.md). For a guided walk through the fork's features, open [`.tours/feature-explainer-fork-features.tour`](.tours/feature-explainer-fork-features.tour) with the CodeTour extension. Why the fork's guarantees are built the way they are is recorded in the [architecture decision records](docs/adr/README.md). Pull requests and issues for the fork go to [jakobkretz/strix-fork](https://github.com/jakobkretz/strix-fork).
+Start with the [fork onboarding guide](docs/FORK_ONBOARDING.md), then the [module codemaps](docs/CODEMAPS/INDEX.md). For a guided walk through the fork's features, open [`.tours/feature-explainer-fork-features.tour`](.tours/feature-explainer-fork-features.tour) with the CodeTour extension. Why the fork's guarantees are built the way they are is recorded in the [architecture decision records](docs/adr/README.md). Pull requests and issues for the fork go to [jakobkretz/amberowl](https://github.com/jakobkretz/amberowl).
 
 ## License and Modifications
 
-Strix is licensed under the [Apache License 2.0](LICENSE), Copyright 2025 OmniSecure Inc. This fork is distributed under the same license. As the license asks of modified versions:
+Strix is licensed under the [Apache License 2.0](LICENSE), Copyright 2025 OmniSecure Inc. amberowl is distributed under the same license. As the license asks of modified versions:
 
 - the full license text is in [LICENSE](LICENSE), unchanged;
 - [NOTICE](NOTICE) states that this is a modified version and summarises what was changed;

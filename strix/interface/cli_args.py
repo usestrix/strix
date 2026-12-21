@@ -161,7 +161,7 @@ Strix Cloud:
     parser.add_argument(
         "--update",
         action="store_true",
-        help="Update this strix fork to the latest version on main and exit. "
+        help="Update amberowl (this fork of Strix) to the latest version on main and exit. "
         "A checkout on main is fast-forwarded with git pull --ff-only; pipx, uv "
         "and pip installs are reinstalled from the fork's repository.",
     )

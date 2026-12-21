@@ -1,8 +1,8 @@
-# Onboarding Guide: Strix fork
+# Onboarding Guide: amberowl
 
 ## Overview
 
-Strix is an autonomous AI pentesting tool: a graph of LLM agents tests web apps, APIs and code from inside a Docker sandbox and writes evidence-backed reports. This fork (`jakobkretz/strix-fork`) keeps upstream's engine and adds hard scope enforcement, secret handling that keeps credentials away from the model, broader test coverage, richer reports and its own sandbox image. Hard scope and auth profiles are opt-in; the other changes in the table below are on by default.
+Strix is an autonomous AI pentesting tool: a graph of LLM agents tests web apps, APIs and code from inside a Docker sandbox and writes evidence-backed reports. amberowl (`jakobkretz/amberowl`) is a fork that keeps upstream's engine and adds hard scope enforcement, secret handling that keeps credentials away from the model, broader test coverage, richer reports and its own sandbox image. Hard scope and auth profiles are opt-in; the other changes in the table below are on by default.
 
 For a guided walk through the fork's code, open `.tours/feature-explainer-fork-features.tour` with the CodeTour extension. Module maps are in `docs/CODEMAPS/`.
 

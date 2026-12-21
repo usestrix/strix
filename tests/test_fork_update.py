@@ -88,7 +88,7 @@ def test_fetch_reads_fork_version_from_the_fork_main_branch(
     urls = _serve(monkeypatch, body)
     assert fork_update._fetch_latest_fork_version() == "1.17.0"
     assert urls == [
-        "https://raw.githubusercontent.com/jakobkretz/strix-fork/main/strix/fork_version.py"
+        "https://raw.githubusercontent.com/jakobkretz/amberowl/main/strix/fork_version.py"
     ]
 
 
@@ -266,7 +266,7 @@ def test_upgrade_command_for_a_checkout(tmp_path: Path, monkeypatch: pytest.Monk
     assert fork_update.get_upgrade_command() == f'git -C "{root}" pull --ff-only'
 
 
-FORK_SOURCE = "git+https://github.com/jakobkretz/strix-fork.git"
+FORK_SOURCE = "git+https://github.com/jakobkretz/amberowl.git"
 
 
 @pytest.mark.parametrize(
@@ -348,7 +348,7 @@ def test_upgrade_command_for_a_binary(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fork_update, "is_binary_install", lambda: True)
     command = fork_update.get_upgrade_command()
     assert "source" in command
-    assert "https://github.com/jakobkretz/strix-fork" in command
+    assert "https://github.com/jakobkretz/amberowl" in command
 
 
 def test_notice_shows_fork_versions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -358,7 +358,7 @@ def test_notice_shows_fork_versions(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     console = _console()
     fork_update.notify_update(console)
     text = console.export_text()
-    assert "fork 1.16.3" in text
+    assert "amberowl is available: 1.16.3 → 1.17.0" in text
     assert "1.17.0" in text
     assert "pull --ff-only" in text
     assert "strix-agent" not in text
@@ -492,7 +492,7 @@ def test_checkout_update_notices_a_pull_from_the_wrong_remote(
     assert fork_update.run_checkout_update(console, root, "1.17.0") is False
     text = console.export_text()
     assert "usestrix/strix" in text
-    assert "jakobkretz/strix-fork" in text
+    assert "jakobkretz/amberowl" in text
     assert "restart" not in text.lower()
 
 

@@ -7,6 +7,7 @@ syncs merge cleanly.
 """
 
 import re
+import tomllib
 from pathlib import Path
 
 
@@ -65,7 +66,12 @@ def test_fork_part_links_resolve() -> None:
 
 def test_update_handling_is_documented() -> None:
     fork_part = _readme().split(UPSTREAM_HEADING)[0]
-    assert "strix --update" in fork_part
+    assert "amberowl --update" in fork_part
     assert "STRIX_NO_UPDATE_CHECK" in fork_part
     config = (ROOT / "docs" / "advanced" / "configuration.mdx").read_text(encoding="utf-8")
     assert "STRIX_NO_UPDATE_CHECK" in config
+
+
+def test_amberowl_and_strix_start_the_same_program() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["scripts"]["amberowl"] == project["scripts"]["strix"]

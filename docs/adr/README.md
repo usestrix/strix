@@ -17,3 +17,4 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0009](0009-measure-changes-with-an-interleaved-bench.md) | Measure scan changes with an interleaved A/B bench | accepted | 2026-12-14 |
 | [0010](0010-sandbox-image-pinned-by-digest.md) | The default sandbox image is pinned by digest | accepted | 2026-12-21 |
 | [0011](0011-fork-releases-tagged-fork-v.md) | Fork versions are published as `fork-v` releases | accepted | 2026-12-21 |
+| [0012](0012-fork-named-amberowl.md) | The fork is named amberowl, internal names stay Strix | accepted | 2026-12-21 |

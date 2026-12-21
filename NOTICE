@@ -1,5 +1,5 @@
-strix-fork
-https://github.com/jakobkretz/strix-fork
+amberowl (formerly strix-fork)
+https://github.com/jakobkretz/amberowl
 
 This product is a modified version of Strix (https://github.com/usestrix/strix),
 Copyright 2025 OmniSecure Inc., licensed under the Apache License, Version 2.0.
@@ -18,7 +18,7 @@ Modifications in this fork include:
   root-cause merging, re-tests, report language, HTML/PDF/Word export);
 - a sandbox image built on the upstream image with additional tools;
 - a benchmark app, scorer and A/B runner;
-- an update notice and `strix --update` that follow this fork instead of
+- an update notice and `amberowl --update` that follow this fork instead of
   upstream releases.
 
 Changed files are recorded in the git history of the repository above

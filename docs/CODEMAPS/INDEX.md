@@ -2,7 +2,7 @@
 
 Generated: 2026-12-17
 
-Module maps for the Strix fork's Python code. Each page lists purpose, key files, entry points (verified names), data flow and the fork features that live in that area. For the whole picture start with [../FORK_ONBOARDING.md](../FORK_ONBOARDING.md); for a guided walk through the fork's features open `.tours/feature-explainer-fork-features.tour` with the CodeTour extension.
+Module maps for amberowl's Python code (a fork of Strix). Each page lists purpose, key files, entry points (verified names), data flow and the fork features that live in that area. For the whole picture start with [../FORK_ONBOARDING.md](../FORK_ONBOARDING.md); for a guided walk through the fork's features open `.tours/feature-explainer-fork-features.tour` with the CodeTour extension.
 
 ## Areas
 

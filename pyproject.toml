@@ -59,6 +59,7 @@ dependencies = [
 
 [project.scripts]
 strix = "strix.interface.main:main"
+amberowl = "strix.interface.main:main"
 
 [dependency-groups]
 dev = [

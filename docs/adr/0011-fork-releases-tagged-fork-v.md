@@ -32,7 +32,7 @@ A push to `main` that changes `strix/fork_version.py` makes GitHub Actions (`.gi
 ## Consequences
 
 ### Positive
-- A fork version can be installed by its tag, for example `pipx install "git+https://github.com/jakobkretz/strix-fork.git@fork-v1.17.5"`.
+- A fork version can be installed by its tag, for example `pipx install "git+https://github.com/jakobkretz/amberowl.git@fork-v1.18.0"`.
 - Release notes list the pull requests since the previous fork release.
 - Upstream's binary workflow never runs on fork tags.
 

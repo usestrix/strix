@@ -332,13 +332,13 @@ def _matching(candidates: Any, prefix: str) -> list[str]:
 
 
 def _zsh_script() -> str:
-    return r"""#compdef strix
+    return r"""#compdef strix amberowl
 _strix() {
   local -a candidates
   candidates=("${(@f)$($words[1] completions --candidates "${words[@]:2}")}")
   _describe 'strix' candidates
 }
-compdef _strix strix
+compdef _strix strix amberowl
 """
 
 
@@ -359,7 +359,7 @@ def _bash_script() -> str:
     fi
   done
 }
-complete -F _strix_completion strix
+complete -F _strix_completion strix amberowl
 """
 
 
@@ -370,4 +370,5 @@ def _fish_script() -> str:
   command strix completions --candidates $words (commandline -ct)
 end
 complete -c strix -f -a '(__strix_candidates)'
+complete -c amberowl -f -a '(__strix_candidates)'
 """

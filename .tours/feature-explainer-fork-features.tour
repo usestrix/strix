@@ -1,6 +1,6 @@
 {
   "$schema": "https://aka.ms/codetour-schema",
-  "title": "Strix fork: what the fork adds and where it lives",
+  "title": "amberowl: what the fork adds and where it lives",
   "description": "A walkthrough of the fork's features for a new contributor: secrets, hard scope, coverage, testing tools, reporting, prompts and the sandbox image.",
   "steps": [
     {

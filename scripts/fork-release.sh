@@ -28,10 +28,10 @@ if [[ -n "${previous}" ]]; then
     exit 1
   fi
   gh release create "${tag}" --repo "${REPO}" --target "${SHA}" \
-    --title "Strix fork ${version}" --generate-notes --notes-start-tag "${previous}" --latest
+    --title "amberowl ${version}" --generate-notes --notes-start-tag "${previous}" --latest
 else
   gh release create "${tag}" --repo "${REPO}" --target "${SHA}" \
-    --title "Strix fork ${version}" --latest \
-    --notes "First tagged release of the Strix fork. Earlier changes are listed in the repository's merged pull requests."
+    --title "amberowl ${version}" --latest \
+    --notes "First tagged release of amberowl, a fork of Strix. Earlier changes are listed in the repository's merged pull requests."
 fi
 echo "released ${tag} at ${SHA}"

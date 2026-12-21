@@ -53,7 +53,7 @@ from strix.interface.update_check import (
 
 logger = logging.getLogger(__name__)
 
-FORK_REPO = "jakobkretz/strix-fork"
+FORK_REPO = "jakobkretz/amberowl"
 FORK_GIT_URL = f"https://github.com/{FORK_REPO}.git"
 FORK_VERSION_URL = f"https://raw.githubusercontent.com/{FORK_REPO}/main/strix/fork_version.py"
 _MAX_BYTES = 8 * 1024
@@ -234,8 +234,8 @@ def notify_update(console: Console) -> None:
     if not latest:
         return
     console.print(
-        f"[#eab308]A new version of this strix fork is available:[/] "
-        f"[dim]fork {FORK_VERSION}[/] [dim]→[/] [bold #22c55e]fork {latest}[/]"
+        f"[#eab308]A new version of amberowl is available:[/] "
+        f"[dim]{FORK_VERSION}[/] [dim]→[/] [bold #22c55e]{latest}[/]"
         f"  [dim]·[/]  [#60a5fa]{escape(get_upgrade_command())}[/]",
         soft_wrap=True,
     )
@@ -349,7 +349,7 @@ def run_checkout_update(console: Console, root: Path, latest: str | None = None)
             soft_wrap=True,
         )
         return False
-    console.print("[#22c55e]✓ strix fork updated — restart strix to use the new version[/]")
+    console.print("[#22c55e]✓ amberowl updated — restart it to use the new version[/]")
     return True
 
 
@@ -403,7 +403,7 @@ def run_package_update(console: Console, latest: str) -> bool:
             soft_wrap=True,
         )
         return False
-    console.print("[#22c55e]✓ strix fork updated — restart strix to use the new version[/]")
+    console.print("[#22c55e]✓ amberowl updated — restart it to use the new version[/]")
     return True
 
 
@@ -416,8 +416,7 @@ def _apply_update(console: Console, latest: str) -> bool:
         # strix would fail; the user runs the command after closing strix.
         note = " (close strix first)" if sys.platform == "win32" else ""
         console.print(
-            f"[#eab308]Update this strix fork with{note}:[/] "
-            f"[#60a5fa]{escape(get_upgrade_command())}[/]",
+            f"[#eab308]Update amberowl with{note}:[/] [#60a5fa]{escape(get_upgrade_command())}[/]",
             soft_wrap=True,
         )
         return False
@@ -431,13 +430,13 @@ def prompt_update_if_available(console: Console) -> bool:
         return False
     console.print()
     console.print(
-        f"[#eab308]A new version of this strix fork is available:[/] "
-        f"[dim]fork {FORK_VERSION}[/] [dim]→[/] [bold #22c55e]fork {latest}[/]"
+        f"[#eab308]A new version of amberowl is available:[/] "
+        f"[dim]{FORK_VERSION}[/] [dim]→[/] [bold #22c55e]{latest}[/]"
     )
     console.print(
         "[dim]  y — update now    n — not now (ask again next run)    s — skip this version[/]"
     )
-    choice = Prompt.ask("Update strix?", choices=["y", "n", "s"], default="n")
+    choice = Prompt.ask("Update amberowl?", choices=["y", "n", "s"], default="n")
     console.print()
     if choice == "s":
         if not skip_version(latest):
@@ -466,10 +465,9 @@ def self_update(console: Console | None = None, version: str | None = None) -> b
         return False
     _write_cache(latest_version=latest, checked_at=time.time())
     if not _is_newer(latest, FORK_VERSION):
-        console.print(f"[#22c55e]strix fork {FORK_VERSION} is already the latest version.[/]")
+        console.print(f"[#22c55e]amberowl {FORK_VERSION} is already the latest version.[/]")
         return True
     console.print(
-        f"[#eab308]Updating this strix fork:[/] [dim]fork {FORK_VERSION}[/] [dim]→[/] "
-        f"[bold #22c55e]fork {latest}[/]"
+        f"[#eab308]Updating amberowl:[/] [dim]{FORK_VERSION}[/] [dim]→[/] [bold #22c55e]{latest}[/]"
     )
     return _apply_update(console, latest)

@@ -166,3 +166,14 @@ def test_completion_rejects_unknown_shell(capsys: Any) -> None:
     assert "Choose zsh, bash, or fish" in error
     assert "\x1b" not in error
     assert "\\x1b" in error
+
+
+def test_completion_scripts_register_both_command_names(capsys: Any) -> None:
+    registrations = {
+        "zsh": "compdef _strix strix amberowl",
+        "bash": "complete -F _strix_completion strix amberowl",
+        "fish": "complete -c amberowl -f",
+    }
+    for shell, line in registrations.items():
+        run_completions([shell])
+        assert line in capsys.readouterr().out
