@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from agents import RunConfig
-from agents.exceptions import MaxTurnsExceeded
+from agents.exceptions import MaxTurnsExceeded, ModelRefusalError
 from agents.items import MessageOutputItem
 from agents.memory import SQLiteSession
 from agents.run_config import CallModelData, ModelInputData
@@ -919,6 +919,87 @@ async def test_structured_provider_refusal_fails_noninteractive_child(
     assert coordinator.errors["child"] == refusal
     assert coordinator.pending_counts.get("root", 0) > 0
     session.close()
+
+
+class _RaisedRefusalStream(_StructuredRefusalStream):
+    """A stream whose run loop ended on the SDK's own ModelRefusalError.
+
+    Providers whose content filter withholds the response (Bedrock, Gemini, the
+    Anthropic API) reach Strix this way rather than as a refusal content item.
+    """
+
+    def __init__(self, refusal: str) -> None:
+        super().__init__(refusal)
+        self.new_items = []
+        self.run_loop_exception = ModelRefusalError(refusal)
+
+
+@pytest.mark.asyncio
+async def test_sdk_model_refusal_fails_noninteractive_child_without_raising(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    refusal = "Response withheld by the provider's content filter."
+    stream = _RaisedRefusalStream(refusal)
+    monkeypatch.setattr(
+        "strix.core.execution.Runner.run_streamed", lambda *_args, **_kwargs: stream
+    )
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "strix", parent_id=None)
+    await coordinator.register("child", "recon", parent_id="root")
+    session = SQLiteSession("root", tmp_path / "agents.db")
+    await coordinator.attach_runtime("root", session=session)
+
+    result = await execution._run_cycle(
+        MagicMock(),
+        coordinator,
+        "child",
+        input_data="task",
+        run_config=MagicMock(),
+        context={"parent_id": "root"},
+        max_turns=5,
+        session=None,
+        interactive=False,
+        event_sink=None,
+        hooks=None,
+    )
+
+    assert result is None
+    assert coordinator.statuses["child"] == "failed"
+    assert refusal in (coordinator.errors["child"] or "")
+    assert coordinator.pending_counts.get("root", 0) > 0
+    session.close()
+
+
+@pytest.mark.asyncio
+async def test_sdk_model_refusal_does_not_crash_a_noninteractive_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    refusal = "Response withheld by the provider's content filter."
+    stream = _RaisedRefusalStream(refusal)
+    monkeypatch.setattr(
+        "strix.core.execution.Runner.run_streamed", lambda *_args, **_kwargs: stream
+    )
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "strix", parent_id=None)
+
+    result = await execution._run_cycle(
+        MagicMock(),
+        coordinator,
+        "root",
+        input_data="task",
+        run_config=MagicMock(),
+        context={},
+        max_turns=5,
+        session=None,
+        interactive=False,
+        event_sink=None,
+        hooks=None,
+    )
+
+    assert result is None
+    assert coordinator.statuses["root"] == "failed"
+    assert refusal in (coordinator.errors["root"] or "")
 
 
 @pytest.mark.asyncio

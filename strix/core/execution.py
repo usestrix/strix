@@ -14,7 +14,7 @@ from functools import cache
 from typing import TYPE_CHECKING, Any, cast
 
 from agents import ItemHelpers, MessageOutputItem, RunConfig, Runner
-from agents.exceptions import AgentsException, MaxTurnsExceeded, UserError
+from agents.exceptions import AgentsException, MaxTurnsExceeded, ModelRefusalError, UserError
 from agents.sandbox.errors import ExecTransportError
 from openai import (
     APIConnectionError,
@@ -963,7 +963,10 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                 continue
             if session is not None:
                 await _salvage_stream_to_session(session, pre_run_items, stream, agent_id)
-            if isinstance(exc, ProviderRefusalError):
+            # A refusal arrives either as a refusal content item (ProviderRefusalError)
+            # or, when a provider's content filter withholds the response, as the
+            # SDK's own ModelRefusalError. Both end this agent, never the scan.
+            if isinstance(exc, ProviderRefusalError | ModelRefusalError):
                 logger.warning("agent %s refused by the model provider: %s", agent_id, exc)
                 await coordinator.set_status(
                     agent_id, "failed", error=request_log.failure_text(exc)
