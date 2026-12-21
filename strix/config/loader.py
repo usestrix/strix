@@ -69,6 +69,9 @@ def apply_config_override(path: Path) -> None:
 def persist_current() -> None:
     """Merge currently-set env vars into the active config file (0o600).
 
+    Keys outside ``env`` stay as they are, so a ``notifications`` block kept
+    in the same file is not erased by a run that saves its settings.
+
     Values already in the file survive when their env var is unset, so a
     run that gets its settings from the file does not erase them. An env
     var set to the empty string clears the field from the file. A change to
@@ -93,7 +96,9 @@ def persist_current() -> None:
             if os.environ[active]:
                 env_block[active] = os.environ[active]
 
-    write_secret_text(target, json.dumps({"env": env_block}, indent=2))
+    data = _read_raw_json(target)
+    data["env"] = env_block
+    write_secret_text(target, json.dumps(data, indent=2))
 
 
 def _aliases_for(finfo: FieldInfo) -> list[str]:
@@ -183,6 +188,17 @@ def _drop_stale_llm_connection(env_block: dict[str, Any]) -> dict[str, Any]:
     # The saved effort models belonged to the old connection; the reverse does not hold.
     stale.update(a.upper() for a in _aliases_for(LlmSettings.model_fields["effort_models"]))
     return {k: v for k, v in env_block.items() if k not in stale}
+
+
+def _read_raw_json(path: Path) -> dict[str, Any]:
+    """The file's top-level JSON object, or ``{}`` when missing or unreadable."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _read_env_block(path: Path) -> dict[str, Any]:

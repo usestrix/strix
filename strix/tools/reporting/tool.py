@@ -2116,6 +2116,18 @@ async def _do_create_dependency(  # noqa: PLR0912, PLR0915
             package_name,
             severity,
         )
+        _notify_filed(
+            report_state,
+            report_id,
+            {
+                "title": title,
+                "severity": severity,
+                "target": target,
+                "impact": impact,
+                "description": description,
+                "cvss": cvss_score,
+            },
+        )
         return {
             "success": True,
             "message": f"Dependency finding '{title}' created successfully",

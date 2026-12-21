@@ -11,6 +11,7 @@ from pydantic.fields import FieldInfo
 
 from strix.config import loader
 from strix.config.settings import ContextSettings
+from strix.notify import load_notifiers
 
 
 if TYPE_CHECKING:
@@ -235,6 +236,30 @@ def test_persist_current_writes_env_block(tmp_path: Path, monkeypatch: pytest.Mo
     assert json.loads(target.read_text(encoding="utf-8")) == {
         "env": {"STRIX_LLM": "persisted-model"}
     }
+
+
+def test_persist_current_keeps_non_env_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "cli-config.json"
+    target.write_text(
+        json.dumps(
+            {
+                "env": {"STRIX_LLM": "old-model"},
+                "notifications": {"telegram": {"enabled": False, "min_severity": "critical"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    loader.apply_config_override(target)
+    monkeypatch.setenv("STRIX_LLM", "new-model")
+
+    loader.persist_current()
+
+    saved = json.loads(target.read_text(encoding="utf-8"))
+    assert saved["env"]["STRIX_LLM"] == "new-model"
+    assert saved["notifications"] == {"telegram": {"enabled": False, "min_severity": "critical"}}
+    assert load_notifiers() == []
 
 
 def test_persist_current_keeps_file_values_when_env_is_unset(tmp_path: Path) -> None:
