@@ -1,0 +1,44 @@
+name: Fork release
+
+# Publishes a GitHub release fork-v<FORK_VERSION> for every new FORK_VERSION
+# that lands on main. Source only: the fork is installed from the repository.
+# Tags are fork-v*, never v*, so upstream's binary build (build-release.yml)
+# does not run. The fork-release-tags ruleset keeps these tags from being
+# moved or deleted once created.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - strix/fork_version.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Runs are serialized; if several version bumps land while one runs, GitHub
+# keeps only the newest pending run, so a skipped middle version gets no
+# release and the next release's notes cover it.
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Manual runs from other branches must not publish unreviewed releases.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Publish the release for a new FORK_VERSION
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: scripts/fork-release.sh

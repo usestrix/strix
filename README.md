@@ -50,7 +50,7 @@ Strix runs a team of AI agents that probe your application like a human penteste
 | Reporting | Machine-checked evidence, CVSS 4.0 with reasons, compliance mapping, root-cause merging, re-tests, report language, HTML/PDF/Word export | [Reporting](#reporting), [ADR-0005](docs/adr/0005-machine-checked-evidence-never-blocks-a-report.md) |
 | Sandbox | Image built on the upstream image plus wordlists, cracking and metadata tools, with pinned versions | [Sandbox image](#sandbox-image-and-password-cracking), [ADR-0001](docs/adr/0001-fork-sandbox-image-extends-upstream.md) |
 | Bench tooling | A seeded test app, a scorer, an A/B runner and switchable tools (`STRIX_DISABLED_TOOLS`) | [Benchmark](#-benchmark) |
-| Updates | The update notice and `strix --update` follow this fork (`git pull --ff-only` on `main`), never upstream releases | [Updating the fork](#updating-the-fork) |
+| Updates | The update notice and `strix --update` follow this fork (`git pull --ff-only` on `main`), never upstream releases; each fork version has a `fork-v` release to pin to | [Updating the fork](#updating-the-fork) |
 
 ## Quick install
 
@@ -86,6 +86,8 @@ The first scan pulls the fork sandbox image `ghcr.io/jakobkretz/strix-sandbox` a
 ### Updating the fork
 
 Strix tells you when a newer fork version is on `main` (it checks at most once a day; `STRIX_NO_UPDATE_CHECK=1` turns that off). At an interactive terminal, answer `y` at the prompt; `strix --update` works from any shell. In a checkout on `main` either one runs `git pull --ff-only`, which only moves forward and stops if the history has diverged or local changes are in the way; on another branch it only tells you what to run. If `pyproject.toml` changed, it prints the reinstall command (`pipx install --editable "<checkout>" --force`). An install made with pipx, `uv tool` or pip is reinstalled from this repository with the same tool, keeping a pipx `--suffix` you chose (on Windows it prints the command to run after closing strix). Standalone binaries are not replaced by this fork. The examples in `--help` use the name you started strix with.
+
+Every fork version also has a release on the [releases page](https://github.com/jakobkretz/strix-fork/releases), tagged `fork-v<version>` (for example `fork-v1.17.5`). To stay on one version instead of following `main`, install its tag: `pipx install "git+https://github.com/jakobkretz/strix-fork.git@fork-v1.17.5"`. `strix --update` keeps tracking `main`.
 
 ## First steps
 
