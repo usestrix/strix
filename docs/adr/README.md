@@ -26,3 +26,5 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0018](0018-each-following-scan-runs-in-a-fresh-process.md) | Each following scan runs in a fresh process | accepted | 2026-12-22 |
 | [0019](0019-scans-are-stored-in-amberowl-runs.md) | Scans are stored in amberowl_runs | accepted | 2026-12-22 |
 | [0020](0020-no-strix-name-and-no-strix-servers.md) | No Strix name in the interface and no connection to Strix servers | accepted | 2026-12-22 |
+| [0021](0021-only-own-scans-continue-in-the-gui.md) | The web GUI continues only scans that amberowl started here, with unchanged settings | accepted | 2026-12-22 |
+| [0022](0022-one-process-per-scan-by-file-lock.md) | One process per scan through an operating system file lock | accepted | 2026-12-22 |

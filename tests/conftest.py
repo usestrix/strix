@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from strix.core import traffic
+from strix.core import own_runs, traffic
+from strix.core.run_lock import release_runs
 from strix.interface.tui import approval_history
 from strix.report import cvss_rating
 
@@ -44,6 +45,21 @@ def _isolate_mcp_config(
     monkeypatch.setenv("STRIX_MCP_CONFIG", str(missing))
     monkeypatch.delenv("STRIX_MCP_ONLY", raising=False)
     monkeypatch.delenv("STRIX_MCP_EXCLUDE", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_own_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """No test may note its scans in the developer's home folder."""
+    monkeypatch.setattr(own_runs, "OWN_RUNS_DIR", tmp_path_factory.mktemp("own-runs"))
+
+
+@pytest.fixture(autouse=True)
+def _release_runs() -> Iterator[None]:
+    """A test that prepares a scan must not leave its lock to the next one."""
+    yield
+    release_runs()
 
 
 @pytest.fixture(autouse=True)

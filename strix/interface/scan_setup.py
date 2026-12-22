@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from strix.config import Settings, codex, load_settings
 from strix.core.paths import create_run_dir, run_dir_for
+from strix.core.run_lock import lock_run, release_runs
 from strix.interface.utils import (
     assign_workspace_subdirs,
     clone_repository,
@@ -266,6 +267,15 @@ def _resolve_api_spec(target: str, details: dict[str, Any]) -> None:
 
 
 def prepare_run(args: argparse.Namespace) -> None:
+    """Prepare the run and keep it for this process, see :func:`_prepare_run`."""
+    try:
+        _prepare_run(args)
+    except BaseException:
+        release_runs()
+        raise
+
+
+def _prepare_run(args: argparse.Namespace) -> None:
     """Resolve the run name, clone repos, compute diff-scope, and persist state.
 
     Shared by the CLI startup path and the interactive TUI setup phase (once the
@@ -277,6 +287,7 @@ def prepare_run(args: argparse.Namespace) -> None:
     )
 
     if args.resume:
+        lock_run(run_dir_for(args.run_name))
         return
 
     for target_info in args.targets_info:
@@ -352,6 +363,7 @@ def _persist_run_record(args: argparse.Namespace) -> None:
 
     run_dir = run_dir_for(args.run_name)
     create_run_dir(run_dir)
+    lock_run(run_dir)
     run_record = {
         "run_id": args.run_name,
         "run_name": args.run_name,

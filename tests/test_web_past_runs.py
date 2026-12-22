@@ -43,7 +43,12 @@ def _store(folder: Path, name: str = "shop", runs: str = "amberowl_runs") -> Pat
             "targets_info": [{"original": "https://shop.example"}],
         },
         run_dir / "vulnerabilities.json": [
-            {"id": "vuln-0001", "title": "Stored XSS", "severity": "high"}
+            {
+                "id": "vuln-0001",
+                "title": "Stored XSS",
+                "severity": "high",
+                "timestamp": "2026-05-01",
+            }
         ],
         run_dir / "retest.json": {
             "findings": [{"id": "vuln-0009", "title": "Old", "status": "fixed"}]

@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from strix.config import codex
 from strix.config.loader import load_settings
+from strix.core.own_runs import remember_run
 from strix.core.paths import create_run_dir, run_dir_for, runtime_state_dir
 from strix.core.secrets_vault import get_vault
 from strix.report.coverage import write_coverage
@@ -890,6 +891,7 @@ class ReportState:
                 "disabled_tools": list(load_settings().runtime.disabled_tools),
             }
         )
+        remember_run(self.get_run_dir(), self.run_record)
 
     def save_run_data(self, mark_complete: bool = False, status: str | None = None) -> None:
         if mark_complete:

@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Check, LoaderCircle, Play } from "lucide-react";
 import { Accounts, accountsReady, asSent, type Draft } from "./Accounts";
 import { SignInCode } from "./SignIn";
-import { cancelStep, connectModel, launch, listModels, setupDefaults, signIn, signOut, store, useStore, type Defaults, type SetupState } from "./store";
+import { cancelStep, connectModel, forgetContinue, launch, listModels, setupDefaults, signIn, signOut, store, storedScan, toContinue, useStore, type Defaults, type SetupState, type StoredScan } from "./store";
 
 const MODELS = [
   ["Bedrock", "bedrock/", "AWS model ID, for example bedrock/us.anthropic.claude-…"],
@@ -86,7 +86,33 @@ function Step({ number, title, done, children }: { number: number; title: string
   );
 }
 
-function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
+/** Everything a stored scan leads to. Its folder may hold a record that someone else made. */
+function Stored({ stored, onLeave }: { stored: StoredScan; onLeave?: () => void }) {
+  const rows: [string, string[]][] = [
+    ["Targets", stored.targets],
+    ["Folders of this computer", stored.folders],
+    ["Files", stored.files],
+    ["Test accounts from", stored.accounts],
+    ["Secrets from", stored.secrets],
+    ["Scope", stored.hard_scope ? ["Enforced", ...stored.scope_allow.map((host) => `Also test ${host}`), ...stored.scope_passage.map((host) => `Reach but never attack ${host}`)] : ["Not enforced"]],
+    ["Rate limit", stored.rate_limit ? [`${stored.rate_limit} requests per second`] : []],
+    ["Depth", [stored.scan_mode]],
+    ["Brief", [stored.brief]],
+  ];
+  return (
+    <>
+      <dl className="exchange">
+        {rows.filter(([, values]) => values.some(Boolean)).map(([title, values]) => (
+          <Fragment key={title}><dt>{title}</dt><dd>{values.map((value, index) => <div key={index}>{value}</div>)}</dd></Fragment>
+        ))}
+      </dl>
+      <p className="hint">The agents get this again and go on where they stopped.</p>
+      {onLeave && <div className="actions"><button type="button" onClick={onLeave}>Set up a new scan instead</button></div>}
+    </>
+  );
+}
+
+function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; defaults: Defaults; stored: StoredScan | null; onLeave: () => void }) {
   const [model, setModel] = useState(defaults.model);
   const [key, setKey] = useState("");
   const [base, setBase] = useState(defaults.api_base);
@@ -140,8 +166,9 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
   const choices = bedrock && offered?.aws_profile === connection.aws_profile
     && (!connection.aws_region || offered.aws_region === connection.aws_region) ? offered : null;
   const wanted = lines(targets);
-  const budgetValid = !budget.trim() || Number(budget) > 0;
-  const missing = [
+  // The budget counts what the scan has already spent.
+  const budgetValid = !budget.trim() || Number(budget) > (stored?.spent ?? 0);
+  const missing = stored ? [!ready && "test the model", !budgetValid && "raise the budget"].filter(Boolean) : [
     !ready && "test the model",
     !wanted.length && "add a target",
     !accountsReady(accounts, defaults.given_profiles) && "complete the test accounts",
@@ -214,7 +241,8 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
   };
   const start = () => {
     if (!idle || missing.length || !verified) return;
-    void attempt("launching", launch({
+    const max_budget_usd = budget.trim() ? Number(budget) : null;
+    void attempt("launching", launch(stored ? { connection: verified, resume: stored.name, max_budget_usd } : {
       connection: verified,
       name: name.trim(),
       targets: wanted,
@@ -224,7 +252,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
       auth_profiles: asSent(accounts),
       brief: defaults.long_brief && !brief.trim() ? null : brief,
       scan_mode: mode,
-      max_budget_usd: budget.trim() ? Number(budget) : null,
+      max_budget_usd,
     }));
   };
   const addSection = (title: string) => {
@@ -321,10 +349,15 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
             {failure("connecting") || failure("listing") || failure("signing_in") || failure("signing_out")}
           </form>
         </Step>
+        {stored ? (
+          <Step number={2} title={`Continue ${stored.name}`} done>
+            <Stored stored={stored} onLeave={launching ? undefined : onLeave} />
+          </Step>
+        ) : <>
         <Step number={2} title="Targets and scope" done={wanted.length > 0}>
           <fieldset disabled={launching}>
             <label>Targets, one per line
-              <textarea rows={3} value={targets} onChange={(event) => setTargets(event.target.value)} placeholder={"https://staging.example.com\nhttps://github.com/acme/shop\n/path/to/code"} spellCheck={false} />
+              <textarea id="targets" rows={3} value={targets} onChange={(event) => setTargets(event.target.value)} placeholder={"https://staging.example.com\nhttps://github.com/acme/shop\n/path/to/code"} spellCheck={false} />
             </label>
             <p className="hint">Only test what you are allowed to test.</p>
             <label className="check">
@@ -359,11 +392,12 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
             <p className="hint">The model provider reads this. Leave out passwords and keys: enter them as test accounts above, or pass them with --secret when you start amberowl.</p>
           </fieldset>
         </Step>
+        </>}
       </div>
       <aside className="panel step launch" aria-label="Start">
         <div className="step-body">
           <fieldset disabled={launching}>
-            <label>Name of the scan (optional)
+            {!stored && <><label>Name of the scan (optional)
               <input value={name} maxLength={100} onChange={(event) => setName(event.target.value)} placeholder="Named after the target" autoComplete="off" spellCheck={false} />
             </label>
             <div className="modes" role="radiogroup" aria-label="Depth">
@@ -373,13 +407,14 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
                   <span>{name} <small>{help}</small></span>
                 </label>
               ))}
-            </div>
+            </div></>}
             <label>Budget in US dollars
               <input inputMode="decimal" value={budget} onChange={(event) => setBudget(event.target.value)} placeholder="No limit" aria-invalid={!budgetValid} autoComplete="off" />
             </label>
+            {stored && stored.spent > 0 && <p className="hint">This scan has already cost ${stored.spent.toFixed(2)}. That counts towards the budget.</p>}
           </fieldset>
           <button type="button" className="primary start" aria-disabled={!idle} disabled={missing.length > 0} onClick={start}>
-            {launching ? <><LoaderCircle className="spin" aria-hidden="true" /> Preparing the scan…</> : <><Play aria-hidden="true" /> Start the scan</>}
+            {launching ? <><LoaderCircle className="spin" aria-hidden="true" /> Preparing the scan…</> : <><Play aria-hidden="true" /> {stored ? "Continue the scan" : "Start the scan"}</>}
           </button>
           {idle && missing.length > 0 && <p className="hint">Still to do: {missing.join(", ")}.</p>}
           {failure("launching")}
@@ -391,14 +426,40 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
 
 export function Setup({ setup }: { setup: SetupState }) {
   const [defaults, setDefaults] = useState<Defaults | null>(null);
+  const [wanted, setWanted] = useState(toContinue);
+  const [stored, setStored] = useState<StoredScan | null>(null);
   const [problem, setProblem] = useState("");
+  const [refused, setRefused] = useState("");
   const { connection } = useStore();
   const missing = !defaults;
+  const leave = () => {
+    forgetContinue();
+    setWanted("");
+    setStored(null);
+    setTimeout(() => document.getElementById("targets")?.focus());
+  };
   useEffect(() => {
     if (connection !== "open" || !missing) return;
     setProblem("");
     setupDefaults().then(setDefaults, (reason: Error) => setProblem(reason.message));
   }, [connection, missing]);
+  const asked = connection === "open" && !stored ? wanted : "";
+  useEffect(() => {
+    if (!asked) return;
+    storedScan(asked).then(setStored, (reason: Error) => {
+      if (store.connection !== "open") return; // asked again after reconnecting
+      setRefused(`${asked} cannot be continued: ${reason.message}`);
+      leave();
+    });
+  }, [asked]);
+  // Once the scan runs. A reload of this page keeps it.
+  useEffect(() => forgetContinue, []);
   if (problem) return <p className="error empty" role="alert">{problem}</p>;
-  return defaults && <Form setup={setup} defaults={defaults} />;
+  if (!defaults || (wanted && !stored)) return null;
+  return (
+    <>
+      {refused && <div className="notices"><p className="error" role="alert">{refused}</p></div>}
+      <Form setup={setup} defaults={defaults} stored={stored} onLeave={leave} />
+    </>
+  );
 }

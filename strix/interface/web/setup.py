@@ -20,6 +20,7 @@ from strix.core.auth_profiles import (
     register_auth_profiles,
     summarize_auth_profiles,
 )
+from strix.core.run_lock import release_runs
 from strix.core.scope_policy import parse_rules
 from strix.core.secrets_vault import get_vault
 from strix.interface.scan_setup import HOST_GATEWAY_HOSTNAME, PREFLIGHT_QUESTION
@@ -34,6 +35,7 @@ from strix.interface.web.connection import (
     side_model_problem,
     with_known_key,
 )
+from strix.interface.web.continue_run import continued_args, describe
 from strix.interface.web.model_check import ModelChecker
 from strix.interface.web.profiles import MAX_PROFILES, profiles_from_page, save_profiles
 from strix.interface.web.signin import (
@@ -62,8 +64,11 @@ SETUP_COMMANDS = frozenset(
         "setup.sign_out",
         "setup.cancel",
         "setup.launch",
+        "setup.stored_scan",
     }
 )
+# What the controller shows of a scan, and gets back when continuing one fails.
+_SHOWN = ("targets", "scan_mode", "instruction", "max_budget_usd")
 MAX_TARGETS = 50
 MAX_BRIEF = 40_000
 # A longer brief from the command line is used, but too big to edit in the page.
@@ -199,6 +204,8 @@ class ScanSetup:
             raise RuntimeError("The scan has already started")
         if command == "setup.defaults":
             return await self._defaults()
+        if command == "setup.stored_scan":
+            return await asyncio.to_thread(describe, _line(payload, "name", 256))
         if command == "setup.cancel":
             if self.phase in {"connecting", "listing", "signing_in"} and self._task is not None:
                 self._task.cancel()
@@ -393,6 +400,9 @@ class ScanSetup:
         if payload.get("connection") != self._public(self._known):
             # Another tab may have tested a different one since.
             raise ValueError("This is not the tested model. Test it first")
+        if stored := _line(payload, "resume", 256):
+            self._begin("launching", self._continue(environment, stored, _budget(payload)))
+            return
         targets = _lines(payload, "targets")
         if not targets:
             raise ValueError("Add at least one target")
@@ -431,6 +441,33 @@ class ScanSetup:
         self._controller.max_budget_usd = budget
         vars(self._session.args).update(hard_scope=hard_scope, chosen_name=chosen_name, **scope)
         self._begin("launching", self._start(environment, profiles))
+
+    async def _continue(self, environment: dict[str, str], name: str, budget: float | None) -> None:
+        """Go on with a stored scan, with its own options but the model tested here."""
+        session, controller = self._session, self._controller
+        vault = get_vault()
+        secrets = vault.snapshot()
+        shown = {key: getattr(controller, key) for key in _SHOWN}
+        given = dict(vars(session.args))
+        try:
+            continued = await asyncio.to_thread(continued_args, session.args, name)
+            continued.max_budget_usd = budget
+            continued.max_turns = controller.max_turns
+            session.continued = continued
+            controller.targets = [str(target["original"]) for target in continued.targets_info]
+            controller.scan_mode = continued.scan_mode
+            controller.instruction = continued.user_instruction or ""
+            controller.max_budget_usd = budget
+            await self._start(environment, [])
+        except BaseException:
+            session.continued = None
+            vars(session.args).clear()
+            vars(session.args).update(given)
+            release_runs()
+            for key, value in shown.items():
+                setattr(controller, key, value)
+            vault.restore(secrets)
+            raise
 
     def _register(self, profiles: list[AuthProfile]) -> None:
         """Put the secrets into the vault, without those of an attempt that failed."""

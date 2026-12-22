@@ -102,6 +102,8 @@ class ScanSession:
         self._error_noted_agents: set[str] = set()
         self._output_syncs: set[asyncio.Task[None]] = set()
         self.model_verified = False
+        # Options of a stored scan that goes on instead of a new one.
+        self.continued: argparse.Namespace | None = None
         # Preparing runs in a thread, which cannot be cancelled.
         self._stop_preparing = threading.Event()
         self._setup_preflight: asyncio.Task[None] | None = None
@@ -208,6 +210,23 @@ class ScanSession:
         return None
 
     async def start_from_setup(self) -> None:
+        persist_current()
+        candidate = self.continued or await self._chosen_args()
+        candidate.stop_preparing = self._stop_preparing
+        try:
+            await asyncio.to_thread(prepare_run, candidate)
+        except Exception as exc:
+            report_error("scan_preparation_failed", exc)
+            raise
+        candidate.stop_preparing = None
+        telemetry_start(candidate)
+
+        vars(self.args).update(vars(candidate))
+        self.init_run_state()
+        self.start_scan()
+
+    async def _chosen_args(self) -> argparse.Namespace:
+        """What was given at the start with the changes made on the start screen."""
         candidate = deepcopy(self.args)
         candidate.scan_mode = self.controller.scan_mode
         candidate.instruction = self.controller.instruction
@@ -224,7 +243,6 @@ class ScanSession:
             if isinstance(target, dict) and target.get("original")
         ]
         targets_changed = self.controller.targets != existing_targets
-        persist_current()
         # A confirmed target-less launch mounts the working directory for the
         # agent to work in, without making it a scan target.
         candidate.workspace_mount = self.controller.workspace_mount
@@ -234,18 +252,7 @@ class ScanSession:
             candidate.target = list(self.controller.targets)
             candidate.target_list = []
             await asyncio.to_thread(build_targets_info, candidate)
-        candidate.stop_preparing = self._stop_preparing
-        try:
-            await asyncio.to_thread(prepare_run, candidate)
-        except Exception as exc:
-            report_error("scan_preparation_failed", exc)
-            raise
-        candidate.stop_preparing = None
-        telemetry_start(candidate)
-
-        vars(self.args).update(vars(candidate))
-        self.init_run_state()
-        self.start_scan()
+        return candidate
 
     def start_scan(self) -> None:
         if self.scan_task is None:

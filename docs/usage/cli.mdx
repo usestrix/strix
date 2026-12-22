@@ -146,6 +146,10 @@ strix (--target <target> | --target-list <path>) [options]
   recorded so far.
 </ParamField>
 
+<ParamField path="--resume" type="string">
+  Continue a stored scan by its run name, the folder under `./amberowl_runs/` (or `./strix_runs/` for older scans). Without a name, the interactive picker opens; headless mode (`-n`) asks for a name. Only one amberowl can run a scan at a time: while another process holds the scan, `--resume` stops with a message that the scan runs in another amberowl. The lock is an operating system file lock in the scan's `.state` folder, so it is released when that process ends, however it ends.
+</ParamField>
+
 <ParamField path="--scan-mode, -m" type="string" default="deep">
   Scan depth: `quick`, `standard`, or `deep`.
 </ParamField>
@@ -300,6 +304,10 @@ strix gui --hard-scope --max-budget 10   # start page with scope and budget fill
 The **Scans** button lists the scans of the current folder, newest first, with a search by name, target or title. It reads `amberowl_runs` and the older `strix_runs` folder; a name in both shows the one in `amberowl_runs`. Each row shows the start time, the status and the number of findings, and the current scan is marked.
 
 Clicking a scan opens it in the same tab, read-only: its agents and activity, findings, leads, re-test results, the report download, and your own notes and status, which you can still change. It cannot be messaged, stopped or re-tested from there. A scan that was not finished shows as not finished. The current scan keeps running meanwhile. If it waits for an approval or a sign-in while you look at another scan, the page says so and offers a link back to it. The **Current scan** button returns to it. The list shows the newest 500 scans of the folder.
+
+An earlier scan that is not completed has a **Continue** button on its page. While another scan is open, the button asks you to close that scan with **New scan** first. Continue opens the start page, which asks only for the model (tested as on the start page) and an optional budget in US dollars. The budget counts what the scan has already spent. Before you continue, the page shows what the scan uses again: its targets, local folders, files, test accounts, secret sources, scope, depth and brief. The scan goes on with its own options; an enforced scope and a lower rate limit from the command line stay in force, and the page shows the rate limit. Only a scan that amberowl started in this home folder with unchanged settings can be continued there: scans from before 1.39.0, and scans that were copied, moved or edited, need one `--resume <run name>` in the terminal first. Completed scans cannot be continued there, and neither can scans without targets or scans whose copied repository is gone. The page names `--resume` in the terminal for a scan without targets.
+
+A scan runs in one amberowl at a time. This applies in every interface, including `--resume`. A second amberowl that tries to run the same scan is refused with a message that the scan runs in another amberowl; close it there first. The lock ends with the process that holds it, so a crash does not leave a scan locked.
 
 ### Sign in again
 

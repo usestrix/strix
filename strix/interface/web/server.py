@@ -283,6 +283,7 @@ class WebServer:
                 lambda: self._closing,
                 current_run=self._current_run,
                 needs_someone=self._needs_someone,
+                on_start_page=lambda: self._controller.setup_mode,
             )
             await self._serve_client(websocket, tab)
         finally:

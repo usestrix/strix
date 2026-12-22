@@ -157,6 +157,7 @@ class PastTab(TabController):
         *,
         current_run: Callable[[], str],
         needs_someone: Callable[[], bool],
+        on_start_page: Callable[[], bool],
     ) -> None:
         super().__init__(
             run.controller,
@@ -170,12 +171,15 @@ class PastTab(TabController):
         )
         self._run = run
         self._needs_someone = needs_someone
+        self._on_start_page = on_start_page
 
     def snapshot(self) -> dict[str, Any]:
         return {
             **super().snapshot(),
             "past": self._run.name,
             "current_needs_you": self._needs_someone(),
+            "unfinished": self._controller.scan_state != "completed",
+            "on_start_page": self._on_start_page(),
             # Both belong to the scan that runs now.
             "sign_in": None,
             "model": "",

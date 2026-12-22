@@ -649,8 +649,11 @@ def main() -> None:
     display_completion_message(args, results_path)
 
     if following is not None:
+        from strix.core.run_lock import release_runs
         from strix.interface.web.next_scan import serve_next_scans
 
+        # This process stays, and one of the next may continue the scan.
+        release_runs()
         if worker is not None:
             worker.finish(following)
         sys.exit(serve_next_scans(following))

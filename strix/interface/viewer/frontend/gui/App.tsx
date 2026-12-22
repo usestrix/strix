@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ArrowLeft, Plus, Power } from "lucide-react";
+import { ArrowLeft, Play, Plus, Power } from "lucide-react";
 import { Activity } from "./Activity";
 import { Approvals } from "./Approvals";
 import { FindingDetail, Findings, REPORT } from "./Findings";
@@ -13,7 +13,7 @@ import { Retest, RETEST } from "./Retest";
 import { Runs, runStatus } from "./Runs";
 import { Setup } from "./Setup";
 import { SignInAgain } from "./SignIn";
-import { closeRun, openRun, quit, statusText, useStore, wantedRun, type Agent, type Connection, type Finding } from "./store";
+import { closeRun, continueRun, openRun, quit, statusText, useStore, wantedRun, type Agent, type Connection, type Finding } from "./store";
 
 const CONNECTION: Record<Connection, string> = {
   connecting: "Connecting…",
@@ -120,6 +120,17 @@ export default function App() {
           {wantedRun && (
             <button type="button" onClick={() => void openRun("")}>
               <ArrowLeft aria-hidden="true" /> {!state ? "Back" : state.run ? "Current scan" : "Start page"}
+            </button>
+          )}
+          {connection === "open" && past && state?.unfinished && (
+            <button
+              type="button"
+              onClick={() => {
+                setError(state.on_start_page ? "" : "Another scan is open. Go to Current scan and close it with New scan, then continue this one.");
+                if (state.on_start_page) void continueRun(past);
+              }}
+            >
+              <Play aria-hidden="true" /> Continue
             </button>
           )}
           {connection === "open" && <Runs />}

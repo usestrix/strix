@@ -308,6 +308,19 @@ class SecretVault:
                 self._totp_seeds.pop(name.removesuffix(".totp_seed"), None)
             self._forms = None
 
+    def snapshot(self) -> tuple[dict[str, Any], ...]:
+        """Everything it holds, for :meth:`restore` after an attempt that failed."""
+        with self._lock:
+            return tuple(dict(held) for held in (self._values, self._totp_seeds, self._usernames))
+
+    def restore(self, snapshot: tuple[dict[str, Any], ...]) -> None:
+        with self._lock:
+            held = (self._values, self._totp_seeds, self._usernames)
+            for current, before in zip(held, snapshot, strict=True):
+                current.clear()
+                current.update(before)
+            self._forms = None
+
     def names(self) -> list[str]:
         return sorted(self._values)
 

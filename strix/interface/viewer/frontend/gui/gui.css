@@ -309,7 +309,7 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
 .tested strong { font-size: 15px; color: var(--text); }
 .exchange { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; padding: 10px 12px; border-left: 2px solid var(--line); font-size: 13px; }
 .exchange dt { color: var(--muted); }
-.exchange dd { margin: 0; overflow-wrap: anywhere; }
+.exchange dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .exchange small { color: var(--muted); }
 .sign-in { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--amber); border-radius: 8px; }
 .sign-in p { margin: 0; }
@@ -321,7 +321,7 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
 @media (max-width: 900px) {
   .top { flex-wrap: wrap; padding: 10px 14px; }
   .top dl { order: 1; width: 100%; margin: 0; gap: 18px; }
-  .top-actions { margin-left: auto; }
+  .top-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
   .notices { padding: 0 14px; }
   .approval header { flex-wrap: wrap; }
   .approval header p { flex: 1; min-width: 60%; }

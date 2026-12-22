@@ -1,6 +1,6 @@
 # Core Codemap (`strix/core`)
 
-Generated: 2026-12-17
+Generated: 2026-12-22 (1.39.0: `run_lock.py` added)
 
 **Purpose:** the scan runner and the run-time machinery around it: the agent loop, sub-agent coordination, budget hooks, scope policy, the secret vault and found-secret masking, auth profiles, retest, OAST, traffic limits and action approval.
 
@@ -34,6 +34,8 @@ interface/cli.py or tui/runtime.py
 | `inputs.py` | Builds the root task and the scope context (which carries the user's instructions to every agent) | `build_root_task`, `build_scope_context`, `build_scan_targets`, `make_model_settings`, `child_initial_input` |
 | `sessions.py` | Per-agent SQLite conversation sessions | `open_agent_session`, `replace_session_items`, `enforce_image_budget` |
 | `paths.py` | Run directory layout: new runs go to `amberowl_runs/`, runs already in `strix_runs/` are still found; creates the `.gitignore` in the new folder | `run_dir_for`, `create_run_dir`, `stored_run_dirs`, `runtime_state_dir`, `latest_run_dir` |
+| `run_lock.py` | One process per scan: an operating system file lock (`fcntl.flock`, `msvcrt.locking` on Windows) on `.state/in-use.lock` of the scan; a lock that the system refuses raises `RunInUseError`, a file system without locks only logs a warning; released when the process ends or by `release_runs` | `lock_run`, `release_runs`, `RunInUseError` |
+| `own_runs.py` | Notes, under `~/.strix/started` keyed by the scan folder path, a hash of the settings in `run.json` when a scan starts or goes on (`ReportState.set_scan_config`); the web GUI continues only a scan whose note matches. Does not cover the agent history or notes in the folder | `remember_run`, `is_own_run` |
 | `scope_policy.py` | Hard-scope rules and refusals | `ScopePolicy`, `ScopeRule`, `parse_rules`, `hard_scope_config`, `set_scan_scope`, `request_refusal`, `connection_refusal`, `secret_refusal` |
 | `secrets_vault.py` | Placeholder store and substitution | `SecretVault`, `get_vault`, `register_secret_specs`, `totp_code`, `substitute_shell` |
 | `auth_profiles.py` | Loads `--auth-profile` files and registers their secrets | `AuthProfile`, `load_auth_profiles`, `register_auth_profiles`, `auth_profile_sandbox_files`, `render_auth_profiles_section` |
@@ -68,6 +70,8 @@ interface/cli.py or tui/runtime.py
 - **Found secrets masked:** `found_secrets.py`.
 - **Hard scope (tools side):** `scope_policy.py` (`--hard-scope`, `--scope-allow`, `--scope-passage`; the network side is in [runtime.md](runtime.md)).
 - **Retest:** `retest.py` (`--retest`).
+- **Own scans:** `own_runs.py`, the settings note the web GUI checks before it continues a scan.
+- **One process per scan:** `run_lock.py`, used by `scan_setup.py` (new scans and `--resume`) and released in `main.py` and `web/setup.py`.
 - **Traffic limits:** `traffic.py` (`--rate-limit`).
 - **Action approval:** `action_approvals.py` (`STRIX_ACTION_APPROVALS`, `STRIX_ACTION_APPROVAL_MODE`).
 - **Multi-identity and anomaly tests:** `http_diff.py`, `replay.py`, `anomaly.py` (used by `strix/tools/diff_replay/` and `strix/tools/probe_anomalies/`).
