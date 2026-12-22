@@ -429,42 +429,6 @@ def build_live_stats_text(report_state: Any) -> Text:
     return stats_text
 
 
-def build_tui_stats_text(report_state: Any) -> Text:
-    stats_text = Text()
-    if not report_state:
-        return stats_text
-
-    model = load_settings().llm.model or "unknown"
-    stats_text.append(str(model), style="white")
-    subscription = is_subscription_run(report_state)
-    if subscription:
-        stats_text.append("\n")
-        stats_text.append("ChatGPT subscription", style="#22c55e")
-
-    usage = _llm_usage(report_state)
-    if usage and _int_stat(usage, "total_tokens") > 0:
-        stats_text.append("\n")
-        stats_text.append(
-            f"{format_token_count(_int_stat(usage, 'total_tokens'))} tokens",
-            style="white",
-        )
-        cost = _float_stat(usage, "cost")
-        if subscription:
-            stats_text.append(" · ", style="white")
-            stats_text.append("$0.00", style="white")
-        elif cost > 0:
-            stats_text.append(" · ", style="white")
-            stats_text.append(f"${cost:.2f}", style="white")
-
-    caido_url = getattr(report_state, "caido_url", None)
-    if caido_url:
-        stats_text.append("\n")
-        stats_text.append("Caido: ", style="bold white")
-        stats_text.append(caido_url, style="white")
-
-    return stats_text
-
-
 def _slugify_for_run_name(text: str, max_length: int = 32) -> str:
     text = text.lower().strip()
     text = re.sub(r"[^a-z0-9]+", "-", text)

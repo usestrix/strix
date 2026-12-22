@@ -100,7 +100,3 @@ def register_backend(
 
 def backend_supports_bind_mounts(name: str) -> bool:
     return name in _BIND_MOUNT_BACKENDS
-
-
-def supported_backends() -> list[str]:
-    return sorted(_BACKENDS)

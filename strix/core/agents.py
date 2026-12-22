@@ -121,11 +121,6 @@ class AgentCoordinator:
         return self._operator_paused
 
     @property
-    def operator_hold(self) -> bool:
-        """The operator paused the scan, whether or not the provider paused it too."""
-        return self._operator_hold
-
-    @property
     def pause_reason(self) -> str | None:
         """Why the scan is paused when the LLM provider caused it, else ``None``."""
         return self._pause_reason
