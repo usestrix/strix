@@ -9,12 +9,13 @@ call at a time against the shared client.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from caido_sdk_client.errors import OperationUserError
+from caido_sdk_client.errors import OperationUserError, OtherUserError
 from caido_sdk_client.types import ConnectionInfoInput
 
 from strix.runtime.caido_handle import CaidoBootstrapHandle
@@ -296,36 +297,145 @@ def test_err_logs_caido_errors_as_warnings(caplog: pytest.LogCaptureFixture) -> 
     assert record.levelname == "WARNING"
 
 
-class _FakeReplay:
-    def __init__(self, entry: Any) -> None:
-        self.entry = entry
-        self.sessions = SimpleNamespace(create=self._create)
+class _FakeCaido:
+    """A Caido whose replays finish after ``polls`` looks, answering with ``finished``."""
+
+    def __init__(self, finished: Any, *, polls: int = 0, start: Any = None) -> None:
+        self.finished = finished
+        self.polls = polls
+        self.looks = 0
+        self.start = start or {"error": None, "task": {"replayEntry": {"id": "entry-1"}}}
+        self.sent: list[dict[str, Any]] = []
+        self.graphql = SimpleNamespace(mutation=self._mutation)
+        self.replay = SimpleNamespace(
+            sessions=SimpleNamespace(create=self._create),
+            entries=SimpleNamespace(get=self._get),
+        )
 
     async def _create(self) -> Any:
         return SimpleNamespace(id="session-1")
 
-    async def send(self, _session_id: str, _options: Any) -> Any:
-        return SimpleNamespace(status="DONE", error=None, entry=self.entry)
+    async def _mutation(self, _document: str, variables: dict[str, Any]) -> Any:
+        self.sent.append(variables)
+        self.looks = 0
+        return {"startReplayTask": self.start}
+
+    async def _get(self, entry_id: str) -> Any:
+        assert entry_id == "entry-1"
+        self.looks += 1
+        if self.looks <= self.polls:
+            return SimpleNamespace(request=None, response=None, error=None)
+        return self.finished
 
 
-@pytest.mark.parametrize(
-    ("entry", "expected"),
-    [
-        (
-            SimpleNamespace(request=SimpleNamespace(id=42), response=SimpleNamespace(raw=b"x")),
-            "42",
-        ),
-        (SimpleNamespace(request=None, response=None), None),
-    ],
-)
-async def test_replay_returns_the_replayed_request_id(entry: Any, expected: str | None) -> None:
-    client = SimpleNamespace(replay=_FakeReplay(entry))
-    connection = ConnectionInfoInput(host="example.com", port=443, is_tls=True)
-    replay = await caido_api.replay_send_raw(
-        cast("Any", client), raw=b"GET / HTTP/1.1\r\n\r\n", connection=connection
+def _answer(request_id: int = 42) -> Any:
+    return SimpleNamespace(
+        request=SimpleNamespace(id=request_id), response=SimpleNamespace(raw=b"x"), error=None
     )
-    assert replay["request_id"] == expected
-    assert replay["session_id"] == "session-1"
+
+
+async def _replay(client: Any) -> dict[str, Any]:
+    connection = ConnectionInfoInput(host="example.com", port=443, is_tls=True)
+    return await caido_api.replay_send_raw(
+        client, raw=b"GET / HTTP/1.1\r\n\r\n", connection=connection
+    )
+
+
+@pytest.mark.parametrize("polls", [0, 3])
+async def test_a_replay_returns_the_answer_of_fast_and_slow_targets(polls: int) -> None:
+    client = _FakeCaido(_answer(), polls=polls)
+
+    replay = await _replay(client)
+
+    assert (replay["status"], replay["error"]) == ("DONE", None)
+    assert (replay["session_id"], replay["request_id"]) == ("session-1", "42")
+    assert replay["response_raw"] == b"x"
+    sent = client.sent[0]
+    assert sent["sessionId"] == "session-1"
+    assert base64.b64decode(sent["input"]["raw"]) == b"GET / HTTP/1.1\r\n\r\n"
+    assert sent["input"]["connection"] == {
+        "host": "example.com",
+        "port": 443,
+        "isTLS": True,
+        "SNI": None,
+    }
+
+
+async def test_replays_right_after_each_other_all_get_their_answer() -> None:
+    client = _FakeCaido(_answer())
+
+    replays = [await _replay(client) for _ in range(5)]
+
+    assert [replay["status"] for replay in replays] == ["DONE"] * 5
+
+
+async def test_a_replay_that_cannot_connect_carries_the_cause() -> None:
+    failed = SimpleNamespace(
+        request=SimpleNamespace(id=7), response=None, error="Connection refused"
+    )
+
+    replay = await _replay(_FakeCaido(failed))
+
+    assert (replay["status"], replay["error"]) == ("ERROR", "Connection refused")
+    assert (replay["request_id"], replay["response_raw"]) == ("7", None)
+
+
+async def test_a_replay_without_any_outcome_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(caido_api, "_REPLAY_SEND_TIMEOUT_SECONDS", 0.05)
+    never = SimpleNamespace(request=None, response=None, error=None)
+
+    replay = await _replay(_FakeCaido(never))
+
+    assert replay["status"] == "ERROR"
+    assert "may have reached the target" in replay["error"]
+    assert replay["request_id"] is None
+
+
+@pytest.mark.parametrize("phase", ["_create", "_mutation", "_get"])
+async def test_stopping_a_replay_never_cuts_off_a_caido_call(
+    monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    entered = asyncio.Event()
+    finished: list[str] = []
+    original = getattr(_FakeCaido, phase)
+
+    async def slow(self: _FakeCaido, *args: Any, **kwargs: Any) -> Any:
+        entered.set()
+        await asyncio.sleep(0.05)
+        finished.append(phase)
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(_FakeCaido, phase, slow)
+    task = asyncio.create_task(_replay(_FakeCaido(_answer())))
+    await entered.wait()
+    task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert finished == [phase]
+
+
+async def test_a_deadline_lets_the_running_look_finish(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(caido_api, "_REPLAY_SEND_TIMEOUT_SECONDS", 0.01)
+    client = _FakeCaido(_answer())
+    fast_get = client.replay.entries.get
+
+    async def slow_get(entry_id: str) -> Any:
+        await asyncio.sleep(0.05)
+        return await fast_get(entry_id)
+
+    client.replay.entries.get = slow_get
+
+    assert (await _replay(client))["status"] == "DONE"
+
+
+async def test_a_replay_caido_refuses_to_start_is_an_error() -> None:
+    start = {"error": {"__typename": "TaskInProgressUserError"}, "task": None}
+
+    with pytest.raises(OtherUserError, match="TaskInProgressUserError"):
+        await _replay(_FakeCaido(None, start=start))
 
 
 def test_replay_tool_result_carries_the_request_id() -> None:

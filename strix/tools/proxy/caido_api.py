@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import contextlib
 import json
 import os
 import time
@@ -337,6 +339,83 @@ def apply_modifications(
 
 
 _REPLAY_SEND_TIMEOUT_SECONDS = 30.0
+_REPLAY_POLL_SECONDS = (0.02, 0.2)  # first and longest wait between two looks at the result
+_START_REPLAY_MUTATION = """
+mutation StartReplay($sessionId: ID!, $input: StartReplayTaskInput!) {
+  startReplayTask(sessionId: $sessionId, input: $input) {
+    error { __typename }
+    task { replayEntry { id } }
+  }
+}
+"""
+
+
+async def _uninterrupted[T](call: Awaitable[T]) -> T:
+    """Await ``call``; when cancelled, let it finish first and then stop.
+
+    A GraphQL call cancelled halfway can leave the shared transport marked as
+    connected, and every later call on that client then fails.
+    """
+    task = asyncio.ensure_future(call)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait({task})
+        raise
+
+
+async def _start_replay(
+    client: CaidoClient, session_id: str, raw: bytes, connection: ConnectionInfoInput
+) -> str:
+    """Dispatch ``raw`` and return the id of the replay entry that will hold the result."""
+    from caido_sdk_client.errors import OtherUserError
+
+    data = await client.graphql.mutation(
+        _START_REPLAY_MUTATION,
+        variables={
+            "sessionId": session_id,
+            "input": {
+                "connection": {
+                    "host": connection.host,
+                    "port": connection.port,
+                    "isTLS": connection.is_tls,
+                    "SNI": connection.sni,
+                },
+                "raw": base64.b64encode(raw).decode("ascii"),
+                "settings": {
+                    "connectionClose": False,
+                    "updateContentLength": True,
+                    "placeholders": [],
+                },
+            },
+        },
+    )
+    payload: dict[str, Any] = data["startReplayTask"]
+    refused: dict[str, Any] = payload.get("error") or {}
+    if refused or not payload.get("task"):
+        reason = refused.get("__typename", "no task returned")
+        raise OtherUserError("INTERNAL", f"Caido did not start the replay: {reason}")
+    return str(payload["task"]["replayEntry"]["id"])
+
+
+async def _replay_result(client: CaidoClient, entry_id: str) -> Any:
+    """The replay entry once it holds a response or an error."""
+    from caido_sdk_client.errors import OtherUserError
+
+    deadline = time.monotonic() + _REPLAY_SEND_TIMEOUT_SECONDS
+    wait, longest = _REPLAY_POLL_SECONDS
+    while True:
+        entry = await _uninterrupted(client.replay.entries.get(entry_id))
+        if entry is None:
+            raise OtherUserError("INTERNAL", f"Caido replay entry {entry_id} not found")
+        if entry.response is not None or entry.error:
+            return entry
+        if time.monotonic() >= deadline:
+            raise TimeoutError
+        await asyncio.sleep(wait)
+        wait = min(wait * 1.5, longest)
 
 
 async def replay_send_raw(
@@ -345,52 +424,41 @@ async def replay_send_raw(
     raw: bytes,
     connection: ConnectionInfoInput,
 ) -> dict[str, Any]:
-    from caido_sdk_client.types import ReplaySendOptions
+    """Send ``raw`` through Caido's replay and wait for the outcome.
 
+    The SDK's ``client.replay.send`` is not used: it subscribes to finished tasks
+    only after starting the task, so the answer of a fast target is missed, and it
+    leaves its websocket open for a moment, so the next send fails with "Transport
+    is already connected". The result is read from the replay entry instead.
+    """
     started = time.time()
-    # Create an empty replay session, then dispatch via ``send()``.
-    # Passing ``CreateReplaySessionFromRaw`` here would also seed a stored
-    # entry on the server side, leading the caller to observe two history
-    # rows per call (one without response from the create-step seed, one
-    # with response from the actual send). The empty-create + send flow
-    # produces exactly one dispatched request.
-    session = await client.replay.sessions.create()
+    # An empty session: seeding it with the request would add a second history row.
+    session = await _uninterrupted(client.replay.sessions.create())
+    session_id = str(session.id)
+    status, error, response_raw, request_id = "ERROR", None, None, None
     try:
-        result = await asyncio.wait_for(
-            client.replay.send(
-                session.id,
-                ReplaySendOptions(raw=raw, connection=connection),
-            ),
-            timeout=_REPLAY_SEND_TIMEOUT_SECONDS,
-        )
+        entry_id = await _uninterrupted(_start_replay(client, session_id, raw, connection))
+        entry = await _replay_result(client, entry_id)
     except TimeoutError:
-        elapsed_ms = int((time.time() - started) * 1000)
-        return {
-            "session_id": str(session.id),
-            "request_id": None,
-            "status": "ERROR",
-            "error": (
-                f"Caido replay dispatch did not complete within "
-                f"{_REPLAY_SEND_TIMEOUT_SECONDS:.0f}s — the target may be "
-                "unroutable from the sandbox, or Caido's outbound HTTP client "
-                "is stalled; check the target host/port and retry"
-            ),
-            "elapsed_ms": elapsed_ms,
-            "response_raw": None,
-        }
-    elapsed_ms = int((time.time() - started) * 1000)
-    response = getattr(result.entry, "response", None)
-    response_raw = getattr(response, "raw", None) if response is not None else None
-    # The replayed request lands in Caido history under its own id, so the
-    # agent can view, diff or repeat it like any captured request.
-    request = getattr(result.entry, "request", None)
-    request_id = getattr(request, "id", None) if request is not None else None
+        error = (
+            f"No response within {_REPLAY_SEND_TIMEOUT_SECONDS:.0f}s. The request may have "
+            "reached the target; check that the host and port are reachable from the sandbox "
+            "before you retry"
+        )
+    else:
+        if entry.response is not None:
+            status, response_raw = "DONE", entry.response.raw
+        else:
+            error = entry.error
+        # The replayed request lands in Caido history under its own id, so the
+        # agent can view, diff or repeat it like any captured request.
+        request_id = str(entry.request.id) if entry.request is not None else None
     return {
-        "session_id": str(session.id),
-        "request_id": str(request_id) if request_id is not None else None,
-        "status": result.status,
-        "error": result.error,
-        "elapsed_ms": elapsed_ms,
+        "session_id": session_id,
+        "request_id": request_id,
+        "status": status,
+        "error": error,
+        "elapsed_ms": int((time.time() - started) * 1000),
         "response_raw": response_raw,
     }
 
