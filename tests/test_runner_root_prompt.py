@@ -323,7 +323,7 @@ async def test_unknown_tool_calls_are_returned_to_the_model(
 
 
 @pytest.mark.asyncio
-async def test_a_sub_agent_model_runs_a_child_at_the_effort_it_was_given(
+async def test_a_child_started_on_a_named_model_needs_no_effort(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Any,
 ) -> None:
@@ -341,8 +341,9 @@ async def test_a_sub_agent_model_runs_a_child_at_the_effort_it_was_given(
         spawn = kwargs["context"]["spawn_child_agent"]
         await spawn(name="Recon", effort=2)
         await spawn(name="Recon twin", effort=2, model="openai/twin")
-        with pytest.raises(ValueError, match="not one of the sub-agent models"):
-            await spawn(name="Recon", effort=2, model="openai/other")
+        await spawn(name="Reporter", model="openai/twin")
+        with pytest.raises(ValueError, match="openai/other is not in subagent_models"):
+            await spawn(name="Reporter", model="openai/other")
         raise _make_rate_limit_error()
 
     monkeypatch.setattr(runner, "start_child_agent", _start_child_agent)
@@ -356,9 +357,10 @@ async def test_a_sub_agent_model_runs_a_child_at_the_effort_it_was_given(
         subagent_models=["openai/twin"],
     )
 
-    assert [(call["model"], call["effort"]) for call in spawned] == [
+    assert [(call["model"], call.get("effort")) for call in spawned] == [
         ("openai/high", 2),
         ("openai/twin", 2),
+        ("openai/twin", None),
     ]
     assert set(spawned[0]["child_models"]) == {"openai/low", "openai/high", "openai/twin"}
 
@@ -372,7 +374,7 @@ async def test_a_sub_agent_model_on_another_provider_is_refused(
     llm = cast("Any", runner).load_settings().llm
     llm.api_type = llm.api_base = None
 
-    with pytest.raises(ValueError, match="anthropic/claude-x is on a different provider"):
+    with pytest.raises(ValueError, match=r"subagent_models=anthropic/.* different provider"):
         await runner.run_strix_scan(
             scan_config={"targets": [], "scan_mode": "deep"},
             scan_id="scan-subagent-models",
