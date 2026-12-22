@@ -681,7 +681,7 @@ def test_windows_package_install_only_prints(
     monkeypatch.setattr(fork_update.sys, "platform", "win32")
     console = _console()
     assert fork_update._apply_update(console, "1.17.0") is False
-    assert "close strix first" in console.export_text()
+    assert "close amberowl first" in console.export_text()
 
 
 @pytest.mark.parametrize("method", ["uv", "pip"])

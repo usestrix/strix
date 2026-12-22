@@ -16,6 +16,7 @@ from pathlib import Path
 from rich.console import Console
 
 from strix.core.paths import latest_run_dir, run_dir_for, run_record_path
+from strix.interface.branding import command
 from strix.interface.viewer.report_pdf import encrypt_pdf, generate_password, generate_report_pdf
 from strix.report.docx_report import DocxTemplateError, export_docx
 from strix.report.html_report import HTML_REPORT_FILENAME, ReportDataError, render_html_report
@@ -33,7 +34,7 @@ def _resolve(run: str | None) -> Path | None:
 
 def run_report(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
-        prog="strix report",
+        prog=f"{command()} report",
         description="Export the report of a scan run as HTML, PDF, or a filled Word template.",
     )
     parser.add_argument(
@@ -55,7 +56,7 @@ def run_report(argv: list[str]) -> int:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="DOCX only: fail when the template uses a field Strix does not provide.",
+        help="DOCX only: fail when the template uses a field amberowl does not provide.",
     )
     args = parser.parse_args(argv)
     if args.format == "docx" and not args.template:

@@ -52,7 +52,7 @@ dependencies = [
   "docxtpl>=0.20,<1",
   # Renders user-supplied DOCX templates in its sandbox; 3.1.6 fixes the known escapes.
   "jinja2>=3.1.6",
-  "pypdf>=5.0",
+  "pypdf>=7.2.0",
   # Cap <49: 49.x drops the universal2 macOS wheel (arm64-only), which breaks
   # the Intel macOS (macos-x86_64) release build's `uv sync --frozen`.
   "cryptography>=48.0.1,<49",
@@ -243,8 +243,6 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Test doubles use fixture tokens/passwords and match a callee signature whose
 # args they intentionally ignore.
-"tests/test_viewer_auth.py" = ["S105", "S106", "ARG001"]
-"tests/test_cloud_cli.py" = ["S105", "ARG001"]
 "tests/test_codex_auth.py" = ["S105", "S106", "SLF001"]
 # Hatchling loads the build hook by path, not as an importable package.
 "scripts/tui_sidecar_hook.py" = ["INP001"]
@@ -267,7 +265,6 @@ ignore = [
 # Stdlib HTTP handler overrides (do_GET/do_POST) and lazy imports that avoid a
 # circular dependency with strix.telemetry / strix.interface.viewer.report_pdf.
 "strix/interface/viewer/server.py" = ["N802", "PLC0415"]
-"strix/interface/cloud/payment_proxy.py" = ["N802"]
 # Lazy telemetry import to avoid importing PostHog before the viewer starts.
 "strix/interface/viewer/cli.py" = ["PLC0415"]
 # docxtpl, lxml and jinja2 load only when a DOCX export runs, keeping CLI start-up fast.

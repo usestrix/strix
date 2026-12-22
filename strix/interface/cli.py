@@ -20,6 +20,7 @@ from strix.core.paths import shown_run_dir
 from strix.core.retest import retest_sandbox_files, retest_scan_config
 from strix.core.runner import run_strix_scan
 from strix.core.scope_policy import hard_scope_config
+from strix.interface.branding import PANEL_TITLE, command
 from strix.report.cvss_rating import DEFAULT_CVSS_VERSION
 from strix.report.state import ReportState, set_global_report_state
 from strix.runtime import session_manager
@@ -79,7 +80,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
             results_text,
             note_text,
         ),
-        title="[bold white]STRIX",
+        title=PANEL_TITLE,
         title_align="left",
         border_style="#22c55e",
         padding=(1, 2),
@@ -181,7 +182,8 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
     coordinator = AgentCoordinator()
     max_budget = getattr(args, "max_budget_usd", None)
     resume_command = (
-        ("strix -n" if getattr(args, "non_interactive", False) else "strix")
+        command()
+        + (" -n" if getattr(args, "non_interactive", False) else "")
         + f" --resume {args.run_name}"
         + (f" --max-budget {max_budget!r}" if max_budget else "")
     )
@@ -219,7 +221,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
 
         return Panel(
             status_text,
-            title="[bold white]STRIX",
+            title=PANEL_TITLE,
             title_align="left",
             border_style="#22c55e",
             padding=(1, 2),
@@ -303,7 +305,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
                 "\n\n",
                 report_state.final_scan_result,
             ),
-            title="[bold white]STRIX",
+            title=PANEL_TITLE,
             title_align="left",
             border_style="#60a5fa",
             padding=(1, 2),

@@ -22,6 +22,7 @@ from rich.console import Console
 from rich.prompt import Confirm
 
 from strix.config import load_settings
+from strix.interface.branding import command
 from strix.interface.update_check import restart_env
 from strix.interface.utils import image_exists
 from strix.runtime.docker_connection import DockerConnectionError, connect_docker
@@ -248,7 +249,7 @@ def run_doctor(argv: list[str]) -> int:
     console = Console(highlight=False)
     if argv:
         asked = argv[0] in ("-h", "--help", "help")
-        console.print("Usage: strix doctor\n\nCheck what a scan needs from this computer.")
+        console.print(f"Usage: {command()} doctor\n\nCheck what a scan needs from this computer.")
         return 0 if asked else 2
     checks = [*_docker_checks(), _folder_check(), browser_check(), _git_check()]
     for check in checks:

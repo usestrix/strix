@@ -1,14 +1,9 @@
-"""Build and encrypt a branded PDF report for a run.
+"""Build the PDF report of a run, and encrypt it on request.
 
-The layout mirrors the Strix cloud pentest report (cover page, executive
-severity grid, per-finding detail with colored severity badges) but is rendered
-entirely locally with reportlab, so it ships without a browser or heavy system
-deps and keeps the report on the user's machine.
+It has a cover page, a severity overview and the details of every finding. It is
+rendered locally with reportlab, so it needs no browser and stays on this machine.
 
-The PDF carries FULL finding detail, including proof-of-concept scripts, so it
-is encrypted end to end with AES-256. The password is generated locally with a
-CSPRNG, shown only to the local browser, and never leaves the machine except in
-the user's own hands. Strix cannot read the delivered report.
+The PDF carries full finding detail, including proof-of-concept scripts.
 """
 
 from __future__ import annotations
@@ -39,6 +34,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from strix.interface.branding import APP_NAME
 from strix.interface.viewer.transcript import (
     primary_target,
     read_run_summary,
@@ -125,22 +121,25 @@ class _NumberedCanvas(pdfcanvas.Canvas):  # type: ignore[misc]  # reportlab base
 
 
 class _LogoMark(Flowable):  # type: ignore[misc]  # reportlab base is untyped
-    """The rounded-square Strix mark drawn inline (no raster asset to ship)."""
+    """The two owl eyes, drawn inline (no raster asset to ship)."""
 
     def __init__(self, size: float = 30) -> None:
         super().__init__()
         self.size = size
-        self.width = size
+        self.width = size * 2
         self.height = size
 
     def draw(self) -> None:
         c = self.canv
         s = self.size
-        c.setFillColor(_INK)
-        c.roundRect(0, 0, s, s, s * 0.28, fill=1, stroke=0)
-        c.setFillColor(colors.white)
-        c.setFont(_SANS_BOLD, s * 0.56)
-        c.drawCentredString(s / 2, s * 0.27, "S")
+        for left in (0.0, s):
+            x, y = left + s / 2, s / 2
+            c.setFillColor(colors.HexColor("#f5a524"))
+            c.circle(x, y, s * 0.46, fill=1, stroke=0)
+            c.setFillColor(_INK)
+            c.circle(x, y, s * 0.27, fill=1, stroke=0)
+            c.setFillColor(colors.white)
+            c.circle(x - s * 0.09, y + s * 0.11, s * 0.07, fill=1, stroke=0)
 
 
 def _styles() -> dict[str, ParagraphStyle]:
@@ -365,8 +364,8 @@ def _cover(
     styles: dict[str, ParagraphStyle], record: dict[str, Any], run_name: str
 ) -> list[Flowable]:
     header = Table(
-        [[_LogoMark(30), Paragraph("Strix", styles["wordmark"])]],
-        colWidths=[38, _PAGE_W - 40 * mm - 38],
+        [[_LogoMark(24), Paragraph(APP_NAME, styles["wordmark"])]],
+        colWidths=[58, _PAGE_W - 40 * mm - 58],
     )
     header.setStyle(
         TableStyle(
@@ -659,8 +658,8 @@ def generate_report_pdf(run_dir: Path, notes: Mapping[str, str] | None = None) -
     doc = SimpleDocTemplate(
         buffer,
         pagesize=A4,
-        title="Strix Security Report",
-        author="Strix",
+        title="Security Report",
+        author=APP_NAME,
         leftMargin=20 * mm,
         rightMargin=20 * mm,
         topMargin=22 * mm,
@@ -704,19 +703,7 @@ def encrypt_pdf(pdf_bytes: bytes, password: str) -> bytes:
     return out.getvalue()
 
 
-def build_encrypted_report(run_dir: Path) -> tuple[bytes, str, str]:
-    """Build, encrypt, and name the report. Returns (pdf_bytes, password, filename)."""
-    record = read_run_summary(run_dir)
-    run_name = str(record.get("run_name") or run_dir.name)
-    pdf_bytes = generate_report_pdf(run_dir)
-    password = generate_password()
-    encrypted = encrypt_pdf(pdf_bytes, password)
-    filename = f"strix-report-{run_name}.pdf"
-    return encrypted, password, filename
-
-
 __all__ = [
-    "build_encrypted_report",
     "encrypt_pdf",
     "generate_password",
     "generate_report_pdf",

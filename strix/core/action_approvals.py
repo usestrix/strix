@@ -529,8 +529,8 @@ class ActionApprovalGuard:
         reason = explanation or category.replace("_", " ")
         if unassessed or self.settings.mode == "auto":
             event["approval_id"] = str(uuid.uuid4())
-            self._emit(event, "checked", decision="blocked", decided_by="strix")
-            self._emit(event, "blocked", decision="blocked", decided_by="strix")
+            self._emit(event, "checked", decision="blocked", decided_by="amberowl")
+            self._emit(event, "blocked", decision="blocked", decided_by="amberowl")
             return self._blocked(reason)
         return await self._ask(event, reason)
 

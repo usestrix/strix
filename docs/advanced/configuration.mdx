@@ -313,10 +313,6 @@ check fails (provider error, unreadable answer), the finding is kept as new.
   Standalone binary only. When `1`, `true`, `yes`, or `on`, a self-update is aborted if GitHub publishes no sha256 digest for the release asset. By default a missing digest only prints a warning and the update proceeds; a digest that does not match always aborts the update.
 </ParamField>
 
-<ParamField path="STRIX_TELEMETRY" default="false" type="boolean">
-  Usage telemetry to PostHog and Scarf (scan counts, durations, cost, finding severities; never targets or findings). Off by default in this fork; set to `1`, `true`, `yes`, or `on` to send it.
-</ParamField>
-
 <ParamField path="STRIX_DEBUG" default="false" type="boolean">
   Show debug messages on the terminal during a scan. Set to `1`, `true`, `yes`, or `on` to turn this on. Without it, only errors are shown.
 </ParamField>
@@ -337,33 +333,9 @@ check fails (provider error, unreadable answer), the finding is kept as new.
   Comma-separated tool names to leave out of every agent, for benchmark comparisons. The prompt and skills drop mentions of them too. Only `diff_replay`, `probe_anomalies`, `record_invariant`, `list_invariants`, `record_attempt`, `record_target_fact` and `get_prior_target_facts` can be switched off. Any other name is an error.
 </ParamField>
 
-<ParamField path="STRIX_APP_URL" default="https://app.strix.ai" type="string">
-  Base URL of the Strix platform. The Strix Cloud CLI and the local viewer call the platform through this URL. The browser never calls it directly.
-</ParamField>
-
 <ParamField path="STRIX_SKILLS_DIR" type="string">
   Extra skill directories, separated by the OS path separator (`:` on Linux and macOS). Each directory uses the `<category>/<name>.md` layout of the built-in skills. Skills in these directories replace built-in skills with the same path. `--skills-dir` adds directories in front of this list. See [Skills](/advanced/skills#add-your-own-skills).
 </ParamField>
-
-<ParamField path="TRACELOOP_BASE_URL" type="string">
-  OTLP/Traceloop base URL for remote OpenTelemetry export. If unset, Strix keeps traces local only.
-</ParamField>
-
-<ParamField path="TRACELOOP_API_KEY" type="string">
-  API key used for remote trace export. Remote export is enabled only when both `TRACELOOP_BASE_URL` and `TRACELOOP_API_KEY` are set.
-</ParamField>
-
-<ParamField path="TRACELOOP_HEADERS" type="string">
-  Optional custom OTEL headers (JSON object or `key=value,key2=value2`). Useful for Langfuse or custom/self-hosted OTLP gateways.
-</ParamField>
-
-When remote OTEL vars are not set, Strix still writes complete run telemetry locally to:
-
-```bash
-amberowl_runs/<run_name>/events.jsonl
-```
-
-When remote vars are set, Strix dual-writes telemetry to both local JSONL and the remote OTEL endpoint.
 
 ### Action approvals
 

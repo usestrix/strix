@@ -19,6 +19,7 @@ from rich.text import Text
 
 from strix.config import codex, load_settings, persist_current
 from strix.core.paths import RUNS_DIR_NAME, run_dir_for
+from strix.interface.branding import PANEL_TITLE, PROJECT_URL, command
 from strix.interface.cli_args import (
     FAIL_ON_SEVERITIES,
     ResumeError,
@@ -63,13 +64,12 @@ logger = logging.getLogger(__name__)
 
 _ROOT_SUBCOMMAND_HELP = """
 Additional commands:
-  strix cloud ...          Use the managed Strix platform
-  strix auth ...           Manage model-subscription sign-in
-  strix gui [-t TARGET]    Set up, run and follow a scan in a local web GUI (preview)
-  strix doctor             Check Docker, browser and what else a scan needs
-  strix view [RUN]         View a completed or running scan
-  strix report [RUN]       Export a run's report as HTML or PDF
-  strix completions SHELL  Generate zsh, bash, or fish tab completion
+  {command} auth ...           Manage model-subscription sign-in
+  {command} gui [-t TARGET]    Set up, run and follow a scan in a local web GUI (preview)
+  {command} doctor             Check Docker, browser and what else a scan needs
+  {command} view [RUN]         View a completed or running scan
+  {command} report [RUN]       Export a run's report as HTML or PDF
+  {command} completions SHELL  Generate zsh, bash, or fish tab completion
 """
 
 
@@ -108,7 +108,7 @@ def _subscription_error_hint(exc: BaseException) -> str | None:
     ):
         return (
             "Your ChatGPT sign-in has expired or was revoked. Sign in again:\n"
-            "  strix auth login chatgpt"
+            f"  {command()} auth login chatgpt"
         )
     return None
 
@@ -152,7 +152,7 @@ async def warm_up_llm() -> str:
             console.print(
                 Panel(
                     warn_text,
-                    title="[bold white]STRIX",
+                    title=PANEL_TITLE,
                     title_align="left",
                     border_style="yellow",
                     padding=(1, 2),
@@ -249,7 +249,7 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
     view_text.append("\n")
     view_text.append("View", style="dim")
     view_text.append("    ")
-    view_text.append(f"strix view {args.run_name}", style="#22c55e")
+    view_text.append(f"{command()} view {args.run_name}", style="#22c55e")
     panel_parts.extend(["\n", view_text])
 
     if not scan_completed:
@@ -257,7 +257,7 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
         resume_text.append("\n")
         resume_text.append("Resume", style="dim")
         resume_text.append("  ")
-        resume_text.append(f"strix --resume {args.run_name}", style="#22c55e")
+        resume_text.append(f"{command()} --resume {args.run_name}", style="#22c55e")
         panel_parts.extend(["\n", resume_text])
 
     panel_content = Text.assemble(*panel_parts)
@@ -266,7 +266,7 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
 
     panel = Panel(
         panel_content,
-        title="[bold white]STRIX",
+        title=PANEL_TITLE,
         title_align="left",
         border_style=border_style,
         padding=(1, 2),
@@ -277,16 +277,7 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
     console.print()
     if report_state and report_state.artifact_errors:
         _print_artifact_errors(console, report_state.artifact_errors)
-    console.print(
-        "[#60a5fa]strix.ai[/]  [dim]·[/]  "
-        "[#60a5fa]docs.strix.ai[/]  [dim]·[/]  "
-        "[#60a5fa]discord.gg/strix-ai[/]"
-    )
-    if not args.non_interactive:
-        console.print(
-            "[dim]Run a pentest in Strix Cloud[/]  [#60a5fa]app.strix.ai[/]  [dim]·[/]  "
-            "[dim]Enterprise[/]  [#60a5fa]strix.ai/demo[/]"
-        )
+    console.print(f"[#60a5fa]{PROJECT_URL}[/]")
     console.print()
     if not args.non_interactive:
         notify_update(console)
@@ -330,7 +321,7 @@ def _print_error_panel(title: str, message: str) -> None:
     error_text.append(message, style="white")
     panel = Panel(
         error_text,
-        title="[bold white]STRIX",
+        title=PANEL_TITLE,
         title_align="left",
         border_style="red",
         padding=(1, 2),
@@ -360,7 +351,7 @@ def _print_model_connection_error(exc: BaseException) -> None:
 
     panel = Panel(
         error_text,
-        title="[bold white]STRIX",
+        title=PANEL_TITLE,
         title_align="left",
         border_style=border_style,
         padding=(1, 2),
@@ -372,11 +363,11 @@ def _print_model_connection_error(exc: BaseException) -> None:
 
 def _print_cli_error(message: str) -> None:
     Console(stderr=True, soft_wrap=True).print(
-        f"strix: error: {message}", markup=False, highlight=False
+        f"{command()}: error: {message}", markup=False, highlight=False
     )
 
 
-HEADLESS_HINT = "If Strix runs without a terminal (CI, nohup, pipes), pass -n to run headless."
+HEADLESS_HINT = "If amberowl runs without a terminal (CI, nohup, pipes), pass -n to run headless."
 
 
 def _fall_back_to_headless(args: argparse.Namespace) -> None:
@@ -486,7 +477,9 @@ def main() -> None:
         try:
             parse_arguments()
         except SystemExit as exc:
-            Console().print(_ROOT_SUBCOMMAND_HELP.strip(), markup=False)
+            Console().print(
+                _ROOT_SUBCOMMAND_HELP.replace("{command}", command()).strip(), markup=False
+            )
             raise SystemExit(exc.code) from None
 
     # `strix view [<run>]` is a viewer-only subcommand, dispatched before the
@@ -521,13 +514,6 @@ def main() -> None:
         from strix.interface.completions import run_completions
 
         sys.exit(run_completions(sys.argv[2:]))
-
-    # `strix cloud …` drives the managed platform (app.strix.ai) and exits;
-    # it needs no target, Docker, or scan setup.
-    if len(sys.argv) > 1 and sys.argv[1] == "cloud":
-        from strix.interface.cloud import run_cloud
-
-        sys.exit(run_cloud(sys.argv[2:]))
 
     # The web GUI tries model connections in a process of its own. The packaged
     # binary has no python to run a module with, so it calls itself.
@@ -568,7 +554,7 @@ def main() -> None:
         open_browser = gui.open_browser and _can_open_browser(gui_listener)
     if note := instruction_size_note(getattr(args, "instruction", None)):
         Console(stderr=True, soft_wrap=True).print(
-            f"strix: note: {note}", markup=False, highlight=False
+            f"{command()}: note: {note}", markup=False, highlight=False
         )
 
     if worker is None:

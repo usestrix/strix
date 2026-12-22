@@ -21,14 +21,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install Strix
-        run: curl -sSL https://strix.ai/install | bash
+      - name: Install amberowl
+        run: pipx install "git+https://github.com/jakobkretz/amberowl.git"
 
       - name: Run Security Scan
         env:
           STRIX_LLM: ${{ secrets.STRIX_LLM }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-        run: strix -n -t ./ --scan-mode quick
+        run: amberowl -n -t ./ --scan-mode quick
 ```
 
 ## Required Secrets

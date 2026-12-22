@@ -1,5 +1,7 @@
 # Strix — Agent Guide
 
+> This checkout is [amberowl](README.md), a fork of Strix. The command is `amberowl` (`strix` works too). Install it with `pipx install "git+https://github.com/jakobkretz/amberowl.git"`. It has no `strix cloud` commands and no managed platform: the parts about them here and in `skills/` describe upstream Strix. Runs are saved in `amberowl_runs/`.
+
 Strix is an open-source autonomous AI pentesting tool. This file is for AI coding agents that want to **use** Strix (run security scans) or **contribute** to it.
 
 ## Using Strix from an agent

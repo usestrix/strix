@@ -76,26 +76,26 @@ Strix uses a graph of specialized agents for comprehensive security testing:
 <CodeGroup>
 ```bash Vercel AI Gateway
 # Install
-curl -sSL https://strix.ai/install | bash
+pipx install "git+https://github.com/jakobkretz/amberowl.git"
 
 # Configure
 export STRIX_LLM="vercel_ai_gateway/zai/glm-5.3"
 export LLM_API_KEY="your-api-key"
 
 # Scan
-strix --target ./your-app
+amberowl --target ./your-app
 ```
 
 ```bash OpenRouter
 # Install
-curl -sSL https://strix.ai/install | bash
+pipx install "git+https://github.com/jakobkretz/amberowl.git"
 
 # Configure
 export STRIX_LLM="openrouter/z-ai/glm-5.3"
 export LLM_API_KEY="your-api-key"
 
 # Scan
-strix --target ./your-app
+amberowl --target ./your-app
 ```
 </CodeGroup>
 

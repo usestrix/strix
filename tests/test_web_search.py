@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import requests
 
-from strix.config.settings import IntegrationSettings, TelemetrySettings
+from strix.config.settings import IntegrationSettings
 from strix.interface.environment import _missing_web_search_vars
 from strix.tools.web_search import tool
 
@@ -470,11 +470,6 @@ def test_an_osint_engagement_can_allow_target_queries(monkeypatch: pytest.Monkey
 
     assert result["success"] is True
     assert len(sent) == 1
-
-
-def test_telemetry_is_off_unless_the_operator_opts_in(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("STRIX_TELEMETRY", raising=False)
-    assert TelemetrySettings().enabled is False
 
 
 @pytest.mark.parametrize(

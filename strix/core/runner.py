@@ -400,7 +400,7 @@ async def run_strix_scan(
     is_resume = agents_path.exists()
 
     logger.info(
-        "%s Strix scan %s (image=%s, max_turns=%d, interactive=%s, run_dir=%s)",
+        "%s scan %s (image=%s, max_turns=%d, interactive=%s, run_dir=%s)",
         "Resuming" if is_resume else "Starting",
         scan_id,
         image,
@@ -922,7 +922,7 @@ async def run_strix_scan(
     except RateLimitError as exc:
         logger.warning(
             "Scan %s stopped: persistent rate limit from the LLM provider (%s). "
-            "Resume with 'strix --resume %s' once the limit clears.",
+            "Resume with 'amberowl --resume %s' once the limit clears.",
             scan_id,
             exc,
             scan_id,
@@ -939,7 +939,7 @@ async def run_strix_scan(
                 await coordinator.set_status(root_id, "running")
         raise
     except BaseException:
-        logger.exception("Strix scan %s failed", scan_id)
+        logger.exception("Scan %s failed", scan_id)
         if root_id is not None:
             with contextlib.suppress(Exception):
                 await coordinator.set_status(root_id, "failed")
@@ -965,5 +965,5 @@ async def run_strix_scan(
         if cleanup_on_exit:
             logger.info("Tearing down sandbox session for scan %s", scan_id)
             await session_manager.cleanup(scan_id)
-        logger.info("Strix scan %s done", scan_id)
+        logger.info("Scan %s done", scan_id)
         teardown_logging()

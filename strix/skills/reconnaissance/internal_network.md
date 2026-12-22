@@ -23,7 +23,7 @@ Use this skill from an authorized office LAN, corporate VPN, jump host, or inter
 
 ### Establish the Actual Network Path
 
-Inspect the scanner's network namespace, especially when Strix runs in Docker:
+Inspect the scanner's network namespace, especially when the scanner runs in Docker:
 
 ```bash
 ip -br address
@@ -186,7 +186,7 @@ For an in-scope existing link, a small metadata query can establish the remote i
 
 Preserve exact HTTP schemes, ports, and Host/SNI names. Build `web-endpoints.txt` from service evidence, including unusual ports; probe every relevant address separately. Prioritize CI/CD, NiFi/Jenkins, monitoring, backup, hypervisors, BMCs, and artifact stores for exposed job/configuration data, stored backend identities, and management actions.
 
-For direct probing from the scanner, validate a nonempty IP/CIDR allowlist, exclusion file, and approved resolver list. Strix normally exports proxy variables for Caido; bypass that proxy per command when enforcing destination IP scope and split DNS locally. With a required proxy, enforce scope and resolution at the actual proxy path instead.
+For direct probing from the scanner, validate a nonempty IP/CIDR allowlist, exclusion file, and approved resolver list. The scanner normally exports proxy variables for Caido; bypass that proxy per command when enforcing destination IP scope and split DNS locally. With a required proxy, enforce scope and resolution at the actual proxy path instead.
 
 ```bash
 env NO_PROXY='*' no_proxy='*' httpx -proxy '' -fr=false -fhr=false \

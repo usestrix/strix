@@ -41,6 +41,7 @@ from rich.prompt import Prompt
 
 import strix
 from strix.fork_version import FORK_VERSION
+from strix.interface.branding import command as installed_command
 from strix.interface.update_check import (
     CHECK_INTERVAL_SECONDS,
     REQUEST_TIMEOUT_SECONDS,
@@ -398,8 +399,9 @@ def run_package_update(console: Console, latest: str) -> bool:
     installed = _installed_fork_version()
     if installed != latest:
         console.print(
-            f"[#eab308]The install finished, but strix reports fork "
-            f"{installed or 'unknown'}, not {latest}.[/] Check with [#60a5fa]strix --version[/].",
+            f"[#eab308]The install finished, but amberowl reports "
+            f"{installed or 'unknown'}, not {latest}.[/] "
+            f"Check with [#60a5fa]{installed_command()} --version[/].",
             soft_wrap=True,
         )
         return False
@@ -414,7 +416,7 @@ def _apply_update(console: Console, latest: str) -> bool:
     if is_binary_install() or sys.platform == "win32":
         # Windows keeps a running strix.exe locked, so a reinstall from inside
         # strix would fail; the user runs the command after closing strix.
-        note = " (close strix first)" if sys.platform == "win32" else ""
+        note = " (close amberowl first)" if sys.platform == "win32" else ""
         console.print(
             f"[#eab308]Update amberowl with{note}:[/] [#60a5fa]{escape(get_upgrade_command())}[/]",
             soft_wrap=True,

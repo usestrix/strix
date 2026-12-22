@@ -49,7 +49,7 @@ amberowl runs a team of AI agents that probe your application like a human pente
 | Area | Change | Details |
 | --- | --- | --- |
 | Credentials and found secrets | Secret vault with placeholders; found keys vaulted on sight; every report format and every model request masked | [Authenticated testing](#authenticated-testing-credentials-never-reach-the-model), [ADR-0002](docs/adr/0002-secrets-never-reach-the-model.md) |
-| Data egress | Telemetry off by default; with `LLM_API_BASE` set, model requests and the key go to that address and not to the provider ([exceptions](docs/advanced/configuration.mdx)); web search refuses queries that name a target; skills send only a tag to the OAST server, out-of-band data only to your own (`STRIX_OAST_SERVER`) | [Data egress](#hard-scope-and-data-egress), [ADR-0003](docs/adr/0003-engagement-data-stays-local-by-default.md) |
+| Data egress | No usage data is sent; with `LLM_API_BASE` set, model requests and the key go to that address and not to the provider ([exceptions](docs/advanced/configuration.mdx)); web search refuses queries that name a target; skills send only a tag to the OAST server, out-of-band data only to your own (`STRIX_OAST_SERVER`) | [Data egress](#hard-scope-and-data-egress), [ADR-0003](docs/adr/0003-engagement-data-stays-local-by-default.md) |
 | Scope | Opt-in `--hard-scope`, enforced in the request tools and by a network warden | [Hard scope](#hard-scope-and-data-egress), [ADR-0004](docs/adr/0004-hard-scope-is-opt-in-and-enforced-at-two-layers.md) |
 | Testing depth | `diff_replay`, `probe_anomalies`, invariants, attempt memory, target facts, race helper, attack chains, account-safe multi-role scans | [Deeper testing](#deeper-testing) |
 | Engagement brief | Your instructions reach every agent verbatim, sub-agents included | [Instructions guide](docs/usage/instructions.mdx), [ADR-0006](docs/adr/0006-engagement-brief-verbatim-in-every-agent.md) |
@@ -57,7 +57,12 @@ amberowl runs a team of AI agents that probe your application like a human pente
 | Interface | Local web GUI (preview) with a start page for model, targets, scope and brief, and a live view of the scan: activity, chat with agents, findings, approvals, stop and quit | [Local web GUI](#local-web-gui-preview), [ADR-0013](docs/adr/0013-local-web-gui-shares-the-tui-session.md) |
 | Sandbox | Image built on the upstream image plus wordlists, cracking and metadata tools, with pinned versions | [Sandbox image](#sandbox-image-and-password-cracking), [ADR-0001](docs/adr/0001-fork-sandbox-image-extends-upstream.md) |
 | Bench tooling | A seeded test app, a scorer, an A/B runner and switchable tools (`STRIX_DISABLED_TOOLS`) | [Benchmark](#-benchmark) |
+| Names and servers | amberowl name in the terminal, help, reports and viewer; no Strix Cloud, no usage data, no e-mail or feedback in the viewer | [Names and servers](#names-and-servers), [ADR-0020](docs/adr/0020-no-strix-name-and-no-strix-servers.md) |
 | Updates | The update notice and `amberowl --update` follow this fork (`git pull --ff-only` on `main`), never upstream releases; each fork version has a `fork-v` release to pin to | [Updating the fork](#updating-the-fork) |
+
+### Names and servers
+
+The terminal, `--help`, the reports (PDF, HTML, and the SARIF tool name) and the local viewer say amberowl. amberowl sends no usage data and does not connect to any Strix server. The `strix cloud` commands and their login, the Strix Cloud adverts, the e-mail verification, report mail and feedback in the viewer are removed. A finished run in the viewer has a PDF download; it is not encrypted, while `amberowl report --format pdf` still encrypts. The package, the `STRIX_*` variables, `~/.strix` and the `strix` command keep their names, so existing scripts keep working. Because the SARIF tool name changed, a code scanning service may list existing findings once as new. See [ADR-0020](docs/adr/0020-no-strix-name-and-no-strix-servers.md).
 
 ## Quick install
 
@@ -67,7 +72,7 @@ amberowl runs a team of AI agents that probe your application like a human pente
 git clone https://github.com/jakobkretz/amberowl.git
 cd amberowl
 pipx install --editable .        # installs the `amberowl` command from this checkout
-amberowl --version               # prints "strix <upstream version> (amberowl <version>)"
+amberowl --version               # prints "amberowl <fork version> (upstream <upstream version>)"
 ```
 
 pipx and pip install only the Python packages. Docker, a graphical browser (to open links), xdg-utils on Linux and git come from the system; `amberowl doctor` checks them and the sandbox image, and prints how to fix what is missing. If the web GUI finds no browser on Linux, it offers to install one.
@@ -287,7 +292,7 @@ What leaves your machine, by default:
 | Traffic | Default |
 | --- | --- |
 | Prompts to your LLM provider | needed; credentials and found secrets are masked |
-| Usage telemetry (PostHog/Scarf) | **off**; `STRIX_TELEMETRY=1` opts in |
+| Usage data | **never sent**; there is no telemetry server and no setting turns it on |
 | Web search (Perplexity/Exa) | only questions that name no target host or IP; `STRIX_WEB_SEARCH_ALLOW_TARGET=true` for OSINT work |
 | OAST callbacks | public interactsh server by default; a callback carries what the payload puts in it, so self-host with `STRIX_OAST_SERVER` for real engagements |
 | trufflehog | never verifies found keys against vendor APIs |

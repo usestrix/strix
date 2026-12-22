@@ -62,7 +62,7 @@ agents file findings -> tools/reporting/tool.py -> ReportState (state.py)
 - **Coverage gaps:** `coverage.py`.
 - **Retest report:** `writer.write_retest`, `strix/core/retest.py`.
 - **Operator notes in reports:** `html_report.py`, `docx_report.py`, `viewer/report_pdf.py` take an optional `notes` mapping (by finding id, or `SCAN_NOTE`). The CLI passes none. Notes are stored by `web/review.py`, outside the run folder (see [ADR-0015](../adr/0015-operator-notes-live-outside-the-run-folder.md)).
-- **DOCX templates and PDF encryption:** `docx_report.py` (`--template`, `--strict`); the PDF is built and AES-256 encrypted in `strix/interface/viewer/report_pdf.py` (`encrypt_pdf`, `--no-encrypt`).
+- **DOCX templates and PDF encryption:** `docx_report.py` (`--template`, `--strict`); the PDF is built in `strix/interface/viewer/report_pdf.py`; `strix report --format pdf` encrypts it with AES-256 (`encrypt_pdf`, `--no-encrypt` turns that off), while the viewer's download is not encrypted.
 - **Report language:** `STRIX_REPORT_LANGUAGE` and `--report-language` (normalised in `strix/core/report_language.py`).
 - **Cost accounting:** `usage.py`, `pricing.py` (`STRIX_LLM_INPUT_COST_PER_MTOK` and related overrides).
 

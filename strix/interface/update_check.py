@@ -222,7 +222,7 @@ def notify_update(console: Console) -> None:
     if not latest:
         return
     console.print(
-        f"[#eab308]A new version of strix is available:[/] "
+        f"[#eab308]A new version of amberowl is available:[/] "
         f"[dim]{get_version()}[/] [dim]→[/] [bold #22c55e]{latest}[/]"
         f"  [dim]·[/]  [#60a5fa]{get_upgrade_command()}[/]"
     )
@@ -244,7 +244,7 @@ def run_package_upgrade(console: Console, method: str) -> bool:
             f"Run it manually: [#60a5fa]{get_upgrade_command(method)}[/]"
         )
         return False
-    console.print("[#22c55e]✓ strix updated — restart the scan to use the new version[/]")
+    console.print("[#22c55e]✓ amberowl updated — restart the scan to use the new version[/]")
     return True
 
 
@@ -258,7 +258,7 @@ def prompt_update_if_available(console: Console) -> bool:
         return False
     console.print()
     console.print(
-        f"[#eab308]A new version of strix is available:[/] "
+        f"[#eab308]A new version of amberowl is available:[/] "
         f"[dim]{get_version()}[/] [dim]→[/] [bold #22c55e]{latest}[/]"
     )
     console.print(
@@ -409,7 +409,7 @@ def self_update(console: Console | None = None, version: str | None = None) -> b
     if not is_binary_install():
         method = get_install_method()
         console.print(
-            f"[#eab308]This strix was installed via {method};[/] "
+            f"[#eab308]This amberowl was installed via {method};[/] "
             f"upgrade it with: [#60a5fa]{get_upgrade_command(method)}[/]"
         )
         return False
@@ -419,7 +419,7 @@ def self_update(console: Console | None = None, version: str | None = None) -> b
         console.print(
             f"[bold red]Refusing to update to an invalid version:[/] {latest!r}"
             if latest
-            else "[bold red]Could not determine the latest strix version.[/]"
+            else "[bold red]Could not determine the latest amberowl version.[/]"
         )
         return False
 
@@ -448,5 +448,5 @@ def self_update(console: Console | None = None, version: str | None = None) -> b
         return False
 
     _write_cache(latest_version=latest, checked_at=time.time())
-    console.print(f"[#22c55e]✓ Updated strix to {latest}[/]")
+    console.print(f"[#22c55e]✓ Updated amberowl to {latest}[/]")
     return True

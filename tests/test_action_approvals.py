@@ -1681,7 +1681,7 @@ async def test_permanent_first_pass_error_blocks_without_running_action(
     assert blocked["approval_id"]
     assert blocked["approval_id"] == checked["approval_id"]
     assert blocked["decision"] == "blocked"
-    assert blocked["decided_by"] == "strix"
+    assert blocked["decided_by"] == "amberowl"
     assert blocked["expires_at"] is None
     assert blocked["reason"] == "the approval judge could not assess the action"
     assert not guard.pending()

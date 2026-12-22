@@ -18,6 +18,7 @@ from strix.core.scope_policy import parse_rules
 from strix.core.secrets_vault import get_vault, register_secret_specs
 from strix.core.traffic import MAX_RATE_LIMIT, MIN_RATE_LIMIT
 from strix.fork_version import display_version
+from strix.interface.branding import APP_NAME, command
 from strix.interface.fork_update import self_update
 from strix.interface.scan_setup import (
     HOST_GATEWAY_HOSTNAME,
@@ -91,77 +92,66 @@ def instruction_size_note(instruction: str | None) -> str | None:
 
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Strix Multi-Agent Cybersecurity Penetration Testing Tool",
+        prog=command(),
+        description="amberowl: penetration tests by a team of AI agents",
         formatter_class=argparse.RawDescriptionHelpFormatter,
+        # %(prog)s is the command it was installed as. Write a literal percent sign as %%.
         epilog="""
 Examples:
   # Web application penetration test
-  strix --target https://example.com
+  %(prog)s --target https://example.com
 
   # GitHub repository analysis
-  strix --target https://github.com/user/repo
-  strix --target git@github.com:user/repo.git
+  %(prog)s --target https://github.com/user/repo
+  %(prog)s --target git@github.com:user/repo.git
 
   # Local code analysis
-  strix --target ./my-project
+  %(prog)s --target ./my-project
 
   # API spec test (OpenAPI/Swagger file or Postman collection export)
-  strix --target ./openapi.yaml --target https://api.example.com
-  strix --target ./collection.postman_collection.json
+  %(prog)s --target ./openapi.yaml --target https://api.example.com
+  %(prog)s --target ./collection.postman_collection.json
 
   # Postman collection pulled live by id (needs POSTMAN_API_KEY); optional environment
-  strix --target postman://<collection-uuid> --target https://api.example.com
-  strix --target "postman://<collection-uuid>?env=<environment-uuid>"
+  %(prog)s --target postman://<collection-uuid> --target https://api.example.com
+  %(prog)s --target "postman://<collection-uuid>?env=<environment-uuid>"
 
   # Domain penetration test
-  strix --target example.com
+  %(prog)s --target example.com
 
   # IP address penetration test
-  strix --target 192.168.1.42
+  %(prog)s --target 192.168.1.42
 
   # Multiple targets (e.g., white-box testing with source and deployed app)
-  strix --target https://github.com/user/repo --target https://example.com
-  strix --target ./my-project --target https://staging.example.com --target https://prod.example.com
+  %(prog)s --target https://github.com/user/repo --target https://example.com
+  %(prog)s --target ./my-project --target https://staging.example.com --target https://prod.example.com
 
   # Targets from a file, one target per non-empty, non-comment line
-  strix --target-list ./targets.txt
+  %(prog)s --target-list ./targets.txt
 
   # Custom instructions (inline)
-  strix --target example.com --instruction "Focus on authentication vulnerabilities"
+  %(prog)s --target example.com --instruction "Focus on authentication vulnerabilities"
 
   # Custom instructions (from file)
-  strix --target example.com --instruction-file ./instructions.txt
-  strix --target https://app.com --instruction-file /path/to/detailed_instructions.md
+  %(prog)s --target example.com --instruction-file ./instructions.txt
+  %(prog)s --target https://app.com --instruction-file /path/to/detailed_instructions.md
 
   # Extra files placed in the sandbox workspace
-  strix --target ./my-project --workspace-file ./wordlist.txt
-  strix --target https://app.com --workspace-file ./openapi.yaml:specs/openapi.yaml
-
-Strix Cloud:
-  strix cloud login
-  strix cloud scans start --source . --yes --wait
-  strix cloud                      # list every cloud resource
-
-  Run a pentest in Strix Cloud     https://app.strix.ai
-  Try Strix Enterprise             https://strix.ai/demo
+  %(prog)s --target ./my-project --workspace-file ./wordlist.txt
+  %(prog)s --target https://app.com --workspace-file ./openapi.yaml:specs/openapi.yaml
         """,
     )
-    # Show the examples under the name strix was started as (a pipx --suffix,
-    # an alias): argparse fills in %(prog)s from argv[0]. A literal percent sign
-    # in the epilog must therefore be written as %%.
-    parser.epilog = (parser.epilog or "").replace("\n  strix ", "\n  %(prog)s ")
-
     parser.add_argument(
         "-v",
         "--version",
         action="version",
-        version=f"strix {display_version(get_version())}",
+        version=f"{APP_NAME} {display_version(get_version())}",
     )
 
     parser.add_argument(
         "--update",
         action="store_true",
-        help="Update amberowl (this fork of Strix) to the latest version on main and exit. "
+        help="Update amberowl to the latest version on main and exit. "
         "A checkout on main is fast-forwarded with git pull --ff-only; pipx, uv "
         "and pip installs are reinstalled from the fork's repository.",
     )
@@ -232,7 +222,7 @@ Strix Cloud:
         help="Place a file from this machine into the sandbox workspace before the scan "
         "starts, for example a wordlist, an API specification, or notes. Repeat the option "
         "for more files. DEST is the path inside /workspace and defaults to the file name "
-        "(for example '--workspace-file ./wordlist.txt:lists/wordlist.txt'). Strix copies "
+        "(for example '--workspace-file ./wordlist.txt:lists/wordlist.txt'). amberowl copies "
         "the file into the sandbox, outside every target directory. The agent can edit the "
         "copy. The file on this machine does not change.",
     )

@@ -11,12 +11,12 @@ strix view my-run-name                        # a specific run under ./amberowl_
 strix view --host 0.0.0.0 --port 8080 --no-open
 ```
 
-The UI ships prebuilt with Strix, so there is no extra install and no JavaScript build step. The dashboard reads the run files straight off disk. Nothing leaves your machine, and you do not need a cloud account.
+The UI ships prebuilt with amberowl, so there is no extra install and no JavaScript build step. The dashboard reads the run files straight off disk and does not call any server. No account is needed.
 
 ## Options
 
 <ParamField path="run" type="string">
-  Run name under `./amberowl_runs`. Defaults to the most recent run.
+  Run name under `./amberowl_runs`, or under `./strix_runs` for runs made before the rename. Defaults to the most recent run.
 </ParamField>
 
 <ParamField path="--host" type="string" default="127.0.0.1">
@@ -37,8 +37,10 @@ The UI ships prebuilt with Strix, so there is no extra install and no JavaScript
 - **Vulnerabilities** — each validated finding with its severity, details, and reproduction steps.
 - **Agent graph** — a live map of the multi-agent team, and what each agent is doing.
 - **Steering** — send instructions to a live scan to redirect the agents during the run. Steering works only in the dashboard the running scan opens. A standalone `strix view` has no live scan to steer.
-- **History** — browse past runs on this machine and move between them. Verify your email address in the dashboard to unlock the other runs.
-- **Reports** — generate a shareable report and send it by email. Verify your email address first.
+- **History** — browse past runs on this machine and open any of them directly.
+- **PDF report** — a finished run has a *Download report* link in the sidebar and a *Download the PDF report* card in the overview. The PDF is not encrypted and contains the full details of every finding, so store it with care. For an encrypted PDF, run `amberowl report <run-name> --format pdf` in a shell.
+
+The dashboard has no sign-in, no e-mail verification and no feedback form.
 
 ## Sharing The Link
 

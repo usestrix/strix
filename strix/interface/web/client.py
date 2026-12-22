@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# viewer.open is left out on purpose: the viewer talks to the Strix relay, the GUI never does.
+# viewer.open is left out on purpose: the GUI shows the scan itself.
 ALLOWED_COMMANDS = frozenset({"agent.send_message", "agent.stop", "approval.decide", "app.quit"})
 
 # The event log goes last and in pieces, see WebClient._send_events.

@@ -1,21 +1,14 @@
 from __future__ import annotations
 
 import json
-import logging
-import urllib.parse
 from typing import TYPE_CHECKING, Any
 
-import requests
-
-from strix.config import load_settings
 from strix.skills import get_loaded_skill_names
 from strix.telemetry._common import (
-    SEND_TIMEOUT,
     SESSION_ID,
     base_props,
     exception_props,
     get_scan_phase,
-    get_version,
     is_first_run,
 )
 
@@ -24,37 +17,12 @@ if TYPE_CHECKING:
     from strix.report.state import ReportState
 
 
-logger = logging.getLogger(__name__)
+def _send(event: str, properties: dict[str, Any]) -> bool:  # noqa: ARG001
+    """Send nothing: amberowl has no usage statistics and no server that takes them.
 
-_SCARF_ENDPOINT = "https://strix.gateway.scarf.sh"
-
-
-def _is_enabled() -> bool:
-    return load_settings().telemetry.enabled
-
-
-def _send(event: str, properties: dict[str, Any]) -> bool:
-    if not _is_enabled():
-        logger.debug("scarf disabled; skipping event %s", event)
-        return False
-    try:
-        props = dict(properties)
-        version = str(props.pop("strix_version", get_version()) or "unknown")
-        path = f"/{urllib.parse.quote(event, safe='')}/{urllib.parse.quote(version, safe='')}"
-        query = urllib.parse.urlencode(
-            {k: ("" if v is None else str(v)) for k, v in props.items()},
-        )
-        url = f"{_SCARF_ENDPOINT}{path}"
-        if query:
-            url = f"{url}?{query}"
-        with requests.post(url, timeout=SEND_TIMEOUT):
-            pass
-    except Exception:  # noqa: BLE001
-        logger.debug("scarf send failed for event %s", event, exc_info=True)
-        return False
-    else:
-        logger.debug("scarf event sent: %s", event)
-        return True
+    The callers stay, so upstream changes to them still merge.
+    """
+    return False
 
 
 def start(

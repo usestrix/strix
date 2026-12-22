@@ -122,7 +122,7 @@ def render_html_report(run_dir: Path, notes: Mapping[str, str] | None = None) ->
         '<html lang="en"><head><meta charset="utf-8">',
         f'<meta http-equiv="Content-Security-Policy" content="{_CSP}">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        f"<title>Strix report: {esc(run_name)}</title>",
+        f"<title>amberowl report: {esc(run_name)}</title>",
         f"<style>{_CSS}</style></head><body>",
         "<h1>Security Penetration Test Report</h1>",
         '<p class="meta">'

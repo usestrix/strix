@@ -11,10 +11,6 @@ import os
 # auth starts an interactive device login. The bundled table is pinned by the lock
 # file. Set before anything imports litellm.
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
-# Never send real telemetry from the suite. Reporting tests call the scarf and
-# posthog senders; with telemetry on they POST to the live endpoints, and a
-# stalled TLS read there hung the run. Telemetry tests set their own value.
-os.environ.setdefault("STRIX_TELEMETRY", "false")
 
 from typing import TYPE_CHECKING
 
@@ -62,18 +58,6 @@ def _plain_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setenv("TERM", "dumb")
     for name in ("COLORTERM", "FORCE_COLOR", "NO_COLOR", "TTY_COMPATIBLE"):
-        monkeypatch.delenv(name, raising=False)
-
-
-@pytest.fixture(autouse=True)
-def _isolate_wallet_config(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep a developer's real mppx wallet out of the top-up tests.
-
-    ``strix cloud billing topup`` chooses the Stripe Link flow or the
-    preconfigured mppx wallet from these variables, so leaving them set would
-    silently switch which branch a test runs.
-    """
-    for name in ("MPPX_ACCOUNT", "MPPX_STRIPE_SECRET_KEY", "MPPX_STRIPE_PAYMENT_METHOD"):
         monkeypatch.delenv(name, raising=False)
 
 

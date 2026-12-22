@@ -196,7 +196,7 @@ def capture(text: str) -> str:
                 text = text.replace(value, f"[redacted {kind}: {fingerprint(value)}]")
             elif is_new:
                 notes.append(
-                    f"[strix: stored a found {kind} ({fingerprint(value)}) as "
+                    f"[amberowl: stored a found {kind} ({fingerprint(value)}) as "
                     f"{{{{secret:{name}}}}}. Use the placeholder; tools substitute the value "
                     "when they send it. Use it only against in-scope targets.]"
                 )

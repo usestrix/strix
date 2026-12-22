@@ -29,6 +29,7 @@ from strix.interface.auth_cli import (
     _finish,  # pyright: ignore[reportPrivateUsage]
     _try_start_callback_server,  # pyright: ignore[reportPrivateUsage]
 )
+from strix.interface.branding import command
 
 
 if TYPE_CHECKING:
@@ -274,7 +275,7 @@ async def sign_in_to_chatgpt(show: Callable[[str, str], None], *, opens: bool) -
     if server is None:
         raise ValueError(
             f"Port {codex.CALLBACK_PORT} is in use, so the sign-in cannot return here. "
-            "Run 'strix auth login chatgpt --manual' in a terminal instead."
+            f"Run '{command()} auth login chatgpt --manual' in a terminal instead."
         )
     try:
         show(url, "")

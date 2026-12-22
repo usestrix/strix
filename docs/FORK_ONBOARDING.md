@@ -38,6 +38,7 @@ CLI (strix/interface)          parses flags, builds the scan config
 - **Reporting**: `strix/tools/reporting/tool.py` (what agents file), `strix/report/` (what gets written)
 - **Settings and env vars**: `strix/config/settings.py`
 - **Fork version**: `strix/fork_version.py`
+- **Name shown to users** (amberowl; packages and variables keep `strix`): `strix/interface/branding.py`
 
 ## Directory Map
 
@@ -71,7 +72,7 @@ One agent action, from decision to result:
 |---------|--------|------|
 | Auth profiles and secret vault | `--auth-profile` | `strix/core/auth_profiles.py`, `strix/core/secrets_vault.py` |
 | Found secrets masked | always on | `strix/core/found_secrets.py` |
-| Telemetry off, web search without target data | `STRIX_TELEMETRY`, `STRIX_WEB_SEARCH_ALLOW_TARGET` | `strix/config/settings.py`, `strix/tools/web_search/tool.py` |
+| No usage data sent, web search without target data | `STRIX_WEB_SEARCH_ALLOW_TARGET` | `strix/telemetry/posthog.py` and `scarf.py` (send nothing), `strix/tools/web_search/tool.py` |
 | Hard scope (tools + network) | `--hard-scope`, `--scope-allow`, `--scope-passage` | `strix/core/scope_policy.py`, `strix/runtime/scope_warden.py` |
 | Coverage baseline | standard and deep scans | `strix/tools/coverage/` |
 | Multi-identity and anomaly testing | agent tools | `strix/tools/diff_replay/`, `strix/tools/probe_anomalies/` |
@@ -89,7 +90,7 @@ One agent action, from decision to result:
 
 - **Files and names**: snake_case modules; one package per tool family under `strix/tools/<family>/`, with `tools.py` as the agent-facing side and `engine.py` where the logic is large.
 - **Errors**: tools answer with refusals the agent can read rather than raising; setup problems that would weaken a guarantee stop the scan (fail closed, for example a warden that does not start).
-- **Tests**: pytest; the suite never sends real telemetry.
+- **Tests**: pytest; `tests/test_branding.py` checks that no server address is back in the code and that nothing is sent.
 - **Commits**: Conventional Commits (`feat(scope): ...`, `fix(report): ...`, `chore: ...`) with a plain-language subject.
 - **Branches and PRs**: one feature per branch and PR; upstream syncs land as merge commits so upstream stays an ancestor. Every PR bumps `FORK_VERSION` and updates README and docs for new flags and env vars. A bump that merges to `main` publishes the `fork-v<version>` release automatically ([ADR-0011](adr/0011-fork-releases-tagged-fork-v.md)).
 - **Before pushing**: ruff, mypy, bandit, pyright on changed files, targeted tests and the full suite.

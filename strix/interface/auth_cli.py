@@ -8,12 +8,10 @@ subscription.
 from __future__ import annotations
 
 import argparse
-import base64
 import logging
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlparse
 
@@ -22,6 +20,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from strix.config import codex, load_settings
+from strix.interface.branding import PANEL_TITLE, command
 
 
 if TYPE_CHECKING:
@@ -38,7 +37,10 @@ _CALLBACK_TIMEOUT_S = 300
 LOGIN_PROVIDER = "chatgpt"
 _ACCEPTED_PROVIDERS = frozenset({LOGIN_PROVIDER, codex.PROVIDER})
 
-_USAGE = "Usage:\n  strix auth login chatgpt [--manual]\n  strix auth status\n  strix auth logout"
+_USAGE = """Usage:
+  {command} auth login chatgpt [--manual]
+  {command} auth status
+  {command} auth logout"""
 
 
 def run_auth(argv: list[str]) -> int:
@@ -49,7 +51,7 @@ def run_auth(argv: list[str]) -> int:
     rest = argv[1:]
 
     if subcommand in ("-h", "--help", "help"):
-        console.print(_USAGE)
+        console.print(_USAGE.replace("{command}", command()))
         return 0
 
     handlers: dict[str, Callable[[], int]] = {
@@ -62,12 +64,12 @@ def run_auth(argv: list[str]) -> int:
         return handler()
 
     console.print(f"[red]Unknown auth command:[/] {subcommand}\n")
-    console.print(_USAGE)
+    console.print(_USAGE.replace("{command}", command()))
     return 2
 
 
 def _login(console: Console, argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="strix auth login", add_help=True)
+    parser = argparse.ArgumentParser(prog=f"{command()} auth login", add_help=True)
     parser.add_argument(
         "provider",
         nargs="?",
@@ -237,7 +239,7 @@ def _try_start_callback_server(
             holder["code"] = _first(query, "code")
             holder["state"] = _first(query, "state")
             holder["error"] = _first(query, "error_description") or _first(query, "error")
-            body = _render_callback_html().encode("utf-8")
+            body = _CALLBACK_HTML.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -262,7 +264,9 @@ def _first(query: dict[str, list[str]], key: str) -> str | None:
 def _status(console: Console) -> int:
     record = codex.read_record()
     if record is None:
-        console.print("[yellow]Not signed in.[/] Run [cyan]strix auth login chatgpt[/] to sign in.")
+        console.print(
+            f"[yellow]Not signed in.[/] Run [cyan]{command()} auth login chatgpt[/] to sign in."
+        )
         return 1
     settings = load_settings()
     console.print("[green]Signed in[/] with a ChatGPT subscription.")
@@ -292,7 +296,7 @@ def _fail(console: Console, exc: codex.CodexAuthError) -> int:
     console.print(
         Panel(
             error_text,
-            title="[bold white]STRIX",
+            title=PANEL_TITLE,
             title_align="left",
             border_style="red",
             padding=(1, 2),
@@ -314,12 +318,12 @@ def _print_success(console: Console) -> None:
     text.append(") — runs are billed to your ChatGPT plan.", style="white")
     text.append("\n\n", style="white")
     text.append("Run a scan as usual, e.g. ", style="white")
-    text.append("strix --target https://example.com", style="bold cyan")
+    text.append(f"{command()} --target https://example.com", style="bold cyan")
     console.print()
     console.print(
         Panel(
             text,
-            title="[bold white]STRIX",
+            title=PANEL_TITLE,
             title_align="left",
             border_style="#22c55e",
             padding=(1, 2),
@@ -328,32 +332,10 @@ def _print_success(console: Console) -> None:
     console.print()
 
 
-_LOGO_PATH = Path(__file__).resolve().parent.parent / "viewer" / "static" / "logo.png"
-
-
-def _logo_img_tag() -> str:
-    """Return an ``<img>`` for the Strix logo as an inline data URI, or "".
-
-    The callback page is served offline by the local OAuth server, so the logo
-    is embedded rather than linked. Missing/unreadable file degrades to just the
-    "Strix" wordmark.
-    """
-    try:
-        data = _LOGO_PATH.read_bytes()
-    except OSError:
-        return ""
-    encoded = base64.b64encode(data).decode("ascii")
-    return f'<img class="logo" src="data:image/png;base64,{encoded}" alt="" />'
-
-
-def _render_callback_html() -> str:
-    return _CALLBACK_HTML.replace("<!--LOGO-->", _logo_img_tag())
-
-
 _CALLBACK_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Strix — signed in</title>
+<title>amberowl: signed in</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -365,16 +347,6 @@ _CALLBACK_HTML = """<!doctype html>
     background: #000; color: #ededed;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
   }
-  .topbar {
-    position: absolute; top: 20px; left: 22px;
-    display: flex; align-items: center; gap: 6px; text-decoration: none;
-  }
-  .topbar .logo { width: 40px; height: 40px; display: block; }
-  .topbar span {
-    font-size: 1.1rem; font-weight: 600; letter-spacing: -.01em; color: #fff;
-    transition: color .15s ease;
-  }
-  .topbar:hover span { color: #c9c9c9; }
   .brand {
     font-size: 2.1rem; font-weight: 700; letter-spacing: -.02em; color: #fff;
     text-align: center; margin: 0 0 10px;
@@ -394,39 +366,14 @@ _CALLBACK_HTML = """<!doctype html>
     background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .14);
   }
   .msg { margin: 0 auto; max-width: 34ch; color: #b5b5b5; line-height: 1.6; font-size: .98rem; }
-  .rule { height: 1px; background: rgba(255, 255, 255, .07); margin: 26px 0 0; }
-  .tagline { margin: 22px 0 0; color: #7c7c7c; font-size: .9rem; line-height: 1.55; }
-  .tagline b { color: #ededed; font-weight: 500; }
-  .links {
-    margin-top: 18px; display: flex; gap: 8px; justify-content: center;
-    align-items: center; flex-wrap: wrap; font-size: .84rem;
-  }
-  .links a { color: #a3a3a3; text-decoration: none; transition: color .15s ease; }
-  .links a:hover { color: #fff; }
-  .links .dot { color: #3a3a3a; }
   .close { margin: 24px 0 0; color: #5a5a5a; font-size: .78rem; text-align: center; }
 </style></head>
 <body>
-  <a class="topbar" href="https://strix.ai" target="_blank" rel="noopener"
-     aria-label="Strix — strix.ai">
-    <!--LOGO-->
-    <span>Strix</span>
-  </a>
-  <div class="brand">Strix</div>
+  <div class="brand">amberowl</div>
   <h1>Sign-in received</h1>
   <main class="card">
     <div class="badge">✓</div>
     <p class="msg">You can close this tab and go back to where you started the sign-in.</p>
-    <div class="rule"></div>
-    <p class="tagline">Autonomous AI hackers that <b>find and fix</b> your app's
-      vulnerabilities.</p>
-    <nav class="links">
-      <a href="https://strix.ai" target="_blank" rel="noopener">strix.ai</a>
-      <span class="dot">·</span>
-      <a href="https://docs.strix.ai" target="_blank" rel="noopener">docs</a>
-      <span class="dot">·</span>
-      <a href="https://discord.gg/strix-ai" target="_blank" rel="noopener">community</a>
-    </nav>
   </main>
   <p class="close">You can close this tab.</p>
 </body></html>"""

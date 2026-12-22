@@ -75,7 +75,7 @@ def test_the_viewer_reaches_both_folders_and_nothing_else(tmp_path: Path) -> Non
     new = _run(tmp_path, "amberowl_runs", "new")
     _run(tmp_path, "elsewhere", "other")
     base = new.parent
-    assert build_runs_payload(base, verified=True)["count"] == 2
+    assert build_runs_payload(base)["count"] == 2
     assert resolve_run_dir(base, "old", new) == old.resolve()
     for outside in ("../elsewhere/other", "..", "other"):
         assert resolve_run_dir(base, outside, new) is None

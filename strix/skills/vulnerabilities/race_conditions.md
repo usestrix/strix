@@ -55,7 +55,7 @@ Concurrency bugs enable duplicate state changes, quota bypass, financial abuse, 
 - Last-byte synchronization: hold requests open and release final byte simultaneously
 - Connection warming: pre-establish sessions, cookies, and TLS to remove jitter
 
-### The Strix race helper
+### The race helper
 
 `/workspace/.strix/race/race.py` does the synchronization for you. It warms the
 connection, holds every copy back by its final frame or byte, and releases them

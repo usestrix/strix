@@ -1,17 +1,10 @@
-import logging
 from typing import TYPE_CHECKING, Any
 
-import requests
-
-from strix.config import load_settings
 from strix.skills import get_loaded_skill_names
 from strix.telemetry._common import (
-    SEND_TIMEOUT,
-    SESSION_ID,
     base_props,
     exception_props,
     get_scan_phase,
-    get_version,
     is_first_run,
 )
 
@@ -20,40 +13,12 @@ if TYPE_CHECKING:
     from strix.report.state import ReportState
 
 
-logger = logging.getLogger(__name__)
+def _send(event: str, properties: dict[str, Any]) -> bool:  # noqa: ARG001
+    """Send nothing: amberowl has no usage statistics and no server that takes them.
 
-_POSTHOG_PUBLIC_API_KEY = "phc_7rO3XRuNT5sgSKAl6HDIrWdSGh1COzxw0vxVIAR6vVZ"
-_POSTHOG_HOST = "https://us.i.posthog.com"
-
-
-def _is_enabled() -> bool:
-    return load_settings().telemetry.enabled
-
-
-def _send(event: str, properties: dict[str, Any]) -> bool:
-    if not _is_enabled():
-        logger.debug("posthog disabled; skipping event %s", event)
-        return False
-    try:
-        payload = {
-            "api_key": _POSTHOG_PUBLIC_API_KEY,
-            "event": event,
-            "distinct_id": SESSION_ID,
-            "properties": {
-                **properties,
-                "$lib": "strix-cli",
-                "$lib_version": get_version(),
-                "$process_person_profile": False,
-            },
-        }
-        with requests.post(f"{_POSTHOG_HOST}/capture/", json=payload, timeout=SEND_TIMEOUT):
-            pass
-    except Exception:  # noqa: BLE001
-        logger.debug("posthog send failed for event %s", event, exc_info=True)
-        return False
-    else:
-        logger.debug("posthog event sent: %s", event)
-        return True
+    The callers stay, so upstream changes to them still merge.
+    """
+    return False
 
 
 def start(
@@ -145,37 +110,6 @@ def viewer_opened(source: str, live: bool) -> None:
             "live": live,
         },
     )
-
-
-def viewer_cta_clicked(cta: str, surface: str | None = None) -> None:
-    props = {
-        **base_props(),
-        "cta": cta[:64],
-    }
-    if surface:
-        props["surface"] = surface[:64]
-    _send("viewer_cta_clicked", props)
-
-
-_VIEWER_EMAIL_STEPS = frozenset(
-    {"email_submitted", "email_verified", "report_sent", "work_email_required"}
-)
-
-
-def viewer_email_event(step: str, purpose: str | None = None) -> None:
-    if step not in _VIEWER_EMAIL_STEPS:
-        return
-    _send(
-        f"viewer_{step}",
-        {
-            **base_props(),
-            **({"purpose": purpose} if purpose else {}),
-        },
-    )
-
-
-def viewer_feedback_submitted() -> None:
-    _send("viewer_feedback_submitted", {**base_props()})
 
 
 def viewer_agent_steered() -> None:

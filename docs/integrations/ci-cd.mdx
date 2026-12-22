@@ -10,13 +10,13 @@ Strix runs in headless mode for automated pipelines.
 Use the `-n` or `--non-interactive` flag:
 
 ```bash
-strix -n --target ./app --scan-mode quick
+amberowl -n --target ./app --scan-mode quick
 ```
 
 For pull-request style CI runs, Strix automatically scopes quick scans to changed files. You can force this behavior and set a base ref explicitly:
 
 ```bash
-strix -n --target ./app --scan-mode quick --scope-mode diff --diff-base origin/main
+amberowl -n --target ./app --scan-mode quick --scope-mode diff --diff-base origin/main
 ```
 
 ## Exit Codes
@@ -30,7 +30,7 @@ strix -n --target ./app --scan-mode quick --scope-mode diff --diff-base origin/m
 To fail only on serious findings, pass `--fail-on` with a minimum severity. Lower findings are still reported but exit `0`, so a passing job does not mean the report is empty.:
 
 ```bash
-strix -n --target ./app --scan-mode quick --fail-on high
+amberowl -n --target ./app --scan-mode quick --fail-on high
 ```
 
 ## Local Docker Targets
@@ -41,7 +41,7 @@ To scan a web app that runs in a local Docker container, put the sandbox on the 
 docker network create strix-lab
 docker network connect --alias myapp.local strix-lab <target-container>
 export STRIX_DOCKER_SANDBOX_NETWORK=strix-lab
-strix -n -t http://myapp.local:8000 --scan-mode quick
+amberowl -n -t http://myapp.local:8000 --scan-mode quick
 ```
 
 Use the port that the app listens on inside its container, not the published port.
@@ -49,7 +49,7 @@ Use the port that the app listens on inside its container, not the published por
 If the app does not need a specific hostname, you can scan the published port instead. Strix rewrites `localhost` and `127.0.0.1` targets to the Docker host:
 
 ```bash
-strix -n -t http://localhost:8080 --scan-mode quick
+amberowl -n -t http://localhost:8080 --scan-mode quick
 ```
 
 ### Black-Box Scan in GitHub Actions
@@ -67,14 +67,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Start the app
         run: docker compose up -d --wait
-      - name: Install Strix
-        run: curl -sSL https://strix.ai/install | bash
-      - name: Run Strix
+      - name: Install amberowl
+        run: pipx install "git+https://github.com/jakobkretz/amberowl.git"
+      - name: Run amberowl
         env:
           STRIX_LLM: ${{ secrets.STRIX_LLM }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           STRIX_DOCKER_SANDBOX_NETWORK: strix-lab
-        run: strix -n -t http://myapp.local:8000 --scan-mode quick --fail-on high
+        run: amberowl -n -t http://myapp.local:8000 --scan-mode quick --fail-on high
 ```
 
 The `docker-compose.yml` file gives the network a fixed name and the app a hostname alias:
@@ -104,8 +104,8 @@ security-scan:
     STRIX_LLM: $STRIX_LLM
     LLM_API_KEY: $LLM_API_KEY
   script:
-    - curl -sSL https://strix.ai/install | bash
-    - strix -n -t ./ --scan-mode quick
+    - pipx install "git+https://github.com/jakobkretz/amberowl.git"
+    - amberowl -n -t ./ --scan-mode quick
 ```
 
 ## Jenkins
@@ -120,8 +120,8 @@ pipeline {
     stages {
         stage('Security Scan') {
             steps {
-                sh 'curl -sSL https://strix.ai/install | bash'
-                sh 'strix -n -t ./ --scan-mode quick'
+                sh 'pipx install "git+https://github.com/jakobkretz/amberowl.git"'
+                sh 'amberowl -n -t ./ --scan-mode quick'
             }
         }
     }
@@ -140,11 +140,11 @@ jobs:
       - checkout
       - setup_remote_docker
       - run:
-          name: Install Strix
-          command: curl -sSL https://strix.ai/install | bash
+          name: Install amberowl
+          command: pipx install "git+https://github.com/jakobkretz/amberowl.git"
       - run:
           name: Run Scan
-          command: strix -n -t ./ --scan-mode quick
+          command: amberowl -n -t ./ --scan-mode quick
 ```
 
 <Note>

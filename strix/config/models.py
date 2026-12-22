@@ -1070,8 +1070,8 @@ def _openrouter_error_type(error: object) -> object:
 
 
 APP_ATTRIBUTION_HEADERS = {
-    "HTTP-Referer": "https://strix.ai",
-    "X-Title": "Strix",
+    "HTTP-Referer": "https://github.com/jakobkretz/amberowl",
+    "X-Title": "amberowl",
 }
 
 OPENROUTER_ATTRIBUTION_HEADERS = {

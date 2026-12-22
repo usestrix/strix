@@ -96,8 +96,8 @@ def test_the_same_secret_keeps_its_name_and_is_announced_once(vault: SecretVault
     first = capture(f"token {_GITHUB}")
     second = capture(f"again {_GITHUB}")
 
-    assert "[strix: stored a found github_token" in first
-    assert "[strix:" not in second
+    assert "[amberowl: stored a found github_token" in first
+    assert "[amberowl:" not in second
     assert vault.names() == [_name("github_token", _GITHUB)]
 
 

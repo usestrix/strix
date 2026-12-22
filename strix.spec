@@ -152,7 +152,6 @@ hiddenimports = [
     'strix.report.state',
     'strix.report.writer',
     'strix.interface.viewer',
-    'strix.interface.viewer.auth',
     'strix.interface.viewer.cli',
     'strix.interface.viewer.report_pdf',
     'strix.interface.viewer.server',

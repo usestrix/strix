@@ -24,7 +24,7 @@ from strix.tools.coverage.tools import record_coverage_entry
 
 logger = logging.getLogger(__name__)
 
-BASELINE_AGENT_NAME = "Strix baseline"
+BASELINE_AGENT_NAME = "amberowl baseline"
 
 # Quick scans stay focused on high-impact issues; the baseline is for full scans.
 _SEEDED_SCAN_MODES = frozenset({"standard", "deep"})

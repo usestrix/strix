@@ -7,7 +7,7 @@
       "file": "strix/fork_version.py",
       "pattern": "FORK_VERSION = ",
       "title": "Fork version",
-      "description": "The fork carries its own SemVer next to the upstream version, shown by `strix --version`. Every fork PR bumps it, so a user can tell which fork features an install has."
+      "description": "The fork carries its own SemVer next to the upstream version, shown by `amberowl --version`. Every fork PR bumps it, so a user can tell which fork features an install has."
     },
     {
       "file": "strix/core/secrets_vault.py",
@@ -28,10 +28,10 @@
       "description": "Private keys, cloud tokens and database passwords that turn up in tool output are vaulted as `{{secret:found.<kind>.<fingerprint>}}` immediately. Reports show only their kind and a fingerprint. Signed JWTs and `*_TOKEN=` / `*_PASSWORD=` assignments are redacted in reports; session tokens the target issues during testing are not vaulted."
     },
     {
-      "file": "strix/config/settings.py",
-      "pattern": "alias=\"STRIX_TELEMETRY\"",
-      "title": "Telemetry off by default",
-      "description": "Usage telemetry is off unless `STRIX_TELEMETRY=1`. Together with the `web_search` guard (next step) this keeps engagement data away from third parties."
+      "file": "strix/telemetry/posthog.py",
+      "pattern": "def _send",
+      "title": "No usage data is sent",
+      "description": "amberowl sends no usage data. `_send` in `posthog.py` and `scarf.py` returns without sending anything; the callers stay so that upstream changes still merge. Together with the `web_search` guard (next step) this keeps engagement data away from third parties."
     },
     {
       "file": "strix/tools/web_search/tool.py",

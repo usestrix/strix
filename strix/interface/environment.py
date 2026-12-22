@@ -11,6 +11,7 @@ from rich.text import Text
 
 from strix.config import IntegrationSettings, codex, load_settings
 from strix.core.ablation import UnknownDisabledToolError, disabled_tools
+from strix.interface.branding import PANEL_TITLE, command
 from strix.interface.utils import (
     check_docker_connection,
     image_exists,
@@ -55,7 +56,7 @@ def validate_environment(*, needs_model: bool = True) -> None:
         if not codex.is_authenticated():
             console.print(
                 f"[red]STRIX_LLM={settings.llm.model} uses your ChatGPT subscription, "
-                "but you're not signed in.[/] Run [cyan]strix auth login chatgpt[/] first."
+                f"but you're not signed in.[/] Run [cyan]{command()} auth login chatgpt[/] first."
             )
             report_error("subscription_not_signed_in")
             sys.exit(1)
@@ -157,7 +158,7 @@ def validate_environment(*, needs_model: bool = True) -> None:
 
         panel = Panel(
             error_text,
-            title="[bold white]STRIX",
+            title=PANEL_TITLE,
             title_align="left",
             border_style="red",
             padding=(1, 2),
@@ -189,7 +190,7 @@ def check_docker_installed() -> None:
 
         panel = Panel(
             error_text,
-            title="[bold white]STRIX",
+            title=PANEL_TITLE,
             title_align="left",
             border_style="red",
             padding=(1, 2),
@@ -258,7 +259,7 @@ def pull_docker_image() -> None:
 
             panel = Panel(
                 error_text,
-                title="[bold white]STRIX",
+                title=PANEL_TITLE,
                 title_align="left",
                 border_style="red",
                 padding=(1, 2),

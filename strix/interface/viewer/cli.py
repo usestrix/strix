@@ -17,6 +17,7 @@ from strix.core.paths import (
     runs_base_dir,
     stored_run_dirs,
 )
+from strix.interface.branding import command
 from strix.interface.viewer.server import authorized_url, bundle_is_built, serve
 from strix.interface.viewer.transcript import read_run_summary
 
@@ -31,8 +32,8 @@ logger = logging.getLogger(__name__)
 
 def run_view(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(
-        prog="strix view",
-        description="Open a local web view of a Strix run (live or finished).",
+        prog=f"{command()} view",
+        description="Open a local web view of a scan run (live or finished).",
     )
     parser.add_argument(
         "run",

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import sys
 from dataclasses import dataclass
-from pathlib import Path
+
+from strix.interface.branding import command
 
 
 @dataclass(frozen=True)
@@ -24,7 +24,7 @@ def _port(value: str) -> int:
 
 def parse_gui_options(argv: list[str]) -> GuiOptions:
     parser = argparse.ArgumentParser(
-        prog=f"{Path(sys.argv[0]).name} gui",
+        prog=f"{command()} gui",
         usage="%(prog)s [-t TARGET] [--port PORT] [--no-open] [scan flags]",
         description="Run a scan and follow it in a local web GUI (preview). "
         "Without a target, the page asks for everything first.",

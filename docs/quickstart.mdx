@@ -1,6 +1,6 @@
 ---
 title: "Quick Start"
-description: "Install Strix and run your first security scan"
+description: "Install amberowl and run your first security scan"
 ---
 
 ## Prerequisites
@@ -10,18 +10,9 @@ description: "Install Strix and run your first security scan"
 
 ## Installation
 
-<Tabs>
-  <Tab title="curl">
-    ```bash
-    curl -sSL https://strix.ai/install | bash
-    ```
-  </Tab>
-  <Tab title="pipx">
-    ```bash
-    pipx install strix-agent
-    ```
-  </Tab>
-</Tabs>
+```bash
+pipx install "git+https://github.com/jakobkretz/amberowl.git"
+```
 
 ## Configuration
 
@@ -46,7 +37,7 @@ For best results, use `zai/glm-5.3`, `deepseek/deepseek-v4.1-flash-1017`, `anthr
 ## Run Your First Scan
 
 ```bash
-strix --target ./your-app
+amberowl --target ./your-app
 ```
 
 <Note>
@@ -59,19 +50,19 @@ Strix accepts multiple target types:
 
 ```bash
 # Local codebase
-strix --target ./app-directory
+amberowl --target ./app-directory
 
 # GitHub repository
-strix --target https://github.com/org/repo
+amberowl --target https://github.com/org/repo
 
 # Live web application
-strix --target https://your-app.com
+amberowl --target https://your-app.com
 
 # Multiple targets (white-box testing)
-strix -t https://github.com/org/repo -t https://your-app.com
+amberowl -t https://github.com/org/repo -t https://your-app.com
 
 # Targets from a file, one target per non-empty, non-comment line
-strix --target-list ./targets.txt
+amberowl --target-list ./targets.txt
 ```
 
 ## Next Steps

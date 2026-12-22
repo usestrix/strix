@@ -244,7 +244,7 @@ def mutations(point: Point, families: set[Family] | None = None) -> list[Mutatio
     out: list[Mutation] = [
         Mutation("syntax", "quote", f"{text}'"),
         Mutation("template", "template_curly", TEMPLATE_PROBES[0]),
-        Mutation("type", "type_flip", "strix" if numeric else 0),
+        Mutation("type", "type_flip", "text" if numeric else 0),
     ]
     if point.location in {"query", "form"}:
         out.append(Mutation("structure", "duplicate", DUPLICATE_MARKER, duplicate=True))
@@ -263,7 +263,7 @@ def mutations(point: Point, families: set[Family] | None = None) -> list[Mutatio
     if point.location == "json":
         out += [
             Mutation("type", "array", [value]),
-            Mutation("type", "object", {"strix": value}),
+            Mutation("type", "object", {"value": value}),
             Mutation("type", "null", None),
             Mutation("type", "bool", value=True),
         ]

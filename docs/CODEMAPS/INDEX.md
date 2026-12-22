@@ -13,7 +13,7 @@ Module maps for amberowl's Python code (a fork of Strix). Each page lists purpos
 | [tools.md](tools.md) | `strix/tools` | Agent-facing tool families, output bounding, MCP client |
 | [runtime.md](runtime.md) | `strix/runtime`, `containers/` | Docker sandbox, Caido bootstrap, scope warden, sandbox image and in-container scripts |
 | [report.md](report.md) | `strix/report` | Report state, writers, HTML/SARIF/DOCX, CVSS 4.0, OWASP/CWE, dedupe, attack chains, usage ledger |
-| [interface.md](interface.md) | `strix/interface` (Python) | CLI, scan setup, TUI launcher and backend, `report`, `view`, `cloud`, `login`/`auth`, completions |
+| [interface.md](interface.md) | `strix/interface` (Python) | CLI, scan setup, TUI launcher and backend, `report`, `view`, `auth`, completions, the name shown (`branding.py`) |
 
 Not covered by a codemap yet: `strix/llm` (provider calls, compaction, context budget), `strix/config` (settings and models; see `strix/config/settings.py`), `strix/telemetry`, `strix/skills` (knowledge packs), `strix/utils`, and `benchmarks/`.
 
@@ -41,7 +41,7 @@ Details: [agents.md](agents.md) for the factory wrappers, [runtime.md](runtime.m
 | Action approval | `STRIX_ACTION_APPROVALS` | [core.md](core.md) |
 | CVSS 4.0, OWASP/CWE mapping, dedupe, attack chains | `--cvss-version`, default | [report.md](report.md) |
 | Report formats and language | `strix report --format`, `--report-language` | [report.md](report.md), [interface.md](interface.md) |
-| Managed platform | `strix cloud ...` | [interface.md](interface.md) |
+| Names and no server connection | `amberowl --version`, no usage data | [interface.md](interface.md), [../adr/0020-no-strix-name-and-no-strix-servers.md](../adr/0020-no-strix-name-and-no-strix-servers.md) |
 | Web search without target data | `STRIX_WEB_SEARCH_ALLOW_TARGET` | [tools.md](tools.md) |
 | Fork sandbox image and resource limits | `STRIX_SANDBOX_*`, `STRIX_IMAGE` | [runtime.md](runtime.md) |
 | Lean per-scan prompts | automatic | [agents.md](agents.md) |
