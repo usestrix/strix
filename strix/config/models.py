@@ -10,7 +10,7 @@ import logging
 import os
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlparse
 
@@ -903,6 +903,14 @@ def resolve_effort_models(main_model: str, settings: Settings) -> list[str]:
     so one that those cannot serve is refused.
     """
     names = settings.llm.effort_models
+    check_same_provider(names, main_model, settings, setting="STRIX_EFFORT_LLMS")
+    return names
+
+
+def check_same_provider(
+    names: Sequence[str], main_model: str, settings: Settings, *, setting: str
+) -> None:
+    """Refuse a model that the main model's key and base URL cannot serve."""
     for name in names:
         route = _credentials_route(name)
         shares_address = bool(settings.llm.api_base) and route not in _AWS_ROUTES
@@ -911,11 +919,10 @@ def resolve_effort_models(main_model: str, settings: Settings) -> list[str]:
             shares_address or route == _credentials_route(main_model)
         ):
             raise ValueError(
-                f"STRIX_EFFORT_LLMS={name} is on a different provider than "
+                f"{setting}={name} is on a different provider than "
                 f"STRIX_LLM={main_model}. It uses the main model's key and endpoint, "
                 "so both must be on the same provider."
             )
-    return names
 
 
 def provider_for_model(model_name: str, settings: Settings) -> StrixProvider:
