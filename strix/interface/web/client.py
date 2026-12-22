@@ -123,7 +123,7 @@ class TabController:
         if self._setup is not None and command in SETUP_COMMANDS:
             return await self._setup.handle(command, payload)
         if command in SIGN_IN_COMMANDS:
-            return await self._sign_in.handle(command)
+            return await self._sign_in.handle(command, payload)
         if command == "review.save":
             return self._review.save(payload)
         if command == EXPORT_COMMAND:

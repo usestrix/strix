@@ -91,7 +91,7 @@ def _lines(payload: dict[str, Any], name: str) -> list[str]:
     return list(dict.fromkeys(value for value in cleaned if value))
 
 
-def _flag(payload: dict[str, Any], name: str) -> bool:
+def flag(payload: dict[str, Any], name: str) -> bool:
     value = payload.get(name, False)
     if not isinstance(value, bool):
         raise TypeError(f"{name} must be a boolean")
@@ -296,7 +296,12 @@ class ScanSetup:
             profile = _text(payload, "aws_profile", 128)
             if not profile:
                 raise ValueError("Choose an AWS profile first")
-            step = sign_in_to_aws(profile, self._show_sign_in, opens=self._opens_browser)
+            step = sign_in_to_aws(
+                profile,
+                self._show_sign_in,
+                opens=self._opens_browser,
+                device_code=flag(payload, "device_code"),
+            )
         else:
             raise ValueError("Unknown sign-in")
         self._begin("signing_in", self._complete_sign_in(step, service))
@@ -326,7 +331,7 @@ class ScanSetup:
         if scan_mode not in SCAN_MODES:
             raise ValueError(f"scan_mode must be one of: {', '.join(SCAN_MODES)}")
         budget = _budget(payload)
-        hard_scope = _flag(payload, "hard_scope")
+        hard_scope = flag(payload, "hard_scope")
         scope = {
             name: _lines(payload, name) if hard_scope else []
             for name in ("scope_allow", "scope_passage")

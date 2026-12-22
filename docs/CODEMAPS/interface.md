@@ -64,8 +64,8 @@ strix (console script) -> interface/main.py: main
 | `tools/lead_changes.py` (outside `interface/`) | One number that changes whenever a stored lead or coverage row may have changed; the GUI compares it instead of all entries | `leads_changed`, `leads_version` |
 | `web/export.py` | Builds an HTML, PDF or Word report in memory on request (notes only when asked), keeps the latest one for five minutes behind a random ticket | `ReportExport`, `build`, `find`, `KEEP_SECONDS` |
 | `web/setup.py` | Start page for `strix gui` without a target: defaults, model test, sign-in (`setup.sign_in`), targets, scope, brief, launch; one step at a time | `ScanSetup`, `SETUP_COMMANDS`, `_wanted_connection`, `_begin_sign_in`, `_launch` |
-| `web/signin.py` | Sign-ins of the start page: AWS SSO device sign-in for a profile in `~/.aws/config` (tokens into `~/.aws/sso/cache`) and the ChatGPT sign-in on port 1455 | `sign_in_to_aws`, `sign_in_to_chatgpt`, `sso_config` |
-| `web/sign_in_again.py` | Sign-in pause during a scan: when the model's AWS SSO or ChatGPT sign-in is lost, one renewal at a time for any tab, then the paused agents repeat their call; takes nothing from the page | `SignInAgain`, `SIGN_IN_COMMANDS` |
+| `web/signin.py` | Sign-ins of the start page: AWS SSO for a profile in `~/.aws/config` (authorization code with PKCE and a `127.0.0.1` return address when the browser opens here, device code otherwise; tokens into `~/.aws/sso/cache`) and the ChatGPT sign-in on port 1455 | `sign_in_to_aws`, `_browser_sign_in`, `sign_in_to_chatgpt`, `sso_config` |
+| `web/sign_in_again.py` | Sign-in pause during a scan: when the model's AWS SSO or ChatGPT sign-in is lost, one renewal at a time for any tab (same AWS flow as the start page), then the paused agents repeat their call; takes nothing from the page | `SignInAgain`, `SIGN_IN_COMMANDS` |
 | `web/connection.py` | Model connection as environment values; key reuse per provider and address; side-model check; take-over of the environment at start | `Connection`, `connection_env`, `with_known_key`, `side_model_problem`, `adopt` |
 | `web/model_check.py` | Runs the model test and the Bedrock model list in a child process, keeps the next process ready, and prints the result as JSON | `ModelChecker`, `warm`, `ask`, `bedrock_models`, `main` |
 | `web/bedrock_models.py` | Bedrock models of a profile and region for the start page's list: text models and cross-region inference profiles, with whether tool use is known; two AWS calls, no model cost | `list_bedrock_models`, `_usable_models` |
@@ -78,7 +78,7 @@ strix (console script) -> interface/main.py: main
 | `cloud/source_scan.py`, `source_upload.py` | Local source snapshot, digest approval, upload | `prepare_scan_source`, `prepare_source`, `SourceBundle` |
 | `cloud/workspaces.py`, `session.py`, `billing.py`, `payment_proxy.py` | Workspace switch, session scopes, top-up, payment bridge | `run_workspace_use`, `run_session`, `run_topup`, `WalletUpstreamResponse` |
 | `platform_cli.py`, `platform_identity.py` | `strix cloud login` device flow, stored record and local device identity | `run_login`, `read_record`, `save_record`, `read_or_create_identity` |
-| `auth_cli.py` | `strix auth` OAuth-style login (default subcommand `login`) | `run_auth` |
+| `auth_cli.py` | `strix auth` OAuth-style login (default subcommand `login`); its local redirect server also receives the AWS browser sign-in of the web GUI | `run_auth`, `_try_start_callback_server` |
 | `completions.py` | Shell completion for bash, zsh and fish | `run_completions`, `completion_candidates` |
 | `update_check.py` | Update notice and install-method-aware upgrade command | `get_upgrade_command`, `is_binary_install`, `get_install_method` |
 | `resume_picker.py` | Interactive run picker for `--resume` | `filter_runs`, `relative_time`, `translate_key` |

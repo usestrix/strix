@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import socket
+import threading
+import urllib.error
 import urllib.request
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from botocore.session import Session
-from botocore.stub import Stubber
+from botocore.stub import ANY, Stubber
 from botocore.tokens import SSOTokenProvider
 from botocore.utils import JSONFileCache, SSOTokenLoader
 
@@ -114,6 +119,163 @@ async def test_boto_can_use_the_saved_token(
     assert provider.load_token().get_frozen_token().token == "at"  # noqa: S105
     (saved,) = folder.iterdir()
     assert saved.stat().st_mode & 0o077 == 0
+
+
+class _Browser:
+    """Stands in for the browser: it answers the redirect address of the opened page."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *answers: dict[str, str]) -> None:
+        self.answers = answers
+        self.query: dict[str, str] = {}
+        self.address = ""
+        self.statuses: list[int] = []
+        self.opened = threading.Event()
+        self.token_request: dict[str, Any] = {}
+        client: Any = signin._oidc_client("pentest", "eu-west-1")
+        client.meta.events.register(
+            "before-parameter-build.sso-oidc.CreateToken",
+            lambda params, **_kwargs: self.token_request.update(params),
+        )
+        self.stub = Stubber(client)
+        self.stub.activate()
+        expires = int((datetime.now(UTC) + timedelta(days=90)).timestamp())
+        self.stub.add_response(
+            "register_client",
+            {"clientId": "id", "clientSecret": "cs", "clientSecretExpiresAt": expires},
+            {
+                "clientName": "amberowl",
+                "clientType": "public",
+                "grantTypes": ["authorization_code", "refresh_token"],
+                "redirectUris": ["http://127.0.0.1/oauth/callback"],
+                "issuerUrl": START_URL,
+                "scopes": ["sso:account:access"],
+            },
+        )
+        monkeypatch.setattr(signin, "_oidc_client", lambda _profile, _region: client)
+        monkeypatch.setattr(signin.webbrowser, "open", self._open)
+
+    def _open(self, url: str) -> None:
+        self.address = url
+        self.query = {key: value for key, (value,) in parse_qs(urlsplit(url).query).items()}
+        for answer in self.answers:
+            query = urlencode({"state": self.query["state"], **answer})
+            try:
+                with urllib.request.urlopen(f"{self.query['redirect_uri']}?{query}") as page:  # noqa: S310
+                    self.statuses.append(page.status)
+            except urllib.error.HTTPError as exc:
+                self.statuses.append(exc.code)
+        self.opened.set()
+
+    def grant(self) -> None:
+        self.stub.add_response(
+            "create_token",
+            {"accessToken": "at", "refreshToken": "rt", "expiresIn": 28800},
+            {
+                "clientId": "id",
+                "clientSecret": "cs",
+                "grantType": "authorization_code",
+                "code": "own",
+                "codeVerifier": ANY,
+                "redirectUri": ANY,
+            },
+        )
+
+
+async def test_a_browser_on_this_machine_signs_in_with_pkce(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Neither a foreign answer nor an empty one may end the wait.
+    browser = _Browser(
+        monkeypatch,
+        {"code": "foreign", "state": "forged"},
+        {"error": "call-this-number", "state": "forged"},
+        {},
+        {"code": "own"},
+    )
+    browser.grant()
+    shown: list[tuple[str, str]] = []
+    await signin.sign_in_to_aws("pentest", lambda *place: shown.append(place), opens=True)
+    browser.stub.assert_no_pending_responses()
+    assert await asyncio.to_thread(browser.opened.wait, 5)
+    assert browser.statuses == [400, 400, 400, 200]
+    assert shown == [(browser.address, "")]
+
+    place = urlsplit(browser.address)
+    assert (place.scheme, place.netloc) == ("https", "oidc.eu-west-1.amazonaws.com")
+    assert place.path == "/authorize"
+    assert browser.query["scopes"] == "sso:account:access"
+    assert browser.query["code_challenge_method"] == "S256"
+    verifier = browser.token_request["codeVerifier"]
+    digest = hashlib.sha256(verifier.encode()).digest()
+    assert browser.query["code_challenge"] == base64.urlsafe_b64encode(digest).decode().rstrip("=")
+    assert verifier not in browser.address
+    assert browser.token_request["redirectUri"] == browser.query["redirect_uri"]
+
+    folder = tmp_path / ".aws" / "sso" / "cache"
+    provider: Any = SSOTokenProvider(
+        Session(profile="pentest"), cache=JSONFileCache(str(folder)), profile_name="pentest"
+    )
+    assert provider.load_token().get_frozen_token().token == "at"  # noqa: S105
+
+
+async def test_a_refused_browser_sign_in_never_falls_back_to_a_code(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    browser = _Browser(monkeypatch, {"error": "access_denied", "error_description": "not allowed"})
+    # A device code request would fail here: the stub has no answer for it.
+    with pytest.raises(ValueError, match="refused the sign-in: not allowed"):
+        await signin.sign_in_to_aws("pentest", lambda _url, _code: None, opens=True)
+    browser.stub.assert_no_pending_responses()
+    assert not (tmp_path / ".aws").exists()
+
+
+@pytest.mark.parametrize("step", ["register_client", "create_token"])
+async def test_aws_refusing_a_step_never_falls_back_to_a_code(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, step: str
+) -> None:
+    browser = _Browser(monkeypatch, {"code": "own"})
+    if step == "register_client":
+        browser.stub._queue.clear()  # type: ignore[attr-defined]
+    browser.stub.add_client_error(step, "InvalidGrantException", "not here")
+    with pytest.raises(ValueError, match="AWS refused the sign-in: not here"):
+        await signin.sign_in_to_aws("pentest", lambda _url, _code: None, opens=True)
+    browser.stub.assert_no_pending_responses()
+    assert not (tmp_path / ".aws").exists()
+
+
+async def test_ending_a_browser_sign_in_closes_its_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    browser = _Browser(monkeypatch)
+    task = asyncio.create_task(
+        signin.sign_in_to_aws("pentest", lambda _url, _code: None, opens=True)
+    )
+    assert await asyncio.to_thread(browser.opened.wait, 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    port = urlsplit(browser.query["redirect_uri"]).port
+    with pytest.raises(OSError, match="refused"):
+        socket.create_connection(("127.0.0.1", port), 2)
+
+
+async def test_an_unfinished_browser_sign_in_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    _Browser(monkeypatch)
+    monkeypatch.setattr(signin, "_AWS_TIMEOUT", 0.1)
+    with pytest.raises(ValueError, match="not finished in time"):
+        await signin.sign_in_to_aws("pentest", lambda _url, _code: None, opens=True)
+
+
+@pytest.mark.parametrize(("profile", "device_code"), [("legacy", False), ("pentest", True)])
+async def test_a_device_code_is_used_when_asked_for_or_without_a_session(
+    monkeypatch: pytest.MonkeyPatch, profile: str, device_code: bool
+) -> None:
+    aws = _Aws(monkeypatch)
+    aws.grant()
+    monkeypatch.setattr(signin, "open_in_browser", lambda _url: None)
+    shown: list[tuple[str, str]] = []
+    await signin.sign_in_to_aws(
+        profile, lambda *place: shown.append(place), opens=True, device_code=device_code
+    )
+    assert shown[0][1] == "ABCD-EFGH"
 
 
 async def test_a_profile_without_a_session_is_saved_under_its_start_url(
@@ -225,8 +387,8 @@ async def test_the_page_shows_a_sign_in_and_can_cancel_it(
 ) -> None:
     release = asyncio.Event()
 
-    async def fake(profile: str, show: Any, *, opens: bool) -> None:
-        assert (profile, opens) == ("pentest", False)
+    async def fake(profile: str, show: Any, *, opens: bool, device_code: bool) -> None:
+        assert (profile, opens, device_code) == ("pentest", False, True)
         show("https://device.sso.example/", "ABCD")
         await release.wait()
 
@@ -239,7 +401,8 @@ async def test_the_page_shows_a_sign_in_and_can_cancel_it(
 
     assert not (await _command(tab, "setup.sign_in", {"service": "aws"}))["ok"]
     assert not (await _command(tab, "setup.sign_in", {"service": "other"}))["ok"]
-    payload = {"service": "aws", "aws_profile": "pentest"}
+    payload = {"service": "aws", "aws_profile": "pentest", "device_code": True}
+    assert not (await _command(tab, "setup.sign_in", {**payload, "device_code": 1}))["ok"]
     assert (await _command(tab, "setup.sign_in", payload))["ok"]
     await _eventually(lambda: page.setup.snapshot()["sign_in"] is not None)
     assert page.setup.snapshot()["sign_in"]["code"] == "ABCD"

@@ -28,12 +28,16 @@ class _SignIn:
 
     def __init__(self) -> None:
         self.profiles: list[str] = []
+        self.device_codes: list[bool] = []
         self.confirmed = asyncio.Event()
         self.error: Exception | None = None
         self.cancelled = False
 
-    async def aws(self, profile: str, show: Callable[[str, str], None], *, opens: bool) -> None:
+    async def aws(
+        self, profile: str, show: Callable[[str, str], None], *, opens: bool, device_code: bool
+    ) -> None:
         self.profiles.append(profile)
+        self.device_codes.append(device_code)
         await self._run(show, opens=opens)
 
     async def chatgpt(self, show: Callable[[str, str], None], *, opens: bool) -> None:
@@ -162,6 +166,18 @@ async def test_no_other_pause_is_shown_or_lifted(gui: _Gui, command: str) -> Non
     assert gui.runtime.sign_in.snapshot() is None
 
 
+async def test_the_page_can_ask_for_a_device_code(gui: _Gui, provider: _SignIn) -> None:
+    tab = await gui.tab()
+    await _lose(gui)
+    assert not (await _command(tab, "signin.start", {"device_code": "yes"}))["ok"]
+    for wanted in (False, True):
+        assert (await _command(tab, "signin.start", {"device_code": wanted}))["ok"]
+        await _eventually(lambda wanted=wanted: provider.device_codes[-1:] == [wanted])
+        await _command(tab, "signin.cancel", {})
+        await _eventually(lambda: gui.runtime.sign_in._task is None)
+    assert provider.device_codes == [False, True]
+
+
 async def test_quitting_ends_an_open_sign_in(gui: _Gui, provider: _SignIn) -> None:
     tab = await gui.tab()
     await _lose(gui)
@@ -171,7 +187,7 @@ async def test_quitting_ends_an_open_sign_in(gui: _Gui, provider: _SignIn) -> No
     await asyncio.wait_for(gui.task, 5)
     assert provider.cancelled
     with pytest.raises(RuntimeError):
-        await gui.runtime.sign_in.handle("signin.start")
+        await gui.runtime.sign_in.handle("signin.start", {})
 
 
 @pytest.mark.usefixtures("provider")

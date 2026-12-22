@@ -271,6 +271,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
                   {chatgpt && (defaults.chatgpt_signed_in || setup.chatgpt_signed_in) ? "Sign in again" : `Sign in to ${serviceName}`}
                 </button>
               )}
+              {service === "aws" && <button type="button" aria-disabled={!idle} onClick={() => idle && void attempt("signing_in", signIn(service, profile.trim(), true))}>Use a code instead</button>}
               {bedrock && !base.trim() && <button type="button" aria-disabled={!idle} onClick={list}>List available models</button>}
               {(connecting || listing || signingIn) && (
                 <button type="button" onClick={() => {
@@ -282,7 +283,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
                 {connecting ? <><LoaderCircle className="spin" aria-hidden="true" /> Asking the model…</> : listing ? <><LoaderCircle className="spin" aria-hidden="true" /> Asking AWS…</> : signingIn ? <><LoaderCircle className="spin" aria-hidden="true" /> Waiting for the sign-in…</> : service && setup.signed_in === service ? "Signed in. Now test the model." : ready && "The model answers."}
               </span>
             </div>
-            {setup.sign_in && <SignInCode place={setup.sign_in} />}
+            {setup.sign_in && <SignInCode place={setup.sign_in} aws={service === "aws"} />}
             {setup.test && testIsCurrent && (connecting || setup.test.answer !== undefined || setup.failed_step === "connecting") && <Exchange test={setup.test} running={connecting} />}
             {failure("connecting") || failure("listing") || failure("signing_in")}
           </form>

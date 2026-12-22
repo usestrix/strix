@@ -32,7 +32,7 @@ export AWS_REGION="us-east-1"
 
 Automatically uses instance role credentials.
 
-With `strix gui` and no target, the start page can use an existing AWS profile and region. The profile must already exist. For an AWS SSO profile, the page can also sign in: it shows a code and an address, and the tokens go to `~/.aws/sso/cache`, where the `aws` CLI and boto3 read them. The page cannot create the profile, so add it to `~/.aws/config` first:
+With `strix gui` and no target, the start page can use an existing AWS profile and region. The profile must already exist. For an AWS SSO profile, the page can also sign in: the browser opens on this computer, or the page shows a code and an address when the profile has no `sso-session` section. An `sso-session` profile is recommended, as in the example below. The tokens go to `~/.aws/sso/cache`, where the `aws` CLI and boto3 read them. The page cannot create the profile, so add it to `~/.aws/config` first:
 
 ```ini
 [profile <profile-name>]

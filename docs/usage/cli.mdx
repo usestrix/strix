@@ -253,10 +253,10 @@ Model, key and address are saved to `~/.strix/cli-config.json` when the scan sta
 
 Signing in from the start page:
 
-- **AWS SSO**: the profile must already exist in `~/.aws/config` with SSO settings (also through `source_profile`). The page shows a code and an address. Check that the browser shows the same code, then sign in. The tokens go to `~/.aws/sso/cache`, where boto3 and the `aws` CLI read them. The page cannot create the profile.
+- **AWS SSO**: the profile must already exist in `~/.aws/config` with SSO settings (also through `source_profile`). With an `sso-session` section, which is recommended, the browser opens on this computer and the sign-in returns to a temporary address on `127.0.0.1`; there is no code to compare. A profile without an `sso-session` section, `--no-open`, and "Use a code instead" show a code and an address instead. Check that the browser shows the same code, and confirm only a sign-in you started yourself. If AWS refuses the sign-in, the page shows the reason and does not switch to a code by itself. The tokens go to `~/.aws/sso/cache`, where boto3 and the `aws` CLI read them. The page cannot create the profile.
 - **ChatGPT**: the same sign-in as `strix auth login chatgpt`. It needs local port 1455 to be free for the return address.
 
-After the sign-in, test the model. With `--no-open`, the browser does not open, so copy the address the page shows into one yourself.
+After the sign-in, test the model. With `--no-open`, the browser does not open, so the page shows a code and an address: copy the address into a browser yourself and check the code.
 
 A test process stays ready while the page is open, so only the first test may take longer. Each test shows the question, the time it took and the model's answer. The tested model is shown in its own box, apart from the Model field. If a test of another model fails, the tested model stays in its box, and "Use this one" puts it back in the field. Only the tested model can start the scan.
 
@@ -285,7 +285,7 @@ strix gui --hard-scope --max-budget 10   # start page with scope and budget fill
 
 If the AWS SSO or ChatGPT sign-in to the model is missing or expires during a scan, the scan pauses instead of failing. Agents wait before their next model call. Tools that call a model themselves (the action approval check and the duplicate check of a finding) wait too, and their time limits do not run meanwhile.
 
-- **Web GUI**: a "Sign in again" card shows the code and the address, as on the start page. The terminal prints one line. "I signed in elsewhere, continue" is for people who ran `aws sso login` themselves.
+- **Web GUI**: a "Sign in again" card works as on the start page: the browser opens for an AWS SSO profile with an `sso-session` section, and otherwise, or after "Use a code instead", the card shows the code and the address. The terminal prints one line. "I signed in elsewhere, continue" is for people who ran `aws sso login` themselves.
 - **TUI**: the agent's error text names the cause. Sign in, then send any message.
 
 After the sign-in, every paused agent repeats the call it was on. Headless scans (`-n`) are unchanged: they retry and then fail, and `--resume` continues them.

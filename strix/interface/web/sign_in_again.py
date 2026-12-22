@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from botocore.session import Session
 
+from strix.interface.web.setup import flag
 from strix.interface.web.signin import sign_in_to_aws, sign_in_to_chatgpt
 from strix.llm.provider_errors import SIGN_IN_LOST
 
@@ -27,7 +28,7 @@ SIGN_IN_COMMANDS = frozenset({"signin.start", "signin.cancel", "signin.resume"})
 
 
 class SignInAgain:
-    """One sign-in at a time, whichever tab asks. It takes nothing from the page."""
+    """One sign-in at a time, whichever tab asks. The page chooses only how, never which profile."""
 
     def __init__(self, session: ScanSession, *, opens_browser: bool = False) -> None:
         self._opens_browser = opens_browser
@@ -67,14 +68,14 @@ class SignInAgain:
             "error": self._error,
         }
 
-    async def handle(self, command: str) -> dict[str, Any]:
+    async def handle(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
         lost = self._lost
         if lost is None or self._closed:
             raise RuntimeError("The scan is not waiting for a sign-in")
         if command == "signin.start":
             if self._task is not None:
                 raise RuntimeError("A sign-in is already running")
-            self._begin(lost)
+            self._begin(lost, device_code=flag(payload, "device_code"))
             return {}
         if self._task is not None:
             self._task.cancel()
@@ -82,9 +83,11 @@ class SignInAgain:
             await self._resume()
         return {}
 
-    def _begin(self, lost: SignInLoss) -> None:
+    def _begin(self, lost: SignInLoss, *, device_code: bool) -> None:
         step = (
-            sign_in_to_aws(self._aws_profile, self._show, opens=self._opens_browser)
+            sign_in_to_aws(
+                self._aws_profile, self._show, opens=self._opens_browser, device_code=device_code
+            )
             if lost == "aws_signed_out"
             else sign_in_to_chatgpt(self._show, opens=self._opens_browser)
         )

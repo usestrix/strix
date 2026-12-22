@@ -1,6 +1,7 @@
 """Sign-ins the start page can run: AWS SSO and the ChatGPT subscription.
 
-Both end in the browser of the user. The page only shows the address and the code.
+Both end in the browser of the user. The page only shows the address, and the code if
+there is one.
 The tokens go where the ``aws`` command line and ``strix auth`` keep them.
 """
 
@@ -13,7 +14,7 @@ import webbrowser
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from botocore import UNSIGNED
 from botocore.config import Config
@@ -37,6 +38,8 @@ logger = logging.getLogger(__name__)
 _DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 _DEFAULT_SCOPE = "sso:account:access"
 _CHATGPT_TIMEOUT = 300.0
+_AWS_TIMEOUT = 600.0
+_AWS_CALLBACK_PATH = "/oauth/callback"
 
 
 class SsoConfig(NamedTuple):
@@ -103,13 +106,24 @@ def _open_url(url: str) -> None:
         logger.debug("could not open the browser", exc_info=True)
 
 
-async def sign_in_to_aws(profile: str, show: Callable[[str, str], None], *, opens: bool) -> None:
+async def sign_in_to_aws(
+    profile: str, show: Callable[[str, str], None], *, opens: bool, device_code: bool = False
+) -> None:
+    """Sign in with PKCE, which only a browser on this machine can complete.
+
+    A device code works from anywhere, so somebody else can start such a sign-in and
+    send the code to a victim. It is left for browsers elsewhere and, as in the AWS CLI,
+    for profiles without an sso-session. A refused sign-in never falls back to it.
+    """
     try:
         sso = sso_config(await asyncio.to_thread(read_aws_config, profile), profile)
         if sso is None:
             raise ValueError(f"The AWS profile '{profile}' has no SSO settings")
         client = await asyncio.to_thread(_oidc_client, profile, sso.region)
-        token = await _device_sign_in(client, sso, show, opens=opens)
+        if sso.session_name and opens and not device_code:
+            token = await _browser_sign_in(client, sso, show)
+        else:
+            token = await _device_sign_in(client, sso, show, opens=opens)
     except ClientError as exc:
         error = cast("dict[str, str]", cast("Any", exc).response.get("Error", {}))
         raise ValueError(
@@ -119,6 +133,89 @@ async def sign_in_to_aws(profile: str, show: Callable[[str, str], None], *, open
         raise ValueError(f"AWS sign-in failed: {exc}") from None
     loader = cast("Any", SSOTokenLoader(cache=_token_cache()))
     await asyncio.to_thread(loader.save_token, sso.start_url, token, sso.session_name)
+
+
+async def _browser_sign_in(
+    client: Any, sso: SsoConfig, show: Callable[[str, str], None]
+) -> dict[str, Any]:
+    """The authorization code flow with PKCE, with the requests the AWS CLI sends."""
+    state = codex.create_state()
+    server = _try_start_callback_server(0, _AWS_CALLBACK_PATH, state)
+    if server is None:
+        raise ValueError("No local port is free, so the AWS sign-in cannot return here")
+    try:
+        registration = await asyncio.to_thread(
+            lambda: client.register_client(
+                clientName="amberowl",
+                clientType="public",
+                grantTypes=["authorization_code", "refresh_token"],
+                # AWS ignores the port of a loopback address, as RFC 8252 asks.
+                redirectUris=[f"http://127.0.0.1{_AWS_CALLBACK_PATH}"],
+                issuerUrl=sso.start_url,
+                scopes=sso.scopes,
+            )
+        )
+        verifier, challenge = codex.generate_pkce()
+        redirect = f"http://127.0.0.1:{server.port}{_AWS_CALLBACK_PATH}"
+        query = urlencode(
+            {
+                "response_type": "code",
+                "client_id": registration["clientId"],
+                "redirect_uri": redirect,
+                "state": state,
+                "code_challenge_method": "S256",
+                "code_challenge": challenge,
+                "scopes": " ".join(sso.scopes),
+            }
+        )
+        url = f"{client.meta.endpoint_url}/authorize?{query}"
+        _require_https(url)
+        show(url, "")
+        open_in_browser(url)
+        async with asyncio.timeout(_AWS_TIMEOUT):
+            while (answer := server.wait(0)) is None:
+                await asyncio.sleep(0.3)
+    except TimeoutError:
+        raise ValueError("The AWS sign-in was not finished in time") from None
+    finally:
+        await asyncio.to_thread(server.shutdown)
+    code, _state, error = answer
+    if error or not code:
+        raise ValueError(f"AWS refused the sign-in: {error or 'no code was returned'}")
+    granted = await asyncio.to_thread(
+        lambda: client.create_token(
+            clientId=registration["clientId"],
+            clientSecret=registration["clientSecret"],
+            grantType="authorization_code",
+            code=code,
+            codeVerifier=verifier,
+            redirectUri=redirect,
+        )
+    )
+    return _token(sso, registration, granted)
+
+
+def _require_https(url: str) -> None:
+    if urlsplit(url).scheme != "https":
+        raise ValueError("AWS returned a sign-in address without https")
+
+
+def _token(sso: SsoConfig, registration: dict[str, Any], granted: dict[str, Any]) -> dict[str, Any]:
+    """The token as the AWS CLI stores it, so that botocore can use and renew it."""
+    token = {
+        "startUrl": sso.start_url,
+        "region": sso.region,
+        "accessToken": granted["accessToken"],
+        "expiresAt": _timestamp(datetime.now(UTC) + timedelta(seconds=granted["expiresIn"])),
+        "clientId": registration["clientId"],
+        "clientSecret": registration["clientSecret"],
+        "registrationExpiresAt": _timestamp(
+            datetime.fromtimestamp(registration["clientSecretExpiresAt"], UTC)
+        ),
+    }
+    if granted.get("refreshToken"):
+        token["refreshToken"] = granted["refreshToken"]
+    return token
 
 
 async def _device_sign_in(
@@ -133,8 +230,7 @@ async def _device_sign_in(
         lambda: client.start_device_authorization(**registered, startUrl=sso.start_url)
     )
     url: str = device.get("verificationUriComplete") or device["verificationUri"]
-    if urlsplit(url).scheme != "https":
-        raise ValueError("AWS returned a sign-in address without https")
+    _require_https(url)
     show(url, device["userCode"])
     if opens:
         open_in_browser(url)
@@ -156,19 +252,7 @@ async def _device_sign_in(
             continue
         except client.exceptions.ExpiredTokenException:
             break
-        token = {
-            **registered,
-            "startUrl": sso.start_url,
-            "region": sso.region,
-            "accessToken": answer["accessToken"],
-            "expiresAt": _timestamp(datetime.now(UTC) + timedelta(seconds=answer["expiresIn"])),
-            "registrationExpiresAt": _timestamp(
-                datetime.fromtimestamp(registration["clientSecretExpiresAt"], UTC)
-            ),
-        }
-        if answer.get("refreshToken"):
-            token["refreshToken"] = answer["refreshToken"]
-        return token
+        return _token(sso, registration, answer)
     raise ValueError("The AWS sign-in was not confirmed in time")
 
 

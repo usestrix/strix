@@ -189,6 +189,10 @@ class _CallbackServer:
         self._thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         self._thread.start()
 
+    @property
+    def port(self) -> int:
+        return self._httpd.server_port
+
     def wait(self, timeout: float) -> tuple[str | None, str | None, str | None] | None:
         if not self._event.wait(timeout):
             return None
@@ -203,21 +207,33 @@ class _CallbackServer:
         self._httpd.server_close()
 
 
-def _try_start_callback_server() -> _CallbackServer | None:
+def _try_start_callback_server(
+    port: int | None = None, path: str | None = None, state: str | None = None
+) -> _CallbackServer | None:
+    """Wait for the redirect. With ``state``, only an answer that carries it ends the wait."""
+    port = codex.CALLBACK_PORT if port is None else port
+    path = path or codex.CALLBACK_PATH
     event = threading.Event()
     holder: dict[str, Any] = {}
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 10  # a silent connection must not keep its thread
+
         def log_message(self, *args: Any) -> None:  # silence default stderr logging
             pass
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
-            if parsed.path != codex.CALLBACK_PATH:
+            if parsed.path != path:
                 self.send_response(404)
                 self.end_headers()
                 return
             query = parse_qs(parsed.query)
+            answers = _first(query, "code") or _first(query, "error")
+            if state is not None and (_first(query, "state") != state or not answers):
+                self.send_response(400)
+                self.end_headers()
+                return
             holder["code"] = _first(query, "code")
             holder["state"] = _first(query, "state")
             holder["error"] = _first(query, "error_description") or _first(query, "error")
@@ -231,9 +247,9 @@ def _try_start_callback_server() -> _CallbackServer | None:
 
     try:
         # One idle connection must not block the redirect or the shutdown.
-        httpd = ThreadingHTTPServer(("127.0.0.1", codex.CALLBACK_PORT), Handler)
+        httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError:
-        logger.debug("could not bind callback port %d", codex.CALLBACK_PORT, exc_info=True)
+        logger.debug("could not bind callback port %d", port, exc_info=True)
         return None
     return _CallbackServer(httpd, event, holder)
 

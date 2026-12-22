@@ -478,11 +478,13 @@ async def test_quitting_before_the_start_leaves_nothing_behind(page: _Start) -> 
 async def test_quitting_while_preparing_never_starts_the_scan(
     page: _Start, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    began = threading.Event()
     release = threading.Event()
     prepare = session_module.prepare_run
     ended = threading.Event()
 
     def slow(args: argparse.Namespace) -> None:
+        began.set()
         release.wait(5)
         try:
             prepare(args)
@@ -493,6 +495,7 @@ async def test_quitting_while_preparing_never_starts_the_scan(
     tab = await page.tab()
     await page.connect(tab)
     await _command(tab, "setup.launch", LAUNCH)
+    assert await asyncio.to_thread(began.wait, 5)
     await _command(tab, "app.quit", {})
     await asyncio.wait_for(page.task, 5)
     release.set()
