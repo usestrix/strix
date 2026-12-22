@@ -597,11 +597,71 @@ def _replays_reasoning(context: ReasoningContentReplayContext) -> bool:
     return default_should_replay_reasoning_content(context)
 
 
-class _CredentialedLitellmProvider(ModelProvider):
-    """LiteLLM route, bound to one endpoint's credentials when given.
+_AWS_ROUTES = frozenset(
+    {"bedrock", "bedrock_mantle", "sagemaker", "sagemaker_chat", "sagemaker_nova"}
+)
+# Not given the main model's address explicitly. AWS routes never used it, and a
+# leftover LLM_API_BASE must not start receiving their signed requests. The rest
+# already take it from LiteLLM's process-wide default, with their own choice of key.
+_LITELLM_DEFAULT_ROUTES = _AWS_ROUTES | {
+    "vertex_ai",
+    "vertex_ai_beta",
+    "gemini",
+    "ollama",
+    "ollama_chat",
+}
+# These send the request to the provider even when given another address.
+_FIXED_ADDRESS_ROUTES = frozenset(
+    {"replicate", "bytez", "sap", "github_copilot", "microsoft_365_copilot", "any-llm"}
+)
+# LiteLLM picks these providers' own address only while building the request, so
+# get_llm_provider does not report it.
+_LATE_ADDRESS_ROUTES = frozenset({"compactifai", "huggingface", "text-completion-inception"})
 
-    Without them LiteLLM reads its process-wide globals, which belong to the
-    main model; a secondary endpoint needs its own.
+
+def _refuse_fixed_address(route: str, base_url: str | None, model_name: str = "") -> None:
+    # LiteLLM sends any model with "replicate" in its name to Replicate, for many prefixes.
+    if base_url and (route in _FIXED_ADDRESS_ROUTES or "replicate" in model_name):
+        raise ValueError(
+            f"{model_name or route} cannot use a custom API address: "
+            "the request and key would go to the provider instead. "
+            "Unset LLM_API_BASE (or DEDUPE_LLM_API_BASE, "
+            "ACTION_APPROVAL_API_BASE), or use the openai/ prefix if that address is "
+            "OpenAI-compatible."
+        )
+
+
+def _litellm_route(model_name: str) -> str:
+    prefix, sep, _ = model_name.partition("/")
+    return prefix if sep else (_litellm_provider(model_name) or "")
+
+
+def _has_own_address(route: str, model_name: str) -> bool:
+    """Whether LiteLLM would send this model to its provider despite a global address."""
+    if route in _LATE_ADDRESS_ROUTES:
+        return True
+    import litellm
+
+    try:
+        return litellm.get_llm_provider(model_name)[3] is not None
+    except Exception:  # noqa: BLE001 - an unroutable model fails with LiteLLM's own message
+        return False
+
+
+def _main_connection() -> tuple[str | None, str | None]:
+    """The main model's key and address, if an address is configured and in use."""
+    llm = load_settings().llm
+    if not llm.api_base or codex.subscription_model(llm.model):
+        return None, None
+    return llm.api_key, llm.api_base
+
+
+class _CredentialedLitellmProvider(ModelProvider):
+    """LiteLLM route, bound to one endpoint's credentials.
+
+    A model without an address of its own gets the main model's explicitly:
+    for many prefixes LiteLLM fills in the provider's address, which beats its
+    process-wide default, and the prompt and key would go there instead.
     """
 
     def __init__(self, api_key: str | None, base_url: str | None) -> None:
@@ -612,10 +672,22 @@ class _CredentialedLitellmProvider(ModelProvider):
         from agents.extensions.models.litellm_model import LitellmModel
         from agents.models.default_models import get_default_model
 
+        name = model_name or get_default_model()
+        route = _litellm_route(name)
+        api_key, base_url = self._api_key, self._base_url
+        main_key, main_base_url = _main_connection()
+        _refuse_fixed_address(route, base_url or main_base_url, name)
+        if not base_url and main_base_url and route not in _LITELLM_DEFAULT_ROUTES:
+            api_key, base_url = api_key or main_key, main_base_url
+            if not api_key and _has_own_address(route, name):
+                # LiteLLM would fall back to the provider's key from the shell,
+                # which was never meant for this address.
+                api_key = "not-needed"
+
         return LitellmModel(
-            model=model_name or get_default_model(),
-            api_key=self._api_key,
-            base_url=self._base_url,
+            model=name,
+            api_key=api_key,
+            base_url=base_url,
             should_replay_reasoning_content=_replays_reasoning,
         )
 
@@ -657,6 +729,7 @@ class StrixProvider(MultiProvider):
     def _create_fallback_provider(self, prefix: str) -> ModelProvider:
         if prefix == "litellm":
             return _CredentialedLitellmProvider(self._override_api_key, self._override_base_url)
+        _refuse_fixed_address(prefix, self._override_base_url or _main_connection()[1])
         return super()._create_fallback_provider(prefix)
 
     def _resolve_prefixed_model(
@@ -831,9 +904,11 @@ def resolve_effort_models(main_model: str, settings: Settings) -> list[str]:
     """
     names = settings.llm.effort_models
     for name in names:
+        route = _credentials_route(name)
+        shares_address = bool(settings.llm.api_base) and route not in _AWS_ROUTES
         # Only an unwrapped chatgpt/ model uses the subscription client.
         if codex.auth_mode(name) != codex.auth_mode(main_model) or not (
-            settings.llm.api_base or _credentials_route(name) == _credentials_route(main_model)
+            shares_address or route == _credentials_route(main_model)
         ):
             raise ValueError(
                 f"STRIX_EFFORT_LLMS={name} is on a different provider than "

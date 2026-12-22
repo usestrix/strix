@@ -39,7 +39,9 @@ Configure Strix using environment variables or a config file.
   Every model in the list uses the same connection as `STRIX_LLM`: `LLM_API_KEY`,
   `LLM_API_BASE`, `LLM_EXTRA_HEADERS` and `LLM_EXTRA_BODY`. Each must be on the
   same provider as `STRIX_LLM` (for example two `openrouter/` models), or behind
-  the same `LLM_API_BASE`; the scan stops otherwise.
+  the same `LLM_API_BASE`; the scan stops otherwise. AWS models (`bedrock/`,
+  `sagemaker`) never use `LLM_API_BASE`, so they need a `STRIX_LLM` on the same
+  provider.
 
   The `STRIX_LLM_*_COST_PER_MTOK` overrides do not apply to these models. If
   LiteLLM can't price one and the provider reports no cost, its usage counts as
@@ -51,7 +53,23 @@ Configure Strix using environment variables or a config file.
 </ParamField>
 
 <ParamField path="LLM_API_BASE" type="string">
-  Custom API base URL. Also accepts `OPENAI_API_BASE`, `LITELLM_BASE_URL`, or `OLLAMA_API_BASE`.
+  Custom API base URL. Also accepts `OPENAI_API_BASE`, `OPENAI_BASE_URL`, `LITELLM_BASE_URL`, or `OLLAMA_API_BASE`.
+
+  Requests go to this address with `LLM_API_KEY`, whatever provider prefix the
+  model has, e.g. `deepseek/` or `vercel_ai_gateway/`. Exceptions:
+
+  - `bedrock/`, `bedrock_mantle/` and `sagemaker` models ignore it and always go
+    to AWS.
+  - `replicate/`, `bytez/`, `sap/`, `github_copilot/`, `microsoft_365_copilot/`
+    and `any-llm/` cannot use another address, nor can a model with `replicate`
+    in its name unless it has the `openai/` prefix. The scan stops with an error
+    instead of sending data to the provider.
+  - `watsonx/`, `watsonx_text/` and `gigachat/` still send the key to the
+    provider's own login service to sign in.
+
+  Set `LLM_API_KEY` if the address needs a key. For providers LiteLLM would
+  otherwise call directly, such as `deepseek/` or `groq/`, a provider key in the
+  shell (`DEEPSEEK_API_KEY`) is not sent to this address.
 </ParamField>
 
 <ParamField path="STRIX_LLM_INPUT_COST_PER_MTOK" type="number">
@@ -227,7 +245,9 @@ check fails (provider error, unreadable answer), the finding is kept as new.
 
 <ParamField path="DEDUPE_LLM_API_BASE" type="string">
   Optional custom API base URL for the deduplication model. Use when the dedupe
-  model runs on a different endpoint than the main model.
+  model runs on a different endpoint than the main model. Without it, the dedupe
+  model uses `LLM_API_BASE` if that is set, even with its own key. To reach the
+  provider directly, set its address here, e.g. `https://api.deepseek.com/v1`.
 </ParamField>
 
 <ParamField path="DEDUPE_LLM_EXTRA_HEADERS" type="string">
@@ -374,7 +394,7 @@ Action approvals check shell commands, patches, MCP calls, and request replays b
 </ParamField>
 
 <ParamField path="ACTION_APPROVAL_API_BASE" type="string">
-  Custom API base URL for the approval judge model.
+  Custom API base URL for the approval judge model. Without it, the judge uses `LLM_API_BASE` if that is set, even with its own key.
 </ParamField>
 
 ## Docker Configuration
