@@ -1,0 +1,226 @@
+"""Loopback HTTP and WebSocket server behind ``strix gui``.
+
+The scanned application may itself run on another port of this machine, and
+browsers send cookies to every port of a host. So there is no cookie: the token
+travels in the URL fragment, which is never sent to a server, and the page
+presents it as the first WebSocket message. The static files hold no scan data.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import secrets
+import socket
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+
+from aiohttp import WSCloseCode, WSMsgType, web
+
+from strix.interface.tui.backend.protocol import MAX_COMMAND_BYTES
+from strix.interface.web.client import WebClient
+
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from strix.interface.tui.backend.controller import TuiController
+
+logger = logging.getLogger(__name__)
+
+LOOPBACK = "127.0.0.1"
+MAX_TABS = 4
+MAX_PENDING_AUTH = 8
+AUTH_TIMEOUT = 5.0
+CLOSE_UNAUTHORIZED = 4401
+CLOSE_AUTH_TIMEOUT = 4408
+CLOSE_TOO_MANY_TABS = 4429
+
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
+_STATIC_FILES = {
+    "/": ("index.html", "text/html"),
+    "/app.js": ("app.js", "text/javascript"),
+    "/app.css": ("app.css", "text/css"),
+}
+_SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Cache-Control": "no-store",
+}
+
+
+def bind_loopback(port: int) -> socket.socket:
+    """Reserve the port. Raises OSError when it is taken."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if sys.platform == "win32":
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((LOOPBACK, port))
+        # Without listening, Linux would let a second process take the same port.
+        listener.listen()
+    except BaseException:
+        listener.close()
+        raise
+    return listener
+
+
+class WebServer:
+    """Serve one scan to the browser tabs that hold the token."""
+
+    def __init__(self, controller: TuiController, listener: socket.socket) -> None:
+        self._controller = controller
+        self._listener = listener
+        self._token = secrets.token_urlsafe(32)
+        port = int(listener.getsockname()[1])
+        self._hosts = frozenset({f"{LOOPBACK}:{port}", f"localhost:{port}"})
+        self._base_url = f"http://{LOOPBACK}:{port}/"
+        self._clients: set[WebClient] = set()
+        self._websockets: set[web.WebSocketResponse] = set()
+        self._pending_auth = 0
+        self._closing = False
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._runner: web.AppRunner | None = None
+        self._site: web.SockSite | None = None
+        controller.set_change_callback(self.notify_changed)
+
+    @property
+    def url(self) -> str:
+        """Link for the operator. Whoever has it can steer and stop the scan."""
+        return f"{self._base_url}#token={self._token}"
+
+    @property
+    def tab_count(self) -> int:
+        return len(self._clients)
+
+    def notify_changed(self) -> None:
+        """Wake every tab. Report tools call this from worker threads."""
+        if self._loop is not None and not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(self._wake_tabs)
+
+    def _wake_tabs(self) -> None:
+        for client in self._clients:
+            client.notify_changed()
+
+    async def start(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        app = web.Application(middlewares=[self._check_host])
+        app.on_response_prepare.append(self._add_security_headers)
+        for path in _STATIC_FILES:
+            app.router.add_get(path, self._static)
+        app.router.add_get("/ws", self._websocket)
+        self._runner = web.AppRunner(
+            app, handle_signals=False, access_log=None, shutdown_timeout=2.0
+        )
+        await self._runner.setup()
+        self._site = web.SockSite(self._runner, self._listener)
+        await self._site.start()
+
+    async def stop_accepting(self) -> None:
+        """Take no new tabs; open ones keep watching the scan wind down."""
+        self._closing = True
+        if self._site is not None:
+            await self._site.stop()
+            self._site = None
+
+    async def close(self) -> None:
+        await self.stop_accepting()
+        await asyncio.gather(
+            *(ws.close(code=WSCloseCode.GOING_AWAY) for ws in tuple(self._websockets)),
+            return_exceptions=True,
+        )
+        if self._runner is not None:
+            await self._runner.cleanup()
+            self._runner = None
+        self._listener.close()
+
+    @web.middleware
+    async def _check_host(
+        self,
+        request: web.Request,
+        handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+    ) -> web.StreamResponse:
+        # A page that rebinds its own DNS name to 127.0.0.1 still sends that name here.
+        if request.headers.get("Host", "").lower() not in self._hosts:
+            raise web.HTTPForbidden(text="Unknown host")
+        return await handler(request)
+
+    @staticmethod
+    async def _add_security_headers(_request: web.Request, response: web.StreamResponse) -> None:
+        response.headers.update(_SECURITY_HEADERS)
+
+    @staticmethod
+    async def _static(request: web.Request) -> web.Response:
+        name, content_type = _STATIC_FILES[request.path]
+        return web.Response(
+            body=(_STATIC_DIR / name).read_bytes(), content_type=content_type, charset="utf-8"
+        )
+
+    async def _websocket(self, request: web.Request) -> web.StreamResponse:
+        host = request.headers["Host"].lower()
+        if request.headers.get("Origin", "").lower() != f"http://{host}":
+            raise web.HTTPForbidden(text="Unknown origin")
+        if self._closing or self._pending_auth >= MAX_PENDING_AUTH:
+            raise web.HTTPServiceUnavailable(text="Try again")
+        self._pending_auth += 1
+        websocket = web.WebSocketResponse(heartbeat=30.0, max_msg_size=MAX_COMMAND_BYTES)
+        try:
+            await websocket.prepare(request)
+            self._websockets.add(websocket)
+            refusal = await self._authorize(websocket)
+        except BaseException:
+            self._websockets.discard(websocket)
+            raise
+        finally:
+            self._pending_auth -= 1
+        try:
+            if refusal is not None:
+                await websocket.close(code=refusal)
+            elif len(self._clients) >= MAX_TABS:
+                await websocket.close(code=CLOSE_TOO_MANY_TABS)
+            else:
+                await self._serve_client(websocket)
+        finally:
+            self._websockets.discard(websocket)
+        return websocket
+
+    async def _serve_client(self, websocket: web.WebSocketResponse) -> None:
+        client = WebClient(self._controller, websocket)
+        self._clients.add(client)
+        try:
+            await client.serve()
+        except ConnectionError:
+            logger.debug("web GUI tab disconnected")
+        finally:
+            self._clients.discard(client)
+
+    async def _authorize(self, websocket: web.WebSocketResponse) -> int | None:
+        """Read the token. Returns the close code when the tab may not connect."""
+        try:
+            message = await asyncio.wait_for(websocket.receive(), timeout=AUTH_TIMEOUT)
+        except TimeoutError:
+            return CLOSE_AUTH_TIMEOUT
+        if message.type is not WSMsgType.TEXT:
+            return CLOSE_UNAUTHORIZED
+        body: Any = None
+        with contextlib.suppress(ValueError, RecursionError):
+            body = json.loads(message.data)
+        token: object = (
+            cast("dict[str, Any]", body).get("token") if isinstance(body, dict) else None
+        )
+        if isinstance(token, str) and secrets.compare_digest(
+            token.encode("utf-8", "replace"), self._token.encode()
+        ):
+            return None
+        return CLOSE_UNAUTHORIZED

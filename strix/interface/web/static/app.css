@@ -1,0 +1,28 @@
+:root { color-scheme: dark; --bg: #14120e; --card: #1f1b14; --line: #3b3427; --text: #f6ecd6; --muted: #c9bda3; --amber: #f4a91c; --red: #f09595; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--line); }
+h1 { margin: 0; font-size: 22px; font-weight: 500; }
+h1 span { color: var(--amber); }
+#connection { margin: 0 auto 0 0; color: var(--muted); }
+main { max-width: 1000px; margin: 0 auto; padding: 24px; display: grid; gap: 16px; }
+h2 { margin: 0 0 8px; font-size: 16px; font-weight: 500; color: var(--muted); }
+section:not(#approvals), dl, .approval, .notice { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 0; }
+#approvals:not(:empty) { display: grid; gap: 12px; }
+.approval, .notice { border-color: var(--amber); }
+.approval p { margin: 0 0 8px; }
+.approval pre { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+dt { color: var(--muted); font-size: 14px; }
+dd { margin: 0; overflow-wrap: anywhere; }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; align-items: start; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; overflow-wrap: anywhere; }
+li span:last-child { color: var(--muted); white-space: nowrap; }
+li.alert span:last-child { color: var(--red); }
+button { font: inherit; color: var(--text); background: transparent; border: 1px solid var(--muted); border-radius: 8px; padding: 6px 14px; margin-right: 8px; cursor: pointer; }
+button:hover { border-color: var(--amber); }
+button:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--amber); border-color: var(--amber); color: var(--bg); }

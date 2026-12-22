@@ -54,6 +54,7 @@ amberowl runs a team of AI agents that probe your application like a human pente
 | Testing depth | `diff_replay`, `probe_anomalies`, invariants, attempt memory, target facts, race helper, attack chains, account-safe multi-role scans | [Deeper testing](#deeper-testing) |
 | Engagement brief | Your instructions reach every agent verbatim, sub-agents included | [Instructions guide](docs/usage/instructions.mdx), [ADR-0006](docs/adr/0006-engagement-brief-verbatim-in-every-agent.md) |
 | Reporting | Machine-checked evidence, CVSS 4.0 with reasons, compliance mapping, root-cause merging, re-tests, report language, HTML/PDF/Word export | [Reporting](#reporting), [ADR-0005](docs/adr/0005-machine-checked-evidence-never-blocks-a-report.md) |
+| Interface | Local web GUI (preview) that follows a scan in the browser, with approvals, stop and quit | [Local web GUI](#local-web-gui-preview), [ADR-0013](docs/adr/0013-local-web-gui-shares-the-tui-session.md) |
 | Sandbox | Image built on the upstream image plus wordlists, cracking and metadata tools, with pinned versions | [Sandbox image](#sandbox-image-and-password-cracking), [ADR-0001](docs/adr/0001-fork-sandbox-image-extends-upstream.md) |
 | Bench tooling | A seeded test app, a scorer, an A/B runner and switchable tools (`STRIX_DISABLED_TOOLS`) | [Benchmark](#-benchmark) |
 | Updates | The update notice and `amberowl --update` follow this fork (`git pull --ff-only` on `main`), never upstream releases; each fork version has a `fork-v` release to pin to | [Updating the fork](#updating-the-fork) |
@@ -170,6 +171,19 @@ For CI and scripts add `-n` (headless): exit code `2` means findings at the gate
 - **CVSS 4.0 or 3.1** - findings are rated with CVSS 4.0 by default (`--cvss-version 3.1` to switch); the score is computed from the vector, and each metric carries the reason it was chosen. With CVSS 4.0, agents get the rating rules in 4.0 metric names
 - **Report Language** - `--report-language German` (or `de`, `fr`, `pt-BR`, ...) writes findings and the summary in that language
 - **Re-Tests** - `--retest` checks the findings of an earlier run and marks each `fixed`, `still_vulnerable`, `not_reproducible` or `inconclusive`
+
+### Local Web GUI (Preview)
+
+- **Scan in the browser** - `amberowl gui -t TARGET` runs a scan and shows it on a local page: scan state, target, model, cost, agents, findings, approve or block for actions that need approval, stop and quit. Every scan flag works except `-n`
+- **Not there yet** - the start form, the activity log and messages to agents; use the TUI for those
+- **Local only** - the page listens on 127.0.0.1 and accepts up to four tabs. The printed link is the only way in, and anyone with it can steer and stop the scan, so keep it to yourself. The scan goes on when the tab closes and ends with the stop button, with Ctrl-C or when the terminal closes. The GUI contacts no Strix service of its own
+
+```bash
+amberowl gui -t https://staging.shop.example.com --instruction-file ./brief.md
+amberowl gui -t ./my-app --port 8765 --no-open   # fixed port, no browser launch
+```
+
+See the [CLI reference](docs/usage/cli.mdx#web-gui-preview) and [ADR-0013](docs/adr/0013-local-web-gui-shares-the-tui-session.md).
 
 ### Agents and Prompts
 

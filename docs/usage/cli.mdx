@@ -229,6 +229,28 @@ strix (--target <target> | --target-list <path>) [options]
   Must be greater than `0`.
 </ParamField>
 
+## Web GUI (preview)
+
+```bash
+strix gui -t <target> [--port PORT] [--no-open] [options]
+```
+
+Runs a scan and shows it in a local web page: scan state, target, model, cost, agents, findings, approve or block for actions that need approval, stop and quit. Every option above works here except `--non-interactive`. The start form, the activity log and messages to agents are not in the GUI yet; use the TUI for those. It needs a target, or `--resume`.
+
+The page listens on `127.0.0.1` only and opens up to four tabs. The link printed in the terminal is the only way in, and anyone with it can steer and stop the scan. Closing the tab does not stop the scan. The scan ends with the stop button, with Ctrl-C, or when the terminal closes.
+
+<ParamField path="--port" type="integer" default="0">
+  Port on `127.0.0.1`. `0` picks a free port.
+</ParamField>
+
+<ParamField path="--no-open" type="boolean">
+  Do not open the browser automatically. The link is printed either way.
+</ParamField>
+
+```bash
+strix gui -t https://app.example.com --instruction "Focus on IDOR and auth bypass"
+```
+
 ## Examples
 
 ```bash

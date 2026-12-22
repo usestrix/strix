@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib
+import socket
 import sys
 from types import SimpleNamespace
 from typing import Any
@@ -25,8 +26,12 @@ def _launch(
     resume_picker: bool = False,
     terminal: bool = True,
     args: argparse.Namespace | None = None,
+    argv: tuple[str, ...] = ("--target", "https://example.com"),
+    parsed: list[tuple[Any, ...]] | None = None,
+    calls: list[str] | None = None,
 ) -> list[str]:
-    calls: list[str] = []
+    calls = [] if calls is None else calls
+    parsed = [] if parsed is None else parsed
     if args is None:
         args = argparse.Namespace(
             non_interactive=False,
@@ -42,7 +47,11 @@ def _launch(
     async def run_cli(_args: argparse.Namespace) -> None:
         calls.append("cli")
 
-    monkeypatch.setattr(sys, "argv", ["strix", "--target", "https://example.com"])
+    def parse_arguments(*scan_argv: Any) -> argparse.Namespace:
+        parsed.append(scan_argv)
+        return args
+
+    monkeypatch.setattr(sys, "argv", ["strix", *argv])
     monkeypatch.setattr(cli_main, "terminal_attached", lambda: terminal)
     monkeypatch.setattr("strix.interface.cli.run_cli", run_cli)
     monkeypatch.setattr(cli_main, "report_error", lambda *_args, **_kwargs: None)
@@ -50,7 +59,7 @@ def _launch(
     monkeypatch.setattr(cli_main, "display_completion_message", lambda *_args: None)
     monkeypatch.setattr(cli_main, "setup_console_logging", lambda: None)
     monkeypatch.setattr(cli_main, "start_import_warmup", lambda: None)
-    monkeypatch.setattr(cli_main, "parse_arguments", lambda: args)
+    monkeypatch.setattr(cli_main, "parse_arguments", parse_arguments)
     monkeypatch.setattr(cli_main, "start_background_check", lambda: None)
     monkeypatch.setattr(cli_main, "prompt_update_if_available", lambda _console: False)
     monkeypatch.setattr(cli_main, "check_docker_installed", lambda: None)
@@ -304,3 +313,94 @@ def test_run_tui_maps_a_dead_sidecar_to_the_interface_exited_error(
 
     with pytest.raises(interactive.InteractiveInterfaceExitedError, match="status 1"):
         asyncio.run(interactive.run_tui(argparse.Namespace()))
+
+
+def _stub_gui(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    opened: list[bool] = []
+
+    async def run_web_gui(_args: argparse.Namespace, listener: Any, *, open_browser: bool) -> None:
+        listener.close()
+        opened.append(open_browser)
+
+    monkeypatch.setattr("strix.interface.web.runtime.run_web_gui", run_web_gui)
+    return opened
+
+
+def test_gui_prepares_the_run_and_needs_no_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened = _stub_gui(monkeypatch)
+    parsed: list[tuple[Any, ...]] = []
+    calls = _launch(
+        monkeypatch,
+        needs_setup=False,
+        terminal=False,
+        argv=("gui", "-t", "https://example.com", "--no-open", "--port", "0"),
+        parsed=parsed,
+    )
+    assert parsed == [(["-t", "https://example.com"],)]
+    assert calls == ["bootstrap"]
+    assert opened == [False]
+    # An update restarts the binary with sys.argv, so "gui" has to survive.
+    assert sys.argv[1] == "gui"
+
+
+@pytest.mark.parametrize("needs_setup,non_interactive", [(True, False), (False, True)])
+def test_gui_without_a_target_or_headless_stops_before_docker(
+    monkeypatch: pytest.MonkeyPatch, needs_setup: bool, non_interactive: bool
+) -> None:
+    opened = _stub_gui(monkeypatch)
+    checks: list[str] = []
+    calls: list[str] = []
+    monkeypatch.setattr(cli_main, "_print_cli_error", checks.append)
+    args = argparse.Namespace(
+        non_interactive=non_interactive,
+        needs_setup=needs_setup,
+        resume_picker=False,
+        run_name=None,
+        fail_on=None,
+    )
+    with pytest.raises(SystemExit) as stopped:
+        _launch(monkeypatch, needs_setup=needs_setup, args=args, argv=("gui",), calls=calls)
+    assert calls == []
+    assert stopped.value.code == 2
+    assert len(checks) == 1
+    assert opened == []
+
+
+def test_gui_on_a_busy_port_stops_before_the_model_is_called(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    errors: list[str] = []
+    calls: list[str] = []
+    monkeypatch.setattr(cli_main, "_print_cli_error", errors.append)
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        with pytest.raises(SystemExit) as stopped:
+            _launch(monkeypatch, needs_setup=False, argv=("gui", "--port", str(port)), calls=calls)
+    assert stopped.value.code == 1
+    assert str(port) in errors[0]
+    assert calls == []
+
+
+def test_ctrl_c_in_the_gui_is_recorded_as_interrupted(monkeypatch: pytest.MonkeyPatch) -> None:
+    ended: list[str] = []
+    state = SimpleNamespace(cleanup=lambda *, status: ended.append(status))
+
+    async def run_web_gui(_args: argparse.Namespace, listener: Any, *, open_browser: bool) -> None:
+        del open_browser
+        listener.close()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("strix.interface.web.runtime.run_web_gui", run_web_gui)
+    monkeypatch.setattr(report_state_module, "get_global_report_state", lambda: state)
+    monkeypatch.setattr(cli_main.posthog, "end", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(cli_main.scarf, "end", lambda *_args, **_kwargs: None)
+    _launch(monkeypatch, needs_setup=False, argv=("gui", "-t", "https://example.com"))
+    assert ended == ["interrupted"]
+
+
+def test_scan_flags_after_gui_reach_the_scan_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["strix", "gui", "--broken"])
+    args = cli_args.parse_arguments(["-t", "https://example.com", "--scan-mode", "quick"])
+    assert (args.target, args.scan_mode) == (["https://example.com"], "quick")

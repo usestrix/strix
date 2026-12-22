@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import socket
 import sys
 from pathlib import Path
 from typing import Any
@@ -63,6 +64,7 @@ _ROOT_SUBCOMMAND_HELP = """
 Additional commands:
   strix cloud ...          Use the managed Strix platform
   strix auth ...           Manage model-subscription sign-in
+  strix gui -t TARGET      Run a scan and follow it in a local web GUI (preview)
   strix view [RUN]         View a completed or running scan
   strix report [RUN]       Export a run's report as HTML or PDF
   strix completions SHELL  Generate zsh, bash, or fish tab completion
@@ -396,6 +398,23 @@ def _fall_back_to_headless(args: argparse.Namespace) -> None:
     Console().print("No terminal attached, running headless (same as -n).", style="dim")
 
 
+def _reserve_gui_port(args: argparse.Namespace, port: int) -> socket.socket:
+    """Check what only the web GUI needs, before Docker or a model is touched."""
+    from strix.interface.web.server import bind_loopback
+
+    if args.non_interactive:
+        _print_cli_error("gui cannot be combined with -n/--non-interactive")
+        sys.exit(2)
+    if args.needs_setup:
+        _print_cli_error("gui needs a target: strix gui -t <target>")
+        sys.exit(2)
+    try:
+        return bind_loopback(port)
+    except OSError as exc:
+        _print_cli_error(f"cannot listen on 127.0.0.1:{port}: {exc}")
+        sys.exit(1)
+
+
 def _pick_run_to_resume(args: argparse.Namespace) -> None:
     """A bare --resume: let the user pick a run, then load it like --resume <name>."""
     from strix.interface.resume_picker import PickerUnavailableError, pick_run
@@ -497,10 +516,22 @@ def main() -> None:
 
         sys.exit(run_cloud(sys.argv[2:]))
 
+    # `strix gui -t … [scan flags]` is a normal scan shown in the browser. sys.argv
+    # stays as typed, because an update restarts the binary with it.
+    gui = None
+    if len(sys.argv) > 1 and sys.argv[1] == "gui":
+        from strix.interface.web.cli import parse_gui_options
+
+        gui = parse_gui_options(sys.argv[2:])
+
     start_import_warmup()
 
-    args = parse_arguments()
-    _fall_back_to_headless(args)
+    args = parse_arguments() if gui is None else parse_arguments(gui.scan_argv)
+    gui_listener = None
+    if gui is None:
+        _fall_back_to_headless(args)
+    else:
+        gui_listener = _reserve_gui_port(args, gui.port)
     if note := instruction_size_note(getattr(args, "instruction", None)):
         Console(stderr=True, soft_wrap=True).print(
             f"strix: note: {note}", markup=False, highlight=False
@@ -536,6 +567,10 @@ def main() -> None:
             # Headless runs have no user to quit: the agent either finished
             # (already beaconed as finished_by_tool) or stopped on its own.
             exit_reason = "agent_stopped"
+        elif gui is not None and gui_listener is not None:
+            from strix.interface.web.runtime import run_web_gui
+
+            asyncio.run(run_web_gui(args, gui_listener, open_browser=gui.open_browser))
         else:
             asyncio.run(run_tui(args))
     except InteractiveSetupUnavailableError as exc:

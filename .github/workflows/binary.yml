@@ -8,6 +8,7 @@ on:
       - strix.spec
       - scripts/**
       - strix/interface/tui/**
+      - strix/interface/web/**
       - .github/actions/**
       - .github/workflows/binary.yml
   push:
@@ -19,6 +20,7 @@ on:
       - strix.spec
       - scripts/**
       - strix/interface/tui/**
+      - strix/interface/web/**
       - .github/actions/**
       - .github/workflows/binary.yml
   workflow_dispatch:
@@ -50,6 +52,10 @@ jobs:
         run: |
           uv run --frozen pyi-archive_viewer -l -r dist/strix > archive.txt
           grep -E "strix/bin/strix-tui" archive.txt >/dev/null
+          for page in index.html app.js app.css; do
+            grep -F "strix/interface/web/static/$page" archive.txt >/dev/null
+          done
+          grep -F "'strix.interface.web.server'" archive.txt >/dev/null
           grep -E "'google\.auth\.transport\.requests'" archive.txt >/dev/null
           grep -E "'boto3\.session'" archive.txt >/dev/null
       - name: Binary reaches Vertex AI and Bedrock authentication

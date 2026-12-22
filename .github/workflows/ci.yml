@@ -106,6 +106,8 @@ jobs:
           names = zipfile.ZipFile(wheel).namelist()
           assert "strix/bin/strix-tui" in names, names
           assert "strix/interface/viewer/static/index.html" in names, names
+          for page in ("index.html", "app.js", "app.css"):
+              assert f"strix/interface/web/static/{page}" in names, names
           assert not any(name.startswith("strix/interface/viewer/frontend/") for name in names)
           assert not any(name.startswith("strix/interface/tui/cmd/") for name in names)
           PY

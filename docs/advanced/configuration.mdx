@@ -347,7 +347,7 @@ When remote vars are set, Strix dual-writes telemetry to both local JSONL and th
 
 ### Action approvals
 
-Action approvals check shell commands, patches, MCP calls, and request replays before they run. A judge model sorts each action as safe or risky. Risky actions need a person's answer in ask mode, or are blocked in auto mode. This is one layer next to scope enforcement and the sandbox, not a hard boundary.
+Action approvals check shell commands, patches, MCP calls, and request replays before they run. A judge model sorts each action as safe or risky. Risky actions need a person's answer in ask mode, or are blocked in auto mode. The prompt shows control and invisible characters as `\u001b`, so text cannot hide behind them. This is one layer next to scope enforcement and the sandbox, not a hard boundary.
 
 <ParamField path="STRIX_ACTION_APPROVALS" default="false" type="boolean">
   Turn action approvals on. When `false`, no action is checked.

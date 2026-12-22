@@ -89,7 +89,7 @@ def instruction_size_note(instruction: str | None) -> str | None:
     )
 
 
-def parse_arguments() -> argparse.Namespace:
+def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Strix Multi-Agent Cybersecurity Penetration Testing Tool",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -459,7 +459,7 @@ Strix Cloud:
         ),
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     # Startup-resolved state lives alongside the parsed flags. The full schema
     # is established here so downstream code reads attributes directly.
     args.needs_setup = False

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>amberowl</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+<svg width="64" height="34" viewBox="0 0 54 28" aria-hidden="true"><g fill="#f4a91c"><circle cx="13" cy="13" r="12"/><circle cx="41" cy="13" r="12"/></g><g fill="#14120e"><circle cx="12" cy="13.5" r="7"/><circle cx="40" cy="13.5" r="7"/></g><g fill="#f4a91c"><circle cx="9.5" cy="10.5" r="1.8"/><circle cx="37.5" cy="10.5" r="1.8"/></g><path d="M27 15l3 5-3 6-3-6z" fill="#f6ecd6"/></svg>
+<h1>amber<span>owl</span></h1>
+<p id="connection" role="status">Connecting…</p>
+<button id="quit" type="button" hidden>Stop scan and quit</button>
+</header>
+<main>
+<p id="notice" class="notice" role="alert" hidden></p>
+<p id="command-error" class="notice" role="alert" hidden></p>
+<section id="approvals" aria-label="Approvals" aria-live="polite"></section>
+<p id="more-approvals" class="notice" hidden></p>
+<dl>
+<div><dt>Scan</dt><dd id="scan-state">–</dd></div>
+<div><dt>Target</dt><dd id="targets">–</dd></div>
+<div><dt>Model</dt><dd id="model">–</dd></div>
+<div><dt>Cost</dt><dd id="cost">–</dd></div>
+</dl>
+<div class="columns">
+<section><h2>Agents</h2><ul id="agents"></ul></section>
+<section><h2>Findings</h2><ul id="findings"></ul></section>
+</div>
+</main>
+</body>
+</html>

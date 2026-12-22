@@ -273,7 +273,11 @@ def _context(ctx: Any) -> dict[str, Any]:
 
 
 # Characters that reorder or hide text on screen, so what a person reads is what runs.
-_INVISIBLE_RE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+# Control characters count too: the interfaces drop escape sequences with all the text
+# inside them, while a shell runs it. Newlines (also CRLF) and tabs show as they are.
+_INVISIBLE_RE = re.compile(
+    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]|\r(?!\n)"
+)
 
 
 def _summary(tool: str, args: dict[str, Any]) -> str:

@@ -2817,6 +2817,7 @@ name = "strix-agent"
 version = "1.8.1"
 source = { editable = "." }
 dependencies = [
+    { name = "aiohttp" },
     { name = "boto3" },
     { name = "caido-sdk-client" },
     { name = "cryptography" },
@@ -2854,6 +2855,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", specifier = ">=3.14.5,<4" },
     { name = "boto3", specifier = ">=1.28.0" },
     { name = "caido-sdk-client", specifier = ">=0.2.0" },
     { name = "cryptography", specifier = ">=48.0.1,<49" },

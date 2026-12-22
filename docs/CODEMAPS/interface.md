@@ -1,12 +1,12 @@
 # Interface Codemap (`strix/interface`, Python side)
 
-Generated: 2026-12-17
+Generated: 2026-12-22
 
-**Scope:** the Python side only. The Bubble Tea TUI in Go (`strix/interface/tui/cmd`, `strix/interface/tui/internal`) and the React viewer front end (`strix/interface/viewer/frontend/src`) are not covered here.
+**Scope:** the Python side only, plus the file list of the web GUI's static page (`web/static/`). The Bubble Tea TUI in Go (`strix/interface/tui/cmd`, `strix/interface/tui/internal`) and the React viewer front end (`strix/interface/viewer/frontend/src`) are not covered here.
 
-**Purpose:** the command line: parses flags and subcommands, prepares a run (targets, scope, model check, workspace), starts the headless or TUI scan, and provides the side commands `report`, `viewer`, `cloud`, `login`/`auth`, `completions`, and the update check.
+**Purpose:** the command line: parses flags and subcommands, prepares a run (targets, scope, model check, workspace), starts the headless or TUI scan, and provides the side commands `report`, `view`, `cloud`, `login`/`auth`, `completions`, and the update check. It also runs a scan in the local web GUI (`gui`, preview).
 
-**Entry Points:** `main` (`strix/interface/main.py`), `parse_arguments` (`strix/interface/cli_args.py`), `run_cli` (`strix/interface/cli.py`), `prepare_run` (`strix/interface/scan_setup.py`), `run_tui` (`strix/interface/interactive.py`)
+**Entry Points:** `main` (`strix/interface/main.py`), `parse_arguments` (`strix/interface/cli_args.py`), `run_cli` (`strix/interface/cli.py`), `prepare_run` (`strix/interface/scan_setup.py`), `run_tui` (`strix/interface/interactive.py`), `run_web_gui` (`strix/interface/web/runtime.py`)
 
 ## Architecture
 
@@ -17,6 +17,7 @@ strix (console script) -> interface/main.py: main
   argv[1] == "auth"        -> auth_cli.py: run_auth
   argv[1] == "completions" -> completions.py: run_completions
   argv[1] == "cloud"       -> cloud/__init__.py: run_cloud
+  argv[1] == "gui"         -> web/cli.py: parse_gui_options (the rest is a scan line)
   otherwise                -> cli_args.parse_arguments
        -> scan_setup.prepare_run (targets, scope, workspace, telemetry)
        -> preflight_model_connection / preflight_request (scan_setup.py)
@@ -24,25 +25,34 @@ strix (console script) -> interface/main.py: main
        -> TUI:       interactive.py: run_tui -> tui/runtime.py: GoTuiRuntime
                        -> tui/sidecar.py launches the Go binary
                        -> tui/backend/server.py: TuiBackendServer (protocol to Go)
+       -> web GUI:   web/runtime.py: run_web_gui -> WebRuntime
+                       -> web/server.py: WebServer (127.0.0.1 HTTP and WebSocket)
+                       -> web/client.py: WebClient (protocol v3 per tab)
+                       -> web/static/: index.html, app.js, app.css
 ```
 
 ## Key Modules
 
 | Module | Purpose | Key symbols |
 |--------|---------|-------------|
-| `main.py` | Console entry; dispatches subcommands; picks headless or TUI; completion summary and exit code | `main`, `warm_up_llm`, `findings_fail_build`, `display_completion_message`, `_fall_back_to_headless`, `_pick_run_to_resume` |
+| `main.py` | Console entry; dispatches subcommands; picks headless, TUI or web GUI; completion summary and exit code | `main`, `warm_up_llm`, `findings_fail_build`, `display_completion_message`, `_fall_back_to_headless`, `_reserve_gui_port`, `_pick_run_to_resume` |
 | `cli_args.py` | All scan flags (argparse) and resume handling | `parse_arguments`, `get_version`, `parse_skill_names`, `load_resume_state`, `terminal_attached` |
 | `cli.py` | Headless scan driver | `run_cli`, `_resolve_sandbox_image` |
 | `scan_setup.py` | Turns flags into a scan config; model and header checks | `prepare_run`, `build_targets_info`, `preflight_model_connection`, `check_header_safe_credentials`, `attach_workspace_mount`, `telemetry_start` |
 | `environment.py` | Checks Docker and required env before a scan; tags the pinned sandbox image locally after the pull | `validate_environment`, `check_docker_installed`, `pull_docker_image` |
 | `interactive.py` | TUI entry used by `main` | `run_tui`, `InteractiveSetupUnavailableError` |
-| `tui/runtime.py` | Starts the Go TUI and the backend | `GoTuiRuntime`, `run_go_tui` |
+| `tui/runtime.py` | Scan session shared by the TUI and the web GUI; starts the Go TUI and the backend | `ScanSession`, `GoTuiRuntime`, `run_go_tui` |
 | `tui/sidecar.py` | Locates and launches the Go binary; authenticates the socket | `tui_executable`, `child_environment`, `_authenticate_connection` |
 | `tui/backend/server.py` | Serves run state to the Go TUI | `TuiBackendServer` |
 | `tui/backend/controller.py`, `projection.py`, `protocol.py`, `messages.py` | Command handling, bounded state projections, wire envelope | `TuiController`, `terminal_projection`, `bounded_state_projection`, `envelope` |
 | `tui/live_view.py`, `tui/history.py`, `tui/approval_history.py` | Live agent view, history and approval records | `TuiLiveView` |
 | `report_cli.py` | `strix report` (html, pdf, docx) | `run_report`, `_export`, `_resolve` |
 | `viewer/cli.py`, `viewer/server.py` | `strix view`: local web viewer | `run_view`, `bundle_dir`, `run_list_entry` |
+| `web/cli.py` | Options of `strix gui` (`--port`, `--no-open`); the other argv is a scan line | `GuiOptions`, `parse_gui_options` |
+| `web/runtime.py` | Keeps the scan running until quit; prints the link, opens the browser, stops the scan | `WebRuntime`, `run_web_gui` |
+| `web/server.py` | Loopback HTTP and WebSocket server; token check, Host and Origin checks, security headers, tab limit | `WebServer`, `bind_loopback`, `MAX_TABS` |
+| `web/client.py` | One tab speaking the TUI protocol over a WebSocket; command allow list | `WebClient`, `TabController`, `ALLOWED_COMMANDS`, `SHOWN_COLLECTIONS` |
+| `web/static/` | The page (`index.html`, `app.js`, `app.css`); holds no scan data | `connect`, `receive`, `approvalCard` |
 | `viewer/auth.py`, `viewer/transcript.py`, `viewer/report_pdf.py` | Viewer sign-in state, transcript reading, PDF build and encryption | `read_auth`, `read_run_summary`, `build_run_state`, `encrypt_pdf` |
 | `cloud/__init__.py` | `strix cloud` dispatcher | `run_cloud` |
 | `cloud/spec.py` | Declares every REST operation as a CLI command | `P`, `Cmd` |
@@ -56,6 +66,10 @@ strix (console script) -> interface/main.py: main
 | `resume_picker.py` | Interactive run picker for `--resume` | `filter_runs`, `relative_time`, `translate_key` |
 | `url_safety.py`, `terminal_text.py`, `utils.py` | URL checks, terminal sanitising, severity and token formatting | `is_safe_web_url`, `sanitize_terminal_text`, `format_token_count` |
 
+## Scan Session
+
+`ScanSession` (`tui/runtime.py`) owns one interactive scan: the run state, the live view, the state sync loop and the `TuiController`. `GoTuiRuntime` (TUI) and `WebRuntime` (`web/runtime.py`) are its front ends and run in the same process. A front end can register only one change callback on the controller, so `WebServer` listens once and wakes every tab, and `TabController` gives each tab the same state with a shorter command allow list.
+
 ## Data Flow
 
 1. `main` parses argv. Subcommands return early; a scan builds `args` through `cli_args.parse_arguments`.
@@ -63,6 +77,7 @@ strix (console script) -> interface/main.py: main
 3. `preflight_model_connection` tests the model before the sandbox starts. `validate_environment` checks Docker.
 4. Headless: `run_cli` calls `core/runner.py: run_strix_scan`; back in `main`, `display_completion_message` prints the summary and `findings_fail_build` maps findings to the exit code (`--fail-on`).
 5. TUI: `run_tui` starts `TuiBackendServer` and launches the Go binary through `sidecar.py`; the Go side renders the run from protocol messages.
+5a. Web GUI: `strix gui` reserves the port before Docker or a model is touched, then `run_web_gui` starts `WebServer`. Each browser tab authenticates with the token as its first WebSocket message, then receives state and the agents and vulnerabilities collections. The event log is not sent yet.
 6. `report`, `view` and `cloud` read the run directory or call the managed API; they never start a scan on their own (`cloud scans start` does, on the platform).
 
 ## Fork Features Here
@@ -73,6 +88,7 @@ strix (console script) -> interface/main.py: main
 - **Managed platform:** `cloud/` (`strix cloud ...`), `platform_cli.py` (`strix cloud login`), `auth_cli.py` (`strix auth`), `workspaces.py`, `billing.py`. Source uploads require digest approval (`--approve-sha256`).
 - **Update check:** `update_check.py` (`--update`, `STRIX_NO_UPDATE_CHECK`, `STRIX_UPDATE_REQUIRE_CHECKSUM` via `REQUIRE_CHECKSUM_ENV`).
 - **Terminal safety:** `terminal_text.py` and `url_safety.py` keep target output out of the terminal and reject unsafe URLs.
+- **Web GUI (preview):** `web/` (`strix gui`). Loopback only, token in the URL fragment and first WebSocket message, no cookies, strict CSP. See [ADR-0013](../adr/0013-local-web-gui-shares-the-tui-session.md).
 
 ## External Dependencies
 

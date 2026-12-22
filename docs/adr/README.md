@@ -18,3 +18,4 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0010](0010-sandbox-image-pinned-by-digest.md) | The default sandbox image is pinned by digest | accepted | 2026-12-21 |
 | [0011](0011-fork-releases-tagged-fork-v.md) | Fork versions are published as `fork-v` releases | accepted | 2026-12-21 |
 | [0012](0012-fork-named-amberowl.md) | The fork is named amberowl, internal names stay Strix | accepted | 2026-12-21 |
+| [0013](0013-local-web-gui-shares-the-tui-session.md) | The local web GUI shares the TUI's scan session | accepted | 2026-12-22 |

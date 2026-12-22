@@ -36,6 +36,13 @@ for asset in viewer_static.rglob('*'):
         rel_path = asset.relative_to(project_root)
         datas.append((str(asset), str(rel_path.parent)))
 
+# Page of the local web GUI (served by `strix gui`).
+web_static = strix_root / 'interface' / 'web' / 'static'
+for asset in web_static.rglob('*'):
+    if asset.is_file():
+        rel_path = asset.relative_to(project_root)
+        datas.append((str(asset), str(rel_path.parent)))
+
 datas += collect_data_files('tiktoken')
 datas += collect_data_files('tiktoken_ext')
 
@@ -150,6 +157,11 @@ hiddenimports = [
     'strix.interface.viewer.report_pdf',
     'strix.interface.viewer.server',
     'strix.interface.viewer.transcript',
+    'strix.interface.web',
+    'strix.interface.web.cli',
+    'strix.interface.web.client',
+    'strix.interface.web.runtime',
+    'strix.interface.web.server',
 
     # PDF report generation + encryption
     'reportlab',

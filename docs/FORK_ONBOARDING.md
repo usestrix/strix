@@ -82,6 +82,7 @@ One agent action, from decision to result:
 | Lean per-scan prompts | automatic | `strix/agents/prompts/system_prompt.jinja`, `strix/agents/factory.py` |
 | Fork sandbox image | `STRIX_SANDBOX_GPU`, `STRIX_DOCKER_SANDBOX_DEVICES` | `containers/Dockerfile.fork` |
 | A/B bench | `STRIX_DISABLED_TOOLS` | `benchmarks/` |
+| Local web GUI (preview) | `strix gui` | `strix/interface/web/` |
 
 ## Conventions
 
@@ -114,5 +115,6 @@ One agent action, from decision to result:
 | Change scope rules | `strix/core/scope_policy.py` (tools), `strix/runtime/scope_warden.py` (network) |
 | Change secret handling | `strix/core/secrets_vault.py`, `strix/core/found_secrets.py` |
 | Change report output | `strix/report/` |
+| Change the web GUI | `strix/interface/web/` (server, client, `static/`) and `strix/interface/tui/runtime.py` (`ScanSession`) |
 | Add a sandbox tool | `containers/Dockerfile.fork` and `containers/fork-check.sh` |
 | Add a test | `tests/test_<module>.py` |

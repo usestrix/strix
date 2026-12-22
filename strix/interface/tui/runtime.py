@@ -85,7 +85,9 @@ def _open_output_sink() -> TextIO:
     return Path(os.devnull).open("a", buffering=1, encoding="utf-8")
 
 
-class GoTuiRuntime:
+class ScanSession:
+    """One interactive scan and its controller, independent of the interface showing it."""
+
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
         self.live_view = TuiLiveView()
@@ -105,9 +107,8 @@ class GoTuiRuntime:
             coordinator=self.coordinator,
             on_start=self.start_from_setup,
             on_verify=self.ensure_model_verified,
-            on_quit=self.quit,
+            on_quit=self.on_quit_command,
         )
-        self.server = TuiBackendServer(self.controller)
 
     def init_run_state(self) -> None:
         self.scan_config = {
@@ -459,6 +460,9 @@ class GoTuiRuntime:
                     self.controller.notify_changed()
             await asyncio.sleep(0.5)
 
+    async def on_quit_command(self) -> None:
+        await self.quit()
+
     async def quit(self) -> None:
         self.controller.close_viewer()
         self.coordinator.mark_shutting_down()
@@ -468,6 +472,21 @@ class GoTuiRuntime:
                 scan_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await scan_task
+
+    @staticmethod
+    async def _cancel_tasks(*tasks: asyncio.Task[None] | None) -> None:
+        for task in tasks:
+            if task is None:
+                continue
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
+class GoTuiRuntime(ScanSession):
+    def __init__(self, args: argparse.Namespace) -> None:
+        super().__init__(args)
+        self.server = TuiBackendServer(self.controller)
 
     @staticmethod
     def binary_command() -> list[str]:
@@ -482,15 +501,6 @@ class GoTuiRuntime:
         raise RuntimeError(
             "Bubble Tea TUI binary not found. Reinstall Strix from an official platform wheel."
         )
-
-    @staticmethod
-    async def _cancel_tasks(*tasks: asyncio.Task[None] | None) -> None:
-        for task in tasks:
-            if task is None:
-                continue
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
 
     async def run(self) -> None:
         # Redirect the process's sys.stdout/sys.stderr while the TUI runs so
