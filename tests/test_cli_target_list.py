@@ -245,3 +245,18 @@ def test_resume_non_object_run_json_exits(
     captured = capsys.readouterr()
     assert "run.json unreadable" in captured.err
     assert "not an object" in captured.err
+
+
+@pytest.mark.parametrize("target", ["   ", "\t\n"])
+def test_parse_arguments_rejects_whitespace_only_target(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    target: str,
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["strix", "-n", "--target", target])
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli_main.parse_arguments()
+
+    assert exc_info.value.code == 2
+    assert "Target must be a non-empty string" in capsys.readouterr().err

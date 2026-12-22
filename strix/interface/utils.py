@@ -1136,7 +1136,7 @@ def _is_http_git_repo(url: str) -> bool:
 
 
 def infer_target_type(target: str) -> tuple[str, dict[str, str]]:  # noqa: PLR0911
-    if not target or not isinstance(target, str):
+    if not isinstance(target, str) or not target.strip():
         raise ValueError("Target must be a non-empty string")
 
     target = target.strip()
