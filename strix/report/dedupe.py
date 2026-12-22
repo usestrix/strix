@@ -19,6 +19,7 @@ from strix.config.models import (
 )
 from strix.core.inputs import make_model_settings
 from strix.core.retest import as_list, as_mapping
+from strix.llm.sign_in import current_epoch, wait_for_sign_in
 from strix.report.state import get_global_report_state
 
 
@@ -502,7 +503,7 @@ def _extract_text(response: ModelResponse) -> str:
     return "".join(parts)
 
 
-async def check_duplicate(
+async def check_duplicate(  # noqa: PLR0911
     candidate: dict[str, Any], existing_reports: list[dict[str, Any]]
 ) -> dict[str, Any]:
     if not existing_reports:
@@ -518,6 +519,7 @@ async def check_duplicate(
         return dependency_duplicate
 
     started = time.monotonic()
+    epoch = current_epoch()
     try:
         settings = load_settings()
         dedupe = settings.dedupe
@@ -586,6 +588,8 @@ async def check_duplicate(
         )
 
     except Exception as e:
+        if await wait_for_sign_in(e, seen_epoch=epoch):
+            return await check_duplicate(candidate, existing_reports)
         logger.exception(
             "Error during vulnerability deduplication check after %.1fs",
             time.monotonic() - started,

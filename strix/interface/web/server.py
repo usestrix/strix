@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
     from strix.interface.tui.backend.controller import TuiController
     from strix.interface.web.setup import ScanSetup
+    from strix.interface.web.sign_in_again import SignInAgain
 
 logger = logging.getLogger(__name__)
 
@@ -87,9 +88,11 @@ class WebServer:
         self,
         controller: TuiController,
         listener: socket.socket,
+        sign_in: SignInAgain,
         setup: ScanSetup | None = None,
     ) -> None:
         self._controller = controller
+        self._sign_in = sign_in
         self._setup = setup
         self._review = Review(lambda: controller.report_state, self.notify_changed)
         self._export = ReportExport(lambda: controller.report_state, self._review)
@@ -231,6 +234,7 @@ class WebServer:
             websocket,
             self._review,
             self._export,
+            self._sign_in,
             self._setup,
             lambda: self._closing,
         )

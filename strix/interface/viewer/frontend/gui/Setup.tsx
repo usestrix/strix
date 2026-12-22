@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Check, LoaderCircle, Play } from "lucide-react";
+import { SignInCode } from "./SignIn";
 import { cancelStep, connectModel, launch, setupDefaults, signIn, useStore, type Defaults, type SetupState } from "./store";
 
 const MODELS = [
@@ -198,13 +199,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
                 {connecting ? <><LoaderCircle className="spin" aria-hidden="true" /> Asking the model…</> : signingIn ? <><LoaderCircle className="spin" aria-hidden="true" /> Waiting for the sign-in…</> : service && setup.signed_in === service ? "Signed in. Now test the model." : ready && "The model answers."}
               </span>
             </div>
-            {setup.sign_in && (
-              <div className="sign-in">
-                {setup.sign_in.code && <p>Check that the browser shows this code: <strong>{setup.sign_in.code}</strong></p>}
-                <p className="hint">If no browser window opened, copy this address into one:</p>
-                <code>{setup.sign_in.url}</code>
-              </div>
-            )}
+            {setup.sign_in && <SignInCode place={setup.sign_in} />}
             {failure("connecting") || failure("signing_in")}
           </form>
         </Step>

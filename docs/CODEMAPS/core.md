@@ -39,6 +39,8 @@ interface/cli.py or tui/runtime.py
 | `auth_profiles.py` | Loads `--auth-profile` files and registers their secrets | `AuthProfile`, `load_auth_profiles`, `register_auth_profiles`, `auth_profile_sandbox_files`, `render_auth_profiles_section` |
 | `found_secrets.py` | Vaults secrets seen in target output; report redaction | `capture`, `redact_for_report`, `redact_data_for_report`, `fingerprint` |
 | `action_approvals.py` | LLM and human gate on risky tool calls | `ActionApprovalGuard`, `LlmJudge`, `check_action`, `guard_function_tool`, `separate_tool_timeout` |
+| `strix/llm/sign_in.py` (outside `core/`) | Pauses a scan when the model's sign-in is lost, then waits for the sign-in before the same call is repeated; wraps tool time limits so they do not run during the wait | `sign_in_pause`, `wait_for_sign_in`, `current_epoch`, `deadline_stops_for_sign_in` |
+| `strix/llm/provider_errors.py` (outside `core/`) | Classifies provider errors; `classify_sign_in_loss` finds an expired AWS SSO or ChatGPT sign-in under LiteLLM's generic 500 | `classify_provider_failure`, `classify_sign_in_loss` |
 | `retest.py` | Re-runs the findings of an earlier run | `load_retest_source`, `retest_scan_config`, `build_retest_document` |
 | `oast.py` | Out-of-band callback helper for the sandbox | `start`, `url`, `poll`, `status`, `stop`, `oast_sandbox_files` |
 | `race.py` | Places the race helper in the sandbox | `race_sandbox_files`, `RACE_HELPER_SANDBOX_PATH` |

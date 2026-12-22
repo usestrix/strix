@@ -156,6 +156,8 @@ export interface ScanState {
   stopping: boolean;
   /** Why the operator's notes could not be read. */
   review_error: string;
+  /** Only there while the scan waits for a new sign-in to the model provider. */
+  sign_in: LostSignIn | null;
   /** Only there until the scan starts. */
   setup?: SetupState;
 }
@@ -169,14 +171,27 @@ export interface ModelConnection {
 
 export type Service = "aws" | "chatgpt";
 
+/** Where to confirm a running sign-in. */
+export interface SignInPlace {
+  url: string;
+  code: string;
+}
+
+export interface LostSignIn {
+  service: Service;
+  aws_profile: string;
+  signing_in: boolean;
+  sign_in: SignInPlace | null;
+  error: string;
+}
+
 export interface SetupState {
   phase: "idle" | "connecting" | "signing_in" | "launching";
   error: string;
   /** The step the error belongs to. */
   failed_step: "" | SetupState["phase"];
   verified: ModelConnection | null;
-  /** Where to confirm a running sign-in. */
-  sign_in: { url: string; code: string } | null;
+  sign_in: SignInPlace | null;
   signed_in: "" | Service;
   chatgpt_signed_in: boolean;
 }
@@ -282,6 +297,10 @@ export function useStore() {
   return store;
 }
 
+/** Agents park the same way for a used-up budget and for a lost sign-in. */
+export const needsSignIn = (agent: Agent) => agent.status === "budget_paused" && !!store.state?.sign_in;
+export const statusText = (agent: Agent) => (needsSignIn(agent) ? "needs sign-in" : agent.status.replaceAll("_", " "));
+
 const sequence = (id: string) => Number(id.slice(id.lastIndexOf("_") + 1)) || 0;
 
 export function eventsOf(agentId: string): ScanEvent[] {
@@ -375,7 +394,7 @@ function applyState(state: ScanState) {
   store.state = state;
   if (state.stopping && store.connection === "open") store.connection = "stopping";
   const count = state.pending_approval_count;
-  document.title = count ? `(${count}) Approval needed · amberowl` : "amberowl";
+  document.title = count ? `(${count}) Approval needed · amberowl` : state.sign_in ? "Sign-in needed · amberowl" : "amberowl";
 }
 
 function receive({ type, payload, request_id }: { type: string; payload: any; request_id?: string }) {
@@ -423,6 +442,9 @@ export const setupDefaults = () => send("setup.defaults", {}) as Promise<Default
 export const connectModel = (connection: ModelConnection & { api_key: string }) => send("setup.connect", connection);
 export const signIn = (service: Service, aws_profile = "") => send("setup.sign_in", { service, aws_profile });
 export const cancelStep = () => send("setup.cancel", {});
+export const signInAgain = () => send("signin.start", {});
+export const cancelSignIn = () => send("signin.cancel", {});
+export const resumeAfterSignIn = () => send("signin.resume", {});
 export const launch = (scan: Launch) => send("setup.launch", scan);
 
 export const saveReview = (review: Review) => send("review.save", review) as Promise<Review>;

@@ -20,6 +20,7 @@ from agents import RunContextWrapper, function_tool
 
 from strix.core.action_approvals import check_action
 from strix.core.retest import as_list, as_mapping
+from strix.llm.sign_in import deadline_stops_for_sign_in
 from strix.tools.coverage.tools import caller_identity, record_coverage_entry
 from strix.tools.lead_changes import leads_changed
 from strix.tools.probe_anomalies.engine import run_probe_anomalies
@@ -166,6 +167,7 @@ def _record_candidates(ctx: RunContextWrapper[Any], result: dict[str, Any]) -> l
     return entry_ids
 
 
+@deadline_stops_for_sign_in
 @function_tool(strict_mode=False, timeout=_TOOL_TIMEOUT_SECONDS)
 async def probe_anomalies(
     ctx: RunContextWrapper[Any],

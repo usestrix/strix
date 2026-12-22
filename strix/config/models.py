@@ -49,6 +49,7 @@ from strix.config.tool_call_limits import TurnToolCallLimiter
 from strix.core.secrets_vault import get_vault
 from strix.llm import request_log
 from strix.llm.provider_errors import ProviderFailure, classify_provider_failure
+from strix.llm.sign_in import sign_in_pause
 
 
 if TYPE_CHECKING:
@@ -85,11 +86,11 @@ def provider_quota_pause(error: BaseException) -> ProviderFailure | None:
     return classify_provider_failure(error)
 
 
-def _unless_out_of_quota(policy: Any) -> Any:
-    """Skip retries for an exhausted provider account when the scan pauses on those."""
+def _unless_scan_pauses(policy: Any) -> Any:
+    """Skip retries for errors that pause the scan until a person acts."""
 
     def decide(context: RetryPolicyContext) -> Any:
-        if provider_quota_pause(context.error) is not None:
+        if provider_quota_pause(context.error) or sign_in_pause(context.error):
             return False
         return policy(context)
 
@@ -757,7 +758,7 @@ DEFAULT_MODEL_RETRY = ModelRetrySettings(
         multiplier=2.0,
         jitter=False,
     ),
-    policy=_unless_out_of_quota(
+    policy=_unless_scan_pauses(
         retry_policies.any(
             retry_policies.provider_suggested(),
             retry_policies.network_error(),

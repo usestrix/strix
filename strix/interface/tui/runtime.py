@@ -42,6 +42,7 @@ from strix.interface.tui.sidecar import (
     wait_process,
 )
 from strix.interface.utils import read_workspace_files
+from strix.llm.provider_errors import SIGN_IN_LOST
 from strix.report.cvss_rating import DEFAULT_CVSS_VERSION
 from strix.report.state import ReportState, set_global_report_state
 from strix.telemetry import report_error, set_scan_phase
@@ -357,13 +358,17 @@ class ScanSession:
     def _with_provider_pause(
         self, statuses: dict[str, Any], errors: dict[str, str]
     ) -> dict[str, str]:
-        """Label agents parked on an exhausted provider account, so the UI names the cause."""
-        if self.coordinator.pause_reason is None:
+        """Label agents parked until a person helps with the provider, so the UI names the cause."""
+        reason = self.coordinator.pause_reason
+        if reason is None:
             return errors
         detail = self.coordinator.pause_detail
-        message = "LLM provider account is out of quota or credits" + (
-            f": {detail[:300]}" if detail else ""
-        )
+        if reason in SIGN_IN_LOST:
+            message = f"{detail}. Sign in again, then send any message to continue."
+        else:
+            message = "LLM provider account is out of quota or credits" + (
+                f": {detail[:300]}" if detail else ""
+            )
         return {**errors, **{a: message for a, s in statuses.items() if s == "budget_paused"}}
 
     async def _sync_agent_state(self) -> bool:

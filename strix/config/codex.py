@@ -128,8 +128,9 @@ def _refresh_guard() -> Iterator[None]:
 
 
 class CodexAuthError(Exception):
-    def __init__(self, code: str, message: str | None = None) -> None:
+    def __init__(self, code: str, message: str | None = None, *, status: int | None = None) -> None:
         self.code = code
+        self.status = status
         super().__init__(message or code)
 
 
@@ -231,7 +232,9 @@ def _post_form(payload: dict[str, str]) -> dict[str, Any]:
     except requests.RequestException as exc:
         raise CodexAuthError("unavailable", str(exc)) from exc
     if status_code >= 400:
-        raise CodexAuthError("token_http_error", f"HTTP {status_code}: {detail}")
+        raise CodexAuthError(
+            "token_http_error", f"HTTP {status_code}: {detail}", status=status_code
+        )
     data = json.loads(body or b"{}")
     if not isinstance(data, dict):
         raise CodexAuthError("bad_response", "token endpoint returned non-object")

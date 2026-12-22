@@ -17,8 +17,24 @@ import json
 import re
 from typing import Any, Literal, cast
 
+from botocore.exceptions import (
+    SSOTokenLoadError,
+    TokenRetrievalError,
+    UnauthorizedSSOTokenError,
+)
+from openai import AuthenticationError
+
+from strix.config import codex
+
 
 ProviderFailure = Literal["provider_quota"]
+SignInLoss = Literal["aws_signed_out", "chatgpt_signed_out"]
+
+# Shown to the operator instead of the error, which carries a traceback with local paths.
+SIGN_IN_LOST: dict[SignInLoss, str] = {
+    "aws_signed_out": "The AWS sign-in is missing or has expired",
+    "chatgpt_signed_out": "The ChatGPT sign-in is missing or has expired",
+}
 
 _QUOTA_CODES = frozenset(
     {
@@ -164,4 +180,32 @@ def classify_provider_failure(exc: BaseException) -> ProviderFailure | None:
         return "provider_quota"
     if status is not None and 400 <= status < 500 and _QUOTA_TEXT_ANY_4XX.search(text):
         return "provider_quota"
+    return None
+
+
+def _chatgpt_refused_sign_in(exc: BaseException) -> bool:
+    if isinstance(exc, codex.CodexAuthError):
+        # A token service that is down or busy says nothing about the sign-in.
+        return exc.code == "not_authenticated" or exc.status in (400, 401, 403)
+    # A token revoked before it expires is only noticed by the model endpoint.
+    return isinstance(exc, AuthenticationError) and str(exc.request.url).startswith(
+        codex.CODEX_BASE_URL
+    )
+
+
+def classify_sign_in_loss(exc: BaseException) -> SignInLoss | None:
+    """Which sign-in has to be renewed before the same call can work, if that is the cause.
+
+    LiteLLM reports an expired AWS SSO session as a connection error with status
+    500, so only the exception underneath tells it apart from network trouble.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, SSOTokenLoadError | TokenRetrievalError | UnauthorizedSSOTokenError):
+            return "aws_signed_out"
+        if _chatgpt_refused_sign_in(current):
+            return "chatgpt_signed_out"
+        current = current.__cause__ or current.__context__
     return None

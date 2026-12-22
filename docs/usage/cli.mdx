@@ -277,6 +277,17 @@ strix gui -t https://app.example.com --instruction "Focus on IDOR and auth bypas
 strix gui --hard-scope --max-budget 10   # start page with scope and budget filled in
 ```
 
+### Sign in again
+
+If the AWS SSO or ChatGPT sign-in to the model is missing or expires during a scan, the scan pauses instead of failing. Agents wait before their next model call. Tools that call a model themselves (the action approval check and the duplicate check of a finding) wait too, and their time limits do not run meanwhile.
+
+- **Web GUI**: a "Sign in again" card shows the code and the address, as on the start page. The terminal prints one line. "I signed in elsewhere, continue" is for people who ran `aws sso login` themselves.
+- **TUI**: the agent's error text names the cause. Sign in, then send any message.
+
+After the sign-in, every paused agent repeats the call it was on. Headless scans (`-n`) are unchanged: they retry and then fail, and `--resume` continues them.
+
+Limits: temporary AWS keys from the environment (`AWS_SESSION_TOKEN`) cannot be renewed this way. Resuming a stopped scan needs a valid sign-in first. This has not been tried with a real AWS account.
+
 ### Findings, notes and report
 
 The Findings view searches findings and notes, and filters them by severity and by status. Each finding has a status: Open, Confirmed, False positive or Fixed. You can also write a private note for each finding and one for the whole scan. Changes save by themselves a moment after you stop typing, and a note can have up to 20,000 characters.

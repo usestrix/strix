@@ -24,6 +24,7 @@ from strix.interface.web.findings import with_details
 from strix.interface.web.leads import leads
 from strix.interface.web.retest import retest_rows, retest_source
 from strix.interface.web.setup import SETUP_COMMANDS
+from strix.interface.web.sign_in_again import SIGN_IN_COMMANDS
 from strix.tools.lead_changes import leads_version
 from strix.tools.retest.tools import get_retest_results
 
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from strix.interface.web.export import ReportExport
     from strix.interface.web.review import Review
     from strix.interface.web.setup import ScanSetup
+    from strix.interface.web.sign_in_again import SignInAgain
     from strix.report.state import ReportState
 
 logger = logging.getLogger(__name__)
@@ -65,10 +67,12 @@ class TabController:
         controller: TuiController,
         review: Review,
         export: ReportExport,
+        sign_in: SignInAgain,
         setup: ScanSetup | None = None,
         is_stopping: Callable[[], bool] = lambda: False,
     ) -> None:
         self._controller = controller
+        self._sign_in = sign_in
         self._is_stopping = is_stopping
         self._review = review
         self._export = export
@@ -86,6 +90,7 @@ class TabController:
         if self._setup is not None and self._controller.setup_mode:
             state["setup"] = self._setup.snapshot()
         state["stopping"] = self._is_stopping()
+        state["sign_in"] = self._sign_in.snapshot()
         state["review_error"] = self._review.problem
         return state
 
@@ -117,6 +122,8 @@ class TabController:
     async def handle(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
         if self._setup is not None and command in SETUP_COMMANDS:
             return await self._setup.handle(command, payload)
+        if command in SIGN_IN_COMMANDS:
+            return await self._sign_in.handle(command)
         if command == "review.save":
             return self._review.save(payload)
         if command == EXPORT_COMMAND:
@@ -144,10 +151,11 @@ class WebClient(TuiBackendServer):
         websocket: web.WebSocketResponse,
         review: Review,
         export: ReportExport,
+        sign_in: SignInAgain,
         setup: ScanSetup | None = None,
         is_stopping: Callable[[], bool] = lambda: False,
     ) -> None:
-        self._tab = TabController(controller, review, export, setup, is_stopping)
+        self._tab = TabController(controller, review, export, sign_in, setup, is_stopping)
         super().__init__(cast("TuiController", self._tab))
         self._review = review
         # Compared by number, because comparing all items on every update would be slow.

@@ -4,7 +4,7 @@ import { getToolIcon, getToolRenderer } from "@/components/live/tool-renderers";
 import Markdown from "@/components/live/tool-renderers/Markdown";
 import type { ToolRendererProps } from "@/types/events";
 import { Guard } from "./Guard";
-import { eventsOf, sendMessage, stopAgent, useStore, type Agent, type ScanEvent } from "./store";
+import { eventsOf, needsSignIn, sendMessage, statusText, stopAgent, useStore, type Agent, type ScanEvent } from "./store";
 import { noticeOf, repliesFor } from "./suggestions";
 
 const PAGE = 150;
@@ -85,7 +85,9 @@ function Composer({ agent, events, draft, setDraft }: {
     }
   };
   const hint =
-    agent.status === "budget_paused"
+    needsSignIn(agent)
+      ? "Sign in above first. A message makes the agents try again at once."
+      : agent.status === "budget_paused"
       ? "The agent is paused. A message resumes it, and the scan spends money again."
       : agent.approval_pending
         ? "The agent reads this after the open approval is decided."
@@ -155,12 +157,14 @@ export function Activity({ agent, draft, setDraft }: {
     heightBefore.current = 0;
   }, [start]);
 
+  // The card above already says so, with a button.
+  const problem = error || (needsSignIn(agent) ? "" : agent.error_message);
   const stoppable = ["running", "waiting", "budget_paused"].includes(agent.status);
   return (
     <section className="panel activity" aria-label="Activity">
       <header>
         <h2>{agent.name || agent.id}</h2>
-        <span className={`status ${agent.status}`}>{agent.status.replaceAll("_", " ")}</span>
+        <span className={`status ${agent.status}`}>{statusText(agent)}</span>
         <button type="button" className="chip" aria-pressed={chatOnly} onClick={() => { setStart(null); setChatOnly(!chatOnly); }}>Messages only</button>
         {stoppable && (
           <button
@@ -177,7 +181,7 @@ export function Activity({ agent, draft, setDraft }: {
           </button>
         )}
       </header>
-      {(error || agent.error_message) && <p className="error" role="alert">{error || agent.error_message}</p>}
+      {problem && <p className="error" role="alert">{problem}</p>}
       <div
         ref={list}
         className="rows"

@@ -19,6 +19,7 @@ from agents import RunContextWrapper, function_tool
 
 from strix.core.action_approvals import check_action
 from strix.core.retest import as_list, as_mapping
+from strix.llm.sign_in import deadline_stops_for_sign_in
 from strix.tools.coverage.tools import caller_identity, record_coverage_entry
 from strix.tools.diff_replay.engine import CANDIDATE_VERDICTS, MIN_PRIVATE_VALUES, run_diff_replay
 from strix.tools.lead_changes import leads_changed
@@ -175,6 +176,7 @@ def _record_candidates(ctx: RunContextWrapper[Any], targets: list[dict[str, Any]
     return entry_ids
 
 
+@deadline_stops_for_sign_in
 @function_tool(strict_mode=False, timeout=_TOOL_TIMEOUT_SECONDS)
 async def diff_replay(
     ctx: RunContextWrapper[Any],

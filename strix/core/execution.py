@@ -46,6 +46,8 @@ from strix.core.sessions import (
 )
 from strix.llm import request_log
 from strix.llm.compaction import is_context_overflow, maybe_compact
+from strix.llm.provider_errors import SIGN_IN_LOST
+from strix.llm.sign_in import sign_in_pause, waiting_agent
 from strix.skills import skill_turn_limit
 from strix.tools.coverage.tools import open_leads_block
 
@@ -272,6 +274,7 @@ async def run_agent_loop(
     token = request_log.bind_call_context(
         agent_id, agent_name if isinstance(agent_name, str) else None
     )
+    waiting_agent.set((coordinator, agent_id) if interactive else None)
     try:
         return await _run_agent_loop(
             agent=agent,
@@ -839,6 +842,7 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
     while True:
         stream: Any = None
         pre_run_items: list[Any] = []
+        epoch = coordinator.resume_epoch
         try:
             await coordinator.mark_running(agent_id)
             if session is not None:
@@ -917,6 +921,16 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
             await coordinator.trigger_budget_stop()
             raise
         except Exception as exc:
+            if (lost := sign_in_pause(exc)) is not None:
+                # Nothing was sent, so the same call goes out again after the sign-in.
+                parked = await coordinator.pause_for_provider(
+                    agent_id, lost, SIGN_IN_LOST[lost], seen_epoch=epoch
+                )
+                raise BudgetPausedError(
+                    "scan paused; the sign-in to the LLM provider was lost",
+                    resume_epoch=parked,
+                    operator_pause=True,
+                ) from exc
             if image_strips < 3 and session is not None and _is_image_rejection(exc):
                 try:
                     stripped = await strip_all_images_from_session(session)

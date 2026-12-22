@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from agents import RunContextWrapper, function_tool
 
 from strix.core.retest import as_list, as_mapping
+from strix.llm.sign_in import deadline_stops_for_sign_in
 from strix.report.cvss4 import score_cvss4
 from strix.report.cvss_rating import BASE_METRICS, get_cvss_version, validate_rationale
 from strix.report.machine_evidence import merge_machine_evidence
@@ -1612,6 +1613,7 @@ def _caller_identity(ctx: RunContextWrapper) -> tuple[str | None, str | None]:
     return agent_id, agent_name
 
 
+@deadline_stops_for_sign_in
 @function_tool(timeout=180, strict_mode=False)
 async def create_vulnerability_report(
     ctx: RunContextWrapper,
@@ -2850,6 +2852,7 @@ async def _do_create_dependency(  # noqa: PLR0912, PLR0915
         return created_dependency
 
 
+@deadline_stops_for_sign_in
 @function_tool(timeout=180, strict_mode=False)
 async def create_dependency_report(
     ctx: RunContextWrapper,

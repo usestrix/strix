@@ -1,6 +1,6 @@
 # Interface Codemap (`strix/interface`, Python side)
 
-Generated: 2026-12-22 (web GUI re-test view added)
+Generated: 2026-12-22 (web GUI re-test view and sign-in pause added)
 
 **Scope:** the Python side only, plus the web GUI page: its built files (`web/static/`) and their React source (`strix/interface/viewer/frontend/gui/`). The Bubble Tea TUI in Go (`strix/interface/tui/cmd`, `strix/interface/tui/internal`) and the React viewer front end (`strix/interface/viewer/frontend/src`) are not covered here.
 
@@ -65,10 +65,11 @@ strix (console script) -> interface/main.py: main
 | `web/export.py` | Builds an HTML, PDF or Word report in memory on request (notes only when asked), keeps the latest one for five minutes behind a random ticket | `ReportExport`, `build`, `find`, `KEEP_SECONDS` |
 | `web/setup.py` | Start page for `strix gui` without a target: defaults, model test, sign-in (`setup.sign_in`), targets, scope, brief, launch; one step at a time | `ScanSetup`, `SETUP_COMMANDS`, `_wanted_connection`, `_begin_sign_in`, `_launch` |
 | `web/signin.py` | Sign-ins of the start page: AWS SSO device sign-in for a profile in `~/.aws/config` (tokens into `~/.aws/sso/cache`) and the ChatGPT sign-in on port 1455 | `sign_in_to_aws`, `sign_in_to_chatgpt`, `sso_config` |
+| `web/sign_in_again.py` | Sign-in pause during a scan: when the model's AWS SSO or ChatGPT sign-in is lost, one renewal at a time for any tab, then the paused agents repeat their call; takes nothing from the page | `SignInAgain`, `SIGN_IN_COMMANDS` |
 | `web/connection.py` | Model connection as environment values; key reuse per provider and address; side-model check; take-over of the environment at start | `Connection`, `connection_env`, `with_known_key`, `side_model_problem`, `adopt` |
 | `web/model_check.py` | Tries a model connection in a child process and prints the result as JSON | `check_model`, `main` |
 | `web/static/` | The built page (`index.html`, `app.js`, `app.css`) and the tab icon (`icon.png`); committed, holds no scan data | none (generated) |
-| `viewer/frontend/gui/` | Page source: activity, chat, findings, leads, approvals, owl header; shares the viewer's tool renderers, not its network code | `App`, `Activity`, `Approvals`, `Findings`, `Leads` (`AccessRow`, `AnomalyCard`), `Retest` (`earlierOf`), `Notes` (`ReviewBox`, `ScanNotes`), `Report`, `store.ts` (`connect`, `receive`, `decide`, `sendMessage`, `buildReport`), `reviews.ts` (`editReview`, `flush`, `saveAllReviews`), `suggestions.ts` (`wordingFor`, `repliesFor`) |
+| `viewer/frontend/gui/` | Page source: activity, chat, findings, leads, approvals, sign-in card, owl header; shares the viewer's tool renderers, not its network code | `App`, `Activity`, `Approvals`, `Findings`, `Leads` (`AccessRow`, `AnomalyCard`), `Retest` (`earlierOf`), `Notes` (`ReviewBox`, `ScanNotes`), `Report`, `SignIn` (`SignInCode`, `SignInAgain`), `store.ts` (`connect`, `receive`, `decide`, `sendMessage`, `buildReport`), `reviews.ts` (`editReview`, `flush`, `saveAllReviews`), `suggestions.ts` (`wordingFor`, `repliesFor`) |
 | `viewer/auth.py`, `viewer/transcript.py`, `viewer/report_pdf.py` | Viewer sign-in state, transcript reading, PDF build and encryption | `read_auth`, `read_run_summary`, `build_run_state`, `encrypt_pdf` |
 | `cloud/__init__.py` | `strix cloud` dispatcher | `run_cloud` |
 | `cloud/spec.py` | Declares every REST operation as a CLI command | `P`, `Cmd` |
