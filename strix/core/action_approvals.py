@@ -143,6 +143,10 @@ def _permanent_judge_error(exc: Exception) -> bool:
     return isinstance(exc, BadRequestError) or _judge_error_status_code(exc) in (400, 413)
 
 
+# Models that refused a request with reasoning turned off.
+_MANDATORY_REASONING: set[str] = set()
+
+
 class _JudgeModelError(Exception):
     def __init__(self, error: Exception, model: Model) -> None:
         super().__init__()
@@ -186,10 +190,15 @@ class LlmJudge:
                 extra_body={} if dedicated else settings.llm.extra_body,
                 has_tools=False,
             )
-            if effort == "none" and model_name.startswith("openrouter/"):
+            reasoning_off = None
+            if (
+                effort == "none"
+                and model_name.startswith("openrouter/")
+                and model_name not in _MANDATORY_REASONING
+            ):
                 # OpenRouter models that reason by default ignore an omitted setting;
                 # only its own body field turns reasoning off.
-                model_settings = model_settings.resolve(
+                reasoning_off = model_settings.resolve(
                     ModelSettings(
                         extra_body={
                             **cast("dict[str, Any]", model_settings.extra_body or {}),
@@ -197,11 +206,12 @@ class LlmJudge:
                         }
                     )
                 )
-            try:
-                response = await model.get_response(
+
+            async def respond(request_settings: ModelSettings) -> Any:
+                return await model.get_response(
                     system_instructions=prompt_text,
                     input=json.dumps(payload, ensure_ascii=False),
-                    model_settings=model_settings,
+                    model_settings=request_settings,
                     tools=[],
                     output_schema=None,
                     handoffs=[],
@@ -210,6 +220,16 @@ class LlmJudge:
                     conversation_id=None,
                     prompt=None,
                 )
+
+            try:
+                try:
+                    response = await respond(reasoning_off or model_settings)
+                except Exception as exc:
+                    if reasoning_off is None or not _permanent_judge_error(exc):
+                        raise
+                    # Some models reject the request when reasoning is turned off.
+                    response = await respond(model_settings)
+                    _MANDATORY_REASONING.add(model_name)
             except Exception as exc:
                 raise _JudgeModelError(exc, model) from exc
             return "".join(
@@ -416,9 +436,10 @@ class ActionApprovalGuard:
                     if decision.retry:
                         delay = decision.delay or 0.0
                 logger.warning(
-                    "Action approval judge failed (attempt=%d, status=%s, will_retry=%s)",
+                    "Action approval judge failed (attempt=%d, status=%s, error=%s, will_retry=%s)",
                     attempt,
                     _judge_error_status_code(error),
+                    type(error).__name__,
                     delay is not None,
                 )
                 if delay is None:
