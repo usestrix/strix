@@ -506,3 +506,18 @@ def test_reasoning_effort_sent_as_configured_and_none_omitted() -> None:
     settings = make_model_settings("high", model_name="gpt-daybreak-blue-latest")
     assert settings.reasoning is not None
     assert settings.reasoning.effort == "high"
+
+
+@pytest.mark.parametrize(
+    ("model_name", "sent"),
+    [
+        ("openrouter/vendor/brand-new", True),  # no catalog entry, LiteLLM route
+        ("brand-new", False),  # no catalog entry, served by the SDK's own client
+        ("openrouter/openai/gpt-4o", False),  # catalog entry without reasoning
+    ],
+)
+def test_make_model_settings_sends_effort_to_uncatalogued_litellm_models(
+    model_name: str, sent: bool
+) -> None:
+    settings = make_model_settings("high", model_name=model_name)
+    assert (settings.reasoning is not None) is sent
