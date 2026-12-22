@@ -7,12 +7,14 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import httpx
 import litellm
 import pytest
 from agents.extensions.models.litellm_model import LitellmModel
 from agents.model_settings import ModelSettings
 from agents.models import _openai_shared
 from agents.models.chatcmpl_converter import Converter
+from agents.models.interface import ModelTracing
 from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
 from agents.models.openai_responses import OpenAIResponsesModel
 from litellm.types.utils import LlmProviders
@@ -352,3 +354,63 @@ def test_pyproject_enforces_litellm_minimum_version() -> None:
     assert not spec.contains("1.101.0")
     assert not spec.contains("1.110.99")
     assert any(s.operator == ">=" and Version(s.version) >= Version("1.111.0") for s in spec)
+
+
+@pytest.mark.parametrize(
+    ("model_name", "api_base"),
+    [
+        ("azure_ai/example-deployment", "https://example.openai.azure.com/openai/v1"),
+        ("azure_ai/example-deployment", "https://example.services.ai.azure.com"),
+    ],
+)
+async def test_azure_ai_headers_stay_out_of_the_request_body(
+    monkeypatch: pytest.MonkeyPatch, model_name: str, api_base: str
+) -> None:
+    """Azure answers 400 ``Unrecognized request argument supplied: extra_headers``
+    when the header mapping is also sent as a field of the JSON body."""
+    sent: list[httpx.Request] = []
+
+    async def capture(_client: httpx.AsyncClient, request: httpx.Request, **_: Any) -> Any:
+        sent.append(request)
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "id": "chatcmpl-1",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "example-deployment",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "ok"},
+                    }
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", capture)
+    monkeypatch.setenv("STRIX_LLM", model_name)
+
+    model = StrixProvider(api_key="test-key", base_url=api_base).get_model(model_name)
+    await model.get_response(
+        system_instructions=None,
+        input="hi",
+        model_settings=ModelSettings(extra_headers={"X-Tenant": "acme"}),
+        tools=[],
+        output_schema=None,
+        handoffs=[],
+        tracing=ModelTracing.DISABLED,
+        previous_response_id=None,
+        conversation_id=None,
+        prompt=None,
+    )
+
+    assert len(sent) == 1
+    body = json.loads(sent[0].content)
+    assert "extra_headers" not in body
+    assert "headers" not in body
+    assert sent[0].headers["x-tenant"] == "acme"
+    assert sent[0].headers["user-agent"].startswith("Agents/Python")
