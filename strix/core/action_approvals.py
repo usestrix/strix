@@ -265,6 +265,7 @@ class LlmJudge:
 class _Approval:
     event: dict[str, Any]
     future: asyncio.Future[str]
+    note: str = ""
 
 
 def _context(ctx: Any) -> dict[str, Any]:
@@ -336,14 +337,20 @@ class ActionApprovalGuard:
         """Return snapshots of unresolved approval requests."""
         return [copy.deepcopy(item.event) for item in list(self._pending.values())]
 
-    def resolve(self, approval_id: str, approved: bool, decided_by: str | None = None) -> bool:
-        """Settle an exact pending ID once; unknown or expired IDs return False."""
+    def resolve(
+        self, approval_id: str, approved: bool, decided_by: str | None = None, note: str = ""
+    ) -> bool:
+        """Settle an exact pending ID once; unknown or expired IDs return False.
+
+        ``note`` tells the agent what to do instead and only goes with a refusal.
+        """
         item = self._pending.get(approval_id)
         if item is None:
             return False
         # A refusal counts for as long as the request is pending, and an action that was not
         # shown whole is never approved. Only an approval can arrive too late.
         if not approved:
+            item.note = note
             return self._settle(approval_id, "denied", decided_by)
         if item.event.get("truncated"):
             return False
@@ -357,7 +364,7 @@ class ActionApprovalGuard:
         if item is None or item.future.done():
             return False
         item.future.set_result(decision)
-        self._emit(item.event, "resolved", decision=decision, decided_by=decided_by)
+        self._emit(item.event, "resolved", decision=decision, decided_by=decided_by, note=item.note)
         allowed = self._allowed(decision, item.event)
         self._emit(
             item.event,
@@ -526,7 +533,8 @@ class ActionApprovalGuard:
             ).isoformat(),
         )
         future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-        self._pending[approval_id] = _Approval(event, future)
+        approval = _Approval(event, future)
+        self._pending[approval_id] = approval
         self._emit(event, "requested")
         try:
             try:
@@ -538,7 +546,7 @@ class ActionApprovalGuard:
             if self._allowed(decision, event):
                 return None
             if decision == "denied":
-                return self._blocked(f"denied by a person; {reason}")
+                return self._blocked(f"denied by a person; {reason}", approval.note)
             if decision == "timed_out":
                 minutes = self.settings.timeout_seconds / 60
                 return self._blocked(f"no answer within {minutes:g} minutes; {reason}")
@@ -547,11 +555,11 @@ class ActionApprovalGuard:
             self._settle(approval_id, "blocked", None)
 
     @staticmethod
-    def _blocked(reason: str) -> str:
+    def _blocked(reason: str, note: str = "") -> str:
         return (
             f"Blocked by action approvals ({reason}): this action did not run. "
             "Do not retry it; find a non-destructive way to continue."
-        )
+        ) + (f" The person's note on this action: {note}" if note else "")
 
 
 async def check_action(ctx: Any, tool_name: str, args: dict[str, Any]) -> str | None:

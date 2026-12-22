@@ -82,8 +82,9 @@ jobs:
           cache-dependency-path: strix/interface/viewer/frontend/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      - name: Committed viewer bundle matches the build
-        run: git -C "$GITHUB_WORKSPACE" diff --exit-code --stat -- strix/interface/viewer/static && test -z "$(git -C "$GITHUB_WORKSPACE" status --porcelain -- strix/interface/viewer/static)"
+      - run: npx tsc --noEmit
+      - name: Committed viewer and GUI bundles match the build
+        run: git -C "$GITHUB_WORKSPACE" diff --exit-code --stat -- strix/interface/viewer/static strix/interface/web/static && test -z "$(git -C "$GITHUB_WORKSPACE" status --porcelain -- strix/interface/viewer/static strix/interface/web/static)"
 
   wheel:
     runs-on: ubuntu-latest

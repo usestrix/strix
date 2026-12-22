@@ -235,7 +235,9 @@ strix (--target <target> | --target-list <path>) [options]
 strix gui -t <target> [--port PORT] [--no-open] [options]
 ```
 
-Runs a scan and shows it in a local web page: scan state, target, model, cost, agents, findings, approve or block for actions that need approval, stop and quit. Every option above works here except `--non-interactive`. The start form, the activity log and messages to agents are not in the GUI yet; use the TUI for those. It needs a target, or `--resume`.
+Runs a scan and shows it in a local web page: scan state, target, model, cost, agents, findings, approvals, stop and quit. Every option above works here except `--non-interactive`. It needs a target, or `--resume`.
+
+The page shows each agent's messages, tool calls and terminal output, with a "Messages only" filter. You can message any agent. A message interrupts the agent's current step, and a message to an agent paused at the budget limit resumes the scan and its spending. Each finding opens with its evidence, proof of concept and fix. Approval cards name the kind of risk, offer "Block and suggest" replies, and take an own note of up to 500 characters that the agent reads with the refusal. Waiting approvals are queued. The start form is not in the GUI yet; use the TUI or the options above to start a scan.
 
 The page listens on `127.0.0.1` only and opens up to four tabs. The link printed in the terminal is the only way in, and anyone with it can steer and stop the scan. Closing the tab does not stop the scan. The scan ends with the stop button, with Ctrl-C, or when the terminal closes.
 

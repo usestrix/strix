@@ -1,5 +1,5 @@
 # Built viewer bundles are generated output, not hand-edited source.
-exclude: ^strix/interface/viewer/static/assets/
+exclude: ^strix/interface/(viewer/static/assets|web/static)/
 
 repos:
   # Ruff for fast linting and formatting

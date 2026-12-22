@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from strix.report.state import ReportState
 
 
+MAX_APPROVAL_NOTE = 500
 _STOPPABLE_AGENT_STATUSES = frozenset({"running", "waiting", "budget_paused"})
 
 ChangeCallback = Callable[[], None]
@@ -439,12 +440,15 @@ class TuiController:
         approved = payload.get("approved")
         if not isinstance(approved, bool):
             raise TypeError("approved must be a boolean")
+        note = self._approval_note(payload.get("note", ""), approved=approved)
         if self.scan_loop is None or self.scan_loop.is_closed():
             raise RuntimeError("Scan loop is not ready")
 
         async def decide() -> bool:
             guard = getattr(self.coordinator, "action_approvals", None)
-            return bool(guard and guard.resolve(approval_id, approved, decided_by="terminal"))
+            return bool(
+                guard and guard.resolve(approval_id, approved, decided_by="terminal", note=note)
+            )
 
         if self.scan_loop is asyncio.get_running_loop():
             accepted = await decide()
@@ -454,6 +458,17 @@ class TuiController:
         if not accepted:
             raise ValueError("Approval is unknown or has expired")
         return {"approval_id": approval_id, "approved": approved}
+
+    @staticmethod
+    def _approval_note(note: object, *, approved: bool) -> str:
+        if not isinstance(note, str):
+            raise TypeError("note must be a string")
+        clean = " ".join(sanitize_terminal_text(note).split())
+        if clean and approved:
+            raise ValueError("A note can only go with a refusal")
+        if len(clean) > MAX_APPROVAL_NOTE:
+            raise ValueError(f"note exceeds {MAX_APPROVAL_NOTE} characters")
+        return clean
 
     async def _send_message(self, payload: dict[str, Any]) -> dict[str, Any]:
         agent_id = self._required_string(payload, "agent_id")

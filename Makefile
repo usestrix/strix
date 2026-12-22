@@ -84,7 +84,7 @@ clean:
 viewer:
 	@echo "🖥️  Building the local-viewer SPA..."
 	cd strix/interface/viewer/frontend && npm ci && npm run build
-	@echo "✅ Viewer built to strix/interface/viewer/static/ (commit the changes)."
+	@echo "✅ Viewer and web GUI built to strix/interface/{viewer,web}/static/ (commit the changes)."
 
 wheel:
 	uv build --wheel

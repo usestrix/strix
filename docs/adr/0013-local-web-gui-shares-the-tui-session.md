@@ -6,11 +6,15 @@
 
 ## Context
 
-Users who run a scan in a terminal want the same controls in a browser: scan state, agents, findings, approvals, stop. The TUI already has all of this in `ScanSession` (the scan, its state and its controller) and speaks protocol v3 to its Go front end. A browser GUI must not create a second copy of the scan or a second way to control it. It also runs next to the scanned application, which may serve pages on another port of the same machine.
+Users who run a scan in a terminal want the same controls in a browser: scan state, agents, activity, findings, approvals, chat with agents, stop. The TUI already has all of this in `ScanSession` (the scan, its state and its controller) and speaks protocol v3 to its Go front end. A browser GUI must not create a second copy of the scan or a second way to control it. It also runs next to the scanned application, which may serve pages on another port of the same machine.
 
 ## Decision
 
-`strix gui` runs the scan in its own process as a `WebRuntime` built on `ScanSession`, with the same controller and protocol v3 as the TUI. An aiohttp server listens on 127.0.0.1 only. The access token travels in the URL fragment and as the first WebSocket message, and the page holds no cookies. Responses carry a strict Content-Security-Policy, and the server checks the Host and Origin headers. Tabs may only send commands on an allow list. The event log is not sent yet.
+`strix gui` runs the scan in its own process as a `WebRuntime` built on `ScanSession`, with the same controller and protocol v3 as the TUI. An aiohttp server listens on 127.0.0.1 only. The access token travels in the URL fragment and as the first WebSocket message, and the page holds no cookies. Responses carry a strict Content-Security-Policy, and the server checks the Host and Origin headers. Tabs may only send commands on an allow list: send a message to an agent, stop an agent, decide an approval, and quit.
+
+The page is a React app in `strix/interface/viewer/frontend/gui`, built by `make viewer` into three static files that are committed. It shares the viewer's tool renderers but none of the viewer's network code. A new tab receives state, then the agents and findings, and then the event log, newest first, in pieces of about 8 ms, so neither the scan nor an approval waits for the page.
+
+Approval cards name the kind of risk and offer replies. A refusal can carry a note of up to 500 characters, and the agent reads it with the refusal. The reply texts ("Block and suggest" and the quick replies in the chat) are fixed texts in the page and never come from the agent, because the scanned target could plant a command in agent output.
 
 ## Alternatives Considered
 
@@ -29,15 +33,21 @@ Users who run a scan in a terminal want the same controls in a browser: scan sta
 - **Cons**: Browsers send a cookie to every port of a host, so the scanned application could read it, and another port could set one.
 - **Why not**: The scanned application may run on the same host.
 
+### Alternative 4: Agent-supplied reply suggestions
+- **Pros**: Replies could fit the exact moment, written by the model that knows the situation.
+- **Cons**: The scanned target can plant text that the agent then repeats, so a suggested reply or approval note could carry a command into the page.
+- **Why not**: Replies come from fixed texts in the page, so target content never becomes a button or a message the page offers.
+
 ## Consequences
 
 ### Positive
 - The TUI and the GUI show the same scan state and use the same commands, with one place to fix behaviour.
-- The page is static files with no build step.
+- Running the page needs no build step. The built files are committed, and CI checks that they match the source.
 
 ### Negative
-- The GUI does not show the event log, has no start form and does not send messages to agents, so the TUI is still needed for those. The event log is left out because projecting its 5,000 events held the scan's loop for about 1.8 s, and every new tab would repeat that.
-- Each command is handled by the same controller code as the TUI, so GUI changes can affect the TUI too.
+- The GUI has no start form, so scans still start from the TUI or the command line.
+- The event log is sent in small pieces after the rest of the state, because sending all of it at once would hold the scan's loop for too long. Every new tab receives its own copy.
+- Each command is handled by the same controller code as the TUI, so GUI changes can affect the TUI too. The approval note is one such case: the TUI accepts it as well.
 
 ### Risks
 - The link is the only credential. Anyone who has it can steer and stop the scan while it runs.

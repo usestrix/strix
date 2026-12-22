@@ -1,0 +1,150 @@
+import { useCallback, useState } from "react";
+import { Power } from "lucide-react";
+import { Activity } from "./Activity";
+import { Approvals } from "./Approvals";
+import { FindingDetail, Findings } from "./Findings";
+import { Guard } from "./Guard";
+import { Owl, type Mood } from "./Owl";
+import type { Vulnerability } from "@/types/issues";
+import { quit, useStore, type Agent, type Connection } from "./store";
+
+const CONNECTION: Record<Connection, string> = {
+  connecting: "Connecting…",
+  open: "",
+  retrying: "Connection lost, trying again…",
+  stopping: "Stopping the scan…",
+  ended: "Scan ended. You can close this tab.",
+  refused: "Not connected",
+};
+
+type Pane = "agents" | "main" | "findings";
+
+function Tree({ agents, selected, onSelect }: { agents: Agent[]; selected?: string; onSelect: (id: string) => void }) {
+  const known = new Set(agents.map((agent) => agent.id));
+  const children = new Map<string, Agent[]>();
+  for (const agent of agents) {
+    const parent = agent.parent_id && known.has(agent.parent_id) ? agent.parent_id : "";
+    children.set(parent, [...(children.get(parent) ?? []), agent]);
+  }
+  const branch = (parent: string) => {
+    const own = children.get(parent);
+    return own && (
+      <ul>
+        {own.map((agent) => (
+          <li key={agent.id}>
+            <button type="button" className="agent" aria-current={agent.id === selected} onClick={() => onSelect(agent.id)}>
+              <span className={`dot ${agent.approval_pending ? "asks" : agent.status}`} />
+              <span className="agent-name">{agent.name || agent.id}</span>
+              <span className="agent-status">{agent.approval_pending ? "needs you" : agent.status.replaceAll("_", " ")}</span>
+            </button>
+            {branch(agent.id)}
+          </li>
+        ))}
+      </ul>
+    );
+  };
+  return branch("") || <p className="empty">No agents yet.</p>;
+}
+
+export default function App() {
+  const { state, agents, findings, connection, problem } = useStore();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [findingId, setFindingId] = useState<string | null>(null);
+  const [pane, setPane] = useState<Pane>("main");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [error, setError] = useState("");
+
+  const all = [...agents.values()];
+  const root = all.find((agent) => !agent.parent_id) ?? all[0];
+  const agent = (chosen && agents.get(chosen)) || root;
+  const finding = findingId ? findings.get(findingId) : undefined;
+  const waiting = state?.pending_approval_count ?? 0;
+  const over = ["ended", "refused", "stopping"].includes(connection) || (!!state && !["running", "setup"].includes(state.scan_state));
+  const mood: Mood = waiting ? "alert" : over ? "asleep" : "watching";
+  const cost = state?.usage?.cost;
+
+  const selectAgent = useCallback((id: string) => {
+    setChosen(id);
+    setFindingId(null);
+    setPane("main");
+  }, []);
+  const editDraft = useCallback((id: string, update: (current: string) => string) => {
+    setDrafts((current) => ({ ...current, [id]: update(current[id] ?? "") }));
+  }, []);
+  const back = useCallback(() => setFindingId(null), []);
+  const rootId = root?.id;
+  const ask = useCallback(({ id }: Vulnerability) => {
+    if (!rootId) return;
+    editDraft(rootId, (current) => `${current ? `${current}\n` : ""}About finding ${id}: `);
+    selectAgent(rootId);
+    setTimeout(() => document.getElementById("composer")?.focus(), 50);
+  }, [rootId, editDraft, selectAgent]);
+  const facts: [string, string][] = state
+    ? [
+        ["Target", state.targets.join(", ") + (state.target_count > state.targets.length ? ` and ${state.target_count - state.targets.length} more` : "")],
+        ["Model", state.model],
+        ["Cost", state.subscription ? "Subscription" : typeof cost === "number" ? `$${cost.toFixed(2)}` : ""],
+      ]
+    : [];
+
+  return (
+    <div className="shell" data-pane={pane}>
+      <header className="top">
+        <Owl mood={mood} />
+        <div className="brand">
+          <h1>amber<span>owl</span></h1>
+          <p role="status">
+            {CONNECTION[connection] || (waiting ? `${waiting} waiting for you` : `Scan ${state?.scan_state ?? "starting"}`)}
+          </p>
+        </div>
+        <dl>
+          {facts.filter(([, value]) => value).map(([name, value]) => (
+            <div key={name}><dt>{name}</dt><dd title={value}>{value}</dd></div>
+          ))}
+        </dl>
+        {connection === "open" && (
+          <button
+            type="button"
+            className="danger"
+            onClick={() => {
+              if (confirm("Stop the scan and quit amberowl?")) quit().catch((reason: Error) => setError(reason.message));
+            }}
+          >
+            <Power aria-hidden="true" /> Quit
+          </button>
+        )}
+      </header>
+      <div className="notices">
+        <Approvals onAgent={selectAgent} />
+        {/* Below the approvals, so a new message never moves their buttons. */}
+        {[problem, error, state?.error].filter(Boolean).map((text) => <p key={text} className="error" role="alert">{text}</p>)}
+      </div>
+      <nav className="tabs" aria-label="Views">
+        {([["agents", "Agents"], ["main", "Activity"], ["findings", `Findings ${findings.size}`]] as [Pane, string][]).map(([id, label]) => (
+          <button key={id} type="button" aria-current={pane === id} onClick={() => setPane(id)}>{label}</button>
+        ))}
+      </nav>
+      <main>
+        <section className="panel agents" aria-label="Agents">
+          <header><h2>Agents</h2><span className="count">{all.length}</span></header>
+          <Tree agents={all} selected={finding ? undefined : agent?.id} onSelect={selectAgent} />
+        </section>
+        {finding ? (
+          <Guard key={finding.id} fallback={`${finding.title}\n\n${finding.description}`}>
+            <FindingDetail finding={finding} onBack={back} onAsk={ask} />
+          </Guard>
+        ) : agent ? (
+          <Activity
+            key={agent.id}
+            agent={agent}
+            draft={drafts[agent.id] ?? ""}
+            setDraft={(update) => editDraft(agent.id, update)}
+          />
+        ) : (
+          <section className="panel activity"><p className="empty">The owl is waking up. The first agent appears here.</p></section>
+        )}
+        <Findings selected={finding?.id ?? null} onSelect={(id) => { setFindingId(id); setPane("main"); }} />
+      </main>
+    </div>
+  );
+}

@@ -2,7 +2,7 @@
 
 Generated: 2026-12-22
 
-**Scope:** the Python side only, plus the file list of the web GUI's static page (`web/static/`). The Bubble Tea TUI in Go (`strix/interface/tui/cmd`, `strix/interface/tui/internal`) and the React viewer front end (`strix/interface/viewer/frontend/src`) are not covered here.
+**Scope:** the Python side only, plus the web GUI page: its built files (`web/static/`) and their React source (`strix/interface/viewer/frontend/gui/`). The Bubble Tea TUI in Go (`strix/interface/tui/cmd`, `strix/interface/tui/internal`) and the React viewer front end (`strix/interface/viewer/frontend/src`) are not covered here.
 
 **Purpose:** the command line: parses flags and subcommands, prepares a run (targets, scope, model check, workspace), starts the headless or TUI scan, and provides the side commands `report`, `view`, `cloud`, `login`/`auth`, `completions`, and the update check. It also runs a scan in the local web GUI (`gui`, preview).
 
@@ -29,6 +29,7 @@ strix (console script) -> interface/main.py: main
                        -> web/server.py: WebServer (127.0.0.1 HTTP and WebSocket)
                        -> web/client.py: WebClient (protocol v3 per tab)
                        -> web/static/: index.html, app.js, app.css
+                          (built by `make viewer` from viewer/frontend/gui/)
 ```
 
 ## Key Modules
@@ -51,8 +52,9 @@ strix (console script) -> interface/main.py: main
 | `web/cli.py` | Options of `strix gui` (`--port`, `--no-open`); the other argv is a scan line | `GuiOptions`, `parse_gui_options` |
 | `web/runtime.py` | Keeps the scan running until quit; prints the link, opens the browser, stops the scan | `WebRuntime`, `run_web_gui` |
 | `web/server.py` | Loopback HTTP and WebSocket server; token check, Host and Origin checks, security headers, tab limit | `WebServer`, `bind_loopback`, `MAX_TABS` |
-| `web/client.py` | One tab speaking the TUI protocol over a WebSocket; command allow list | `WebClient`, `TabController`, `ALLOWED_COMMANDS`, `SHOWN_COLLECTIONS` |
-| `web/static/` | The page (`index.html`, `app.js`, `app.css`); holds no scan data | `connect`, `receive`, `approvalCard` |
+| `web/client.py` | One tab speaking the TUI protocol over a WebSocket; command allow list; sends the event log last, in pieces | `WebClient`, `TabController`, `ALLOWED_COMMANDS`, `SHOWN_COLLECTIONS`, `_send_events` |
+| `web/static/` | The built page (`index.html`, `app.js`, `app.css`); committed, holds no scan data | none (generated) |
+| `viewer/frontend/gui/` | Page source: activity, chat, findings, approvals, owl header; shares the viewer's tool renderers, not its network code | `App`, `Activity`, `Approvals`, `Findings`, `store.ts` (`connect`, `receive`, `decide`, `sendMessage`), `suggestions.ts` (`wordingFor`, `repliesFor`) |
 | `viewer/auth.py`, `viewer/transcript.py`, `viewer/report_pdf.py` | Viewer sign-in state, transcript reading, PDF build and encryption | `read_auth`, `read_run_summary`, `build_run_state`, `encrypt_pdf` |
 | `cloud/__init__.py` | `strix cloud` dispatcher | `run_cloud` |
 | `cloud/spec.py` | Declares every REST operation as a CLI command | `P`, `Cmd` |
@@ -77,7 +79,7 @@ strix (console script) -> interface/main.py: main
 3. `preflight_model_connection` tests the model before the sandbox starts. `validate_environment` checks Docker.
 4. Headless: `run_cli` calls `core/runner.py: run_strix_scan`; back in `main`, `display_completion_message` prints the summary and `findings_fail_build` maps findings to the exit code (`--fail-on`).
 5. TUI: `run_tui` starts `TuiBackendServer` and launches the Go binary through `sidecar.py`; the Go side renders the run from protocol messages.
-5a. Web GUI: `strix gui` reserves the port before Docker or a model is touched, then `run_web_gui` starts `WebServer`. Each browser tab authenticates with the token as its first WebSocket message, then receives state and the agents and vulnerabilities collections. The event log is not sent yet.
+5a. Web GUI: `strix gui` reserves the port before Docker or a model is touched, then `run_web_gui` starts `WebServer`. Each browser tab authenticates with the token as its first WebSocket message, then receives state, the agents and findings collections, and finally the event log, newest first, in pieces (`WebClient._send_events`). Commands are limited to send message, stop agent, decide approval and quit.
 6. `report`, `view` and `cloud` read the run directory or call the managed API; they never start a scan on their own (`cloud scans start` does, on the platform).
 
 ## Fork Features Here
@@ -88,7 +90,7 @@ strix (console script) -> interface/main.py: main
 - **Managed platform:** `cloud/` (`strix cloud ...`), `platform_cli.py` (`strix cloud login`), `auth_cli.py` (`strix auth`), `workspaces.py`, `billing.py`. Source uploads require digest approval (`--approve-sha256`).
 - **Update check:** `update_check.py` (`--update`, `STRIX_NO_UPDATE_CHECK`, `STRIX_UPDATE_REQUIRE_CHECKSUM` via `REQUIRE_CHECKSUM_ENV`).
 - **Terminal safety:** `terminal_text.py` and `url_safety.py` keep target output out of the terminal and reject unsafe URLs.
-- **Web GUI (preview):** `web/` (`strix gui`). Loopback only, token in the URL fragment and first WebSocket message, no cookies, strict CSP. See [ADR-0013](../adr/0013-local-web-gui-shares-the-tui-session.md).
+- **Web GUI (preview):** `web/` (`strix gui`), page source in `viewer/frontend/gui/`. Loopback only, token in the URL fragment and first WebSocket message, no cookies, strict CSP. Live activity, chat with agents, findings and approval notes. See [ADR-0013](../adr/0013-local-web-gui-shares-the-tui-session.md).
 
 ## External Dependencies
 

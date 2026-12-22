@@ -47,7 +47,7 @@ _STATIC_FILES = {
 }
 _SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
         "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
@@ -174,7 +174,9 @@ class WebServer:
         if self._closing or self._pending_auth >= MAX_PENDING_AUTH:
             raise web.HTTPServiceUnavailable(text="Try again")
         self._pending_auth += 1
-        websocket = web.WebSocketResponse(heartbeat=30.0, max_msg_size=MAX_COMMAND_BYTES)
+        websocket = web.WebSocketResponse(
+            heartbeat=30.0, max_msg_size=MAX_COMMAND_BYTES, compress=False
+        )
         try:
             await websocket.prepare(request)
             self._websockets.add(websocket)

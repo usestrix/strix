@@ -317,7 +317,8 @@ class ScanSession:
             if decision in ("approved", "denied"):
                 action = "Approved" if decision == "approved" else "Denied"
                 who = "you" if event.get("decided_by") == "terminal" else "a person"
-                content = f"{action} by {who}"
+                note = event.get("note")
+                content = f"{action} by {who}" + (f": {note}" if note else "")
             elif decision == "timed_out":
                 guard = self.coordinator.action_approvals
                 minutes = guard.settings.timeout_seconds / 60 if guard is not None else 5

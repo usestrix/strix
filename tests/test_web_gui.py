@@ -8,14 +8,16 @@ import contextlib
 import json
 import socket
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
 import pytest
 
 from strix.config.settings import DEFAULT_MAX_TURNS, ActionApprovalSettings
-from strix.core.action_approvals import ActionApprovalGuard
+from strix.core.action_approvals import ActionApprovalGuard, _Approval
 from strix.interface.tui import runtime as session_module
+from strix.interface.web import client as web_client
 from strix.interface.web import runtime as web_runtime
 from strix.interface.web import server as web_server
 from strix.interface.web.cli import parse_gui_options
@@ -25,7 +27,9 @@ from strix.interface.web.server import bind_loopback
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
-    from pathlib import Path
+
+
+_PAGE_SOURCE = Path(web_server.__file__).parents[1] / "viewer" / "frontend" / "gui"
 
 
 def _args() -> argparse.Namespace:
@@ -162,8 +166,10 @@ def _show_pending(monkeypatch: pytest.MonkeyPatch, guard: Any, **fields: Any) ->
     }
     decisions: list[bool] = []
 
-    def resolve(_approval_id: str, approved: bool, decided_by: str | None = None) -> bool:
-        del decided_by
+    def resolve(
+        _approval_id: str, approved: bool, decided_by: str | None = None, note: str = ""
+    ) -> bool:
+        del decided_by, note
         if decisions:
             return False
         decisions.append(approved)
@@ -273,13 +279,183 @@ def test_the_port_is_local_and_taken_from_the_start() -> None:
         listener.close()
 
 
-def test_the_page_never_builds_markup_from_scan_data() -> None:
+def test_the_page_itself_never_builds_markup_from_scan_data() -> None:
+    sources = list(_PAGE_SOURCE.glob("*.ts*"))
+    assert sources
+    for source in sources:
+        script = source.read_text(encoding="utf-8")
+        for unsafe in (
+            "innerHTML",
+            "InnerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "eval(",
+        ):
+            assert unsafe not in script, source.name
+
+
+def test_shared_renderers_with_raw_markup_are_known() -> None:
+    """These four only insert highlighted or escaped text. Review a fifth before adding it."""
+    components = _PAGE_SOURCE.parent / "src" / "components"
+    raw = {
+        path.name
+        for path in components.rglob("*.tsx")
+        if "dangerouslySetInnerHTML" in path.read_text(encoding="utf-8")
+    }
+    assert raw == {"ToolCard.tsx", "PocBlock.tsx", "MdCodeBlock.tsx", "CodeDiffBlock.tsx"}
+
+
+def test_the_bundle_contains_no_code_that_reports_elsewhere() -> None:
+    """The renderers are shared with the viewer, whose relay and analytics must stay out."""
     script = (web_server._STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    for unsafe in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
-        assert unsafe not in script
+    for outside in ("sendBeacon", "/api/", "strix.ai", "posthog", "XMLHttpRequest", "fetch("):
+        assert outside not in script
 
 
 # --- what a tab sees and may do ----------------------------------------------
+
+
+def _events(message: dict[str, Any]) -> list[dict[str, Any]]:
+    if message["payload"].get("collection") != "events":
+        return []
+    return [operation["item"] for operation in message["payload"]["operations"]]
+
+
+async def _all_events(tab: aiohttp.ClientWebSocketResponse) -> list[dict[str, Any]]:
+    received: list[dict[str, Any]] = []
+
+    def finished(message: dict[str, Any]) -> bool:
+        received.extend(_events(message))
+        return message["payload"].get("collection") == "events" and message["payload"]["done"]
+
+    await _until(tab, finished)
+    return received
+
+
+async def test_a_new_tab_gets_the_log_newest_first_and_then_only_changes(gui: _Gui) -> None:
+    view = gui.runtime.live_view
+    for number in range(30):
+        view.record_user_message("agent", f"message {number}")
+    tab = await gui.tab()
+    first = await _all_events(tab)
+    assert [event["data"]["content"] for event in first] == [
+        f"message {number}" for number in reversed(range(30))
+    ]
+
+    view._bump_event(view.events[3])
+    view.record_user_message("agent", "new")
+    gui.runtime.controller.notify_changed()
+    changed = await _all_events(tab)
+    assert {event["data"]["content"] for event in changed} == {"message 3", "new"}
+
+
+async def test_a_tab_starts_with_an_empty_log(gui: _Gui) -> None:
+    tab = await gui.tab()
+    message = await _until(tab, lambda message: message["payload"].get("collection") == "events")
+    assert message["payload"]["reset"] is True
+    assert message["payload"]["operations"] == []
+
+
+async def test_a_change_during_a_long_log_is_neither_lost_nor_clears_the_page(
+    gui: _Gui, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(web_client, "_PIECE_BYTES", 1)
+    view = gui.runtime.live_view
+    for number in range(6):
+        view.record_user_message("agent", f"message {number}")
+    next_piece = web_client.WebClient._next_piece
+
+    def change_a_sent_event(remaining: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if len(remaining) == 3:
+            view.events[-1]["data"]["content"] = "changed after it was sent"
+            view._bump_event(view.events[-1])
+            gui.runtime.controller.notify_changed()
+        return next_piece(remaining)
+
+    monkeypatch.setattr(web_client.WebClient, "_next_piece", staticmethod(change_a_sent_event))
+    pieces: list[dict[str, Any]] = []
+
+    def collect(message: dict[str, Any]) -> bool:
+        if message["payload"].get("collection") == "events":
+            pieces.append(message["payload"])
+        return any(
+            event["data"]["content"] == "changed after it was sent" for event in _events(message)
+        )
+
+    await _until(await gui.tab(), collect)
+    assert [piece["reset"] for piece in pieces] == [True] + [False] * 6
+    assert [piece["done"] for piece in pieces] == [False] * 5 + [True, True]
+
+
+async def test_an_approval_does_not_wait_for_a_long_log(
+    gui: _Gui, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(web_client, "_PIECE_BYTES", 1)
+    for number in range(20):
+        gui.runtime.live_view.record_user_message("agent", f"message {number}")
+    next_piece = web_client.WebClient._next_piece
+    left: list[int] = []
+
+    def ask_meanwhile(remaining: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        left.append(len(remaining))
+        if len(left) == 3:
+            gui.runtime.controller.error = "asked"
+            gui.runtime.controller.notify_changed()
+        return next_piece(remaining)
+
+    monkeypatch.setattr(web_client.WebClient, "_next_piece", staticmethod(ask_meanwhile))
+    tab = await gui.tab()
+    seen = 0
+
+    def asked(message: dict[str, Any]) -> bool:
+        nonlocal seen
+        seen += len(_events(message))
+        return message["type"] == "state" and message["payload"]["state"]["error"] == "asked"
+
+    await _until(tab, asked)
+    assert seen < 10
+
+
+async def test_a_refusal_carries_the_note_to_the_agent(gui: _Gui) -> None:
+    guard = _guard(gui)
+    future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+    approval = _Approval({"approval_id": "a1", "agent_id": "agent", "summary": "x"}, future)
+    guard._pending["a1"] = approval
+    guard.event_sink = gui.runtime.capture_approval
+    tab = await gui.tab()
+    note = "Use your\x1b[2J own\n test object"
+    result = await _command(
+        tab, "approval.decide", {"approval_id": "a1", "approved": False, "note": note}
+    )
+    assert result["ok"], result
+    assert approval.note == "Use your own test object"
+    assert gui.runtime.live_view.events[-1]["data"]["content"] == (
+        "Denied by you: Use your own test object"
+    )
+
+
+@pytest.mark.parametrize(
+    ("approved", "note"), [(True, "but carefully"), (False, "x" * 501), (False, 5)]
+)
+async def test_an_unusable_note_decides_nothing(gui: _Gui, approved: bool, note: object) -> None:
+    guard = _guard(gui)
+    future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+    guard._pending["a1"] = _Approval(
+        {
+            "approval_id": "a1",
+            "agent_id": "agent",
+            "summary": "x",
+            "expires_at": "2099-01-01T00:00:00+00:00",
+        },
+        future,
+    )
+    tab = await gui.tab()
+    result = await _command(
+        tab, "approval.decide", {"approval_id": "a1", "approved": approved, "note": note}
+    )
+    assert not result["ok"]
+    assert not future.done()
 
 
 async def test_every_open_tab_receives_updates(gui: _Gui) -> None:

@@ -1,0 +1,287 @@
+import { useSyncExternalStore } from "react";
+import { parseVulnerabilitiesJson } from "@/lib/local-run-parser";
+import type { Vulnerability } from "@/types/issues";
+
+const PROTOCOL_VERSION = 3;
+const TOKEN_KEY = "amberowl-token";
+const MAX_EVENTS = 5000;
+/** A click meant for the card that was there before must never decide another request. */
+export const DECIDE_DELAY = 700;
+
+export interface Approval {
+  approval_id: string;
+  agent_id: string;
+  agent_name: string | null;
+  tool: string;
+  summary: string;
+  category: string | null;
+  reason: string | null;
+  expires_at: string | null;
+  truncated: boolean;
+}
+
+export interface ScanState {
+  scan_state: string;
+  targets: string[];
+  target_count: number;
+  model: string;
+  subscription: boolean;
+  usage: { cost?: number; total_tokens?: number };
+  error: string | null;
+  pending_approvals: Approval[];
+  pending_approval_count: number;
+  approval_on_timeout: string;
+}
+
+export interface Agent {
+  id: string;
+  name?: string;
+  model?: string;
+  parent_id: string | null;
+  status: string;
+  error_message?: string;
+  approval_pending: boolean;
+}
+
+export interface ScanEvent {
+  id: string;
+  type: "chat" | "tool";
+  agent_id: string;
+  timestamp: string;
+  data: Record<string, unknown>;
+}
+
+export type Connection = "connecting" | "open" | "retrying" | "stopping" | "ended" | "refused";
+
+interface Operation {
+  op: "upsert" | "delete";
+  id?: string;
+  item?: { id: string };
+}
+
+type Answer = { resolve: () => void; reject: (error: Error) => void };
+
+export const store = {
+  connection: "connecting" as Connection,
+  problem: "",
+  state: null as ScanState | null,
+  agents: new Map<string, Agent>(),
+  findings: new Map<string, Vulnerability>(),
+  /** Approvals this tab has answered and the server has not confirmed yet. */
+  answered: new Set<string>(),
+  decideFrom: 0,
+};
+
+let socket: WebSocket | null = null;
+let nextRequest = 1;
+let retryDelay = 1000;
+let version = 0;
+let frame = 0;
+const answers = new Map<string, Answer>();
+const listeners = new Set<() => void>();
+const events = new Map<string, ScanEvent>();
+const byAgent = new Map<string, Map<string, ScanEvent>>();
+const sorted = new Map<string, ScanEvent[]>();
+const NO_EVENTS: ScanEvent[] = [];
+
+/** Repaint at most once per frame, however fast updates come in. */
+function changed() {
+  if (frame) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    version += 1;
+    for (const listener of listeners) listener();
+  });
+}
+
+export function useStore() {
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => version
+  );
+  return store;
+}
+
+const sequence = (id: string) => Number(id.slice(id.lastIndexOf("_") + 1)) || 0;
+
+export function eventsOf(agentId: string): ScanEvent[] {
+  const known = sorted.get(agentId);
+  if (known) return known;
+  const own = byAgent.get(agentId);
+  if (!own) return NO_EVENTS;
+  const list = [...own.values()].sort((a, b) => sequence(a.id) - sequence(b.id));
+  sorted.set(agentId, list);
+  return list;
+}
+
+function forget(event: ScanEvent) {
+  events.delete(event.id);
+  byAgent.get(event.agent_id)?.delete(event.id);
+  sorted.delete(event.agent_id);
+}
+
+function applyEvents(operations: Operation[], reset: boolean) {
+  if (reset) {
+    events.clear();
+    byAgent.clear();
+    sorted.clear();
+  }
+  for (const { item } of operations) {
+    const event = item as ScanEvent;
+    event.data ??= {}; // left out when an event is too big to send
+    events.set(event.id, event);
+    let own = byAgent.get(event.agent_id);
+    if (!own) byAgent.set(event.agent_id, (own = new Map()));
+    own.set(event.id, event);
+    sorted.delete(event.agent_id);
+  }
+  if (events.size > MAX_EVENTS + 500) {
+    const oldest = [...events.values()].sort((a, b) => sequence(a.id) - sequence(b.id));
+    oldest.slice(0, events.size - MAX_EVENTS).forEach(forget);
+  }
+}
+
+function applyItems(name: string, payload: { cursor: number; items?: { id: string }[]; operations?: Operation[] }) {
+  const put = (item: { id: string }) => {
+    if (name === "agents") store.agents.set(item.id, item as Agent);
+    else store.findings.set(item.id, parseVulnerabilitiesJson(JSON.stringify([item]))[0]);
+  };
+  const target: Map<string, unknown> = name === "agents" ? store.agents : store.findings;
+  if (payload.items) {
+    if (payload.cursor === 0) target.clear();
+    payload.items.forEach(put);
+  }
+  for (const { op, id, item } of payload.operations ?? []) {
+    if (op === "delete") target.delete(id!);
+    else put(item!);
+  }
+}
+
+const cards = (state: ScanState | null) =>
+  (state?.pending_approvals ?? []).map((item) => `${item.approval_id}:${item.truncated}`).join(" ");
+
+function applyState(state: ScanState) {
+  if (cards(state) !== cards(store.state)) {
+    holdDecisions();
+    const waiting = new Set(state.pending_approvals.map((item) => item.approval_id));
+    for (const id of store.answered) if (!waiting.has(id)) store.answered.delete(id);
+  }
+  store.state = state;
+  const count = state.pending_approval_count;
+  document.title = count ? `(${count}) Approval needed · amberowl` : "amberowl";
+}
+
+function receive({ type, payload, request_id }: { type: string; payload: any; request_id?: string }) {
+  if (type === "hello") {
+    retryDelay = 1000;
+    store.connection = "open";
+    store.problem = "";
+  } else if (type === "state") {
+    applyState(payload.state);
+  } else if (type.startsWith("collection_")) {
+    if (payload.collection === "events") applyEvents(payload.operations, payload.reset === true);
+    else applyItems(payload.collection, payload);
+  } else if (type === "command_result" && request_id) {
+    const answer = answers.get(request_id);
+    answers.delete(request_id);
+    if (payload.ok) answer?.resolve();
+    else answer?.reject(new Error(payload.error.message));
+  }
+  changed();
+}
+
+function send(type: string, payload: Record<string, unknown>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (socket?.readyState !== WebSocket.OPEN) {
+      reject(new Error("Not connected to the scan"));
+      return;
+    }
+    const request_id = String(nextRequest++);
+    answers.set(request_id, { resolve, reject });
+    socket.send(JSON.stringify({ version: PROTOCOL_VERSION, type, request_id, payload }));
+  });
+}
+
+export const sendMessage = (agent_id: string, message: string) =>
+  send("agent.send_message", { agent_id, message });
+
+export const stopAgent = (agent_id: string) => send("agent.stop", { agent_id });
+
+export async function quit() {
+  await send("app.quit", {});
+  store.connection = "stopping";
+  changed();
+}
+
+/** Another card takes the place of the current one, so its buttons have to wait. */
+export function holdDecisions() {
+  store.decideFrom = performance.now() + DECIDE_DELAY;
+  setTimeout(changed, DECIDE_DELAY + 20);
+}
+
+export const mayDecide = () => performance.now() >= store.decideFrom;
+
+export async function decide(approval: Approval, approved: boolean, note = "") {
+  if (!mayDecide() || (approved && approval.truncated)) return;
+  store.answered.add(approval.approval_id);
+  changed();
+  try {
+    await send("approval.decide", {
+      approval_id: approval.approval_id,
+      approved,
+      ...(note ? { note } : {}),
+    });
+  } catch (error) {
+    store.answered.delete(approval.approval_id);
+    changed();
+    throw error;
+  }
+}
+
+function takeToken(): string | null {
+  const token = new URLSearchParams(location.hash.slice(1)).get("token");
+  if (token) {
+    sessionStorage.setItem(TOKEN_KEY, token);
+    history.replaceState(null, "", "/");
+  }
+  return sessionStorage.getItem(TOKEN_KEY);
+}
+
+function closed(code: number) {
+  for (const answer of answers.values()) answer.reject(new Error("Connection to the scan was lost"));
+  answers.clear();
+  store.answered.clear();
+  if (store.state) applyState({ ...store.state, pending_approvals: [], pending_approval_count: 0 });
+  if (store.connection === "stopping" || code === 1001) {
+    store.connection = "ended";
+  } else if (code === 4401) {
+    sessionStorage.removeItem(TOKEN_KEY);
+    store.connection = "refused";
+    store.problem = "This link is no longer valid. Open the one printed in the terminal.";
+  } else if (code === 4429) {
+    store.connection = "refused";
+    store.problem = "Too many tabs are open. Close one and reload.";
+  } else {
+    store.connection = "retrying";
+    setTimeout(connect, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 15000);
+  }
+  changed();
+}
+
+export function connect() {
+  const token = takeToken();
+  if (!token) {
+    store.connection = "refused";
+    store.problem = "Open the link printed in the terminal to connect.";
+    changed();
+    return;
+  }
+  socket = new WebSocket(`ws://${location.host}/ws`);
+  socket.addEventListener("open", () => socket?.send(JSON.stringify({ token })));
+  socket.addEventListener("message", (event) => receive(JSON.parse(event.data)));
+  socket.addEventListener("close", (event) => closed(event.code));
+}

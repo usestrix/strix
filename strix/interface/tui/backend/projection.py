@@ -16,15 +16,14 @@ MAX_TERMINAL_EVENTS = 5_000
 MAX_TERMINAL_VULNERABILITIES = 1_000
 STATE_TARGET_BYTES = 48 * 1024
 TERMINAL_ESCAPE_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_][0-?]*[ -/]*[@-~]")
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
 def sanitize_terminal_text(value: str) -> str:
-    without_escapes = TERMINAL_ESCAPE_RE.sub("", value)
-    return "".join(
-        character
-        for character in without_escapes
-        if character in "\n\t" or (ord(character) >= 32 and not 127 <= ord(character) <= 159)
-    )
+    # Runs over every string of every event, and nearly all of them are clean.
+    if _CONTROL_RE.search(value) is None:
+        return value
+    return _CONTROL_RE.sub("", TERMINAL_ESCAPE_RE.sub("", value))
 
 
 def terminal_projection(  # noqa: PLR0911
