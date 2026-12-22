@@ -525,11 +525,18 @@ async def run_strix_scan(
         )
 
         def run_config_for(name: str) -> RunConfig:
+            connection = settings.llm.model_connections.get(name)
             return dataclasses.replace(
                 run_config,
                 model=name,
                 model_provider=provider_for_model(name, settings),
-                model_settings=model_settings_for(model_name=name),
+                model_settings=model_settings_for(
+                    model_name=name,
+                    extra_headers=connection.extra_headers
+                    if connection
+                    else settings.llm.extra_headers,
+                    extra_body=connection.extra_body if connection else settings.llm.extra_body,
+                ),
             )
 
         hooks = ReportUsageHooks(
@@ -681,13 +688,14 @@ async def run_strix_scan(
             if effort_model in child_models:
                 continue
             effort_supports_images = model_supports_images(effort_model)
+            connection = settings.llm.model_connections.get(effort_model)
             child_models[effort_model] = (
                 child_factory_for(
                     chat_completions_tools=uses_chat_completions_tool_schema(
                         effort_model, settings
                     ),
                     strict_tool_schemas=supports_strict_tool_schemas(
-                        effort_model, settings.llm.api_base
+                        effort_model, connection.api_base if connection else settings.llm.api_base
                     ),
                     supports_images=effort_supports_images,
                 ),

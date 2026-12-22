@@ -38,12 +38,35 @@ Configure Strix using environment variables or a config file.
 
   Every model in the list uses the same connection as `STRIX_LLM`: `LLM_API_KEY`,
   `LLM_API_BASE`, `LLM_EXTRA_HEADERS` and `LLM_EXTRA_BODY`. Each must be on the
-  same provider as `STRIX_LLM` (for example two `openrouter/` models), or behind
-  the same `LLM_API_BASE`; the scan stops otherwise.
+   same provider as `STRIX_LLM` (for example two `openrouter/` models), or behind
+   the same `LLM_API_BASE`, unless it has an explicit `STRIX_MODEL_CONNECTIONS`
+   entry; the scan stops otherwise.
 
   The `STRIX_LLM_*_COST_PER_MTOK` overrides do not apply to these models. If
   LiteLLM can't price one and the provider reports no cost, its usage counts as
   `$0` against `--max-budget`.
+</ParamField>
+
+<ParamField path="STRIX_MODEL_CONNECTIONS" type="JSON object">
+  Optional connections keyed by the exact sub-agent model identifier. Use this
+  with `STRIX_EFFORT_LLMS` to run the orchestrator and effort levels on different
+  providers. Each entry requires its own `api_key` and `api_base`; neither is
+  inherited from the orchestrator. For a keyless local endpoint, use a non-secret
+  placeholder key. Optional `api_type`, `extra_headers`, and `extra_body` replace
+  the main connection's corresponding values for that model.
+
+  ```bash
+  export STRIX_LLM='anthropic/<orchestrator-model>'
+  export LLM_API_KEY='<anthropic-key>'
+  export STRIX_EFFORT_LLMS='openrouter/<sub-agent-model>'
+  export STRIX_MODEL_CONNECTIONS='{"openrouter/<sub-agent-model>":{"api_key":"<openrouter-key>","api_base":"https://openrouter.ai/api/v1"}}'
+  ```
+
+  Connections apply to sub-agents, including resumed agents and models supplied
+  by an embedding application. Models without an entry retain the shared
+  connection behavior. Configure the main model with `LLM_API_KEY` and
+  `LLM_API_BASE`, not an entry in this map. ChatGPT subscription models cannot
+  use a connection entry. Keep this variable private: it contains credentials.
 </ParamField>
 
 <ParamField path="LLM_API_KEY" type="string">

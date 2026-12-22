@@ -624,9 +624,20 @@ class StrixProvider(MultiProvider):
         use_responses: bool | None = None,
         **kwargs: Any,
     ) -> None:
+        # The SDK otherwise prefers its process-wide default client even when
+        # explicit credentials were passed. A bound provider must own its client.
+        if api_key is not None or base_url is not None:
+            from agents.models.openai_provider import shared_http_client
+            from openai import AsyncOpenAI
+
+            kwargs["openai_client"] = AsyncOpenAI(
+                api_key=api_key or "not-needed",
+                base_url=base_url or "https://api.openai.com/v1",
+                http_client=shared_http_client(),
+            )
         super().__init__(
-            openai_api_key=api_key,
-            openai_base_url=base_url,
+            openai_api_key=None if "openai_client" in kwargs else api_key,
+            openai_base_url=None if "openai_client" in kwargs else base_url,
             # Unless the caller chose, a custom endpoint is OpenAI-compatible,
             # i.e. chat completions; the global default is the main model's and
             # may say otherwise.
@@ -641,6 +652,10 @@ class StrixProvider(MultiProvider):
     def _create_fallback_provider(self, prefix: str) -> ModelProvider:
         if prefix == "litellm":
             return _CredentialedLitellmProvider(self._override_api_key, self._override_base_url)
+        if prefix == "any-llm" and self._override_api_key is not None:
+            from agents.extensions.models.any_llm_provider import AnyLLMProvider
+
+            return AnyLLMProvider(api_key=self._override_api_key, base_url=self._override_base_url)
         return super()._create_fallback_provider(prefix)
 
     def _resolve_prefixed_model(
@@ -794,8 +809,10 @@ def resolve_api_type(model_name: str, settings: Settings) -> ApiType:
     when LiteLLM's catalog lists ``/v1/responses`` for it, chat completions for
     everything else.
     """
-    if settings.llm.api_type is not None:
-        return settings.llm.api_type
+    connection = settings.llm.model_connections.get(model_name)
+    api_type = connection.api_type if connection else settings.llm.api_type
+    if api_type is not None:
+        return api_type
     if _RESPONSES_ENDPOINT in _catalog_supported_endpoints(model_name):
         return "responses"
     return "chat_completions"
@@ -810,9 +827,14 @@ def _catalog_supported_endpoints(model_name: str) -> list[str]:
 def resolve_effort_models(main_model: str, settings: Settings) -> list[str]:
     """``STRIX_EFFORT_LLMS``: the sub-agent models from lowest to highest effort.
 
-    Each is called with the main model's key, base URL and extra request fields,
-    so one that those cannot serve is refused.
+    A model without an explicit connection uses the main model's connection,
+    so one that those credentials cannot serve is refused.
     """
+    if main_model in settings.llm.model_connections:
+        raise ValueError(
+            "Configure the main model with LLM_API_KEY and LLM_API_BASE, "
+            "not STRIX_MODEL_CONNECTIONS"
+        )
     names = settings.llm.effort_models
     check_same_provider(names, main_model, settings, setting="STRIX_EFFORT_LLMS")
     return names
@@ -823,6 +845,10 @@ def check_same_provider(
 ) -> None:
     """Refuse a model that the main model's key and base URL cannot serve."""
     for name in names:
+        if name in settings.llm.model_connections:
+            if codex.subscription_model(name):
+                raise ValueError(f"{setting}: subscription models cannot use model connections")
+            continue
         # Only an unwrapped chatgpt/ model uses the subscription client.
         if codex.auth_mode(name) != codex.auth_mode(main_model) or not (
             settings.llm.api_base or _credentials_route(name) == _credentials_route(main_model)
@@ -836,6 +862,13 @@ def check_same_provider(
 
 def provider_for_model(model_name: str, settings: Settings) -> StrixProvider:
     """Provider for a second model, which may need the other API from the main model's."""
+    connection = settings.llm.model_connections.get(model_name)
+    if connection:
+        return StrixProvider(
+            api_key=connection.api_key,
+            base_url=connection.api_base,
+            use_responses=resolve_api_type(model_name, settings) == "responses",
+        )
     return StrixProvider(use_responses=resolve_api_type(model_name, settings) == "responses")
 
 
