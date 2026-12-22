@@ -54,6 +54,21 @@ _WAF_SIGNATURES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     for vendor, markers in _WAF_MARKERS
 )
 
+# What a refusal by the protection itself looks like. The vendor markers above also
+# match every ordinary response of a site that merely sits behind the vendor.
+_BLOCK_PAGE = re.compile(
+    r"^cf-mitigated:|attention required! \| cloudflare|sorry, you have been blocked"
+    r"|<title>just a moment|error code: 10\d\d\b"
+    r"|you don't have permission to access.{0,1000}reference(?:\s|&#32;)*(?:#|&#35;)"
+    r"|^x-amzn-waf-action:|request blocked\.|<center>microsoft-azure-application-gateway"
+    r"|sucuri website firewall|mod_?security",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+# Vendors that answer 200 with their block page.
+_BLOCK_PAGE_ANY_STATUS = re.compile(
+    r"the requested url was rejected|incapsula incident id", re.IGNORECASE
+)
+
 
 @dataclass
 class HostHealth:
@@ -66,6 +81,7 @@ class HostHealth:
     recent_total: int = 0
     retry_after: str = ""
     waf: list[str] = field(default_factory=list[str])
+    block_pages: int = 0  # sampled refusals that were the vendor's own block page
 
     def count(self, codes: frozenset[int]) -> int:
         return sum(n for code, n in self.codes.items() if code in codes)
@@ -78,6 +94,14 @@ def detect_waf(raw_response: str) -> str | None:
         if pattern.search(head):
             return vendor
     return None
+
+
+def is_block_page(raw_response: str, status: int) -> bool:
+    """Whether a response came from the WAF itself, not from the application."""
+    head = raw_response[:8000]
+    if _BLOCK_PAGE_ANY_STATUS.search(head):
+        return True
+    return status in _BLOCK_CODES and bool(_BLOCK_PAGE.search(head))
 
 
 def retry_after(raw_response: str) -> str:
@@ -116,19 +140,29 @@ def verdict(health: HostHealth, rate_limit: float | None = None) -> dict[str, An
     recent_share = health.recent_blocked / health.recent_total if health.recent_total else 0.0
 
     advice: list[str] = []
-    if health.waf:
-        state = "waf_blocking" if recent_share >= 0.3 else "waf_present"
+    vendors = ", ".join(health.waf)
+    if health.block_pages:
         advice.append(
-            f"{', '.join(health.waf)} is filtering requests. A blocked payload is not a "
+            f"{vendors or 'A WAF'} is filtering requests. A blocked payload is not a "
             "negative result: record it as blocked (needs_follow_up), and try encodings, "
             "other parameters or content types only within the user's instructions."
         )
+    elif health.waf:
+        advice.append(
+            f"{vendors} is in front of this host. The sampled refusals show no block page known "
+            "here, so they may come from the application or from a custom WAF page: compare a "
+            "refused request with a harmless one before counting it as a negative result."
+        )
+    if health.block_pages and recent_share >= 0.3:
+        state = "waf_blocking"
     elif throttled and recent_share >= 0.2:
         state = "rate_limited"
     elif overloaded and recent_share >= 0.2:
         state = "degraded"
     elif recent_share >= 0.5:
         state = "blocking"
+    elif health.waf or health.block_pages:
+        state = "waf_present"
     else:
         state = "ok"
 

@@ -448,6 +448,7 @@ class _Scripted:
         self.reply = reply
         self.requests = requests
         self.sent: list[dict[str, str]] = []
+        self.urls: list[tuple[str, str]] = []
 
     async def fetch(self, request_id: str) -> CapturedRequest | None:
         if request_id == "boom":
@@ -455,8 +456,9 @@ class _Scripted:
         return self.requests.get(request_id)
 
     async def send(self, method: str, url: str, headers: dict[str, str], body: str) -> SentResponse:
-        del method, url, body
+        del body
         self.sent.append(headers)
+        self.urls.append((method, url))
         return cast("SentResponse", self.reply(headers))
 
 
@@ -557,3 +559,330 @@ def test_parse_response_decodes_chunked_and_gzip_bodies() -> None:
     parsed = parse_response(zipped)
     assert parsed is not None
     assert parsed.body == '{"b": 2}'
+
+
+# -- verdicts that used to hide a finding ---------------------------------------------
+
+_ORDER_URL = "https://t.test/api/orders/5"
+_ME_URL = "https://t.test/me"
+_BOB = {"name": "Bobby Tables", "mail": "bob@t.test"}
+
+
+def _as(*, owner: Any, other: Any, anonymous: Any = None) -> Any:
+    """A reply function: ``owner`` for Alice, ``other`` for Bob, else ``anonymous``."""
+    nobody = anonymous if anonymous is not None else _json(401, {"error": "login"})
+
+    def reply(headers: dict[str, str]) -> SentResponse:
+        chosen = {"s=alice": owner, "s=bob": other}.get(headers.get("Cookie", ""), nobody)
+        return SentResponse(chosen() if callable(chosen) else chosen)
+
+    return reply
+
+
+class _WithSession(_Scripted):
+    """Bob's own page proves his session; every other reply comes from the script."""
+
+    async def send(self, method: str, url: str, headers: dict[str, str], body: str) -> SentResponse:
+        if url == _ME_URL and headers.get("Cookie") == "s=bob":
+            return SentResponse(_json(200, _BOB))
+        return await super().send(method, url, headers, body)
+
+
+async def _replay_as_bob(
+    reply: Any, request: CapturedRequest, *, anonymous: bool = False
+) -> dict[str, Any]:
+    requests = {"r": request, "bob": _req("bob", url=_ME_URL, Cookie="s=bob")}
+    who = ["bob", "anonymous"] if anonymous else ["bob"]
+    result = await run_diff_replay(_WithSession(reply, requests), ["r"], who)
+    return cast("dict[str, Any]", result["targets"][0])
+
+
+@pytest.mark.parametrize(
+    ("second", "bob", "access", "verdict"),
+    [
+        # The owner's first replay used the object up: Bob's 404 proves nothing.
+        (_json(404, {"error": "gone"}), _json(404, {"error": "gone"}), "inconclusive", None),
+        (
+            _json(200, {"error": "already deleted"}),
+            _json(200, {"error": "already deleted"}),
+            "inconclusive",
+            None,
+        ),
+        # A refusal the owner did not get is still a refusal.
+        (_json(404, {"error": "gone"}), _json(403, {"error": "no"}), "denied", "enforced"),
+        # "Not found" with another status is still no refusal.
+        (_json(410, {"error": "gone"}), _json(404, {"error": "gone"}), "inconclusive", None),
+        # The same refusal for both says nothing about Bob's rights.
+        (_json(403, {"error": "used"}), _json(403, {"error": "used"}), "inconclusive", None),
+        # A login page is a refusal the owner did not get.
+        (
+            _json(404, {"error": "gone"}),
+            HttpResponse(200, {}, "<form><input type='password'></form>"),
+            "denied",
+            "enforced",
+        ),
+        (
+            _json(404, {"error": "gone"}),
+            HttpResponse(302, {"Location": "/login"}, ""),
+            "denied",
+            "enforced",
+        ),
+        # The owner's failed second replay must not mask data Bob received.
+        (
+            _json(409, {"error": "used"}),
+            _json(200, {"owner": "alice@t.test", "order": "order-5-of-alice"}),
+            "same_data",
+            "other_identity_gets_owner_data",
+        ),
+    ],
+)
+async def test_a_request_that_works_once_is_not_read_as_enforced(
+    second: HttpResponse, bob: HttpResponse, access: str, verdict: str | None
+) -> None:
+    owner = iter([_json(200, {"owner": "alice@t.test", "order": "order-5-of-alice"}), second])
+    requests = {
+        "r": _req("r", "DELETE", _ORDER_URL, Cookie="s=alice"),
+        "bob": _req("bob", Cookie="s=bob"),
+    }
+    bob_replies = iter([_json(200, _BOB), bob])
+    reply = _as(owner=lambda: next(owner), other=lambda: next(bob_replies))
+    result = await run_diff_replay(
+        _Scripted(reply, requests), ["r"], ["bob"], include_unsafe_methods=True
+    )
+    target = result["targets"][0]
+    assert target["results"][0]["access"] == access
+    assert target["verdict"] == (verdict or "inconclusive")
+    assert ("fresh object" in target.get("note", "")) is True
+
+
+_PROFILE = (
+    "<h1>Profile</h1><p>alice.wonder@t.test Musterstrasse Hamburg 4915112345678</p>"
+    "<form><input type='password' name='new_password'></form>"
+)
+_LOGIN = "<h1>Welcome</h1><form>Username <input type='password' name='pw'></form>"
+
+
+async def test_a_change_password_form_does_not_hide_a_leaked_page() -> None:
+    page, login = HttpResponse(200, {}, _PROFILE), HttpResponse(200, {}, _LOGIN)
+    request = _req("r", url="https://t.test/users/5/edit", Cookie="s=alice")
+
+    leaked = await _replay_as_bob(_as(owner=page, other=page), request)
+    assert leaked["verdict"] == "other_identity_gets_owner_data"
+    refused = await _replay_as_bob(_as(owner=page, other=login), request)
+    assert refused["verdict"] == "enforced"
+
+
+async def test_most_of_the_owners_page_next_to_a_login_box_is_not_a_refusal() -> None:
+    words = "alice.wonder@t.test Musterstrasse Hamburg 4915112345678 invoice-2026-0042"
+    probe = words.replace("Hamburg", "Berlin-Mitte") + "<input type='password'>"
+    result = classify_access(HttpResponse(200, {}, words), HttpResponse(200, {}, probe))
+    assert result.access == "partial_overlap"
+
+
+@pytest.mark.parametrize(
+    ("page", "usable"),
+    [
+        (_PROFILE + "<a href='/logout'>Exit</a>", True),
+        (_PROFILE, False),
+        # What an expired session gets; a visitor without a cookie may see something else.
+        (_LOGIN + "<p>Your session expired, you were logged out</p>", False),
+    ],
+)
+async def test_a_page_with_a_password_field_proves_a_session_only_with_a_logout(
+    page: str, usable: bool
+) -> None:
+    requests = {"r": _req("r", Cookie="s=alice"), "bob": _req("bob", Cookie="s=bob")}
+    reply = _as(owner=_json(200, {"mail": "alice@t.test"}), other=HttpResponse(200, {}, page))
+
+    result = await run_diff_replay(_Scripted(reply, requests), ["r"], ["bob", "anonymous"])
+
+    assert result["identities"][0]["usable"] is usable
+    if not usable:
+        # Only the visitor without a login was compared: that is not "enforced".
+        assert result["targets"][0]["verdict"] == "inconclusive"
+        assert "prove nothing" in result["targets"][0]["note"]
+
+
+async def test_an_unchecked_session_cannot_prove_enforcement_but_can_prove_a_leak() -> None:
+    requests = {"r": _req("r", Cookie="s=alice"), "bob": _req("bob", "POST", Cookie="s=bob")}
+    owner = _json(200, {"mail": "alice@t.test"})
+    refused = _Scripted(_as(owner=owner, other=_json(403, {})), requests)
+    leaked = _Scripted(_as(owner=owner, other=owner), requests)
+
+    assert _verdicts(await run_diff_replay(refused, ["r"], ["bob"]))["r"] == "inconclusive"
+    assert (
+        _verdicts(await run_diff_replay(leaked, ["r"], ["bob"]))["r"]
+        == "other_identity_gets_owner_data"
+    )
+
+
+@pytest.mark.parametrize("status", [429, 503])
+async def test_a_throttled_second_baseline_ends_the_comparison(status: int) -> None:
+    owner = iter([_json(200, {"mail": "alice@t.test"}), _json(status, {})])
+    transport = _WithSession(
+        _as(owner=lambda: next(owner), other=_json(403, {})),
+        {"r": _req("r", Cookie="s=alice"), "bob": _req("bob", url=_ME_URL, Cookie="s=bob")},
+    )
+    target = (await run_diff_replay(transport, ["r"], ["bob"]))["targets"][0]
+    assert target["verdict"] == "inconclusive"
+    assert "throttling" in target["note"]
+    assert "results" not in target
+
+
+_ACCOUNT = {"mail": "alice@t.test", "phone": "4915112345", "iban": "DE0212", "street": "Weg 5"}
+_SOME = {"mail": "alice@t.test", "phone": "4915112345"}
+
+
+@pytest.mark.parametrize(
+    ("url", "anonymous", "verdict"),
+    [
+        ("https://t.test/users/5", _json(401, {}), "partial_owner_data"),
+        ("https://t.test/profile?user_id=5", _json(401, {}), "partial_owner_data"),
+        # Even a visitor without a login gets it: still a lead, not "public".
+        ("https://t.test/users/5", _json(200, _SOME), "partial_owner_data"),
+        ("https://t.test/settings", _json(401, {}), "partial_owner_data"),
+    ],
+)
+async def test_private_parts_of_the_owners_data_are_a_lead(
+    url: str, anonymous: HttpResponse, verdict: str
+) -> None:
+    reply = _as(owner=_json(200, _ACCOUNT), other=_json(200, _SOME), anonymous=anonymous)
+    target = await _replay_as_bob(reply, _req("r", url=url, Cookie="s=alice"), anonymous=True)
+    assert target["verdict"] == verdict
+    if verdict == "partial_owner_data":
+        assert target["names_object"] is not url.endswith("/settings")
+
+
+async def test_values_on_the_identitys_own_page_are_not_the_owners() -> None:
+    shared = {"country": "Germany", "currency": "EURO"}
+    owner = _json(200, {**shared, "mail": "alice@t.test", "phone": "4915112345"})
+    own_page = _json(200, {**shared, "mail": "bob@t.test", "phone": "4917199999"})
+    requests = {
+        "r": _req("r", url="https://t.test/users/5", Cookie="s=alice"),
+        "bob": _req("bob", Cookie="s=bob"),
+    }
+    result = await run_diff_replay(
+        _Scripted(_as(owner=owner, other=own_page), requests), ["r"], ["bob"]
+    )
+    target = result["targets"][0]
+    assert target["results"][0]["access"] == "partial_overlap"
+    assert target["results"][0]["private_values"] == 0
+    assert target["verdict"] == "inconclusive"
+
+
+async def test_a_public_page_with_a_login_box_is_still_missing_authentication() -> None:
+    account = "<p>alice.wonder@t.test Musterstrasse Hamburg 4915112345678</p>"
+    box = "<form><input type='password'></form>"
+    owner = HttpResponse(200, {}, account)
+    reply = _as(owner=owner, other=owner, anonymous=HttpResponse(200, {}, account + box))
+    target = await _replay_as_bob(
+        reply, _req("r", url="https://t.test/a/5", Cookie="s=alice"), anonymous=True
+    )
+    assert target["verdict"] == "same_data_without_login"
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "body", "expected"),
+    [
+        ("GET", "https://t.test/orders/5", "", True),
+        ("GET", "https://t.test/u/alice@t.test", "", True),
+        ("GET", "https://t.test/f/9f8e7d6c-1111-4222-8333-444455556666", "", True),
+        ("GET", "https://t.test/x?orderId=a", "", True),
+        ("POST", "https://t.test/x", '{"user_id": "a"}', True),
+        ("POST", "https://t.test/x", "invoice-id=a", True),
+        ("GET", "https://t.test/api/v2/profile?valid=1&grid=2", "", False),
+    ],
+)
+def test_names_an_object(method: str, url: str, body: str, expected: bool) -> None:
+    assert engine.names_an_object(CapturedRequest("1", method, url, {}, body)) is expected
+
+
+@pytest.mark.usefixtures("stores")
+async def test_partial_owner_data_opens_a_coverage_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    requests = {
+        "7": _req("7", url="https://t.test/users/5", Cookie="s=alice"),
+        "8": _req("8", "POST", Cookie="s=bob"),
+    }
+    reply = _as(owner=_json(200, _ACCOUNT), other=_json(200, _SOME))
+    monkeypatch.setattr(dr_tools, "CaidoTransport", lambda _client: _Scripted(reply, requests))
+    raw = await dr_tools.diff_replay.on_invoke_tool(
+        _tool_ctx(caido_client=object()), json.dumps({"request_ids": ["7"], "identities": ["8"]})
+    )
+    result = json.loads(cast("str", raw))
+
+    assert len(result["coverage_rows"]) == 1
+    assert "partial_owner_data" in result["guidance"]
+    row = get_coverage_entries()[0]
+    assert row["outcome"] == "needs_follow_up"
+    assert "req:8" in row["evidence"]
+    assert "part of the owner's data" in row["evidence"]
+
+
+async def test_shared_page_navigation_without_a_login_is_no_lead() -> None:
+    nav = "<nav>Dashboard Settings Invoices Account Products</nav>"
+    owner = HttpResponse(200, {}, nav + "<p>alice.wonder@t.test Musterstrasse Hamburg</p>")
+    visitor = HttpResponse(200, {}, nav + "<p>Welcome, please register</p>")
+    target = await _replay_as_bob(
+        _as(owner=owner, other=_json(403, {}), anonymous=visitor),
+        _req("r", url="https://t.test/users/5", Cookie="s=alice"),
+        anonymous=True,
+    )
+    assert target["results"][1]["access"] == "partial_overlap"
+    assert target["verdict"] == "inconclusive"
+
+
+@pytest.mark.usefixtures("stores")
+async def test_a_partial_leak_without_an_object_id_opens_no_row_and_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests = {
+        "7": _req("7", url="https://t.test/settings", Cookie="s=alice"),
+        "8": _req("8", "POST", Cookie="s=bob"),
+    }
+    reply = _as(owner=_json(200, _ACCOUNT), other=_json(200, _SOME))
+    monkeypatch.setattr(dr_tools, "CaidoTransport", lambda _client: _Scripted(reply, requests))
+    raw = await dr_tools.diff_replay.on_invoke_tool(
+        _tool_ctx(caido_client=object()), json.dumps({"request_ids": ["7"], "identities": ["8"]})
+    )
+    result = json.loads(cast("str", raw))
+
+    assert result["targets"][0]["verdict"] == "partial_owner_data"
+    assert result["coverage_rows"] == []
+    assert "no object id" in result["targets"][0]["note"]
+
+
+async def test_fields_of_a_used_up_reply_are_not_taken_for_volatile_ones() -> None:
+    first = _json(200, {"owner": "alice@t.test", "order": "order-5-of-alice"})
+    owner = iter([first, _json(403, {"owner": "used", "order": "used"})])
+    target = await _replay_as_bob(
+        _as(owner=lambda: next(owner), other=first), _req("r", url=_ORDER_URL, Cookie="s=alice")
+    )
+    assert target["results"][0]["access"] == "same_data"
+
+
+async def test_one_shared_private_value_is_no_lead() -> None:
+    shared = {"country": "Germany", "currency": "EURO"}
+    reply = _as(
+        owner=_json(200, {**shared, **_ACCOUNT}),
+        other=_json(200, {**shared, "mail": _ACCOUNT["mail"]}),
+        anonymous=_json(401, {**shared, "hint": "register now"}),
+    )
+    request = _req("r", url="https://t.test/users/5", Cookie="s=alice")
+    target = await _replay_as_bob(reply, request, anonymous=True)
+    bob = target["results"][0]
+    assert bob["access"] == "partial_overlap"
+    assert bob["private_values"] == 1
+    assert target["verdict"] == "inconclusive"
+
+
+def test_a_login_page_is_a_refusal_even_without_values_to_compare() -> None:
+    login = HttpResponse(200, {}, _LOGIN)
+    assert classify_access(_json(200, {"ok": True}), login).access == "denied"
+
+
+async def test_a_failing_session_check_makes_the_identity_unusable() -> None:
+    requests = {"r": _req("r", Cookie="s=alice"), "bob": _req("bob", Cookie="s=bob")}
+    reply = _as(owner=_json(200, _ACCOUNT), other=_json(500, {}))
+    result = await run_diff_replay(_Scripted(reply, requests), ["r"], ["bob"])
+    assert result["identities"][0]["usable"] is False
+    assert result["targets"][0]["verdict"] == "skipped"

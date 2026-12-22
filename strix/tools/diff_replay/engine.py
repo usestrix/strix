@@ -22,14 +22,21 @@ in a scan and against a local app in tests.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, cast
 from urllib.parse import parse_qsl, urlsplit
 
 from strix.core.http_diff import (
     CREDENTIAL_HEADER_RE,
+    AccessResult,
+    HttpResponse,
     classify_access,
+    has_password_input,
     looks_denied,
+    parse_json,
+    refused,
+    response_values,
     volatile_paths,
 )
 from strix.core.replay import (
@@ -62,6 +69,7 @@ MAX_UNSAFE_REQUESTS = 20
 Verdict = Literal[
     "other_identity_gets_owner_data",
     "same_data_without_login",
+    "partial_owner_data",
     "public",
     "enforced",
     "scoped_to_caller",
@@ -70,7 +78,24 @@ Verdict = Literal[
 ]
 # Verdicts that become "needs_follow_up" coverage rows.
 CANDIDATE_VERDICTS: frozenset[str] = frozenset(
-    {"other_identity_gets_owner_data", "same_data_without_login"}
+    {"other_identity_gets_owner_data", "same_data_without_login", "partial_owner_data"}
+)
+# So many of the owner's values, seen in no other reply, make a partial overlap a lead.
+MIN_PRIVATE_VALUES = 2
+
+# A path segment with a digit (ids, UUIDs, hashes, order numbers) or an email address;
+# "v1" is a version.
+_ID_VALUE_RE = re.compile(r"^(?!v\d+$)(?=.*(?:\d|@))\S+$", re.I)
+_ID_NAME_RE = re.compile(r"(?:^|[_-])(?:id|uuid|guid)$|[a-z](?:Id|ID|Uuid|UUID)$")
+_LOGOUT_RE = re.compile(r"\b(?:log|sign)[\s_-]?(?:out|off)\b", re.I)
+_UNPROVEN_NOTE = (
+    "no other identity with a working session was compared, so the refusals prove nothing: "
+    "see identities, log in again and pass a fresh GET request"
+)
+_SINGLE_USE_NOTE = (
+    "the request works only once: the owner's second replay was refused, so another "
+    "identity's refusal proves nothing. Create a fresh object per identity and send the "
+    "request as that identity first"
 )
 
 
@@ -100,12 +125,31 @@ def credentials_outside_headers(request: CapturedRequest) -> list[str]:
     return sorted({name for name in names if CREDENTIAL_HEADER_RE.search(name)})
 
 
+def names_an_object(request: CapturedRequest) -> bool:
+    """Whether the path, query or body carries an object id."""
+    parts = urlsplit(request.url)
+    if any(_ID_VALUE_RE.match(segment) for segment in parts.path.split("/")):
+        return True
+    names = [name for name, _ in parse_qsl(parts.query)]
+    body = request.body.strip()
+    data = parse_json(body)
+    if isinstance(data, dict):
+        names += [str(key) for key in cast("dict[str, Any]", data)]
+    elif data is None and "=" in body:
+        names += [name for name, _ in parse_qsl(body)]
+    return any(_ID_NAME_RE.search(name) for name in names)
+
+
 @dataclass
 class _Identity:
     label: str
     credentials: dict[str, str]
     alive: bool = True
+    # Its session was seen working just now; only then does a refusal mean anything.
+    proven: bool = False
     note: str = ""
+    # Values of its own page: shared words and settings, not the owner's data.
+    seen: set[str] = field(default_factory=set[str])
 
 
 @dataclass
@@ -162,12 +206,21 @@ async def _load_identity(run: _Run, raw: str) -> _Identity:
     check = await run.send(source, source.headers, label)
     if check.response is None:
         identity.alive, identity.note = False, f"liveness replay failed: {check.error}"
-    elif looks_denied(check.response) or check.response.status >= 400:
+    elif check.response.status >= 400 or refused(check.response):
         identity.alive = False
         identity.note = (
-            f"its own request now returns {check.response.status}: session expired? "
-            "log in again and pass a fresh request id"
+            f"its own request (status {check.response.status}) does not prove a "
+            "login: session expired? log in again and pass a fresh request id"
         )
+    elif has_password_input(check.response) and not _LOGOUT_RE.search(check.response.body):
+        identity.alive = False
+        identity.note = (
+            "its own request returned a page with a password field and no logout link, "
+            "perhaps the login page: pass a request that only works when logged in"
+        )
+    else:
+        identity.proven = True
+        identity.seen = response_values(check.response)
     return identity
 
 
@@ -179,12 +232,97 @@ def _verdict(results: list[dict[str, Any]]) -> Verdict:
         return "same_data_without_login"
     if "same_data" in others:
         return "other_identity_gets_owner_data"
+    if any(r.get("private_values", 0) >= MIN_PRIVATE_VALUES for r in results):
+        return "partial_owner_data"
     accesses = set(by_access.values())
     if accesses and accesses <= {"denied"}:
         return "enforced"
     if "different_data" in accesses and accesses <= {"denied", "different_data"}:
         return "scoped_to_caller"
     return "inconclusive"
+
+
+@dataclass
+class _Baseline:
+    """The owner's two replies: what to compare with, and whether the request repeats."""
+
+    first: HttpResponse
+    second: HttpResponse
+
+    @property
+    def problem(self) -> str | None:
+        """Why the two replies are no baseline to compare with, or None."""
+        if not 200 <= self.first.status < 300:
+            return f"owner baseline returned {self.first.status}; nothing to compare"
+        if self.second.status == 429 or self.second.status >= 500:
+            return (
+                f"the owner's second replay returned {self.second.status}: the target is "
+                "throttling or unstable; check target_health and retry later"
+            )
+        return None
+
+    @property
+    def single_use(self) -> bool:
+        """The owner's second try was refused: the first one used the object up."""
+        return not 200 <= self.second.status < 300 or (
+            looks_denied(self.second) and not looks_denied(self.first)
+        )
+
+    @property
+    def volatile(self) -> set[str]:
+        # A refused second reply says nothing about which fields change by themselves.
+        return set() if self.single_use else volatile_paths(self.first, self.second)
+
+    def classify(self, probe: HttpResponse) -> AccessResult:
+        access = classify_access(self.first, probe, self.volatile)
+        if not self.single_use or access.access != "denied":
+            return access
+        # Only an explicit refusal the owner did not get says something about access;
+        # "not found" or "already used" is what anybody gets once the object is gone.
+        explicit = probe.status in {401, 403} or 300 <= probe.status < 400
+        if probe.status != self.second.status and (explicit or has_password_input(probe)):
+            return access
+        return AccessResult("inconclusive", reason="refused once the owner had used the object up")
+
+
+async def _probe_identities(
+    run: _Run, request: CapturedRequest, identities: list[_Identity], baseline: _Baseline
+) -> list[dict[str, Any]]:
+    """Replay ``request`` as every identity and compare each reply with the baseline."""
+    results: list[dict[str, Any]] = []
+    partial: list[tuple[dict[str, Any], set[str]]] = []
+    public: set[str] = set()
+    is_json = parse_json(baseline.first.body) is not None
+    for identity in identities:
+        headers = swap_identity(request.headers, identity.credentials)
+        sent = await run.send(request, headers, identity.label)
+        if sent.response is None:
+            results.append(
+                {"identity": identity.label, "access": "inconclusive", "reason": sent.error}
+            )
+            continue
+        access = baseline.classify(sent.response)
+        result: dict[str, Any] = {
+            "identity": identity.label,
+            "access": access.access,
+            "status": sent.response.status,
+            "reason": access.reason,
+        }
+        if access.overlap is not None:
+            result["overlap"] = access.overlap
+        if sent.request_id:
+            result["replay_request_id"] = sent.request_id
+        # Without a login only JSON fields count: pages always share their navigation.
+        if access.access == "partial_overlap" and (is_json or identity.label != ANONYMOUS):
+            partial.append((result, set(access.present) - identity.seen))
+        elif identity.label == ANONYMOUS:
+            public = response_values(sent.response)
+        results.append(result)
+    # Navigation and enums also stand on the identity's own page or on the page a
+    # visitor without a login gets; what is left is the owner's.
+    for result, values in partial:
+        result["private_values"] = len(values - public)
+    return results
 
 
 async def _diff_one(
@@ -219,41 +357,31 @@ async def _diff_one(
     if first.response is None or second.response is None:
         error = first.error or second.error or "no response"
         return {**entry, "verdict": "inconclusive", "note": f"owner baseline failed: {error}"}
-    baseline = first.response
-    if not 200 <= baseline.status < 300:
-        return {
-            **entry,
-            "verdict": "inconclusive",
-            "note": f"owner baseline returned {baseline.status}; nothing to compare",
-        }
-    volatile = volatile_paths(first.response, second.response)
-    results: list[dict[str, Any]] = []
-    for identity in usable:
-        headers = swap_identity(request.headers, identity.credentials)
-        sent = await run.send(request, headers, identity.label)
-        if sent.response is None:
-            results.append(
-                {"identity": identity.label, "access": "inconclusive", "reason": sent.error}
-            )
-            continue
-        access = classify_access(baseline, sent.response, volatile)
-        result: dict[str, Any] = {
-            "identity": identity.label,
-            "access": access.access,
-            "status": sent.response.status,
-            "reason": access.reason,
-        }
-        if access.overlap is not None:
-            result["overlap"] = access.overlap
-        if sent.request_id:
-            result["replay_request_id"] = sent.request_id
-        results.append(result)
+    baseline = _Baseline(first.response, second.response)
+    if baseline.problem:
+        return {**entry, "verdict": "inconclusive", "note": baseline.problem}
+    if baseline.single_use:
+        entry["note"] = _SINGLE_USE_NOTE
+    results = await _probe_identities(run, request, usable, baseline)
+    verdict = _verdict(results)
+    others = [i for i in identities if i.label != ANONYMOUS and i.credentials != owner_credentials]
+    if (
+        verdict in {"enforced", "scoped_to_caller"}
+        and others
+        and not any(identity.proven for identity in usable)
+    ):
+        verdict = "inconclusive"
+        entry.setdefault("note", _UNPROVEN_NOTE)
     done = {
         **entry,
-        "verdict": _verdict(results),
-        "baseline_status": baseline.status,
+        "verdict": verdict,
+        "baseline_status": baseline.first.status,
         "results": results,
     }
+    if done["verdict"] == "partial_owner_data":
+        done["names_object"] = names_an_object(request)
+        if not done["names_object"]:
+            done.setdefault("note", "no coverage row was added: the request names no object id")
     if any(r.get("reason") == "request budget exhausted" for r in results):
         done["partial"] = True
     return done

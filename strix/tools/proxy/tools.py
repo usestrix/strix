@@ -19,7 +19,7 @@ from caido_sdk_client import BaseError
 from strix.core.action_approvals import check_action
 from strix.core.scope_policy import connection_refusal
 from strix.core.secrets_vault import get_vault
-from strix.core.traffic import block_codes, detect_waf, retry_after, tally, verdict
+from strix.core.traffic import block_codes, detect_waf, is_block_page, retry_after, tally, verdict
 from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.tools.nullish import clean_optional
 from strix.tools.proxy import caido_api
@@ -678,6 +678,7 @@ async def target_health(
                 vendor = detect_waf(raw)
                 if vendor and vendor not in health.waf:
                     health.waf.append(vendor)
+                health.block_pages += is_block_page(raw, 403)
                 if not health.retry_after:
                     health.retry_after = retry_after(raw)
         verdicts = sorted(

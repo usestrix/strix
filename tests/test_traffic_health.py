@@ -13,7 +13,14 @@ from agents.tool_context import ToolContext
 from strix.agents.prompt import render_scope_prompt
 from strix.core import traffic
 from strix.core.inputs import build_scope_context
-from strix.core.traffic import detect_waf, retry_after, tally, traffic_policy, verdict
+from strix.core.traffic import (
+    detect_waf,
+    is_block_page,
+    retry_after,
+    tally,
+    traffic_policy,
+    verdict,
+)
 from strix.interface.cli_args import parse_arguments
 from strix.tools.proxy import caido_api
 from strix.tools.proxy import tools as proxy_tools
@@ -87,6 +94,7 @@ def test_5xx_under_load_is_degraded() -> None:
 def test_waf_blocking_warns_that_blocks_are_not_negatives() -> None:
     health = tally(_entries("www.example.test", [403] * 10 + [200] * 10))["www.example.test"]
     health.waf.append("Cloudflare")
+    health.block_pages = 1
     result = verdict(health)
     assert result["state"] == "waf_blocking"
     assert result["waf"] == ["Cloudflare"]
@@ -219,3 +227,59 @@ def test_back_off_advice_stays_within_scan_rate_limit(monkeypatch: pytest.Monkey
     traffic.set_scan_rate_limit(None)
     advice = " ".join(verdict(health)["advice"])
     assert "at most 2.5 request(s)/second" in advice
+
+
+@pytest.mark.parametrize(
+    ("raw", "blocked"),
+    [
+        (_CLOUDFLARE_403, True),
+        ("HTTP/1.1 403 Forbidden\r\ncf-mitigated: challenge\r\n\r\n", True),
+        ("HTTP/1.1 403 Forbidden\r\nServer: cloudflare\r\n\r\nerror code: 1020", True),
+        (
+            "HTTP/1.1 403 x\r\nServer: AkamaiGHost\r\n\r\nYou don't have permission to access "
+            "this server.<P>Reference&#32;&#35;18&#46;6f2d",
+            True,
+        ),
+        ("HTTP/1.1 503 x\r\nServer: AkamaiGHost\r\n\r\nReference #97.6f2d origin error", False),
+        ("HTTP/1.1 403 x\r\nX-Amzn-WAF-Action: captcha\r\n\r\n", True),
+        ("HTTP/1.1 403 x\r\n\r\nIncapsula incident ID: 1-2", True),
+        # The vendor is in front, but the refusal is the application's own.
+        ('HTTP/1.1 403 x\r\nServer: cloudflare\r\nCF-RAY: 1\r\n\r\n{"error":"role"}', False),
+        ("HTTP/1.1 403 x\r\nX-Azure-Ref: 1\r\n\r\nforbidden", False),
+    ],
+)
+def test_block_pages_are_told_from_vendor_headers(raw: str, blocked: bool) -> None:
+    assert is_block_page(raw, 403) is blocked
+
+
+@pytest.mark.parametrize(
+    ("codes", "state"),
+    [
+        ([429] * 10 + [200] * 10, "rate_limited"),
+        ([503] * 10 + [200] * 10, "degraded"),
+        ([403] * 12 + [200] * 8, "blocking"),
+        ([403] * 7 + [200] * 13, "waf_present"),
+    ],
+)
+def test_a_vendor_in_front_does_not_mask_the_real_state(codes: list[int], state: str) -> None:
+    health = tally(_entries("www.example.test", codes))["www.example.test"]
+    health.waf.append("Cloudflare")
+    result = verdict(health)
+    assert result["state"] == state
+    assert any("no block page known" in line for line in result["advice"])
+
+
+def test_only_vendors_that_block_with_200_count_at_any_status() -> None:
+    f5 = "HTTP/1.1 200 OK\r\n\r\nThe requested URL was rejected. Please consult"
+    assert is_block_page(f5, 200) is True
+    # Imperva adds this script to ordinary pages.
+    assert is_block_page('HTTP/1.1 200 OK\r\n\r\n<script src="/_Incapsula_Resource">', 200) is False
+    assert is_block_page("HTTP/1.1 200 OK\r\n\r\nHow to configure ModSecurity", 200) is False
+
+
+def test_a_single_block_page_among_good_replies_is_not_an_ongoing_block() -> None:
+    entries = [{"host": "app.test", "status_code": 403}]
+    entries += [{"host": "app.test", "status_code": 200}] * 19
+    health = tally(entries)["app.test"]
+    health.block_pages = 1
+    assert verdict(health)["state"] == "waf_present"

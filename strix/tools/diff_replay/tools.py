@@ -20,7 +20,7 @@ from agents import RunContextWrapper, function_tool
 from strix.core.action_approvals import check_action
 from strix.core.retest import as_list, as_mapping
 from strix.tools.coverage.tools import caller_identity, record_coverage_entry
-from strix.tools.diff_replay.engine import CANDIDATE_VERDICTS, run_diff_replay
+from strix.tools.diff_replay.engine import CANDIDATE_VERDICTS, MIN_PRIVATE_VALUES, run_diff_replay
 from strix.tools.proxy import tools as proxy_tools
 from strix.tools.proxy.replay_transport import CaidoTransport
 
@@ -44,6 +44,7 @@ _path: Path | None = None
 _RISK_AREAS = {
     "other_identity_gets_owner_data": "authorization: another identity gets the owner's data",
     "same_data_without_login": "authentication: same data without login",
+    "partial_owner_data": "authorization: another identity gets part of the owner's data",
 }
 _GUIDANCE = {
     "other_identity_gets_owner_data": (
@@ -55,13 +56,22 @@ _GUIDANCE = {
         "marketing page) -> close the coverage row as not_applicable. Personal or tenant "
         "data -> missing authentication, report it."
     ),
+    "partial_owner_data": (
+        "Another identity, or a visitor without a login, received some of the owner's "
+        "values for this object. Look at which ones: private fields (contact, address, "
+        "payment, internal ids) -> excessive data exposure or partial BOLA, report it. "
+        "Shared or public values -> close the row."
+    ),
     "public": "The captured request carries no credentials, so there is nothing to swap.",
     "enforced": "Every other identity was denied.",
     "scoped_to_caller": (
         "Other identities got a successful but different response: usually their own data. "
         "Check whether an id in the request was simply ignored."
     ),
-    "inconclusive": "No clear signal: look at the per-identity results.",
+    "inconclusive": (
+        "No clear signal, not a negative result: read the note and the per-identity results. "
+        "partial_overlap means some of the owner's values came back."
+    ),
 }
 
 
@@ -129,13 +139,19 @@ def _record_candidates(ctx: RunContextWrapper[Any], targets: list[dict[str, Any]
     entry_ids: list[str] = []
     for target in targets:
         verdict = target.get("verdict")
-        if verdict not in CANDIDATE_VERDICTS:
-            continue
+        if verdict not in CANDIDATE_VERDICTS or not target.get("names_object", True):
+            continue  # without an object id, shared values are not worth a row
+        partial = verdict == "partial_owner_data"
+        what = "part of the owner's data" if partial else "the owner's data"
         leaks = [
             f"{r['identity']}"
             + (f" (replay {r['replay_request_id']})" if r.get("replay_request_id") else "")
             for r in target.get("results", [])
-            if r["access"] == "same_data"
+            if (
+                r.get("private_values", 0) >= MIN_PRIVATE_VALUES
+                if partial
+                else r["access"] == "same_data"
+            )
         ]
         key = coverage_key(target)
         if key is None:
@@ -146,7 +162,7 @@ def _record_candidates(ctx: RunContextWrapper[Any], targets: list[dict[str, Any]
             outcome="needs_follow_up",
             evidence=(
                 f"diff_replay on request {target['request_id']}: {', '.join(leaks)} received "
-                "the owner's data. Confirm and report, or close with the reason."
+                f"{what}. Confirm and report, or close with the reason."
             ),
             agent_id=agent_id,
             agent_name=agent_name,
@@ -188,6 +204,7 @@ async def diff_replay(
 
     - ``other_identity_gets_owner_data``: likely IDOR/BOLA.
     - ``same_data_without_login``: public by design or missing authentication.
+    - ``partial_owner_data``: some of the owner's values; check which ones.
     - ``enforced`` / ``scoped_to_caller`` / ``public`` / ``inconclusive``.
 
     Candidates are added to the coverage ledger as ``needs_follow_up``: confirm

@@ -121,19 +121,36 @@ For each captured request it:
 | ------- | ------- |
 | `other_identity_gets_owner_data` | Another user received the owner's data: likely IDOR/BOLA |
 | `same_data_without_login` | Same response without credentials: public by design, or missing authentication |
+| `partial_owner_data` | Another user, or a visitor without a login when the reply is JSON, got at least 2 of the owner's values that are not on its own page or in the public reply. It opens a coverage row only when the request names an object id |
 | `scoped_to_caller` | Others got a successful but different response, usually their own data |
 | `enforced` | Every other identity was denied |
 | `public` / `inconclusive` | No credentials to swap / no clear signal |
 
+`enforced` and `scoped_to_caller` need at least one other identity whose own
+request was seen working. Otherwise the result is `inconclusive`. A leak
+(`other_identity_gets_owner_data`, `partial_owner_data`) is reported even when
+that check was not possible.
+
 Each identity result has an `access` of `same_data`, `partial_overlap` (some of
 the owner's values appear), `different_data`, `denied`, `error` or
-`inconclusive`. A partial overlap is never read as "the caller's own data".
+`inconclusive`. A partial overlap is never read as "the caller's own data". A
+page with a password field counts as `denied` only when it does not show the
+owner's data, so a profile with a password-change form is not mistaken for a
+login page.
 
 Before using an identity, `diff_replay` replays that identity's own request. An
 identity whose session has expired is reported as unusable rather than read as
-"access denied". If that request is state-changing, it is replayed only with
+"access denied". The same goes for a request that returns a password page with
+no logout link, which is probably the login page. If that request is
+state-changing, it is replayed only with
 `include_unsafe_methods=true`; otherwise the identity is used unchecked, with a
 note.
+
+Some requests work only once, such as a one-time coupon or link. If the owner's
+second replay is refused, the other identities' refusals prove nothing, so the
+result is `inconclusive` with a note. Create a fresh object for each identity and
+send the request as that identity first. A second owner replay that returns 429
+or 5xx ends the comparison; check `target_health` and retry later.
 
 Only credential **headers** are swapped: cookies, `Authorization` and headers
 whose names mention auth, token, key, secret, session, JWT, bearer or CSRF.
@@ -171,8 +188,13 @@ vulnerability class. It takes one captured request and:
 | `status_change` | low | A new status below 400, such as a success where the baseline was refused |
 
 A mutation answered with a plain 4xx is normal input validation and scores
-nothing. A 429, or a WAF block the baseline did not show, stops the run
-(`aborted`); call `target_health` before retrying.
+nothing. A 429, or a WAF block page, stops the run (`aborted`), even when the
+baseline shows the same WAF. A WAF's headers on normal replies do not stop it.
+Call `target_health` before retrying.
+
+A 403 or 406 that the unchanged request does not get is counted as
+`refused_probes`. It is not a negative result: a WAF may have refused the probe
+before the application saw it.
 
 Other limits and outputs:
 

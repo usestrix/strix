@@ -592,3 +592,59 @@ async def test_hits_are_confirmed_even_when_breadth_uses_the_budget() -> None:
     assert result["points_untested"]
     assert any(a.get("confirmed") for a in result["anomalies"])
     assert "send_errors" not in result  # running out of budget is not a send error
+
+
+_EDGE = {"Server": "cloudflare", "CF-RAY": "1"}
+
+
+class _BehindEdge:
+    """An app behind Cloudflare: every reply carries the vendor's headers."""
+
+    def __init__(self, refusal: HttpResponse, baseline: int = 200) -> None:
+        self.refusal = refusal
+        self.baseline = baseline
+
+    async def fetch(self, request_id: str) -> CapturedRequest | None:
+        return CapturedRequest(request_id, "GET", "https://t.test/s?q=abc", {}, "")
+
+    async def send(self, method: str, url: str, headers: dict[str, str], body: str) -> SentResponse:
+        del method, headers, body
+        if url.endswith("?q=abc"):
+            return SentResponse(HttpResponse(self.baseline, _EDGE, '{"items": []}'))
+        return SentResponse(self.refusal)
+
+
+async def test_a_block_page_stops_the_run_when_the_vendor_was_there_all_along() -> None:
+    page = HttpResponse(403, _EDGE, "<title>Attention Required! | Cloudflare</title>")
+    result = await run_probe_anomalies(_BehindEdge(page), "1")
+    assert (result["aborted"], result["waf"]) == ("waf_blocking", "Cloudflare")
+
+
+@pytest.mark.parametrize("status", [403, 406])
+@pytest.mark.parametrize("headers", [_EDGE, {}])
+async def test_unrecognized_refusals_are_counted_not_fatal(
+    status: int, headers: dict[str, str]
+) -> None:
+    result = await run_probe_anomalies(_BehindEdge(HttpResponse(status, headers, "no")), "1")
+    assert result["status"] == "done"
+    assert result["refused_probes"] == result["mutations_tried"] > 0
+
+
+async def test_a_refused_baseline_behind_a_waf_can_still_be_probed() -> None:
+    refused = HttpResponse(403, _EDGE, "no")
+    result = await run_probe_anomalies(_BehindEdge(refused, baseline=403), "1")
+    assert result["status"] == "done"
+    assert "refused_probes" not in result
+
+
+@pytest.mark.usefixtures("stores")
+async def test_the_tool_warns_that_refused_probes_are_no_negative_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = _BehindEdge(HttpResponse(403, _EDGE, "no"))
+    monkeypatch.setattr(pa_tools, "CaidoTransport", lambda _client: transport)
+    raw = await pa_tools.probe_anomalies.on_invoke_tool(
+        _tool_ctx(caido_client=object()), json.dumps({"request_id": "1"})
+    )
+    guidance = json.loads(cast("str", raw))["guidance"]
+    assert "negative result" in guidance["refused_probes"]

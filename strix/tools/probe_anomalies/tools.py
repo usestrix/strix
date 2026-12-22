@@ -230,6 +230,12 @@ async def probe_anomalies(
                 "The target started blocking or rate limiting: call target_health and slow "
                 "down before probing further."
             )
+        if result.get("refused_probes"):
+            result["guidance"]["refused_probes"] = (
+                f"{result['refused_probes']} probe(s) got 403/406 that the unchanged request "
+                "does not get. A WAF may have stopped them before the application: do not "
+                "count them as a negative result."
+            )
         result["success"] = True
         return json.dumps(result, ensure_ascii=False, default=str)
     except Exception as exc:  # noqa: BLE001 - returned to the agent like every proxy tool

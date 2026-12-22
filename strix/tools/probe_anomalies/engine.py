@@ -28,7 +28,7 @@ from strix.core.anomaly import (
     score,
 )
 from strix.core.replay import Budget, CapturedRequest, Replayer, ReplayTransport, is_unsafe
-from strix.core.traffic import block_codes, detect_waf, retry_after
+from strix.core.traffic import block_codes, detect_waf, is_block_page, retry_after
 
 
 if TYPE_CHECKING:
@@ -52,13 +52,18 @@ def _raw(response: HttpResponse) -> str:
     return f"HTTP {response.status}\n{head}\n\n{response.body[:4000]}"
 
 
-def _blocked(response: HttpResponse, baseline_waf: str | None) -> tuple[Aborted, str] | None:
+def _blocked(
+    response: HttpResponse, baseline_waf: str | None, *, first: bool = False
+) -> tuple[Aborted, str] | None:
     raw = _raw(response)
     if response.status == 429:
         return "rate_limited", retry_after(raw)
     waf = detect_waf(raw)
-    if waf and waf != baseline_waf and response.status in block_codes():
-        return "waf_blocking", waf
+    # A site behind a vendor shows its headers on every reply, the baseline included;
+    # only a block page or a vendor that was not there before is a block.
+    appeared = waf and not first and waf != baseline_waf and response.status in block_codes()
+    if appeared or is_block_page(raw, response.status):
+        return "waf_blocking", waf or "unknown"
     return None
 
 
@@ -74,6 +79,7 @@ class _Probe:
         self.tried: list[dict[str, Any]] = []
         self.confirmed: dict[Point, set[str]] = {}
         self.errors = 0
+        self.refusals = 0
 
     @property
     def stopped(self) -> bool:
@@ -104,7 +110,7 @@ class _Probe:
             response, _, error = await self.send(self.request.url, self.request.body, "no change")
             if response is None:
                 return f"baseline failed: {error}"
-            blocked = _blocked(response, None)
+            blocked = _blocked(response, None, first=True)
             if blocked is not None:
                 self.aborted = blocked
                 return f"the baseline itself is blocked ({blocked[0]})"
@@ -126,6 +132,8 @@ class _Probe:
             if error and not self.aborted and not self.replayer.budget.exhausted:
                 self.errors += 1
             return None
+        if response.status in {403, 406} and response.status not in self.baseline.statuses:
+            self.refusals += 1
         signals = score(self.baseline, point, mutation, response)
         entry: dict[str, Any] = {
             "point": point.label,
@@ -263,6 +271,9 @@ async def run_probe_anomalies(
     )
     if probe.errors:
         result["send_errors"] = probe.errors
+    if probe.refusals:
+        # No known block page, so either the application or a custom WAF page.
+        result["refused_probes"] = probe.refusals
     if probe.aborted:
         kind, detail = probe.aborted
         result["aborted"] = kind

@@ -67,6 +67,8 @@ class AccessResult:
     access: Access
     overlap: float | None = None
     reason: str = ""
+    # The owner's values found in the probe's response.
+    present: frozenset[str] = frozenset()
 
 
 def parse_json(body: str) -> Any:
@@ -131,21 +133,29 @@ def canaries(response: HttpResponse, volatile: set[str] | None = None) -> set[st
     }
 
 
-def _probe_values(response: HttpResponse) -> set[str]:
+def response_values(response: HttpResponse) -> set[str]:
     data = parse_json(response.body)
     if data is None:
         return _words(response.body)
     return {str(value).strip() for value in leaf_values(data).values() if value is not None}
 
 
+def has_password_input(response: HttpResponse) -> bool:
+    """A login form, but also any page to set or change a password."""
+    return bool(_PASSWORD_FIELD_RE.search(response.body))
+
+
 def looks_denied(response: HttpResponse) -> bool:
     """401/403/404-style status, a redirect to a login page, or a login form."""
+    return refused(response) or has_password_input(response)
+
+
+def refused(response: HttpResponse) -> bool:
+    """``looks_denied`` without the login-form guess, for pages that may hold such a form."""
     if response.status in _DENIED_STATUSES:
         return True
     if 300 <= response.status < 400:
         return bool(_LOGIN_HINT_RE.search(response.header("Location")))
-    if _PASSWORD_FIELD_RE.search(response.body):
-        return True
     data = parse_json(response.body)
     if not isinstance(data, dict) or not data:
         return False
@@ -162,8 +172,12 @@ def classify_access(
         return AccessResult("inconclusive", reason=f"owner baseline returned {owner.status}")
     if probe.status >= 500:
         return AccessResult("error", reason=f"probe returned {probe.status}")
-    if looks_denied(probe):
+    if refused(probe):
         return AccessResult("denied", reason=f"probe returned {probe.status}")
+    # A page with a password field is a login page only when it does not show the
+    # owner's content: a profile may hold a change-password form, a public page a
+    # login box.
+    password_page = has_password_input(probe)
     if not 200 <= probe.status < 300:
         return AccessResult("inconclusive", reason=f"probe returned {probe.status}")
     expected = canaries(owner, volatile)
@@ -174,20 +188,25 @@ def classify_access(
             and probe.body.strip() == owner.body.strip()
         )
         return AccessResult(
-            "same_data" if same else "inconclusive",
+            "same_data" if same else "denied" if password_page else "inconclusive",
             reason="owner response has no distinctive values; compared whole bodies",
         )
-    present = expected & _probe_values(probe)
+    present = expected & response_values(probe)
     overlap = len(present) / len(expected)
     threshold = SAME_DATA_OVERLAP if parse_json(owner.body) is not None else SAME_PAGE_OVERLAP
     access: Access
     if overlap >= threshold:
         access = "same_data"
+    elif password_page and overlap < PARTIAL_OVERLAP:
+        access = "denied"
     elif overlap >= PARTIAL_OVERLAP:
         # Some of the owner's data leaked, or a shared payload: never "scoped to caller".
         access = "partial_overlap"
     else:
         access = "different_data"
     return AccessResult(
-        access, round(overlap, 3), f"{len(present)}/{len(expected)} owner values present"
+        access,
+        round(overlap, 3),
+        f"{len(present)}/{len(expected)} owner values present",
+        frozenset(present),
     )
