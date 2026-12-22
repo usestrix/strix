@@ -1107,8 +1107,16 @@ def _is_azure_route(model_name: str, api_base: str | None) -> bool:
 
 
 def model_supports_reasoning(model_name: str) -> bool:
+    """Return whether to send the model a reasoning effort.
+
+    LiteLLM's catalog trails new models, and lists few under ``openrouter/``. A model
+    it routes but has no entry for is sent the effort: LiteLLM then forwards or drops
+    it by provider.
+    """
     entry = _catalog_entry(model_name)
-    return bool(entry and entry.get("supports_reasoning"))
+    if entry is None:
+        return routes_through_litellm(model_name)
+    return bool(entry.get("supports_reasoning"))
 
 
 def model_supports_images(model_name: str) -> bool:
