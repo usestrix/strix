@@ -41,6 +41,8 @@ MAX_PENDING_AUTH = 8
 AUTH_TIMEOUT = 5.0
 CLOSE_UNAUTHORIZED = 4401
 CLOSE_AUTH_TIMEOUT = 4408
+# The page waits for the next process and starts over.
+CLOSE_NEXT_SCAN = 4410
 CLOSE_TOO_MANY_TABS = 4429
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -90,14 +92,18 @@ class WebServer:
         listener: socket.socket,
         sign_in: SignInAgain,
         setup: ScanSetup | None = None,
+        *,
+        close_run: Callable[[], None],
+        token: str = "",
     ) -> None:
         self._controller = controller
         self._sign_in = sign_in
         self._setup = setup
+        self._close_run = close_run
         self._review = Review(lambda: controller.report_state, self.notify_changed)
         self._export = ReportExport(lambda: controller.report_state, self._review)
         self._listener = listener
-        self._token = secrets.token_urlsafe(32)
+        self._token = token or secrets.token_urlsafe(32)
         port = int(listener.getsockname()[1])
         self._hosts = frozenset({f"{LOOPBACK}:{port}", f"localhost:{port}"})
         self._base_url = f"http://{LOOPBACK}:{port}/"
@@ -114,6 +120,10 @@ class WebServer:
     def url(self) -> str:
         """Link for the operator. Whoever has it can steer and stop the scan."""
         return f"{self._base_url}#token={self._token}"
+
+    @property
+    def token(self) -> str:
+        return self._token
 
     @property
     def tab_count(self) -> int:
@@ -151,10 +161,10 @@ class WebServer:
             await self._site.stop()
             self._site = None
 
-    async def close(self) -> None:
+    async def close(self, code: int = WSCloseCode.GOING_AWAY) -> None:
         await self.stop_accepting()
         await asyncio.gather(
-            *(ws.close(code=WSCloseCode.GOING_AWAY) for ws in tuple(self._websockets)),
+            *(ws.close(code=code) for ws in tuple(self._websockets)),
             return_exceptions=True,
         )
         if self._runner is not None:
@@ -237,6 +247,7 @@ class WebServer:
             self._sign_in,
             self._setup,
             lambda: self._closing,
+            close_run=self._close_run,
         )
         self._clients.add(client)
         try:

@@ -19,6 +19,8 @@
 }
 
 html, body, #root { height: 100%; }
+/* Windows draws wide, light scrollbars otherwise. */
+* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 body { background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.5; }
 [hidden] { display: none !important; }
 button, textarea, input { font: inherit; color: inherit; }
@@ -49,7 +51,8 @@ button.link { padding: 0; border: 0; font-weight: 600; text-decoration: underlin
 .brand p { margin: 0; font-size: 13px; color: var(--muted); }
 .top dl { display: flex; gap: 28px; margin: 0 0 0 auto; min-width: 0; }
 .top dl:empty { display: none; }
-.top dl:empty + button { margin-left: auto; }
+.top-actions { display: flex; gap: 8px; }
+.top dl:empty + .top-actions { margin-left: auto; }
 .top dl div { min-width: 0; }
 .top dt { font-size: 12px; color: var(--faint); }
 .top dd { margin: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -227,7 +230,7 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
 .status { font-size: 13px; color: var(--muted); }
 .status.running { color: var(--green); }
 .status.failed, .status.crashed { color: var(--red); }
-.rows { flex: 1; min-height: 0; overflow: auto; padding: 16px 18px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.rows { flex: 1; min-height: 0; overflow: auto; padding: 16px 18px; }
 .earlier { display: flex; margin: 0 auto 16px; }
 .row { margin-bottom: 16px; max-width: 900px; overflow-wrap: anywhere; }
 .row.tool { display: flex; gap: 12px; }
@@ -258,7 +261,8 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
 .panel [class*="border-[#"] { border-color: var(--line); }
 .panel :is([class*="bg-[#"], .bg-black) { background-color: var(--bg); }
 
-.setup { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); align-items: start; overflow: auto; width: 100%; max-width: 1180px; margin: 0 auto; }
+/* Scrolls over the full width, so the scrollbar is at the edge of the window and not between the panels. */
+.setup { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); align-items: start; overflow: auto; padding-inline: max(20px, calc((100% - 1140px) / 2)); }
 .steps { display: grid; gap: 14px; }
 .setup .panel { display: flex; min-height: auto; overflow: visible; }
 .step-mark { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 50%; font-size: 13px; color: var(--muted); transition: background-color 250ms, border-color 250ms; }
@@ -310,7 +314,7 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
 @media (max-width: 900px) {
   .top { flex-wrap: wrap; padding: 10px 14px; }
   .top dl { order: 1; width: 100%; margin: 0; gap: 18px; }
-  .top > button { margin-left: auto; }
+  .top-actions { margin-left: auto; }
   .notices { padding: 0 14px; }
   .approval header { flex-wrap: wrap; }
   .approval header p { flex: 1; min-width: 60%; }

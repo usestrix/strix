@@ -267,7 +267,7 @@ export interface ScanEvent {
   data: Record<string, unknown>;
 }
 
-export type Connection = "connecting" | "open" | "retrying" | "stopping" | "ended" | "refused";
+export type Connection = "connecting" | "open" | "retrying" | "stopping" | "closing" | "ended" | "refused";
 
 interface Operation {
   op: "upsert" | "delete";
@@ -295,6 +295,7 @@ export const store = {
 let socket: WebSocket | null = null;
 let nextRequest = 1;
 let retryDelay = 1000;
+let failures = 0;
 let version = 0;
 let frame = 0;
 const answers = new Map<string, Answer>();
@@ -427,6 +428,8 @@ function applyState(state: ScanState) {
 
 function receive({ type, payload, request_id }: { type: string; payload: any; request_id?: string }) {
   if (type === "hello") {
+    // Another process answers now. Start over, so that nothing of the last scan stays.
+    if (store.connection === "closing") return location.reload();
     retryDelay = 1000;
     store.connection = "open";
     store.problem = "";
@@ -480,9 +483,19 @@ export const launch = (scan: Launch) => send("setup.launch", scan);
 export const saveReview = (review: Review) => send("review.save", review) as Promise<Review>;
 export const buildReport = (request: ReportRequest) => send("report.export", request) as Promise<ReportFile>;
 
-export async function quit() {
+const notesAreSafe = async (action: string) => {
   await saveAllReviews();
-  if (unsavedReviews() && !confirm("Some notes could not be saved. Quit and lose them?")) return;
+  return !unsavedReviews() || confirm(`Some notes could not be saved. ${action} and lose them?`);
+};
+
+/** End this scan and come back to the start page. */
+export async function closeRun() {
+  if (!(await notesAreSafe("Close the scan"))) return;
+  await send("run.close", {});
+}
+
+export async function quit() {
+  if (!(await notesAreSafe("Quit"))) return;
   await send("app.quit", {});
   store.connection = "stopping";
   changed();
@@ -527,7 +540,15 @@ function closed(code: number) {
   answers.clear();
   store.answered.clear();
   if (store.state) applyState({ ...store.state, pending_approvals: [], pending_approval_count: 0 });
-  if (store.connection === "stopping" || code === 1001) {
+  if (code === 4410 || (store.connection === "closing" && failures < 10)) {
+    // The port stays taken in between, so a refused connection means that nobody comes back.
+    failures = code === 4410 ? 0 : failures + 1;
+    store.connection = "closing";
+    setTimeout(connect, 300);
+  } else if (store.connection === "closing") {
+    store.connection = "ended";
+    store.problem = "The next scan could not be set up. The terminal shows the reason.";
+  } else if (store.connection === "stopping" || code === 1001) {
     store.connection = "ended";
   } else if (code === 4401) {
     sessionStorage.removeItem(TOKEN_KEY);

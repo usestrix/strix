@@ -55,7 +55,8 @@ strix (console script) -> interface/main.py: main
 | `report_cli.py` | `strix report` (html, pdf, docx) | `run_report`, `_export`, `_resolve` |
 | `viewer/cli.py`, `viewer/server.py` | `strix view`: local web viewer | `run_view`, `bundle_dir`, `run_list_entry` |
 | `web/cli.py` | Options of `strix gui` (`--port`, `--no-open`); the other argv is a scan line | `GuiOptions`, `parse_gui_options` |
-| `web/runtime.py` | Keeps the scan running until quit; prints the link, opens the browser, stops the scan | `WebRuntime`, `run_web_gui` |
+| `web/runtime.py` | Keeps the scan running until quit; prints the link, opens the browser, stops the scan; closing a scan hands the port to the next process | `WebRuntime`, `close_run`, `run_web_gui` |
+| `web/next_scan.py` | New scan: after a scan is closed, the first process keeps the port and starts a fresh `strix gui --worker` process per following scan; token, environment and listener go through its standard input, and its end-of-file stops the scan | `NextScan`, `Worker`, `serve_next_scans`, `_run_worker`, `_share`, `_take` |
 | `web/server.py` | Loopback HTTP and WebSocket server; token check, Host and Origin checks, security headers, tab limit; `/report/<ticket>` serves the latest export | `WebServer`, `bind_loopback`, `MAX_TABS`, `_report` |
 | `web/client.py` | One tab speaking the TUI protocol over a WebSocket; command allow list; `review.save` and `report.export` handled outside it; sends the event log last, in pieces | `WebClient`, `TabController`, `ALLOWED_COMMANDS`, `SHOWN_COLLECTIONS`, `_send_events`, `_handle_message` |
 | `web/findings.py` | Adds the facts, CVSS reasons, checked evidence and locations to each finding for the page, with the report's own wording | `with_details` |

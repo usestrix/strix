@@ -70,8 +70,11 @@ class TabController:
         sign_in: SignInAgain,
         setup: ScanSetup | None = None,
         is_stopping: Callable[[], bool] = lambda: False,
+        *,
+        close_run: Callable[[], None],
     ) -> None:
         self._controller = controller
+        self._close_run = close_run
         self._sign_in = sign_in
         self._is_stopping = is_stopping
         self._review = review
@@ -128,6 +131,9 @@ class TabController:
             return self._review.save(payload)
         if command == EXPORT_COMMAND:
             return await self._export.build(payload)
+        if command == "run.close":
+            self._close_run()
+            return {}
         if command not in ALLOWED_COMMANDS:
             raise ValueError(f"Command is not available in the web GUI: {command}")
         if command == "approval.decide" and payload.get("approved") is True:
@@ -154,8 +160,12 @@ class WebClient(TuiBackendServer):
         sign_in: SignInAgain,
         setup: ScanSetup | None = None,
         is_stopping: Callable[[], bool] = lambda: False,
+        *,
+        close_run: Callable[[], None],
     ) -> None:
-        self._tab = TabController(controller, review, export, sign_in, setup, is_stopping)
+        self._tab = TabController(
+            controller, review, export, sign_in, setup, is_stopping, close_run=close_run
+        )
         super().__init__(cast("TuiController", self._tab))
         self._review = review
         # Compared by number, because comparing all items on every update would be slow.

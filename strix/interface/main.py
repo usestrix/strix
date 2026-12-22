@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import os
 import socket
 import sys
 from pathlib import Path
@@ -543,6 +544,14 @@ def main() -> None:
 
         gui = parse_gui_options(sys.argv[2:])
 
+    # A closed scan is followed by a process of its own, which starts here.
+    worker = None
+    if gui is not None and "--worker" in sys.argv[2:3]:
+        from strix.interface.web.next_scan import Worker
+
+        worker = Worker()
+        gui.scan_argv.remove("--worker")
+
     start_import_warmup()
 
     args = parse_arguments() if gui is None else parse_arguments(gui.scan_argv)
@@ -550,6 +559,10 @@ def main() -> None:
     open_browser = False
     if gui is None:
         _fall_back_to_headless(args)
+    elif worker is not None:
+        gui_listener = worker.start.listener
+        open_browser = worker.start.opens_browser
+        vars(args).update(worker.start.options)
     else:
         gui_listener = _reserve_gui_port(args, gui.port)
         open_browser = gui.open_browser and _can_open_browser(gui_listener)
@@ -558,8 +571,9 @@ def main() -> None:
             f"strix: note: {note}", markup=False, highlight=False
         )
 
-    start_background_check()
-    if not args.non_interactive and prompt_update_if_available(Console()):
+    if worker is None:
+        start_background_check()
+    if worker is None and not args.non_interactive and prompt_update_if_available(Console()):
         if is_binary_install() and sys.platform != "win32":
             restart_after_update()
         sys.exit(0)
@@ -575,12 +589,15 @@ def main() -> None:
     # Everything below imports the scan engine; do not race the warm-up thread.
     wait_for_import_warmup()
 
+    # The model setup copies keys into the environment, which must not reach a next scan.
+    environment = dict(os.environ)
     if args.non_interactive or not args.needs_setup:
         _bootstrap_scan(args)
 
     from strix.report.state import get_global_report_state
 
     exit_reason = "user_exit"
+    following = None
     try:
         if args.non_interactive:
             from strix.interface.cli import run_cli
@@ -592,7 +609,17 @@ def main() -> None:
         elif gui is not None and gui_listener is not None:
             from strix.interface.web.runtime import run_web_gui
 
-            asyncio.run(run_web_gui(args, gui_listener, open_browser=open_browser))
+            following = asyncio.run(
+                run_web_gui(
+                    args,
+                    gui_listener,
+                    open_browser=open_browser,
+                    worker=worker,
+                    environment=environment,
+                )
+            )
+            if following is not None and following.failed:
+                exit_reason = "error"
         else:
             asyncio.run(run_tui(args))
     except InteractiveSetupUnavailableError as exc:
@@ -634,6 +661,13 @@ def main() -> None:
     results_path = run_dir_for(args.run_name)
 
     display_completion_message(args, results_path)
+
+    if following is not None:
+        from strix.interface.web.next_scan import serve_next_scans
+
+        if worker is not None:
+            worker.finish(following)
+        sys.exit(serve_next_scans(following))
 
     if args.non_interactive:
         report_state = get_global_report_state()

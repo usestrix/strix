@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { Power } from "lucide-react";
+import { Plus, Power } from "lucide-react";
 import { Activity } from "./Activity";
 import { Approvals } from "./Approvals";
 import { FindingDetail, Findings, REPORT } from "./Findings";
@@ -12,13 +12,14 @@ import { SCAN } from "./reviews";
 import { Retest, RETEST } from "./Retest";
 import { Setup } from "./Setup";
 import { SignInAgain } from "./SignIn";
-import { quit, statusText, useStore, type Agent, type Connection, type Finding } from "./store";
+import { closeRun, quit, statusText, useStore, type Agent, type Connection, type Finding } from "./store";
 
 const CONNECTION: Record<Connection, string> = {
   connecting: "Connecting…",
   open: "",
   retrying: "Connection lost, trying again…",
   stopping: "Stopping the scan…",
+  closing: "Closing the scan. The start page opens in a moment…",
   ended: "Scan ended. You can close this tab.",
   refused: "Not connected",
 };
@@ -66,7 +67,7 @@ export default function App() {
   const finding = findingId ? findings.get(findingId) : undefined;
   const waiting = state?.pending_approval_count ?? 0;
   const lost = connection === "open" ? state?.sign_in : null;
-  const over = ["ended", "refused", "retrying", "stopping"].includes(connection) || (!!state && !["running", "setup"].includes(state.scan_state));
+  const over = ["ended", "refused", "retrying", "stopping", "closing"].includes(connection) || (!!state && !["running", "setup"].includes(state.scan_state));
   const mood: Mood = waiting || lost ? "alert" : over ? "asleep" : "watching";
   const cost = state?.usage?.cost;
   const setup = state?.setup;
@@ -111,17 +112,29 @@ export default function App() {
             <div key={name}><dt>{name}</dt><dd title={value}>{value}</dd></div>
           ))}
         </dl>
-        {connection === "open" && (
-          <button
-            type="button"
-            className="danger"
-            onClick={() => {
-              if (confirm(setup ? "Quit amberowl? What you typed is lost." : "Stop the scan and quit amberowl?")) quit().catch((reason: Error) => setError(reason.message));
-            }}
-          >
-            <Power aria-hidden="true" /> Quit
-          </button>
-        )}
+        <div className="top-actions">
+          {connection === "open" && state && !setup && (
+            <button
+              type="button"
+              onClick={() => {
+                if (state.scan_state !== "running" || confirm("Stop this scan and set up another one? Its results are kept.")) closeRun().catch((reason: Error) => setError(reason.message));
+              }}
+            >
+              <Plus aria-hidden="true" /> New scan
+            </button>
+          )}
+          {connection === "open" && (
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                if (confirm(setup ? "Quit amberowl? What you typed is lost." : "Stop the scan and quit amberowl?")) quit().catch((reason: Error) => setError(reason.message));
+              }}
+            >
+              <Power aria-hidden="true" /> Quit
+            </button>
+          )}
+        </div>
       </header>
       <div className="notices">
         <Approvals onAgent={selectAgent} />

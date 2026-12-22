@@ -189,6 +189,7 @@ For CI and scripts add `-n` (headless): exit code `2` means findings at the gate
 - **Approvals** - Each card names the kind of risk and offers "Block and suggest" replies. You can also write your own note of up to 500 characters, which the agent reads with the refusal. Approvals that wait are queued, and a long action has to be read to its end before it can be allowed
 - **Stop one agent** - Stops that agent and the agents it started
 - **Owl header** - The owl's eyes show the state: watching, alert when an approval waits, asleep when the scan has ended. On narrow screens the page switches between agents, activity and findings
+- **New scan** - After a scan is shown, a button closes it (a running scan stops after a confirmation), keeps its results and shows the start page again behind the same link, without restarting `strix gui`. Each following scan runs in a fresh process. [Details](docs/usage/cli.mdx#new-scan), [ADR-0018](docs/adr/0018-each-following-scan-runs-in-a-fresh-process.md)
 - **Not there yet** - the start page cannot create an AWS profile; the profile must already be in `~/.aws/config`
 - **Local only** - the page listens on 127.0.0.1 and accepts up to four tabs. The printed link is the only way in, and anyone with it can steer and stop the scan, so keep it to yourself. The scan goes on when the tab closes and ends with the stop button, with Ctrl-C or when the terminal closes. The GUI contacts no Strix service of its own
 

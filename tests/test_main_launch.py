@@ -320,7 +320,9 @@ def test_run_tui_maps_a_dead_sidecar_to_the_interface_exited_error(
 def _stub_gui(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     opened: list[bool] = []
 
-    async def run_web_gui(_args: argparse.Namespace, listener: Any, *, open_browser: bool) -> None:
+    async def run_web_gui(
+        _args: argparse.Namespace, listener: Any, *, open_browser: bool, **_kwargs: Any
+    ) -> None:
         listener.close()
         opened.append(open_browser)
 
@@ -417,7 +419,9 @@ def test_ctrl_c_in_the_gui_is_recorded_as_interrupted(monkeypatch: pytest.Monkey
     ended: list[str] = []
     state = SimpleNamespace(cleanup=lambda *, status: ended.append(status))
 
-    async def run_web_gui(_args: argparse.Namespace, listener: Any, *, open_browser: bool) -> None:
+    async def run_web_gui(
+        _args: argparse.Namespace, listener: Any, *, open_browser: bool, **_kwargs: Any
+    ) -> None:
         del open_browser
         listener.close()
         raise KeyboardInterrupt

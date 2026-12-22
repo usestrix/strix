@@ -277,6 +277,10 @@ The page shows each agent's messages, tool calls and terminal output, with a "Me
 
 The page listens on `127.0.0.1` only and opens up to four tabs. The link printed in the terminal is the only way in, and anyone with it can steer and stop the scan. Closing the tab does not stop the scan. The scan ends with the stop button, with Ctrl-C, or when the terminal closes.
 
+### New scan
+
+While a scan is shown, the **New scan** button closes it. A scan that still runs is stopped after a confirmation. Its results are kept, and the start page comes back behind the same link, without restarting `strix gui`. The model, the scan mode and the limits (`--hard-scope`, `--rate-limit`, `--max-budget`, `--max-turns`) stay as they were, and so do the report language, the CVSS version, `--config` and the MCP options. What belongs to one target does not follow to the next scan: targets, brief, `--scope-allow`, `--scope-passage`, `--secret`, `--auth-profile`, `--workspace-file` and `--skills`. Enter what the next scan needs on the page. One scan runs at a time. Each following scan runs in a fresh process, so nothing of the last scan stays in memory.
+
 <ParamField path="--port" type="integer" default="0">
   Port on `127.0.0.1`. `0` picks a free port.
 </ParamField>

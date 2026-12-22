@@ -7,6 +7,7 @@ import contextlib
 import logging
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -14,7 +15,8 @@ from rich.console import Console
 
 from strix.interface.terminal_text import sanitize_terminal_text
 from strix.interface.tui.runtime import ScanSession
-from strix.interface.web.server import WebServer
+from strix.interface.web.next_scan import KEPT_OPTIONS, NextScan, Worker
+from strix.interface.web.server import CLOSE_NEXT_SCAN, WebServer
 from strix.interface.web.setup import ScanSetup
 from strix.interface.web.sign_in_again import SignInAgain
 from strix.interface.web.signin import open_in_browser
@@ -31,23 +33,70 @@ class WebRuntime(ScanSession):
     """Keeps the scan running until someone quits, however many tabs are open."""
 
     def __init__(
-        self, args: argparse.Namespace, listener: socket.socket, *, open_browser: bool
+        self,
+        args: argparse.Namespace,
+        listener: socket.socket,
+        *,
+        open_browser: bool,
+        worker: Worker | None = None,
+        environment: dict[str, str] | None = None,
     ) -> None:
         super().__init__(args)
         self.setup = (
             ScanSetup(self, opens_browser=open_browser) if self.controller.setup_mode else None
         )
         self.sign_in = SignInAgain(self, opens_browser=open_browser)
-        self.web = WebServer(self.controller, listener, self.sign_in, self.setup)
+        self.web = WebServer(
+            self.controller,
+            listener,
+            self.sign_in,
+            self.setup,
+            close_run=self.close_run,
+            token=worker.start.token if worker else "",
+        )
+        self._listener = listener
+        self._worker = worker
+        self._environment = environment or dict(os.environ)
+        # Set once the scan was closed to set up another one.
+        self.following: NextScan | None = None
         self._open_browser = open_browser
         self._sign_in_announced = False
         self._quit_requested = asyncio.Event()
         self._console = Console(file=sys.stdout)
 
+    async def start_from_setup(self) -> None:
+        self._environment = dict(os.environ)
+        await super().start_from_setup()
+
     async def on_quit_command(self) -> None:
         # Only run() ends the session. Doing it here would tie the sandbox
         # teardown to the tab that asked, and a second tab would cancel it midway.
+        self._drop_following()
         self._quit_requested.set()
+
+    def close_run(self) -> None:
+        """End this scan, but keep the page for the next one."""
+        if self.controller.setup_mode:
+            raise ValueError("There is no scan to close")
+        if self.following is not None:
+            return
+        if self._quit_requested.is_set():
+            raise ValueError("amberowl is quitting")
+        self.following = NextScan(
+            # A copy, because the server closes its own.
+            self._listener.dup(),
+            self.web.token,
+            self._open_browser,
+            self._environment,
+            {name: getattr(self.args, name, None) for name in KEPT_OPTIONS},
+        )
+        self._quit_requested.set()
+
+    def _drop_following(self) -> None:
+        """Quitting wins over a scan that is being closed."""
+        if self.following is not None:
+            self.following.listener.close()
+            self.following = None
 
     def capture_approval(self, event: dict[str, Any]) -> None:
         super().capture_approval(event)
@@ -71,6 +120,12 @@ class WebRuntime(ScanSession):
         return changed
 
     def _announce(self) -> None:
+        if self._worker is not None:
+            self._console.print("\nReady for the next scan, in the page that is open or at:")
+            self._console.print(
+                f"  {self.web.url}\n", markup=False, highlight=False, soft_wrap=True
+            )
+            return
         self._console.print("\nweb GUI (preview) at:")
         self._console.print(f"  {self.web.url}", markup=False, highlight=False, soft_wrap=True)
         self._console.print(
@@ -81,7 +136,7 @@ class WebRuntime(ScanSession):
         if self._open_browser:
             open_in_browser(self.web.url)
 
-    async def run(self) -> None:
+    async def run(self) -> NextScan | None:
         sync_task: asyncio.Task[None] | None = None
         # Log lines can quote the target. Like the TUI, keep them off the terminal;
         # the console of this class still writes to it.
@@ -100,15 +155,25 @@ class WebRuntime(ScanSession):
                 else:
                     self.setup.check_configured()
                 sync_task = asyncio.create_task(self.sync_state())
+                if self._worker is not None:
+                    loop = asyncio.get_running_loop()
+                    self._worker.when_left_alone(
+                        lambda: loop.call_soon_threadsafe(self._quit_requested.set)
+                    )
                 await self._quit_requested.wait()
             finally:
                 await self._finish(sync_task)
-                if self.scan_error is not None:
+                if self.scan_error is not None and self.following is None:
                     # Also after Ctrl-C, the usual way out: a failed scan must
                     # not be recorded as an interrupted one.
                     raise self.scan_error
+        if self.following is None:
+            return None
+        return replace(self.following, failed=self.scan_error is not None)
 
     async def _finish(self, sync_task: asyncio.Task[None] | None) -> None:
+        # Also after Ctrl-C, so that no tab can ask for another scan now.
+        self._quit_requested.set()
         if self.scan_task is not None:
             self._console.print("Stopping the scan...", style="dim")
         teardown = asyncio.create_task(self._tear_down(sync_task))
@@ -117,6 +182,7 @@ class WebRuntime(ScanSession):
         except asyncio.CancelledError:
             # Ctrl-C while already stopping must not cut the sandbox cleanup
             # short. Pressing it again still ends the process at once.
+            self._drop_following()
             await teardown
             raise
 
@@ -132,10 +198,22 @@ class WebRuntime(ScanSession):
             try:
                 await self.quit()
             finally:
-                await self.web.close()
+                if self.following is not None:
+                    await self.web.close(CLOSE_NEXT_SCAN)
+                else:
+                    await self.web.close()
 
 
 async def run_web_gui(
-    args: argparse.Namespace, listener: socket.socket, *, open_browser: bool
-) -> None:
-    await WebRuntime(args, listener, open_browser=open_browser).run()
+    args: argparse.Namespace,
+    listener: socket.socket,
+    *,
+    open_browser: bool,
+    worker: Worker | None = None,
+    environment: dict[str, str] | None = None,
+) -> NextScan | None:
+    """Returns what the next scan needs, or None when someone quit."""
+    runtime = WebRuntime(
+        args, listener, open_browser=open_browser, worker=worker, environment=environment
+    )
+    return await runtime.run()
