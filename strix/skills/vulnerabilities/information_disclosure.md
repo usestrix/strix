@@ -119,7 +119,7 @@ Information leaks accelerate exploitation by revealing code, configuration, iden
 - **Low**: Limited unauthorized disclosure with modest sensitivity and no serious direct consequence
 - **Informational / no report**: Public or intended client data, generic headers, internal names or private addresses, versions without a reachable exploit, and source maps or diagnostics that expose no secrets or restricted source
 
-Do not assign Confidentiality Low merely because information helps reconnaissance. CVSS C:L requires actual access to restricted information. If a path, hostname, version, source map, schema, or debug value only suggests a possible second vulnerability, either validate that complete chain and score its demonstrated outcome or leave C:N and omit the vulnerability report.
+Do not assign Confidentiality Low merely because information helps reconnaissance. CVSS VC:L (3.1: C:L) requires actual access to restricted information. If a path, hostname, version, source map, schema, or debug value only suggests a possible second vulnerability, either validate that complete chain and score its demonstrated outcome or leave VC:N (3.1: C:N) and omit the vulnerability report.
 
 ## Exploitation Chains
 

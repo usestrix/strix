@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -230,3 +231,23 @@ def test_a_cloned_repository_counts_as_source_code() -> None:
     assert has_source_targets([{"type": "local_code", "details": {}}])
     assert not has_source_targets([{"type": "web_application", "details": {}}])
     assert is_whitebox_scan([{"type": "repository", "details": {}}])
+
+
+@pytest.mark.parametrize(
+    ("path", "names"),
+    [
+        ("agents/prompts/system_prompt.jinja", ("set SC/SI/SA above N (3.1: Scope Changed)",)),
+        ("skills/analysis/severity_calibration.md", ("`PR`, `AC` and `AT`", "`VC:H`", "`C:H`")),
+        (
+            "skills/vulnerabilities/information_disclosure.md",
+            ("VC:L (3.1: C:L)", "VC:N (3.1: C:N)"),
+        ),
+    ],
+)
+def test_rating_rules_name_the_metrics_of_both_cvss_versions(
+    path: str, names: tuple[str, ...]
+) -> None:
+    text = (Path(factory.__file__).parents[1] / path).read_text(encoding="utf-8")
+
+    for name in names:
+        assert name in text
