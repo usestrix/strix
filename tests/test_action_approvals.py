@@ -1508,11 +1508,21 @@ async def test_llm_medium_reasoning_only_when_supported(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("model_name", "expected"),
-    [("openrouter/vendor/model", {"reasoning": {"enabled": False}}), ("vendor/model", None)],
+    ("model_name", "expected", "expected_full"),
+    [
+        (
+            "openrouter/vendor/model",
+            {"reasoning": {"enabled": False}},
+            {"reasoning": {"effort": "medium"}},
+        ),
+        ("vendor/model", None, None),
+    ],
 )
 async def test_first_pass_turns_reasoning_off_on_openrouter(
-    monkeypatch: pytest.MonkeyPatch, model_name: str, expected: dict[str, Any] | None
+    monkeypatch: pytest.MonkeyPatch,
+    model_name: str,
+    expected: dict[str, Any] | None,
+    expected_full: dict[str, Any] | None,
 ) -> None:
     _, model = _fake_llm(
         monkeypatch, '{"risky":false,"category":"safe","reason":"This only reads public data."}'
@@ -1522,7 +1532,7 @@ async def test_first_pass_turns_reasoning_off_on_openrouter(
         call.kwargs["model_settings"].extra_body or None for call in model.call_args_list
     )
     assert first == expected
-    assert full is None
+    assert full == expected_full
 
 
 @pytest.mark.asyncio

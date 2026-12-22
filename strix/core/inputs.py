@@ -15,6 +15,7 @@ from strix.config.models import (
     is_bedrock_route,
     is_claude_model,
     is_known_openai_bare_model,
+    is_openrouter_model,
     model_supports_reasoning,
     request_timeout_extra_args,
     routes_through_litellm,
@@ -262,14 +263,19 @@ def make_model_settings(
         extra_headers=headers,
         extra_body=dict(extra_body) if extra_body else None,
     )
-    if (
-        reasoning_effort is not None
-        and reasoning_effort != "none"
-        and model_supports_reasoning(model_name)
-    ):
-        model_settings = model_settings.resolve(
-            _reasoning_settings(reasoning_effort, extra_body),
-        )
+    if reasoning_effort is not None and reasoning_effort != "none":
+        if model_supports_reasoning(model_name):
+            model_settings = model_settings.resolve(
+                _reasoning_settings(reasoning_effort, extra_body),
+            )
+        elif is_openrouter_model(model_name):
+            # LiteLLM drops ``reasoning_effort`` for OpenRouter models missing from its
+            # catalog, so send OpenRouter's own body field, which it ignores for models
+            # that do not reason. Its top level is ``xhigh``, not ``max``.
+            effort = "xhigh" if reasoning_effort == "max" else reasoning_effort
+            model_settings = model_settings.resolve(
+                ModelSettings(extra_body={**(extra_body or {}), "reasoning": {"effort": effort}}),
+            )
     if force_required_tool_choice and _accepts_required_tool_choice(model_name):
         model_settings = model_settings.resolve(ModelSettings(tool_choice="required"))
 

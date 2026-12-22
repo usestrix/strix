@@ -506,3 +506,25 @@ def test_reasoning_effort_sent_as_configured_and_none_omitted() -> None:
     settings = make_model_settings("high", model_name="gpt-daybreak-blue-latest")
     assert settings.reasoning is not None
     assert settings.reasoning.effort == "high"
+
+
+@pytest.mark.parametrize(("effort", "sent"), [("high", "high"), ("max", "xhigh")])
+def test_make_model_settings_sends_effort_for_uncatalogued_openrouter_model(
+    effort: Any, sent: str
+) -> None:
+    settings = make_model_settings(
+        effort, model_name="openrouter/vendor/brand-new", extra_body={"top_k": 0}
+    )
+    assert settings.reasoning is None
+    assert settings.extra_body == {"top_k": 0, "reasoning": {"effort": sent}}
+
+
+@pytest.mark.parametrize(
+    ("effort", "model_name"), [("none", "openrouter/vendor/brand-new"), ("high", "vendor/new")]
+)
+def test_make_model_settings_omits_effort_when_off_or_unsupported(
+    effort: Any, model_name: str
+) -> None:
+    settings = make_model_settings(effort, model_name=model_name)
+    assert settings.reasoning is None
+    assert settings.extra_body is None
