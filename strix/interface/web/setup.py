@@ -14,10 +14,17 @@ from urllib.parse import urlsplit
 from botocore.exceptions import BotoCoreError
 
 from strix.config import codex, load_settings
+from strix.core.auth_profiles import (
+    AuthProfile,
+    load_auth_profiles,
+    register_auth_profiles,
+    summarize_auth_profiles,
+)
 from strix.core.scope_policy import parse_rules
 from strix.core.secrets_vault import get_vault
-from strix.interface.scan_setup import PREFLIGHT_QUESTION
+from strix.interface.scan_setup import HOST_GATEWAY_HOSTNAME, PREFLIGHT_QUESTION
 from strix.interface.tui.backend.projection import SCAN_MODES
+from strix.interface.utils import rewrite_localhost_auth_profiles
 from strix.interface.web.connection import (
     Connection,
     adopt,
@@ -28,6 +35,7 @@ from strix.interface.web.connection import (
     with_known_key,
 )
 from strix.interface.web.model_check import ModelChecker
+from strix.interface.web.profiles import MAX_PROFILES, profiles_from_page, save_profiles
 from strix.interface.web.signin import (
     read_aws_config,
     sign_in_to_aws,
@@ -155,6 +163,7 @@ class ScanSetup:
         self.error = ""
         self._failed_step = ""
         self._given_brief = self._controller.instruction
+        self._typed_secrets: set[str] = set()
 
     def snapshot(self) -> dict[str, Any]:
         verified = self._known if self._environment is not None else None
@@ -220,10 +229,18 @@ class ScanSetup:
             "long_brief": len(brief) if len(brief) > _MAX_EDITABLE_BRIEF else 0,
             "scan_mode": self._controller.scan_mode,
             "max_budget_usd": self._controller.max_budget_usd,
+            "given_profiles": [
+                {"name": profile["name"], "role": profile["role"]}
+                for profile in summarize_auth_profiles(self._given_profiles())
+            ],
             "hard_scope": bool(getattr(args, "hard_scope", False)),
             "scope_allow": list(getattr(args, "scope_allow", None) or []),
             "scope_passage": list(getattr(args, "scope_passage", None) or []),
         }
+
+    def _given_profiles(self) -> list[AuthProfile]:
+        """Test accounts from ``--auth-profile``."""
+        return getattr(self._session.args, "auth_profiles", None) or []
 
     # --- model connection ---
 
@@ -390,22 +407,65 @@ class ScanSetup:
         }
         for rules in scope.values():
             parse_rules(rules)
+        profiles = profiles_from_page(payload.get("auth_profiles", []))
+        given = {profile.name for profile in self._given_profiles()}
+        names = [profile.name for profile in profiles]
+        if twice := sorted({name for name in names if name in given or names.count(name) > 1}):
+            raise ValueError(f"There are two test accounts named {twice[0]}")
+        if len(given) + len(profiles) > MAX_PROFILES:
+            raise ValueError(
+                f"At most {MAX_PROFILES} test accounts are possible, "
+                f"{len(given)} of them come from the command line"
+            )
+        self._register(profiles)
         # None keeps a brief from the command line that is too long for the page.
         brief = self._given_brief
         if payload.get("brief") is not None:
-            brief = get_vault().mask(_text(payload, "brief", MAX_BRIEF))
-        self._controller.instruction = brief
+            brief = _text(payload, "brief", MAX_BRIEF)
+        # Again for one from the command line: it may name a password typed here.
+        self._controller.instruction = get_vault().mask(brief)
         self._controller.targets = targets
         self._controller.scan_mode = str(scan_mode)
         self._controller.max_budget_usd = budget
         vars(self._session.args).update(hard_scope=hard_scope, **scope)
-        self._begin("launching", self._start(environment))
+        self._begin("launching", self._start(environment, profiles))
 
-    async def _start(self, environment: dict[str, str]) -> None:
+    def _register(self, profiles: list[AuthProfile]) -> None:
+        """Put the secrets into the vault, without those of an attempt that failed."""
+        vault = get_vault()
+        vault.forget(self._typed_secrets)
+        before = set(vault.names())
+        try:
+            register_auth_profiles(profiles)
+        finally:
+            self._typed_secrets = set(vault.names()) - before
+
+    async def _start(self, environment: dict[str, str], profiles: list[AuthProfile]) -> None:
         self._checker.close()
         adopt(environment)
         self._session.model_verified = True
-        await self._controller.handle("setup.start", {})
+        if not profiles:
+            await self._controller.handle("setup.start", {})
+            return
+        args = self._session.args
+        before = {
+            name: list(getattr(args, name, None) or [])
+            for name in ("auth_profiles", "auth_profile_paths")
+        }
+        path = save_profiles(profiles)
+        try:
+            # From the file, so that a resumed run gets the same.
+            loaded = rewrite_localhost_auth_profiles(
+                load_auth_profiles([path]), HOST_GATEWAY_HOSTNAME
+            )
+            args.auth_profiles = [*before["auth_profiles"], *loaded]
+            args.auth_profile_paths = [*before["auth_profile_paths"], str(path)]
+            await self._controller.handle("setup.start", {})
+        except BaseException:
+            # The form still has the accounts, and the next attempt saves them again.
+            vars(args).update(before)
+            path.unlink(missing_ok=True)
+            raise
 
     # --- one step at a time ---
 

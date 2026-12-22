@@ -44,7 +44,8 @@ def _single_line(value: str, field: str) -> str:
 class AuthProfile(BaseModel):
     """One test account the agents may use."""
 
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    # An error that quotes its input would put a password into the log.
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, hide_input_in_errors=True)
 
     name: str
     role: str = ""

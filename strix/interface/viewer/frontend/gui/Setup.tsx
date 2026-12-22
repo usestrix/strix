@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Check, LoaderCircle, Play } from "lucide-react";
+import { Accounts, accountsReady, asSent, type Draft } from "./Accounts";
 import { SignInCode } from "./SignIn";
 import { cancelStep, connectModel, launch, listModels, setupDefaults, signIn, signOut, useStore, type Defaults, type SetupState } from "./store";
 
@@ -95,6 +96,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
   const [hardScope, setHardScope] = useState(defaults.hard_scope);
   const [allow, setAllow] = useState(defaults.scope_allow.join("\n"));
   const [passage, setPassage] = useState(defaults.scope_passage.join("\n"));
+  const [accounts, setAccounts] = useState<Draft[]>([]);
   const [brief, setBrief] = useState(defaults.brief);
   const [mode, setMode] = useState(defaults.scan_mode);
   const [budget, setBudget] = useState(defaults.max_budget_usd?.toString() ?? "");
@@ -141,6 +143,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
   const missing = [
     !ready && "test the model",
     !wanted.length && "add a target",
+    !accountsReady(accounts, defaults.given_profiles) && "complete the test accounts",
     !budgetValid && "correct the budget",
   ].filter(Boolean);
   // A result belongs to the model it was asked for, not to one entered since.
@@ -216,6 +219,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
       hard_scope: hardScope,
       scope_allow: lines(allow),
       scope_passage: lines(passage),
+      auth_profiles: asSent(accounts),
       brief: defaults.long_brief && !brief.trim() ? null : brief,
       scan_mode: mode,
       max_budget_usd: budget.trim() ? Number(budget) : null,
@@ -337,7 +341,12 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
             )}
           </fieldset>
         </Step>
-        <Step number={3} title="Brief (optional)" done={!!brief.trim() || !!defaults.long_brief}>
+        <Step number={3} title="Test accounts (optional)" done={(accounts.length > 0 || defaults.given_profiles.length > 0) && accountsReady(accounts, defaults.given_profiles)}>
+          <fieldset disabled={launching}>
+            <Accounts accounts={accounts} given={defaults.given_profiles} onChange={setAccounts} />
+          </fieldset>
+        </Step>
+        <Step number={4} title="Brief (optional)" done={!!brief.trim() || !!defaults.long_brief}>
           <fieldset disabled={launching}>
             <div className="actions">
               {SECTIONS.map(([title, help]) => (
@@ -345,7 +354,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
               ))}
             </div>
             <textarea ref={briefField} aria-label="Brief" className="brief" rows={7} value={brief} onChange={(event) => setBrief(event.target.value)} placeholder={defaults.long_brief ? `The brief from the command line (${defaults.long_brief} characters) is used. Type here to replace it.` : "What should the agents know about this application?"} />
-            <p className="hint">The model provider reads this. Leave out passwords and keys: pass them with --secret or --auth-profile when you start amberowl.</p>
+            <p className="hint">The model provider reads this. Leave out passwords and keys: enter them as test accounts above, or pass them with --secret when you start amberowl.</p>
           </fieldset>
         </Step>
       </div>

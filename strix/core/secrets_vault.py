@@ -42,7 +42,7 @@ from urllib.parse import quote, quote_plus
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 
 logger = logging.getLogger(__name__)
@@ -298,6 +298,15 @@ class SecretVault:
         with self._lock:
             self._totp_seeds[name] = seed
         self.register(f"{name}.totp_seed", seed)
+
+    def forget(self, names: Iterable[str]) -> None:
+        """Drop values, for example of an account that was renamed before the scan began."""
+        with self._lock:
+            for name in names:
+                self._values.pop(name, None)
+                self._usernames.pop(name, None)
+                self._totp_seeds.pop(name.removesuffix(".totp_seed"), None)
+            self._forms = None
 
     def names(self) -> list[str]:
         return sorted(self._values)

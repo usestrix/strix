@@ -217,6 +217,23 @@ export interface Defaults extends ModelConnection {
   hard_scope: boolean;
   scope_allow: string[];
   scope_passage: string[];
+  /** Test accounts from --auth-profile. */
+  given_profiles: { name: string; role: string }[];
+}
+
+/** A test account as typed. Headers and cookies are lines. */
+export interface Account {
+  name: string;
+  role: string;
+  login_url: string;
+  username: string;
+  password: string;
+  totp_secret: string;
+  headers: string;
+  cookies: string;
+  notes: string;
+  session_check_url: string;
+  session_check_contains: string;
 }
 
 export interface Launch {
@@ -226,6 +243,7 @@ export interface Launch {
   hard_scope: boolean;
   scope_allow: string[];
   scope_passage: string[];
+  auth_profiles: Account[];
   brief: string | null;
   scan_mode: string;
   max_budget_usd: number | null;

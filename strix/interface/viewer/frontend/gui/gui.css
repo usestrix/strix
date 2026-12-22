@@ -276,6 +276,11 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
 .step textarea.brief { min-height: 11em; }
 .step [aria-invalid="true"] { border-color: var(--red); }
 .step small { display: block; font-size: 13px; color: var(--faint); }
+.accounts, .account, .account-more { display: grid; gap: 12px; min-width: 0; }
+.account { padding: 12px 14px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.account summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.account-more { margin-top: 12px; }
+.account .chip { justify-self: start; max-width: 100%; overflow-wrap: anywhere; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .step :is(.check, .mode) { display: flex; align-items: flex-start; gap: 10px; font-size: 15px; color: var(--text); cursor: pointer; }
 .step :is(.check, .mode) input { margin-top: 5px; accent-color: var(--amber); }

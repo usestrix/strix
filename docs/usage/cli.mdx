@@ -243,11 +243,12 @@ The start page asks for:
 
 - **Model**: a LiteLLM model name, its API key and, optionally, its API address. For `bedrock/` models, an existing AWS profile and region. For `chatgpt/` models, and for an AWS profile with SSO settings, a sign-in button starts the sign-in in the browser. A test checks the model before the scan can start. The test runs in a separate process. A blank key is reused only for the same provider and address. A profile other than the shell's `AWS_PROFILE` takes precedence over static AWS keys from the shell. The page never shows the key again.
 - **Targets**, one per line.
+- **Test accounts** (optional): a name and a password, TOTP secret, header or cookie, with optionally a role, user name, login page, notes and a session check, as in [Auth profiles](/usage/instructions#auth-profiles). At the start of the scan they are saved as an auth profile file in `~/.strix/auth-profiles`, under a random name and readable only by you, and their secrets go into the vault, as with `--auth-profile`. The run remembers the file, so `--resume` works. The file holds the passwords and stays after the scan until you delete it; without it the run cannot be resumed with these accounts. A start that fails removes it. For secrets from environment variables (`password_env`), use `--auth-profile`.
 - **Scope** (optional): enforce it, add hosts to test, and add hosts to reach but never attack.
 - **Brief** (optional), with buttons that add the usual sections.
 - **Depth** (`quick`, `standard` or `deep`) and an optional budget in US dollars.
 
-Options given on the command line fill in the page, for example `strix gui --hard-scope --max-budget 10`. Other options, such as `--secret` and `--auth-profile`, apply as usual.
+Options given on the command line fill in the page, for example `strix gui --hard-scope --max-budget 10`. Other options, such as `--secret`, apply as usual. Accounts from `--auth-profile` are kept, and the test accounts typed on the page are added to them.
 
 Model, key and address are saved to `~/.strix/cli-config.json` when the scan starts, like values from the shell. The AWS profile is not saved. A separate model for deduplication or action approvals from another provider needs its own key.
 
