@@ -1116,10 +1116,14 @@ def model_supports_reasoning(model_name: str) -> bool:
 
     LiteLLM's catalog trails new models, and lists few under ``openrouter/``. A model
     it routes but has no entry for is sent the effort: LiteLLM then forwards or drops
-    it by provider.
+    it by provider. Uncatalogued Ollama routes are excluded because LiteLLM maps
+    ``reasoning_effort`` to ``think: true`` unconditionally and Ollama rejects that
+    with HTTP 400 on non-thinking models.
     """
     entry = _catalog_entry(model_name)
     if entry is None:
+        if _credentials_route(model_name) in {"ollama", "ollama_chat"}:
+            return False
         return routes_through_litellm(model_name)
     return bool(entry.get("supports_reasoning"))
 
