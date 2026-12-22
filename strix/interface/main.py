@@ -111,7 +111,8 @@ def _subscription_error_hint(exc: BaseException) -> str | None:
     return None
 
 
-async def warm_up_llm() -> None:
+async def warm_up_llm() -> str:
+    """Ask the configured models one tiny question. Returns the main model's answer."""
     from strix.config.models import (
         configure_sdk_model_defaults,
         is_known_openai_bare_model,
@@ -157,7 +158,7 @@ async def warm_up_llm() -> None:
             )
             sys.exit(1)
 
-        await preflight_model_connection(raw_model, settings=settings)
+        answer = await preflight_model_connection(raw_model, settings=settings)
         logger.info("LLM warm-up succeeded for model %s", (llm.model or "").strip())
 
         if settings.dedupe.model:
@@ -178,6 +179,7 @@ async def warm_up_llm() -> None:
                 api_base_setting="DEDUPE_LLM_API_BASE",
             )
             logger.info("LLM warm-up succeeded for dedupe model %s", dedupe_model)
+        return answer  # noqa: TRY300
 
     except ModelConnectionError:
         logger.debug("Model route warm-up failed", exc_info=True)

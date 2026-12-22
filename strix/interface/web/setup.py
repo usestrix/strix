@@ -16,6 +16,7 @@ from botocore.exceptions import BotoCoreError
 from strix.config import codex, load_settings
 from strix.core.scope_policy import parse_rules
 from strix.core.secrets_vault import get_vault
+from strix.interface.scan_setup import PREFLIGHT_QUESTION
 from strix.interface.tui.backend.projection import SCAN_MODES
 from strix.interface.web.connection import (
     Connection,
@@ -25,7 +26,7 @@ from strix.interface.web.connection import (
     side_model_problem,
     with_known_key,
 )
-from strix.interface.web.model_check import check_model
+from strix.interface.web.model_check import ModelChecker
 from strix.interface.web.signin import (
     read_aws_config,
     sign_in_to_aws,
@@ -42,7 +43,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SETUP_COMMANDS = frozenset(
-    {"setup.defaults", "setup.connect", "setup.sign_in", "setup.cancel", "setup.launch"}
+    {
+        "setup.defaults",
+        "setup.connect",
+        "setup.list_models",
+        "setup.sign_in",
+        "setup.cancel",
+        "setup.launch",
+    }
 )
 MAX_TARGETS = 50
 MAX_BRIEF = 40_000
@@ -131,7 +139,11 @@ class ScanSetup:
         self._startup = dict(os.environ)
         self._configured = configured_connection()
         self._known = self._configured
+        # The connection that passed its test and will run the scan.
         self._environment: dict[str, str] | None = None
+        self._checker = ModelChecker(self._startup)
+        self._test: dict[str, Any] | None = None
+        self._offered: dict[str, Any] | None = None
         self._task: asyncio.Task[None] | None = None
         self.phase = "idle"
         self.error = ""
@@ -147,6 +159,8 @@ class ScanSetup:
             "sign_in": self._sign_in,
             "signed_in": self._signed_in,
             "chatgpt_signed_in": self._chatgpt,
+            "test": self._test,
+            "offered": self._offered,
             "verified": self._public(verified) if verified else None,
         }
 
@@ -166,13 +180,15 @@ class ScanSetup:
         if command == "setup.defaults":
             return await self._defaults()
         if command == "setup.cancel":
-            if self.phase in {"connecting", "signing_in"} and self._task is not None:
+            if self.phase in {"connecting", "listing", "signing_in"} and self._task is not None:
                 self._task.cancel()
             return {}
         if self.phase != "idle":
             raise RuntimeError("Another step is still running")
         if command == "setup.connect":
             self.connect(self._wanted_connection(payload))
+        elif command == "setup.list_models":
+            self._list_models(self._wanted_connection(payload))
         elif command == "setup.sign_in":
             self._begin_sign_in(payload)
         else:
@@ -203,6 +219,8 @@ class ScanSetup:
         """Try what the shell or the config file already names, like the TUI does."""
         if self._configured.model:
             self.connect(self._configured)
+        else:
+            self._checker.warm()
 
     def _wanted_connection(self, payload: dict[str, Any]) -> Connection:
         wanted = Connection(
@@ -228,15 +246,47 @@ class ScanSetup:
         return wanted
 
     def connect(self, wanted: Connection) -> None:
-        self._environment = None
+        self._test = {"model": wanted.model, "question": PREFLIGHT_QUESTION}
         self._begin("connecting", self._connect(wanted))
 
     async def _connect(self, wanted: Connection) -> None:
         environment = connection_env(wanted, self._configured, self._startup)
-        self.error = await check_model(environment)
+        try:
+            result = await self._checker.ask(environment)
+        finally:
+            self._checker.warm()
+        self.error = result.get("error", "")
         if not self.error:
             self._known = wanted
             self._environment = environment
+            self._test = {**(self._test or {}), **result}
+        elif wanted == self._known:
+            # It worked before and does not any more. A failed test of another
+            # connection says nothing about the tested one.
+            self._environment = None
+
+    def _list_models(self, wanted: Connection) -> None:
+        if not wanted.model.startswith("bedrock/"):
+            raise ValueError("Only Bedrock offers a list of models")
+        if wanted.api_base:
+            # The list comes from AWS, which must not get the key of another address.
+            raise ValueError("Remove the API address to list the models of AWS")
+        self._begin("listing", self._offer_models(wanted))
+
+    async def _offer_models(self, wanted: Connection) -> None:
+        self._offered = None
+        environment = connection_env(wanted, self._configured, self._startup)
+        try:
+            result = await self._checker.bedrock_models(environment)
+        finally:
+            self._checker.warm()
+        self.error = result.get("error", "")
+        if not self.error:
+            self._offered = {
+                "aws_profile": wanted.aws_profile,
+                "aws_region": result["aws_region"],
+                "models": result["models"],
+            }
 
     def _begin_sign_in(self, payload: dict[str, Any]) -> None:
         service = payload.get("service")
@@ -266,6 +316,9 @@ class ScanSetup:
         environment = self._environment
         if environment is None:
             raise ValueError("Test the model connection first")
+        if payload.get("connection") != self._public(self._known):
+            # Another tab may have tested a different one since.
+            raise ValueError("This is not the tested model. Test it first")
         targets = _lines(payload, "targets")
         if not targets:
             raise ValueError("Add at least one target")
@@ -292,6 +345,7 @@ class ScanSetup:
         self._begin("launching", self._start(environment))
 
     async def _start(self, environment: dict[str, str]) -> None:
+        self._checker.close()
         adopt(environment)
         self._session.model_verified = True
         await self._controller.handle("setup.start", {})
@@ -326,3 +380,4 @@ class ScanSetup:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
+        self._checker.close()

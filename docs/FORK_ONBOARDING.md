@@ -82,7 +82,7 @@ One agent action, from decision to result:
 | Lean per-scan prompts | automatic | `strix/agents/prompts/system_prompt.jinja`, `strix/agents/factory.py` |
 | Fork sandbox image | `STRIX_SANDBOX_GPU`, `STRIX_DOCKER_SANDBOX_DEVICES` | `containers/Dockerfile.fork` |
 | A/B bench | `STRIX_DISABLED_TOOLS` | `benchmarks/` |
-| Local web GUI (preview), with a start page | `strix gui` | `strix/interface/web/` (start page: `setup.py`, sign-in: `signin.py`, model connection: `connection.py`, `model_check.py`; findings: `findings.py`; status and notes: `review.py`; report download: `export.py`; leads view: `leads.py`, with `strix/tools/lead_changes.py`; re-test view: `retest.py`; sign-in pause: `sign_in_again.py`), page source in `strix/interface/viewer/frontend/gui/` (findings, notes, leads, re-test and report views: `Findings.tsx`, `Notes.tsx`, `Leads.tsx`, `Retest.tsx`, `Report.tsx`; sign-in card: `SignIn.tsx`) |
+| Local web GUI (preview), with a start page | `strix gui` | `strix/interface/web/` (start page: `setup.py`, sign-in: `signin.py`, model connection: `connection.py`, `model_check.py`; Bedrock model list: `bedrock_models.py`; findings: `findings.py`; status and notes: `review.py`; report download: `export.py`; leads view: `leads.py`, with `strix/tools/lead_changes.py`; re-test view: `retest.py`; sign-in pause: `sign_in_again.py`), page source in `strix/interface/viewer/frontend/gui/` (findings, notes, leads, re-test and report views: `Findings.tsx`, `Notes.tsx`, `Leads.tsx`, `Retest.tsx`, `Report.tsx`; sign-in card: `SignIn.tsx`) |
 
 ## Conventions
 

@@ -6,6 +6,7 @@ import asyncio
 import importlib
 import time
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -165,8 +166,9 @@ def test_preflight_request_sends_the_extra_body() -> None:
     seen: list[Any] = []
 
     class _Recorder:
-        async def get_response(self, *, model_settings: Any, **_: Any) -> None:
+        async def get_response(self, *, model_settings: Any, **_: Any) -> Any:
             seen.append(model_settings.extra_body)
+            return MagicMock(output=[])
 
     asyncio.run(
         preflight_request(

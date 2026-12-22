@@ -258,6 +258,10 @@ Signing in from the start page:
 
 After the sign-in, test the model. With `--no-open`, the browser does not open, so copy the address the page shows into one yourself.
 
+A test process stays ready while the page is open, so only the first test may take longer. Each test shows the question, the time it took and the model's answer. The tested model is shown in its own box, apart from the Model field. If a test of another model fails, the tested model stays in its box, and "Use this one" puts it back in the field. Only the tested model can start the scan.
+
+For `bedrock/` models, "List available models" asks AWS for the models of the chosen profile and region, without a model charge, and offers them in a list grouped by whether tool use is known. It needs `bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles`. Listing a model does not mean the account may use it; the test shows that. You can still type a model ID. Application inference profiles are not listed.
+
 ### While the scan runs
 
 The page shows each agent's messages, tool calls and terminal output, with a "Messages only" filter. You can message any agent. A message interrupts the agent's current step, and a message to an agent paused at the budget limit resumes the scan and its spending. Each finding shows every field the report has: facts, confidence, counterevidence, checked evidence, CVSS reasons, code places and update history, besides its evidence, proof of concept and fix. Approval cards name the kind of risk, offer "Block and suggest" replies, and take an own note of up to 500 characters that the agent reads with the refusal. Waiting approvals are queued.

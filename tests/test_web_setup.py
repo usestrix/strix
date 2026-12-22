@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import json
 import os
 import subprocess
@@ -12,18 +13,27 @@ import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import aiohttp
 import pytest
+from aiohttp import web
 
 from strix.config import codex, loader
 from strix.core.secrets_vault import get_vault
 from strix.interface import utils
 from strix.interface.cli_args import parse_arguments
+from strix.interface.scan_setup import PREFLIGHT_QUESTION
 from strix.interface.tui import runtime as session_module
 from strix.interface.web import model_check
 from strix.interface.web import setup as web_setup
-from strix.interface.web.connection import Connection, adopt, connection_env, with_known_key
+from strix.interface.web.connection import (
+    Connection,
+    adopt,
+    connection_env,
+    with_known_key,
+    without_credentials,
+)
 from strix.interface.web.runtime import WebRuntime
 from strix.interface.web.server import bind_loopback
 from tests.test_web_gui import _command, _eventually, _Gui, _Scan, _until
@@ -35,7 +45,15 @@ if TYPE_CHECKING:
 
 
 KEY = "key-" + "a1b2c3d4"
-LAUNCH = {"targets": ["https://shop.example.com"], "scan_mode": "quick", "brief": "Test the shop"}
+TESTED = {"model": "openai/gpt-5.4", "api_base": "", "aws_profile": "", "aws_region": ""}
+LAUNCH = {
+    "connection": TESTED,
+    "targets": ["https://shop.example.com"],
+    "scan_mode": "quick",
+    "brief": "Test the shop",
+}
+BEDROCK = {"model": "bedrock/", "aws_profile": "pentest"}
+OFFER = [{"id": "bedrock/eu.vendor.model-v1:0", "name": "EU Vendor Model", "tools": True}]
 
 
 @pytest.fixture(autouse=True)
@@ -59,18 +77,29 @@ def _own_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterato
 
 
 class _Models:
-    """Stands in for the child process that tries a connection."""
+    """Stands in for the child processes that use a connection."""
 
     def __init__(self) -> None:
         self.tried: list[dict[str, str]] = []
         self.error = ""
         self.hold: asyncio.Event | None = None
+        self.ready = False
 
-    async def __call__(self, environment: Mapping[str, str]) -> str:
+    def warm(self) -> None:
+        self.ready = True
+
+    def close(self) -> None:
+        self.ready = False
+
+    async def ask(self, environment: Mapping[str, str]) -> dict[str, Any]:
         self.tried.append(dict(environment))
         if self.hold is not None:
             await self.hold.wait()
-        return self.error
+        return {"error": self.error} if self.error else {"answer": "OK", "seconds": 0.4}
+
+    async def bedrock_models(self, environment: Mapping[str, str]) -> dict[str, Any]:
+        result = await self.ask(environment)
+        return result if self.error else {"aws_region": "eu-central-1", "models": OFFER}
 
 
 class _Start(_Gui):
@@ -90,7 +119,7 @@ class _Start(_Gui):
 @pytest.fixture
 async def models(monkeypatch: pytest.MonkeyPatch) -> _Models:
     models = _Models()
-    monkeypatch.setattr(web_setup, "check_model", models)
+    monkeypatch.setattr(web_setup, "ModelChecker", lambda _startup: models)
     return models
 
 
@@ -293,6 +322,75 @@ async def test_a_failed_start_is_shown_at_its_step_and_keeps_the_given_brief(
         await _command(tab, "setup.launch", {**LAUNCH, "brief": None})
         await asyncio.wait_for(page.scan.started.wait(), 5)
         assert page.runtime.args.user_instruction == given
+
+
+async def test_a_failed_test_of_another_model_keeps_the_tested_one(page: _Start) -> None:
+    tab = await page.tab()
+    await page.connect(tab)
+    page.models.error = "404 no such model"
+    await page.connect(tab, model="openai/other")
+    assert page.setup.snapshot()["verified"] == TESTED
+    other = {**LAUNCH, "connection": {**TESTED, "model": "openai/other"}}
+    refused = await _command(tab, "setup.launch", other)
+    assert "not the tested model" in refused["error"]["message"]
+    assert (await _command(tab, "setup.launch", LAUNCH))["ok"]
+    await asyncio.wait_for(page.scan.started.wait(), 5)
+    assert loader.load_settings().llm.model == "openai/gpt-5.4"
+
+
+async def test_the_page_sees_what_was_asked_and_answered(page: _Start) -> None:
+    tab = await page.tab()
+    page.models.hold = asyncio.Event()
+    await _command(tab, "setup.connect", {"model": "openai/gpt-5.4"})
+    asked = {"model": "openai/gpt-5.4", "question": PREFLIGHT_QUESTION}
+    assert page.setup.snapshot()["test"] == asked
+    page.models.hold.set()
+    await _eventually(lambda: page.setup.phase == "idle")
+    assert page.setup.snapshot()["test"] == {**asked, "answer": "OK", "seconds": 0.4}
+    page.models.error = "401"
+    await page.connect(tab)
+    assert page.setup.snapshot()["test"] == asked
+
+
+async def test_the_models_of_an_aws_account_are_listed_for_that_profile(page: _Start) -> None:
+    tab = await page.tab()
+    assert (await _command(tab, "setup.list_models", BEDROCK))["ok"]
+    await _eventually(lambda: page.setup.phase == "idle")
+    offered = page.setup.snapshot()["offered"]
+    # The region AWS was asked in: the page left it blank.
+    assert offered == {"aws_profile": "pentest", "aws_region": "eu-central-1", "models": OFFER}
+    assert page.models.tried[0]["AWS_PROFILE"] == "pentest"
+    assert page.setup.snapshot()["verified"] is None
+
+    page.models.error = "The AWS sign-in is missing or has expired. Sign in first"
+    await _command(tab, "setup.list_models", BEDROCK)
+    await _eventually(lambda: page.setup.phase == "idle")
+    snapshot = page.setup.snapshot()
+    assert (snapshot["offered"], snapshot["failed_step"]) == (None, "listing")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"model": "openai/gpt-5.4"},
+        {"model": "eu.anthropic.claude"},
+        {**BEDROCK, "api_base": "https://proxy.example/v1"},
+    ],
+)
+async def test_aws_is_only_asked_for_its_own_models(page: _Start, fields: dict[str, str]) -> None:
+    tab = await page.tab()
+    assert not (await _command(tab, "setup.list_models", {**fields, "api_key": KEY}))["ok"]
+    assert page.models.tried == []
+
+
+async def test_a_process_is_kept_ready_only_while_the_start_page_is_open(page: _Start) -> None:
+    await _eventually(lambda: page.models.ready)
+    tab = await page.tab()
+    await page.connect(tab)
+    assert page.models.ready
+    await _command(tab, "setup.launch", LAUNCH)
+    await asyncio.wait_for(page.scan.started.wait(), 5)
+    assert not page.models.ready
 
 
 async def test_a_failed_test_does_not_replace_the_known_key(page: _Start) -> None:
@@ -601,10 +699,86 @@ async def test_the_real_check_reports_a_reason_and_no_key(tmp_path: Path) -> Non
         port = listener.getsockname()[1]
     wanted = Connection("openai/x", api_key=KEY, api_base=f"http://127.0.0.1:{port}/v1")
     startup = {**os.environ, "HOME": str(tmp_path), "LLM_PREFLIGHT_TIMEOUT": "2"}
-    error = await model_check.check_model(connection_env(wanted, Connection(""), startup))
-    assert error
+    checker = model_check.ModelChecker(startup)
+    error = (await checker.ask(connection_env(wanted, Connection(""), startup)))["error"]
     assert "without a result" not in error
     assert KEY not in error
+
+
+async def test_the_real_check_brings_back_the_answer(tmp_path: Path) -> None:
+    asked: list[tuple[str, str]] = []
+
+    async def reply(request: web.Request) -> web.Response:
+        body = await request.json()
+        asked.append((request.headers["Authorization"], body["messages"][-1]["content"]))
+        message = {"role": "assistant", "content": f"OK {KEY}"}
+        choice = {"index": 0, "finish_reason": "stop", "message": message}
+        head = {"id": "x", "object": "chat.completion", "created": 1, "model": "x"}
+        return web.json_response({**head, "choices": [choice]})
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", reply)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    listener = bind_loopback(0)
+    port = listener.getsockname()[1]
+    await web.SockSite(runner, listener).start()
+    startup = {**os.environ, "HOME": str(tmp_path)}
+    wanted = Connection("openai/x", api_key=KEY, api_base=f"http://127.0.0.1:{port}/v1")
+    checker = model_check.ModelChecker(startup)
+    try:
+        checker.warm()
+        result = await checker.ask(connection_env(wanted, Connection(""), startup))
+    finally:
+        await runner.cleanup()
+    assert result["answer"] == "OK [hidden]"
+    assert result["seconds"] >= 0
+    # One test must cost one question.
+    assert asked == [(f"Bearer {KEY}", PREFLIGHT_QUESTION)]
+
+
+def test_a_process_started_ahead_knows_no_credentials() -> None:
+    names = [
+        "LLM_API_KEY",
+        "LLM_API_BASE",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "DEDUPE_LLM_API_KEY",
+        "AWS_PROFILE",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_BEARER_TOKEN_BEDROCK",
+    ]
+    assert without_credentials({**dict.fromkeys(names, "x"), "PATH": "/bin"}) == {"PATH": "/bin"}
+
+
+async def test_the_process_kept_ready_is_replaced_and_ended(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    code = "import sys; sys.stdin.buffer.read(); print('{}')"
+    monkeypatch.setattr(model_check, "_command", lambda: [sys.executable, "-c", code])
+    checker = model_check.ModelChecker({})
+    checker.warm()
+    first = checker._spare
+    assert first is not None
+    checker.warm()
+    assert checker._spare is first
+    first.kill()
+    first.wait()
+    assert await checker.ask({}) == {}
+    checker.warm()
+    last = checker._spare
+    assert last is not None
+    checker.close()
+    await _eventually(lambda: last.poll() is not None)
+    assert last.returncode == 0
+
+
+def test_a_process_nobody_needed_ends_without_reading_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(model_check.sys, "stdin", MagicMock(buffer=io.BytesIO()))
+    monkeypatch.setattr(model_check, "load_settings", MagicMock(side_effect=AssertionError))
+    assert model_check.main([]) == 0
 
 
 def test_a_key_quoted_by_the_provider_is_hidden(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -614,7 +788,19 @@ def test_a_key_quoted_by_the_provider_is_hidden(monkeypatch: pytest.MonkeyPatch)
         raise RuntimeError(f"Incorrect API key provided: {KEY}")
 
     monkeypatch.setattr(model_check, "warm_up_llm", refuse)
-    assert model_check._try_model() == "Incorrect API key provided: [hidden]"
+    assert model_check._ask() == {"error": "Incorrect API key provided: [hidden]"}
+
+
+def test_a_key_in_the_answer_is_hidden_before_the_answer_is_cut(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    os.environ |= {"STRIX_LLM": "bedrock/x", "AWS_SECRET_ACCESS_KEY": KEY}
+
+    async def echo() -> str:
+        return "x" * 195 + KEY
+
+    monkeypatch.setattr(model_check, "warm_up_llm", echo)
+    assert model_check._ask()["answer"] == "x" * 195 + "[hidd"
 
 
 async def test_a_cancelled_check_ends_its_process(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -628,7 +814,7 @@ async def test_a_cancelled_check_ends_its_process(monkeypatch: pytest.MonkeyPatc
     sleeper = [sys.executable, "-c", "import time; time.sleep(30)"]
     monkeypatch.setattr(model_check, "_command", lambda: sleeper)
     monkeypatch.setattr(model_check.subprocess, "Popen", record)
-    check = asyncio.create_task(model_check.check_model(os.environ))
+    check = asyncio.create_task(model_check.ModelChecker(os.environ).ask(os.environ))
     await _eventually(lambda: bool(started))
     check.cancel()
     with pytest.raises(asyncio.CancelledError):

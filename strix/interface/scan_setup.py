@@ -101,12 +101,15 @@ def check_header_safe_credentials(settings: Settings) -> None:
         )
 
 
+PREFLIGHT_QUESTION = "Reply with just 'OK'."
+
+
 async def preflight_model_connection(
     model_name: str,
     *,
     settings: Settings | None = None,
-) -> None:
-    """Verify the configured model route before starting a scan."""
+) -> str:
+    """Verify the configured model route before starting a scan. Returns the model's answer."""
     from strix.config.models import (
         StrixProvider,
         configure_sdk_model_defaults,
@@ -126,9 +129,9 @@ async def preflight_model_connection(
     providers = {name: provider_for_model(name, resolved_settings) for name in effort_models}
     providers[model_name] = StrixProvider()
 
-    async def _preflight(name: str, provider: StrixProvider) -> None:
+    async def _preflight(name: str, provider: StrixProvider) -> str:
         try:
-            await preflight_request(
+            return await preflight_request(
                 provider.get_model(name),
                 model_name=name,
                 extra_headers=llm.extra_headers,
@@ -139,7 +142,10 @@ async def preflight_model_connection(
         except Exception as exc:
             raise ModelConnectionError(name, exc) from exc
 
-    await asyncio.gather(*(_preflight(name, provider) for name, provider in providers.items()))
+    answers = await asyncio.gather(
+        *(_preflight(name, provider) for name, provider in providers.items())
+    )
+    return dict(zip(providers, answers, strict=True))[model_name]
 
 
 async def preflight_request(
@@ -150,12 +156,14 @@ async def preflight_request(
     extra_body: dict[str, Any] | None,
     timeout: int,
     api_base_setting: str,
-) -> None:
+) -> str:
     """Send one tiny request to ``model`` and fail if it does not answer in ``timeout`` seconds.
 
     ``api_base_setting`` names the environment variable that points at this
     model's endpoint, so the timeout message sends the user to the right one.
+    Returns the text of the answer.
     """
+    from agents import ItemHelpers
     from agents.models.interface import ModelTracing
 
     from strix.core.inputs import make_model_settings
@@ -170,10 +178,10 @@ async def preflight_request(
         has_tools=False,
     )
     try:
-        await asyncio.wait_for(
+        response = await asyncio.wait_for(
             model.get_response(
                 system_instructions="You are a helpful assistant.",
-                input="Reply with just 'OK'.",
+                input=PREFLIGHT_QUESTION,
                 model_settings=request_settings,
                 tools=[],
                 output_schema=None,
@@ -190,6 +198,7 @@ async def preflight_request(
             f"{model_name} did not answer within {timeout}s (LLM_PREFLIGHT_TIMEOUT). "
             f"Check {api_base_setting} and that the endpoint is reachable."
         ) from None
+    return "".join(ItemHelpers.extract_text(item) or "" for item in response.output)
 
 
 def build_targets_info(args: argparse.Namespace) -> None:

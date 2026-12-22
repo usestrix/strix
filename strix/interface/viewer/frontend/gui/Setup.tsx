@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Check, LoaderCircle, Play } from "lucide-react";
 import { SignInCode } from "./SignIn";
-import { cancelStep, connectModel, launch, setupDefaults, signIn, useStore, type Defaults, type SetupState } from "./store";
+import { cancelStep, connectModel, launch, listModels, setupDefaults, signIn, useStore, type Defaults, type SetupState } from "./store";
 
 const MODELS = [
   ["Bedrock", "bedrock/", "AWS model ID, for example bedrock/us.anthropic.claude-…"],
@@ -29,6 +29,49 @@ const provider = (model: string) => (model.includes("/") ? model.trim().split("/
 const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 
 type Phase = SetupState["phase"];
+
+function Seconds() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds((current) => current + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <span aria-hidden="true">{seconds} s</span>;
+}
+
+/** What the model was asked and what came back. */
+function Exchange({ test, running }: { test: NonNullable<SetupState["test"]>; running: boolean }) {
+  return (
+    <dl className="exchange">
+      <dt>Asked</dt>
+      <dd>{test.question} <small>{test.model}</small></dd>
+      <dt>Answer</dt>
+      <dd>{running ? <Seconds /> : test.answer === undefined ? "None" : <>{test.answer || "No text"} <small>after {test.seconds} s</small></>}</dd>
+    </dl>
+  );
+}
+
+function Offered({ aws_region, models, model, onChoose }: NonNullable<SetupState["offered"]> & { model: string; onChoose: (id: string) => void }) {
+  const groups = [["Can use tools", true], ["Tool use not confirmed", false]] as const;
+  return (
+    <>
+      <label>Models in {aws_region}
+        <select value={models.some(({ id }) => id === model) ? model : ""} onChange={(event) => onChoose(event.target.value)}>
+          <option value="" disabled>{models.length ? `Choose one of ${models.length}` : "None found"}</option>
+          {groups.map(([title, tools]) => {
+            const group = models.filter((item) => item.tools === tools);
+            return group.length > 0 && (
+              <optgroup key={title} label={title}>
+                {group.map(({ id, name }) => <option key={id} value={id}>{name} ({id.slice("bedrock/".length)})</option>)}
+              </optgroup>
+            );
+          })}
+        </select>
+      </label>
+      <p className="hint">A scan needs a model that can use tools. IDs that start with a region, like eu., stay in that part of the world; global. can run anywhere. The test shows whether your account may use the model.</p>
+    </>
+  );
+}
 
 function Step({ number, title, done, children }: { number: number; title: string; done: boolean; children: ReactNode }) {
   return (
@@ -67,6 +110,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
   const { verified, phase } = setup;
   const idle = phase === "idle";
   const connecting = phase === "connecting";
+  const listing = phase === "listing";
   const signingIn = phase === "signing_in";
   const chatgpt = model.trim().startsWith("chatgpt/");
   const service = chatgpt ? "chatgpt" : bedrock && defaults.aws_profiles.some(({ name, sso }) => sso && name === profile.trim()) ? "aws" : "";
@@ -76,6 +120,14 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
   // A key typed after the test has not been tested, so it counts as a change.
   const ready = !!verified && !typedKey && verified.model === model.trim() && verified.api_base === (chatgpt ? "" : base.trim())
     && (!bedrock || (verified.aws_profile === profile.trim() && verified.aws_region === region.trim()));
+  const connection = {
+    model: model.trim(), api_base: chatgpt ? "" : base.trim(),
+    aws_profile: bedrock ? profile.trim() : "", aws_region: bedrock ? region.trim() : "",
+  };
+  const { offered } = setup;
+  // A blank region means the one of the profile, for the list and for the scan.
+  const choices = bedrock && offered?.aws_profile === connection.aws_profile
+    && (!connection.aws_region || offered.aws_region === connection.aws_region) ? offered : null;
   const wanted = lines(targets);
   const budgetValid = !budget.trim() || Number(budget) > 0;
   const missing = [
@@ -83,15 +135,18 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
     !wanted.length && "add a target",
     !budgetValid && "correct the budget",
   ].filter(Boolean);
+  // A result belongs to the model it was asked for, not to one entered since.
+  const testIsCurrent = connecting || setup.test?.model === connection.model;
   const failure = (step: Phase) => {
-    const text = problemAt === step && problem ? problem : idle && setup.failed_step === step ? setup.error : "";
+    const failed = idle && setup.failed_step === step && (step !== "connecting" || testIsCurrent);
+    const text = problemAt === step && problem ? problem : failed ? setup.error : "";
     return text && <p className="error" role="alert">{text}</p>;
   };
 
   // The server keeps the key once a test has passed. Until then it stays here to be corrected.
   useEffect(() => {
     if (setup.phase !== "idle") return;
-    if (setup.verified && tested.current) setKey((current) => (current === tested.current ? "" : current));
+    if (setup.test?.answer !== undefined && tested.current) setKey((current) => (current === tested.current ? "" : current));
     tested.current = "";
   }, [setup]);
 
@@ -100,23 +155,37 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
     setProblemAt(step);
     return action.catch((reason: Error) => setProblem(reason.message));
   };
-  const test = (event: FormEvent) => {
-    event.preventDefault();
-    if (!idle || !model.trim()) return;
+  const keyIsForAnother = (step: Phase) => {
     if (typedKey && keyFor.current && keyFor.current !== provider(model)) {
       setKey("");
-      setProblemAt("connecting");
+      setProblemAt(step);
       setProblem(`The key was typed for ${keyFor.current}. Enter the one for ${provider(model) || "this model"}.`);
-      return;
+      return true;
     }
-    void attempt("connecting", connectModel({
-      model, api_key: typedKey, api_base: chatgpt ? "" : base,
-      aws_profile: bedrock ? profile : "", aws_region: bedrock ? region : "",
-    }).then(() => { tested.current = typedKey; }));
+    return false;
+  };
+  const test = (event: FormEvent) => {
+    event.preventDefault();
+    if (!idle || !model.trim() || keyIsForAnother("connecting")) return;
+    void attempt("connecting", connectModel({ ...connection, api_key: typedKey }).then(() => { tested.current = typedKey; }));
+  };
+  const list = () => {
+    if (!idle || keyIsForAnother("listing")) return;
+    void attempt("listing", listModels({ ...connection, api_key: typedKey }));
+  };
+  const useTested = () => {
+    if (!verified) return;
+    setModel(verified.model);
+    setBase(verified.api_base);
+    setProfile(verified.aws_profile);
+    setRegion(verified.aws_region);
+    setKey("");
+    document.getElementById("model")?.focus();
   };
   const start = () => {
-    if (!idle || missing.length) return;
+    if (!idle || missing.length || !verified) return;
     void attempt("launching", launch({
+      connection: verified,
       targets: wanted,
       hard_scope: hardScope,
       scope_allow: lines(allow),
@@ -139,6 +208,18 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
     <main className="setup">
       <div className="steps">
         <Step number={1} title="Model" done={ready}>
+          {verified && (
+            <div className="tested" data-current={ready}>
+              <Check aria-hidden="true" />
+              <p>
+                <span>{ready ? "Tested, used for the scan" : "Last tested model"}</span>
+                <strong>{verified.model}</strong>
+                {[verified.aws_profile && `AWS profile ${verified.aws_profile}`, verified.aws_region, verified.api_base].filter(Boolean).join(" · ")}
+              </p>
+              {!ready && <button type="button" disabled={!idle} onClick={useTested}>Use this one</button>}
+            </div>
+          )}
+          {verified && !ready && <p className="hint">The fields below differ from it. Test them to switch.</p>}
           <form onSubmit={test}>
             <fieldset disabled={launching}>
               <div className="actions">
@@ -171,6 +252,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
                   </label>
                 </div>
               )}
+              {choices && <Offered {...choices} model={connection.model} onChoose={setModel} />}
               {!chatgpt && <div className="pair">
                 <label>API key
                   <input type="password" value={key} onChange={(event) => { keyFor.current = provider(model); setKey(event.target.value); }} placeholder={defaults.has_key || verified ? "Keep the current key" : bedrock ? "Not needed with a profile" : "Only sent to this provider"} autoComplete="off" />
@@ -189,18 +271,20 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
                   {chatgpt && (defaults.chatgpt_signed_in || setup.chatgpt_signed_in) ? "Sign in again" : `Sign in to ${serviceName}`}
                 </button>
               )}
-              {(connecting || signingIn) && (
+              {bedrock && !base.trim() && <button type="button" aria-disabled={!idle} onClick={list}>List available models</button>}
+              {(connecting || listing || signingIn) && (
                 <button type="button" onClick={() => {
                   testButton.current?.focus();
                   void attempt("connecting", cancelStep());
                 }}>Cancel</button>
               )}
-              <span className={`status ${connecting ? "" : "running"}`} role="status">
-                {connecting ? <><LoaderCircle className="spin" aria-hidden="true" /> Asking the model…</> : signingIn ? <><LoaderCircle className="spin" aria-hidden="true" /> Waiting for the sign-in…</> : service && setup.signed_in === service ? "Signed in. Now test the model." : ready && "The model answers."}
+              <span className={`status ${connecting || listing ? "" : "running"}`} role="status">
+                {connecting ? <><LoaderCircle className="spin" aria-hidden="true" /> Asking the model…</> : listing ? <><LoaderCircle className="spin" aria-hidden="true" /> Asking AWS…</> : signingIn ? <><LoaderCircle className="spin" aria-hidden="true" /> Waiting for the sign-in…</> : service && setup.signed_in === service ? "Signed in. Now test the model." : ready && "The model answers."}
               </span>
             </div>
             {setup.sign_in && <SignInCode place={setup.sign_in} />}
-            {failure("connecting") || failure("signing_in")}
+            {setup.test && testIsCurrent && (connecting || setup.test.answer !== undefined || setup.failed_step === "connecting") && <Exchange test={setup.test} running={connecting} />}
+            {failure("connecting") || failure("listing") || failure("signing_in")}
           </form>
         </Step>
         <Step number={2} title="Targets and scope" done={wanted.length > 0}>

@@ -57,6 +57,13 @@ _OTHER_KEYS = frozenset(
 )
 
 
+_AWS_SECRETS = frozenset({"AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK"})
+
+
+def is_credential(name: str) -> bool:
+    return name.upper() in _OTHER_KEYS | _AWS_SECRETS or _is_provider_key(name)
+
+
 def _is_provider_key(name: str) -> bool:
     name = name.upper()
     return name.endswith(("_API_KEY", "_AUTH_TOKEN")) and name not in _OTHER_KEYS
@@ -172,6 +179,15 @@ def connection_env(
             changes |= {"AWS_REGION": wanted.aws_region, "AWS_REGION_NAME": wanted.aws_region}
     kept = {name: value for name, value in startup.items() if name.upper() not in hidden}
     return kept | changes
+
+
+def without_credentials(environment: Mapping[str, str]) -> dict[str, str]:
+    """For a process that is started before anybody chose a connection."""
+    return {
+        name: value
+        for name, value in environment.items()
+        if not (name.upper() in _MANAGED or name.upper().startswith("AWS_") or is_credential(name))
+    }
 
 
 def adopt(environment: Mapping[str, str]) -> None:

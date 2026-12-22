@@ -186,11 +186,15 @@ export interface LostSignIn {
 }
 
 export interface SetupState {
-  phase: "idle" | "connecting" | "signing_in" | "launching";
+  phase: "idle" | "connecting" | "listing" | "signing_in" | "launching";
   error: string;
   /** The step the error belongs to. */
   failed_step: "" | SetupState["phase"];
+  /** The connection the scan will use. */
   verified: ModelConnection | null;
+  /** The latest question to a model; `answer` is missing until it answers. */
+  test: { model: string; question: string; answer?: string; seconds?: number } | null;
+  offered: { aws_profile: string; aws_region: string; models: { id: string; name: string; tools: boolean }[] } | null;
   sign_in: SignInPlace | null;
   signed_in: "" | Service;
   chatgpt_signed_in: boolean;
@@ -212,6 +216,8 @@ export interface Defaults extends ModelConnection {
 }
 
 export interface Launch {
+  /** Must be the tested one: another tab may have tested a different model since. */
+  connection: ModelConnection;
   targets: string[];
   hard_scope: boolean;
   scope_allow: string[];
@@ -440,6 +446,7 @@ export const stopAgent = (agent_id: string) => send("agent.stop", { agent_id });
 
 export const setupDefaults = () => send("setup.defaults", {}) as Promise<Defaults>;
 export const connectModel = (connection: ModelConnection & { api_key: string }) => send("setup.connect", connection);
+export const listModels = (connection: ModelConnection & { api_key: string }) => send("setup.list_models", connection);
 export const signIn = (service: Service, aws_profile = "") => send("setup.sign_in", { service, aws_profile });
 export const cancelStep = () => send("setup.cancel", {});
 export const signInAgain = () => send("signin.start", {});
