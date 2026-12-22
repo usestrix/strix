@@ -17,7 +17,8 @@ from agents.models.chatcmpl_converter import Converter
 from agents.models.interface import ModelTracing
 from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
 from agents.models.openai_responses import OpenAIResponsesModel
-from litellm.types.utils import LlmProviders
+from litellm.integrations.custom_logger import CustomLogger
+from litellm.types.utils import CallTypes, LlmProviders
 from litellm.utils import ProviderConfigManager
 from packaging.requirements import Requirement
 from packaging.version import Version
@@ -314,6 +315,7 @@ def test_ollama_stream_keeps_parallel_tool_calls_separate() -> None:
     )
     assert config is not None
     handler = config.get_model_response_iterator(streaming_response=iter([]), sync_stream=True)
+    assert hasattr(handler, "chunk_parser")
 
     calls: dict[int, dict[str, str]] = {}
     for name, args in [("list_files", {"path": "/"}), ("exec_command", {"cmd": "id"})]:
@@ -356,61 +358,101 @@ def test_pyproject_enforces_litellm_minimum_version() -> None:
     assert any(s.operator == ">=" and Version(s.version) >= Version("1.111.0") for s in spec)
 
 
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("custom_headers", [False, True])
 @pytest.mark.parametrize(
     ("model_name", "api_base"),
     [
         ("azure_ai/example-deployment", "https://example.openai.azure.com/openai/v1"),
-        ("azure_ai/example-deployment", "https://example.services.ai.azure.com"),
+        ("litellm/azure_ai/example-deployment", "https://example.services.ai.azure.com"),
     ],
 )
 async def test_azure_ai_headers_stay_out_of_the_request_body(
-    monkeypatch: pytest.MonkeyPatch, model_name: str, api_base: str
+    monkeypatch: pytest.MonkeyPatch,
+    model_name: str,
+    api_base: str,
+    stream: bool,
+    custom_headers: bool,
 ) -> None:
     """Azure answers 400 ``Unrecognized request argument supplied: extra_headers``
     when the header mapping is also sent as a field of the JSON body."""
     sent: list[httpx.Request] = []
 
-    async def capture(_client: httpx.AsyncClient, request: httpx.Request, **_: Any) -> Any:
+    async def capture(
+        _client: httpx.AsyncClient, request: httpx.Request, **_: Any
+    ) -> httpx.Response:
         sent.append(request)
-        return httpx.Response(
-            200,
-            request=request,
-            json={
-                "id": "chatcmpl-1",
-                "object": "chat.completion",
-                "created": 0,
-                "model": "example-deployment",
-                "choices": [
-                    {
-                        "index": 0,
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": "ok"},
-                    }
-                ],
-                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            },
-        )
+        reply = {
+            "id": "chatcmpl-1",
+            "object": "chat.completion.chunk" if stream else "chat.completion",
+            "created": 0,
+            "model": "example-deployment",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    ("delta" if stream else "message"): {"role": "assistant", "content": "ok"},
+                }
+            ],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        }
+        if stream:
+            return httpx.Response(
+                200,
+                request=request,
+                headers={"content-type": "text/event-stream"},
+                text=f"data: {json.dumps(reply)}\n\ndata: [DONE]\n\n",
+            )
+        return httpx.Response(200, request=request, json=reply)
 
     monkeypatch.setattr(httpx.AsyncClient, "send", capture)
     monkeypatch.setenv("STRIX_LLM", model_name)
+    monkeypatch.setattr(litellm, "callbacks", [])
 
     model = StrixProvider(api_key="test-key", base_url=api_base).get_model(model_name)
-    await model.get_response(
-        system_instructions=None,
-        input="hi",
-        model_settings=ModelSettings(extra_headers={"X-Tenant": "acme"}),
-        tools=[],
-        output_schema=None,
-        handoffs=[],
-        tracing=ModelTracing.DISABLED,
-        previous_response_id=None,
-        conversation_id=None,
-        prompt=None,
+    settings = ModelSettings(
+        extra_headers={"X-Tenant": "acme"}, extra_args={"headers": {"X-Trace": "123"}}
     )
+    args: dict[str, Any] = {
+        "system_instructions": None,
+        "input": "hi",
+        "model_settings": settings if custom_headers else ModelSettings(),
+        "tools": [],
+        "output_schema": None,
+        "handoffs": [],
+        "tracing": ModelTracing.DISABLED,
+        "previous_response_id": None,
+        "conversation_id": None,
+        "prompt": None,
+    }
+    if stream:
+        async for _ in model.stream_response(**args):
+            pass
+    else:
+        await model.get_response(**args)
 
     assert len(sent) == 1
     body = json.loads(sent[0].content)
+    assert body.get("stream", False) is stream
     assert "extra_headers" not in body
     assert "headers" not in body
-    assert sent[0].headers["x-tenant"] == "acme"
+    assert sent[0].headers["api-key"] == "test-key"
+    if custom_headers:
+        assert sent[0].headers["x-trace"] == "123"
+        assert sent[0].headers["x-tenant"] == "acme"
     assert sent[0].headers["user-agent"].startswith("Agents/Python")
+
+
+async def test_azure_header_hook_is_installed_once_and_only_changes_azure_ai_chat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(litellm, "callbacks", [])
+    provider = StrixProvider(api_key="test-key")
+    provider.get_model("azure_ai/first")
+    provider.get_model("azure_ai/second")
+    (hook,) = litellm.callbacks
+    assert isinstance(hook, CustomLogger)
+    kwargs: dict[str, object] = {"model": "azure_ai/first", "extra_headers": {"X-Tenant": "acme"}}
+    assert await hook.async_pre_call_deployment_hook(kwargs, CallTypes.aembedding) is None
+    kwargs["model"] = "azure/first"
+    assert await hook.async_pre_call_deployment_hook(kwargs, CallTypes.acompletion) is None

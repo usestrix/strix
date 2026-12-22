@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import dataclasses
-import functools
 import inspect
 import json
 import logging
@@ -56,7 +54,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     from agents.agent_output import AgentOutputSchemaBase
-    from agents.extensions.models.litellm_model import LitellmModel
     from agents.handoffs import Handoff
     from agents.items import ModelResponse, TResponseInputItem, TResponseStreamEvent
     from agents.models.interface import ModelTracing
@@ -579,48 +576,6 @@ def _replays_reasoning(context: ReasoningContentReplayContext) -> bool:
     return default_should_replay_reasoning_content(context)
 
 
-@functools.cache
-def _litellm_model_class() -> type[LitellmModel]:
-    from agents.extensions.models.litellm_model import LitellmModel
-
-    class _HeaderSafeLitellmModel(LitellmModel):
-        """Keep request headers out of the JSON body on LiteLLM's Azure AI route.
-
-        The SDK always passes ``extra_headers`` (it carries at least its own
-        ``User-Agent``). LiteLLM's ``azure_ai`` provider copies that argument
-        into the request body as well as the HTTP headers, and Azure rejects
-        the body with ``Unrecognized request argument supplied: extra_headers``.
-        LiteLLM's ``headers`` argument sets the same HTTP headers and stays out
-        of the body, so the headers move there for this route.
-        """
-
-        def _merge_headers(self, model_settings: ModelSettings) -> Any:
-            if _credentials_route(str(self.model)) == "azure_ai":
-                return None
-            return super()._merge_headers(model_settings)
-
-        async def _fetch_response(
-            self,
-            system_instructions: Any,
-            input: Any,  # noqa: A002
-            model_settings: ModelSettings,
-            *args: Any,
-            **kwargs: Any,
-        ) -> Any:
-            if _credentials_route(str(self.model)) == "azure_ai":
-                headers = super()._merge_headers(model_settings)
-                extra_args = dict(model_settings.extra_args or {})
-                headers = {**headers, **(extra_args.get("headers") or {})}
-                model_settings = dataclasses.replace(
-                    model_settings, extra_args={**extra_args, "headers": headers}
-                )
-            return await super()._fetch_response(
-                system_instructions, input, model_settings, *args, **kwargs
-            )
-
-    return _HeaderSafeLitellmModel
-
-
 class _CredentialedLitellmProvider(ModelProvider):
     """LiteLLM route, bound to one endpoint's credentials when given.
 
@@ -633,10 +588,16 @@ class _CredentialedLitellmProvider(ModelProvider):
         self._base_url = base_url
 
     def get_model(self, model_name: str | None) -> Model:
+        from agents.extensions.models.litellm_model import LitellmModel
         from agents.models.default_models import get_default_model
 
-        return _litellm_model_class()(
-            model=model_name or get_default_model(),
+        model = model_name or get_default_model()
+        if _credentials_route(model) == "azure_ai":
+            from strix.llm.azure_ai import install_header_hook
+
+            install_header_hook()
+        return LitellmModel(
+            model=model,
             api_key=self._api_key,
             base_url=self._base_url,
             should_replay_reasoning_content=_replays_reasoning,
