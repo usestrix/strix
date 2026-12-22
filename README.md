@@ -24,7 +24,7 @@ amberowl runs a team of AI agents that probe your application like a human pente
 
 ## Highlights
 
-**🔐 Passwords are kept from the model.** Give amberowl your test accounts and API keys; agents only ever see `{{secret:admin.password}}`, and the real value is filled in locally right before a request leaves. Keys the scan *finds* in the target (cloud keys, private keys, tokens) are vaulted the moment they appear, and every report shows only their kind and fingerprint. → [Authenticated testing](#authenticated-testing-credentials-never-reach-the-model)
+**🔐 Passwords are kept from the model.** Give amberowl your test accounts and API keys; agents only ever see `{{secret:admin.password}}`, and the real value is filled in locally, encoded for where it lands, right before a request leaves or a command runs. Keys the scan *finds* in the target (cloud keys, private keys, tokens) are vaulted the moment they appear, and every report shows only their kind and fingerprint. → [Authenticated testing](#authenticated-testing-credentials-never-reach-the-model)
 
 **🧱 A scope you can sign off on.** `--hard-scope` is enforced twice: the request tools refuse other hosts, and a warden container drops every connection outside the agreed hosts at the network level, so not even a shell command in the sandbox gets out. Your SSO can be visited to log in but is never tested, and `run.json` lists everything that was blocked. → [Hard scope](#hard-scope-and-data-egress)
 
@@ -178,7 +178,7 @@ For CI and scripts add `-n` (headless): exit code `2` means findings at the gate
 
 ### Authenticated Testing: Credentials Never Reach the Model
 
-Don't write passwords or API keys into `--instruction` or an instruction file: that text is sent to your LLM provider as-is. Give credentials to amberowl instead. Agents then only see placeholders such as `{{secret:admin.password}}`, and amberowl swaps in the real value locally, by plain string replacement, right before a command runs or a request is sent. Everything that comes back (tool output, reports, `run.json`, logs) is masked again, and a final check scrubs every request to the model.
+Don't write passwords or API keys into `--instruction` or an instruction file: that text is sent to your LLM provider as-is. Give credentials to amberowl instead. Agents then only see placeholders such as `{{secret:admin.password}}`, and amberowl swaps in the real value locally, encoded for where it lands, right before a command runs or a request is sent. Everything that comes back (tool output, reports, `run.json`, logs) is masked again, and a final check scrubs every request to the model.
 
 **Test accounts:** describe them in an auth profile file. Use `*_env` to keep the secrets out of the file:
 
@@ -214,7 +214,7 @@ amberowl --target https://staging.your-app.com --secret api_key=env:STAGING_API_
 
 A value written directly on the command line is rejected, so it never ends up in your shell history. Values live in memory only: export the variables again before `--resume`. A registered value that also appears in your instructions is replaced with its placeholder before the scan starts.
 
-**Secrets found in the target** (private keys, cloud and API tokens, database URL passwords, signing secrets) are vaulted the same way the moment a tool output shows them: agents see `{{secret:found.<kind>.<n>}}`, can still use the value against in-scope targets, and reports show only the kind and a fingerprint.
+**Secrets found in the target** (private keys, cloud and API tokens, database URL passwords, signing secrets) are vaulted the same way the moment a tool output shows them: agents see `{{secret:found.<kind>.<fingerprint>}}`, can still use the value against in-scope targets, and reports show only the kind and a fingerprint. The same secret always gets the same name.
 
 > This protects your credentials from the model provider. It is not a defence against an agent that deliberately re-encodes a value, and session tokens the target issues during the test are not masked yet. Use dedicated test accounts. Details: [Auth profiles and secrets](docs/usage/instructions.mdx#secrets).
 

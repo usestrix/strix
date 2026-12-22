@@ -46,7 +46,7 @@ def test_plan_splits_static_addresses_domains_and_passage(policy: ScopePolicy) -
     assert plan.allow_domains == ["api.example.com", "shop.example.com"]
     assert plan.passage_domains == ["sso.idp.test"]
     assert plan.passage_static == ["198.51.100.5"]
-    assert plan.tool_domains == list(scope_warden.PUBLIC_OAST_DOMAINS)
+    assert plan.tool_domains == list(scope_policy.PUBLIC_OAST_DOMAINS)
 
 
 def test_a_self_hosted_oast_server_replaces_the_public_pool(policy: ScopePolicy) -> None:

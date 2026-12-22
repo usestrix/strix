@@ -10,7 +10,7 @@ User credentials (`--auth-profile`, `--secret`) and secrets found in the target 
 
 ## Decision
 
-Secrets live in an in-memory vault. Agents only see placeholders such as `{{secret:alice.password}}` or `{{secret:found.aws_access_key.1}}`; tools substitute the real value locally right before they act. Everything coming back (tool results, every model request, logs, all report formats) is masked again, including encoded forms.
+Secrets live in an in-memory vault. Agents only see placeholders such as `{{secret:alice.password}}` or `{{secret:found.aws_access_key.1a2b3c4d}}`; tools substitute the real value locally right before they act. Everything coming back (tool results, every model request, logs, all report formats) is masked again, including encoded forms.
 
 ## Alternatives Considered
 
@@ -31,7 +31,7 @@ Secrets live in an in-memory vault. Agents only see placeholders such as `{{secr
 - `run.json` counts any secret that slipped into a model request (`secret_scrub_hits`).
 
 ### Negative
-- Substitution needs care in shell commands; unparseable quoting is refused.
+- Substitution needs care in shell commands: unparseable quoting, and a value an inner shell could run as code or that would change inside a quoted URL or JSON body, is refused with a hint instead of sent.
 - Agents cannot reason about the literal value of a secret.
 
 ### Risks

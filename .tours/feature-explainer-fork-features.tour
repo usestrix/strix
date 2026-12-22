@@ -13,7 +13,7 @@
       "file": "strix/core/secrets_vault.py",
       "pattern": "class SecretVault",
       "title": "Secret vault",
-      "description": "Credentials from auth profiles live here. The model only ever sees placeholders such as `{{secret:admin.password}}`; the vault substitutes real values at the last moment, inside request tools and the shell. Gotcha: substitution respects shell quoting (`_quote_states`), so a value is never injected where it would break out of a quoted string."
+      "description": "Credentials from auth profiles live here. The model only ever sees placeholders such as `{{secret:admin.password}}`; the vault substitutes real values at the last moment, inside request tools and the shell. Gotcha: substitution respects shell quoting (`substitute_shell`), so a value that would break out of a quoted string is quoted or refused, never injected as is."
     },
     {
       "file": "strix/agents/factory.py",
@@ -25,7 +25,7 @@
       "file": "strix/core/found_secrets.py",
       "pattern": "def redact_for_report",
       "title": "Secrets found in the target",
-      "description": "Private keys, cloud tokens and database passwords that turn up in tool output are vaulted as `{{secret:found.<kind>.<n>}}` immediately. Reports show only their kind and a fingerprint. Signed JWTs and `*_TOKEN=` / `*_PASSWORD=` assignments are redacted in reports; session tokens the target issues during testing are not vaulted."
+      "description": "Private keys, cloud tokens and database passwords that turn up in tool output are vaulted as `{{secret:found.<kind>.<fingerprint>}}` immediately. Reports show only their kind and a fingerprint. Signed JWTs and `*_TOKEN=` / `*_PASSWORD=` assignments are redacted in reports; session tokens the target issues during testing are not vaulted."
     },
     {
       "file": "strix/config/settings.py",

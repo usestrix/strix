@@ -76,7 +76,9 @@ strix (--target <target> | --target-list <path>) [options]
   Enforce scope instead of only describing it. The request tools (`repeat_request`,
   `diff_replay`, `probe_anomalies`) refuse every host outside the targets and
   `--scope-allow`; stored and found secrets are filled in only for in-scope and passage
-  hosts; agents are told the scope is hard. The network enforces it as well: the sandbox
+  hosts, and a command that names an out-of-band callback host gets none (use
+  `repeat_request` to send a payload with a secret); agents are told the scope is hard.
+  The network enforces it as well: the sandbox
   loses `NET_ADMIN`/`NET_RAW` and a warden container drops every connection outside the
   scope (in-scope names are resolved by the warden, so CDN and wildcard hosts keep
   working; private and link-local answers are refused unless allowed explicitly).

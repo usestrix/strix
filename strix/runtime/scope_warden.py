@@ -37,7 +37,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
-from strix.core.scope_policy import ScopePolicy, normalize_host
+from strix.core.scope_policy import ScopePolicy, oast_domains
 
 
 if TYPE_CHECKING:
@@ -53,9 +53,6 @@ DNS_LOG = "/tmp/strix-dns.log"  # noqa: S108  # nosec B108 - inside the warden c
 WARDEN_LABEL = "strix.scope-warden-for"
 _READY_TIMEOUT_SECONDS = 30.0
 
-# The public interactsh servers the OAST client picks from when no
-# STRIX_OAST_SERVER is set.
-PUBLIC_OAST_DOMAINS = ("oast.pro", "oast.live", "oast.site", "oast.online", "oast.fun", "oast.me")
 
 # Addresses a DNS answer must not open: private, carrier-grade NAT, link-local
 # (cloud metadata), "this network", benchmarking, multicast and reserved
@@ -137,15 +134,6 @@ def _elements(values: Iterable[str]) -> str:
 def _set(name: str, kind: str, flags: str, values: Iterable[str] = ()) -> str:
     body = "; ".join(part for part in (f"type {kind}", f"flags {flags}", _elements(values)) if part)
     return f"  set {name} {{ {body}; }}"
-
-
-def oast_domains(environ: dict[str, str]) -> list[str]:
-    """Domains the OAST client talks to: the self-hosted server, or the public pool."""
-    server = environ.get("STRIX_OAST_SERVER", "").strip()
-    if not server:
-        return list(PUBLIC_OAST_DOMAINS)
-    host = server.split("://")[-1].split("/")[0].rsplit(":", 1)[0]
-    return [normalize_host(host)] if host else []
 
 
 def build_plan(

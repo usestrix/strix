@@ -1,8 +1,8 @@
 """Secrets a scan finds in the target, kept out of the model context and the reports.
 
 High-confidence formats (cloud keys, private keys, vendor tokens) seen in tool
-output are stored in the secret vault as ``found.<kind>.<n>``. From then on the
-existing masking shows the model ``{{secret:found.<kind>.<n>}}`` instead of
+output are stored in the secret vault as ``found.<kind>.<fingerprint>``. From then on the
+existing masking shows the model ``{{secret:found.<kind>.<fingerprint>}}`` instead of
 the value, and the tools substitute the value back when the agent sends it, so
 the agent can still prove impact with a single in-scope request.
 
@@ -19,7 +19,7 @@ import hashlib
 import re
 from typing import Any
 
-from strix.core.secrets_vault import get_vault
+from strix.core.secrets_vault import get_vault, is_inline_image
 
 
 _PEM_KEY = r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"
@@ -44,6 +44,17 @@ _HIGH_CONFIDENCE: tuple[tuple[str, re.Pattern[str], int], ...] = (
     ),
     ("slack_token", re.compile(r"\bxox[abposr]-[0-9]{6,}-[A-Za-z0-9-]{10,}"), 0),
     ("stripe_live_key", re.compile(r"\b(?:sk|rk)_live_[A-Za-z0-9]{24,}"), 0),
+    ("gitlab_token", re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]+)*"), 0),
+    ("npm_token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"), 0),
+    ("sendgrid_key", re.compile(r"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}"), 0),
+    # Often a public browser key; the placeholder still works to test its limits.
+    ("google_api_key", re.compile(r"\bAIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])"), 0),
+    # Only the secret path: the host has to stay visible to the scope check.
+    (
+        "slack_webhook",
+        re.compile(r"hooks\.slack\.com/services/(T[A-Z0-9]{6,}/B[A-Z0-9]{6,}/[A-Za-z0-9]{20,})"),
+        1,
+    ),
     ("llm_api_key", re.compile(r"\bsk-(?:ant|proj)-[A-Za-z0-9_-]{20,}"), 0),
     # The password inside a database or broker URL; user and host stay readable.
     (
@@ -138,9 +149,14 @@ _PLACEHOLDER_WORDS = (
     "masked",
 )
 _PLACEHOLDER_MARKERS = ("${", "{{", "<", "%s", "%(", "****", "...")
-_DEFAULT_VALUES = frozenset(
-    {"postgres", "root", "admin", "user", "pass", "test", "mysql", "guest", "redis"}
-)
+# fmt: off
+_DEFAULT_VALUES = frozenset({
+    "postgres", "postgresql", "root", "admin", "administrator", "user", "pass", "test",
+    "testing", "mysql", "mariadb", "guest", "redis", "rabbitmq", "mongodb", "database",
+    "default", "localhost", "production", "development", "staging", "internal", "external",
+    "container", "application", "undefined", "required", "optional", "disabled", "enabled",
+})
+# fmt: on
 
 
 # Kinds captured from free-form config values rather than a vendor key format.
@@ -166,8 +182,8 @@ def capture(text: str) -> str:
     """
     if not text or len(text) < 16:
         return text
-    if text.startswith("data:") and ";base64," in text[:100]:
-        return text  # an inline image: pixels, not credentials
+    if is_inline_image(text):
+        return text
     vault = get_vault()
     notes: list[str] = []
     for kind, pattern, group in _HIGH_CONFIDENCE:

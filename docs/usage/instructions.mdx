@@ -359,7 +359,7 @@ Use only accounts created for testing.
 
 Credentials from auth profiles and from `--secret` never reach the model.
 Agents work with placeholders, and Strix swaps in the value locally, with
-plain string replacement and no model involved:
+no model involved:
 
 ```bash
 export STAGING_API_KEY=...
@@ -373,12 +373,23 @@ strix --target https://staging.example.com --secret api_key=env:STAGING_API_KEY 
   `diff_replay`, `probe_anomalies`). The action check and the model's history
   keep the placeholder. Files the agent writes are not filled in, so scripts take
   secrets as command-line arguments or environment variables.
+- **How values are encoded:** request tools encode a value for the place it stands
+  in: query, form, JSON, XML, path, or URL user info. A password with special characters
+  is sent as typed. In a command, a value of plain characters is inserted as it is.
+  Any other value is quoted as one word, as an argument of common tools such as
+  `curl`, `sshpass` or a Python script. Every other command has to take it from a
+  variable, because a shell or interpreter could run it as code; the refusal shows
+  how: `V={{secret:x}} bash -c '... "$V"'`.
+  A value that would need URL or JSON encoding inside a quoted curl body or URL is
+  refused with a hint too (`--data-urlencode`, `jq --arg`, or `repeat_request`).
 - **Where a value is masked again:** every tool result before the agent reads it,
   every request to the model (a last check that counts any hit as
   `secret_scrub_hits` in `run.json`), the reports, `vulnerabilities.json`,
   `findings.sarif`, `run.json`, and `strix.log`. The raw value becomes its
-  placeholder again; a URL-encoded, JSON-escaped, HTML-escaped, base64, or HTTP
-  Basic form becomes `[masked:NAME]`.
+  placeholder again; a URL-encoded, JSON-escaped, HTML-escaped, base64, HTTP
+  Basic, or unsalted digest form becomes `[masked:NAME]`. So do the token in a
+  stored `Authorization` value, the session ids in a stored cookie string, and
+  pieces inside longer base64 text.
 - **Instructions:** a stored value typed into `--instruction` or
   `--instruction-file` is replaced with its placeholder before the scan starts.
   Text you do not register is not masked, so register credentials instead of
@@ -388,10 +399,16 @@ strix --target https://staging.example.com --secret api_key=env:STAGING_API_KEY 
   on the command line is rejected, so it never lands in shell history.
 - Values shorter than 6 characters work but are not masked, because those few
   characters would be masked wherever they appear.
+- **Secrets found in the target** (for example cloud keys, private keys, and
+  tokens, including GitLab, npm, SendGrid, Google API, and Slack webhook formats)
+  are stored as `{{secret:found.<kind>.<fingerprint>}}`, such as
+  `found.github_token.e2cacc1d`. The name comes from the value, so it stays the same
+  across a resumed scan. Found secrets live in memory only: after `--resume`, the
+  source has to be read again to store them.
 
-- In a command, a placeholder is refused after a backslash, a heredoc (`<<`),
-  `$'...'` or backticks, where Strix cannot tell how the shell would read the
-  value.
+- In a command, a placeholder is refused after a backslash, and a value with special
+  characters is refused in or after a heredoc (`<<`), backticks, `$'...'`, or quoting
+  Strix cannot follow, where it cannot tell how the shell would read the value.
 
 <Warning>
 This keeps credentials away from the model provider; it does not stop an agent

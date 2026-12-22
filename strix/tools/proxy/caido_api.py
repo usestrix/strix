@@ -8,9 +8,10 @@ import os
 import time
 import urllib.request
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, quote_plus, urlencode, urlparse, urlunparse
 
 from strix.core.scope_policy import connection_refusal
+from strix.core.secrets_vault import PLACEHOLDER_RE
 
 
 # The generated Caido GraphQL schema module is slow to import and is only needed
@@ -306,7 +307,13 @@ def apply_modifications(
         parsed = urlparse(final_url)
         existing = {k: v[0] if v else "" for k, v in parse_qs(parsed.query).items()}
         existing.update(modifications["params"])
-        final_url = urlunparse(parsed._replace(query=urlencode(existing)))
+        query = urlencode(existing)
+        # A secret placeholder has to survive the encoding: it is filled in, and its
+        # value encoded, right before the request is sent.
+        for value in existing.values():
+            for placeholder in PLACEHOLDER_RE.finditer(str(value)):
+                query = query.replace(quote_plus(placeholder.group(0)), placeholder.group(0))
+        final_url = urlunparse(parsed._replace(query=query))
     if "headers" in modifications:
         headers.update(modifications["headers"])
     if "body" in modifications:

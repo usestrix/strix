@@ -625,9 +625,12 @@ def _wrap_write_stdin(tool: FunctionTool) -> FunctionTool:
                     return blocked
                 # Typed input (a password prompt) gets the raw value, no shell quoting.
                 fields = cast("dict[str, Any]", parsed)
+                refused = secret_refusal(fields["chars"])
+                if refused:
+                    return f"write_stdin: not sent. {refused}"
                 try:
                     raw_input = json.dumps(
-                        {**fields, "chars": get_vault().substitute(fields["chars"])}
+                        {**fields, "chars": get_vault().substitute_typed(fields["chars"])}
                     )
                 except UnknownPlaceholderError as exc:
                     return f"write_stdin: not sent. {exc}"

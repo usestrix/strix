@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from typing import TYPE_CHECKING
@@ -15,7 +16,7 @@ from strix.core.found_secrets import (
     redact_data_for_report,
     redact_for_report,
 )
-from strix.core.secrets_vault import SecretVault, get_vault
+from strix.core.secrets_vault import SecretVault, UnknownPlaceholderError, get_vault
 
 
 if TYPE_CHECKING:
@@ -32,6 +33,10 @@ _PEM = (
     "MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun\n"
     "-----END RSA PRIVATE KEY-----"
 )
+
+
+def _name(kind: str, value: str) -> str:
+    return f"found.{kind}.{hashlib.sha256(value.encode()).hexdigest()[:8]}"
 
 
 @pytest.fixture(autouse=True)
@@ -57,16 +62,17 @@ def test_a_found_secret_reaches_the_model_only_as_a_placeholder(
     shown = vault.mask(capture(f"config dump:\n{value}\nend"))
 
     assert value not in shown
-    assert f"{{{{secret:found.{kind}.1}}}}" in shown
+    name = _name(kind, value)
+    assert f"{{{{secret:{name}}}}}" in shown
     assert fingerprint(value) in shown
-    assert vault.resolve("secret", f"found.{kind}.1") == value
+    assert vault.resolve("secret", name) == value
 
 
 def test_aws_secret_key_is_captured_only_next_to_its_name(vault: SecretVault) -> None:
     shown = vault.mask(capture(f'aws_secret_access_key = "{_AWS_SECRET}"\nsha: {"a" * 40}'))
 
     assert _AWS_SECRET not in shown
-    assert "{{secret:found.aws_secret_key.1}}" in shown
+    assert _name("aws_secret_key", _AWS_SECRET) in shown
     assert "a" * 40 in shown
 
 
@@ -76,7 +82,7 @@ def test_json_escaped_private_key_is_captured(vault: SecretVault) -> None:
     shown = vault.mask(capture(service_account))
 
     assert "MIIEowIBAAKCAQEA" not in shown
-    assert "found.private_key.1" in shown
+    assert "{{secret:found.private_key." in shown
 
 
 def test_a_private_key_cut_off_by_output_bounding_is_redacted() -> None:
@@ -92,7 +98,7 @@ def test_the_same_secret_keeps_its_name_and_is_announced_once(vault: SecretVault
 
     assert "[strix: stored a found github_token" in first
     assert "[strix:" not in second
-    assert vault.names() == ["found.github_token.1"]
+    assert vault.names() == [_name("github_token", _GITHUB)]
 
 
 @pytest.mark.parametrize(
@@ -125,7 +131,7 @@ def test_placeholders_resolve_in_a_shell_command(vault: SecretVault) -> None:
     capture(f"token {_GITHUB}")
 
     command = vault.substitute_shell(
-        "curl -H 'Authorization: token {{secret:found.github_token.1}}' https://t"
+        f"curl -H 'Authorization: token {{{{secret:{_name('github_token', _GITHUB)}}}}}' https://t"
     )
 
     assert _GITHUB in command
@@ -133,7 +139,8 @@ def test_placeholders_resolve_in_a_shell_command(vault: SecretVault) -> None:
 
 def test_reports_show_the_partial_form_kind_and_fingerprint() -> None:
     capture(f"found {_AWS_ID}")
-    finding = f"Hardcoded key {_AWS_ID} in config.js, also as {{{{secret:found.aws_access_key.1}}}}"
+    placeholder = f"{{{{secret:{_name('aws_access_key', _AWS_ID)}}}}}"
+    finding = f"Hardcoded key {_AWS_ID} in config.js, also as {placeholder}"
 
     report = redact_for_report(finding)
 
@@ -224,14 +231,15 @@ def test_a_database_url_keeps_user_and_host_but_vaults_the_password(vault: Secre
     shown = vault.mask(capture("DATABASE_URL=postgres://shop:Pg-s3cret-42@db.internal:5432/shop"))
 
     assert "Pg-s3cret-42" not in shown
-    assert "postgres://shop:{{secret:found.db_password.1}}@db.internal:5432/shop" in shown
+    name = _name("db_password", "Pg-s3cret-42")
+    assert f"postgres://shop:{{{{secret:{name}}}}}@db.internal:5432/shop" in shown
 
 
 def test_a_signing_secret_in_config_is_vaulted(vault: SecretVault) -> None:
     shown = vault.mask(capture('module.exports = { jwtSecret: "s3cr3t-signing-key" }'))
 
     assert "s3cr3t-signing-key" not in shown
-    assert "found.signing_secret.1" in shown
+    assert _name("signing_secret", "s3cr3t-signing-key") in shown
 
 
 def test_reports_redact_quoted_credentials_but_not_payloads() -> None:
@@ -265,3 +273,77 @@ def test_a_redis_url_without_a_user_is_captured(vault: SecretVault) -> None:
     shown = vault.mask(capture("REDIS_URL=redis://:Rd7-kQ2m-x9Lp@cache:6379/0"))
 
     assert "Rd7-kQ2m-x9Lp" not in shown
+
+
+@pytest.mark.parametrize(
+    ("text", "secret", "kind"),
+    [
+        ("glpat-" + "aB3dE6gH9jK2mN5pQ8sT", "glpat-" + "aB3dE6gH9jK2mN5pQ8sT", "gitlab_token"),
+        ("glpat-" + "aB3dE6gH9jK2mN5pQ8sT.01.a1b2", "sT.01.a1b2", "gitlab_token"),
+        ("npm_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", "o5P6q7R8", "npm_token"),
+        ("SG." + "a1B2c3D4e5F6g7H8i9J0k1" + "." + "x" * 42 + "Z", "xxZ", "sendgrid_key"),
+        ("AIza" + "SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q", "O5p6Q", "google_api_key"),
+        (
+            "https://hooks.slack.com/services/" + "T00000000/B00000000/aB3dE6gH9jK2mN5pQ8sTuV1x",
+            "aB3dE6gH9jK2mN5pQ8sTuV1x",
+            "slack_webhook",
+        ),
+    ],
+)
+def test_more_token_formats_are_found(
+    vault: SecretVault, text: str, secret: str, kind: str
+) -> None:
+    shown = vault.mask(capture(f"token: {text} end"))
+
+    assert secret not in shown
+    assert f"found.{kind}." in shown
+
+
+def test_a_slack_webhook_keeps_its_host_for_the_scope_check(vault: SecretVault) -> None:
+    path = "T00000000/B00000000/" + "aB3dE6gH9jK2mN5pQ8sTuV1x"
+
+    shown = vault.mask(capture(f"https://hooks.slack.com/services/{path}"))
+
+    assert "https://hooks.slack.com/services/{{secret:found.slack_webhook." in shown
+
+
+def test_a_found_name_means_the_same_secret_in_a_resumed_scan(vault: SecretVault) -> None:
+    capture(f"first {_STRIPE}")
+    capture(f"second {_GITHUB}")
+    name = _name("github_token", _GITHUB)
+    vault.clear()
+
+    with pytest.raises(UnknownPlaceholderError, match="read the source again"):
+        vault.substitute(f"{{{{secret:{name}}}}}")
+    capture(f"only the second {_GITHUB}")
+    assert vault.resolve("secret", name) == _GITHUB
+
+
+def test_two_secrets_never_share_a_name(vault: SecretVault) -> None:
+    taken = _name("github_token", _GITHUB)
+    vault.register(taken, "another-secret-value")
+
+    capture(f"token {_GITHUB}")
+
+    assert vault.resolve("secret", taken) == "another-secret-value"
+    assert _GITHUB not in vault.mask(_GITHUB)
+
+
+def test_a_longer_text_is_not_a_google_key(vault: SecretVault) -> None:
+    text = "AIza" + "x" * 60
+    assert vault.mask(capture(text)) == text
+
+
+@pytest.mark.parametrize("word", ["production", "development", "localhost"])
+def test_config_words_are_not_vaulted(vault: SecretVault, word: str) -> None:
+    text = f'config = {{ jwtSecret: "{word}" }} in {word}'
+
+    assert vault.mask(capture(text)) == text
+
+
+def test_a_text_that_only_starts_like_an_image_is_scanned(vault: SecretVault) -> None:
+    svg = f"data:image/svg+xml;base64,AAAA {_GITHUB}"
+    mixed = f"data:image/png;base64,iVBORw0KGgo= then {_STRIPE}"
+
+    assert _GITHUB not in vault.mask(capture(svg))
+    assert _STRIPE not in vault.mask(capture(mixed))

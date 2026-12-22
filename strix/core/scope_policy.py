@@ -21,12 +21,17 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import os
 import re
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from strix.core.secrets_vault import PLACEHOLDER_RE
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 logger = logging.getLogger(__name__)
@@ -286,6 +291,32 @@ def connection_refusal(host: str, port: int | None) -> str | None:
     return None if policy is None else policy.host_refusal(host, port, passage_ok=False)
 
 
+# Default servers of interactsh-client. With hard scope they are the only hosts
+# outside the scope that the network lets through.
+PUBLIC_OAST_DOMAINS = ("oast.pro", "oast.live", "oast.site", "oast.online", "oast.fun", "oast.me")
+_OAST_HELPER_CALL = re.compile(r"\boast\.py\s+url\b")
+
+
+def oast_domains(environ: Mapping[str, str]) -> list[str]:
+    """Domains the OAST client talks to: the self-hosted server, or the public pool."""
+    server = environ.get("STRIX_OAST_SERVER", "").strip()
+    if not server:
+        return list(PUBLIC_OAST_DOMAINS)
+    host = server.split("://")[-1].split("/")[0].rsplit(":", 1)[0]
+    return [normalize_host(host)] if host else []
+
+
+def _names_oast_host(policy: ScopePolicy, text: str) -> bool:
+    """Whether ``text`` names a callback host outside the scope, with or without a scheme."""
+    if _OAST_HELPER_CALL.search(text):
+        return True
+    return any(
+        re.search(rf"(?<![A-Za-z0-9-]){re.escape(domain)}(?![A-Za-z0-9.-]*[A-Za-z0-9])", text, re.I)
+        for domain in oast_domains(os.environ)
+        if not policy.allows(domain)
+    )
+
+
 def secret_refusal(text: str) -> str | None:
     """Why stored secrets may not be filled into ``text`` (a command or request
     that names hosts), or None. Passage hosts may receive them: signing in to
@@ -293,6 +324,11 @@ def secret_refusal(text: str) -> str | None:
     policy = _POLICY
     if policy is None or not PLACEHOLDER_RE.search(text):
         return None
+    if _names_oast_host(policy, text):
+        return (
+            "secrets are not filled in: the command names an out-of-band callback host. To send "
+            "a callback payload to an in-scope host with this secret, use repeat_request."
+        )
     for match in _URL_HOST.finditer(text):
         reason = policy.refusal(match.group(0), passage_ok=True)
         if reason:

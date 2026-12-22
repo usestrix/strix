@@ -7,10 +7,12 @@ import hashlib
 import json
 import logging
 import shlex
-from html import escape
+import subprocess
+import time
+from html import escape, unescape
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 import pytest
 from agents import ModelSettings, ModelTracing
@@ -29,6 +31,7 @@ from strix.core.secrets_vault import (
 )
 from strix.report import sarif, writer
 from strix.telemetry import logging as strix_logging
+from strix.tools.proxy import caido_api
 
 
 if TYPE_CHECKING:
@@ -117,7 +120,7 @@ def test_short_value_is_usable_but_not_masked(caplog: pytest.LogCaptureFixture) 
 @pytest.mark.parametrize(
     ("command", "expected"),
     [
-        ("login -p {{secret:alice.password}}", "login -p 'S3cr3t pa$$ w'\"'\"'rd'"),
+        ("curl -u {{secret:alice.password}}", "curl -u 'S3cr3t pa$$ w'\"'\"'rd'"),
         ('curl -H "X-Key: {{secret:api.token}}" u', f'curl -H "X-Key: {_TOKEN}" u'),
         ("echo '{{secret:api.token}}'", f"echo '{_TOKEN}'"),
         ('curl -H "Authorization: "{{secret:api.token}}', f'curl -H "Authorization: "{_TOKEN}'),
@@ -130,7 +133,7 @@ def test_shell_substitution_keeps_the_value_one_literal_word(
 
 
 @pytest.mark.parametrize(
-    "command", ['echo "{{secret:alice.password}}"', "echo '{{secret:alice.password}}'"]
+    "command", ['curl -u "{{secret:alice.password}}"', "curl -u '{{secret:alice.password}}'"]
 )
 def test_shell_substitution_refuses_a_value_that_would_break_its_quotes(
     vault: SecretVault, command: str
@@ -267,30 +270,14 @@ async def test_tagged_command_runs_the_value_as_one_literal_argument(
     ctx = SimpleNamespace(context={"agent_id": "agent-1"})
 
     await wrapped.on_invoke_tool(
-        cast("Any", ctx), json.dumps({"cmd": "printf %s {{secret:evil.password}}"})
+        cast("Any", ctx), json.dumps({"cmd": "curl -u {{secret:evil.password}}"})
     )
 
     sent = json.loads(captured["raw_input"])["cmd"]
     assert sent.startswith("exec env")
     # Unwrap both shell layers exactly as bash would: the value stays one word.
     inner = shlex.split(sent)[-1]
-    assert shlex.split(inner) == ["printf", "%s", password]
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "echo \\{{secret:api.token}}",
-        "cat <<EOF\n{{secret:api.token}}\nEOF",
-        "echo $'{{secret:api.token}}'",
-        "echo `echo {{secret:api.token}}`",
-    ],
-)
-def test_shell_substitution_refuses_quoting_it_cannot_follow(
-    vault: SecretVault, command: str
-) -> None:
-    with pytest.raises(UnknownPlaceholderError, match="plain argument"):
-        vault.substitute_shell(command)
+    assert shlex.split(inner) == ["curl", "-u", password]
 
 
 def test_inline_images_are_not_scanned(vault: SecretVault) -> None:
@@ -394,3 +381,258 @@ def test_a_leak_left_in_the_history_is_counted_once() -> None:
 
     vault.mask_data([{"content": "again: correct-horse-battery"}], count_as="model_request")
     assert vault.hits["model_request"] == 2
+
+
+# -- forms a value comes back in ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        quote("p/w!'(a)*b c", safe="!'()*"),
+        quote("p/w!'(a)*b c", safe="").lower(),
+        json.dumps("p/w!'(a)*b c").replace("/", "\\/")[1:-1],
+        escape("p/w!'(a)*b c").replace("&#x27;", "&#39;"),
+    ],
+)
+def test_other_encoders_forms_are_masked(form: str) -> None:
+    vault = SecretVault()
+    vault.register("x.password", "p/w!'(a)*b c")
+
+    assert vault.mask(f"<{form}>") == "<[masked:x.password]>"
+
+
+def test_json_inside_json_and_unescaped_umlauts_are_masked() -> None:
+    vault = SecretVault()
+    vault.register("x.password", 'grün"es-Haus')
+    inner = json.dumps({"pw": 'grün"es-Haus'}, ensure_ascii=False)
+
+    assert "Haus" not in vault.mask(inner)
+    assert "Haus" not in vault.mask(json.dumps({"body": inner}, ensure_ascii=False))
+
+
+@pytest.mark.parametrize("prefix", ["", "a", "ab", "user:", "client-id:"])
+def test_a_secret_inside_a_longer_base64_text_is_masked(vault: SecretVault, prefix: str) -> None:
+    text = base64.b64encode(f"{prefix}{_TOKEN}:tail".encode()).decode()
+
+    masked = vault.mask(text)
+
+    assert "[masked:api.token]" in masked
+    kept = masked.split("[masked:api.token]")
+    # At most one character on either side may still depend on the token.
+    assert len(kept[0]) <= len(base64.b64encode(prefix.encode()).rstrip(b"=")) + 1
+    assert len(kept[1].rstrip("=")) <= len(base64.b64encode(b":tail").rstrip(b"=")) + 1
+
+
+@pytest.mark.parametrize(
+    ("stored", "inner"),
+    [
+        ("Bearer abc123def456ghi", "abc123def456ghi"),
+        ("Token abc123def456ghi", "abc123def456ghi"),
+        ("Basic " + base64.b64encode(b"bob:Pw-of-bob-77").decode(), "Pw-of-bob-77"),
+        ("theme=dark; sid=s9f8e7d6c5b4a3", "s9f8e7d6c5b4a3"),
+    ],
+)
+def test_the_secret_part_of_a_header_value_is_masked_alone(stored: str, inner: str) -> None:
+    vault = SecretVault()
+    vault.register("alice.header", stored)
+
+    assert vault.mask(f'{{"t":"{inner}"}}') == '{"t":"[masked:alice.header]"}'
+    assert vault.mask(f"h: {stored}") == "h: {{secret:alice.header}}"
+
+
+def test_plain_words_in_a_cookie_string_stay_readable() -> None:
+    vault = SecretVault()
+    vault.register("alice.cookie", "consent=accepted-all-cookies; lang=de; sid=s9f8e7d6c5b4a3")
+
+    assert vault.mask("accepted-all-cookies in de") == "accepted-all-cookies in de"
+
+
+def test_encoded_forms_of_an_inner_token_and_urlsafe_base64_are_masked() -> None:
+    vault = SecretVault()
+    vault.register("h", "Bearer abc+def/123456")
+    vault.register("s", "ab??>>??>>-secret~~")
+
+    assert vault.mask("t=abc%2Bdef%2F123456") == "t=[masked:h]"
+    assert "[masked:s]" in vault.mask(
+        base64.urlsafe_b64encode(b"ab??>>??>>-secret~~:tail").decode()
+    )
+
+
+def test_a_secret_stored_later_is_masked_in_a_text_already_seen() -> None:
+    vault = SecretVault()
+    vault.register("first", "first-secret-1")
+    text = "body with second-secret-2"
+    assert vault.mask(text) == text
+
+    vault.register("second", "second-secret-2")
+
+    assert vault.mask(text) == "body with {{secret:second}}"
+
+
+def test_masking_a_long_history_with_many_secrets_is_fast() -> None:
+    vault = SecretVault()
+    for n in range(200):
+        vault.register(f"s{n}", f"secret-value-{n:04d}-{hashlib.sha256(bytes([n])).hexdigest()}")
+    history = [{"content": f"{n} " + "GET /api/orders HTTP/1.1 200 OK " * 300} for n in range(100)]
+
+    started = time.monotonic()
+    vault.mask_data(history)
+    first = time.monotonic() - started
+    started = time.monotonic()
+    vault.mask_data(history)
+    again = time.monotonic() - started
+
+    assert first < 10
+    assert again < first
+
+
+# -- a value is encoded for its place in a request --------------------------------------
+
+_HARD = "a&b=c\"d'<e>%41+f g/ü"
+
+
+def _request(url: str = "https://t/", body: str = "", **headers: str) -> tuple[str, str]:
+    vault = SecretVault()
+    vault.register("pw", _HARD)
+    sent_url, _, sent_body = vault.substitute_request(
+        url, {name.replace("_", "-"): value for name, value in headers.items()}, body
+    )
+    return sent_url, sent_body
+
+
+def test_a_password_arrives_unchanged_in_a_form() -> None:
+    body = "user=alice&password={{secret:pw}}&next=/"
+    for headers in ({"Content_Type": "application/x-www-form-urlencoded"}, {}):
+        assert dict(parse_qsl(_request(body=body, **headers)[1])) == {
+            "user": "alice",
+            "password": _HARD,
+            "next": "/",
+        }
+
+
+@pytest.mark.parametrize("headers", [{"Content_Type": "application/json; charset=utf-8"}, {}])
+def test_a_password_arrives_unchanged_in_json(headers: dict[str, str]) -> None:
+    _, body = _request(body='{"u": "alice", "p": "{{secret:pw}}"}', **headers)
+    assert json.loads(body) == {"u": "alice", "p": _HARD}
+
+
+def test_a_password_arrives_unchanged_in_xml_and_raw_in_text() -> None:
+    _, xml = _request(body="<?xml version='1.0'?><p>{{secret:pw}}</p>")
+    assert unescape(xml) == f"<?xml version='1.0'?><p>{_HARD}</p>"
+    _, text = _request(body="p {{secret:pw}}", Content_Type="text/plain")
+    assert text == f"p {_HARD}"
+
+
+def test_a_password_arrives_unchanged_in_each_part_of_a_url() -> None:
+    url, _ = _request("https://bob:{{secret:pw}}@t.test:8443/a/{{secret:pw}}/b?x=1&p={{secret:pw}}")
+    parts = urlsplit(url)
+    assert (parts.hostname, parts.port) == ("t.test", 8443)
+    assert unquote(parts.password or "") == _HARD
+    assert dict(parse_qsl(parts.query)) == {"x": "1", "p": _HARD}
+
+
+def test_a_stored_url_and_host_are_used_as_they_are() -> None:
+    vault = SecretVault()
+    vault.register("reset.link", "https://t.test/reset?token=a1b2&u=5")
+    vault.register("internal.host", "admin.t.test")
+
+    assert vault.substitute_request("{{secret:reset.link}}", {}, "")[0] == (
+        "https://t.test/reset?token=a1b2&u=5"
+    )
+    assert vault.substitute_request("https://{{secret:internal.host}}/x", {}, "")[0] == (
+        "https://admin.t.test/x"
+    )
+
+
+def test_a_secret_with_line_breaks_cannot_add_a_header() -> None:
+    vault = SecretVault()
+    vault.register("key", "line1\r\nX-Admin: 1")
+
+    with pytest.raises(UnknownPlaceholderError, match="line breaks"):
+        vault.substitute_request("https://t/", {"X-Key": "{{secret:key}}"}, "")
+
+
+def test_a_placeholder_in_replay_params_survives_the_query_encoding(vault: SecretVault) -> None:
+    components = {"method": "GET", "headers": {}, "body": ""}
+    changed = caido_api.apply_modifications(
+        components, {"params": {"p": "{{secret:alice.password}}", "q": "a b"}}, "https://t/x?z=1"
+    )
+
+    url = vault.substitute_request(changed["url"], {}, "")[0]
+
+    assert dict(parse_qsl(urlsplit(url).query)) == {"z": "1", "p": _PASSWORD, "q": "a b"}
+
+
+# -- a second shell or an interpreter ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "bash -c 'mysql -p{{secret:evil}}'",
+        'bash -lc "login {{secret:evil}}"',
+        "sudo -u www sh -c 'login {{secret:evil}}'",
+        "docker exec box sh -c 'login {{secret:evil}}'",
+        "bash -c 'login '{{secret:evil}}",
+        "eval login {{secret:evil}}",
+        "ssh host login {{secret:evil}}",
+        "echo $(bash -c 'login {{secret:evil}}')",
+    ],
+)
+def test_a_value_an_inner_shell_would_run_is_refused(command: str) -> None:
+    vault = SecretVault()
+    vault.register("evil", "x;touch pwned")
+
+    with pytest.raises(UnknownPlaceholderError, match="as a variable"):
+        vault.substitute_shell(command)
+
+
+def test_harmless_values_and_the_suggested_form_work_with_an_inner_shell() -> None:
+    vault = SecretVault()
+    vault.register("plain", "abcDEF123")
+    vault.register("evil", "x;touch pwned $(id) 'q'")
+
+    assert vault.substitute_shell("bash -c 'login {{secret:plain}}'") == "bash -c 'login abcDEF123'"
+    command = vault.substitute_shell("V={{secret:evil}} bash -c 'printf %s \"$V\"'")
+    ran = subprocess.run(["bash", "-c", command], capture_output=True, text=True, check=True)  # noqa: S603, S607
+    assert ran.stdout == "x;touch pwned $(id) 'q'"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "./curl {{secret:evil}}",
+        "echo $(./curl {{secret:evil}})",
+        'echo "$(./curl {{secret:evil}})"',
+        "(./curl {{secret:evil}})",
+        "true # it's a note\n./curl {{secret:evil}}",
+        "true && V=1 ./curl \\\n {{secret:evil}}",
+        'V={{secret:evil}}; cat <<< "$V"',
+    ],
+)
+def test_what_the_program_really_receives(command: str, tmp_path: Path) -> None:
+    vault = SecretVault()
+    vault.register("evil", "a;touch${IFS}pwned'\"$(touch pwned)`touch pwned`")
+    stand_in = tmp_path / "curl"
+    stand_in.write_text('#!/bin/sh\nprintf %s "$1"\n', encoding="utf-8")
+    stand_in.chmod(0o755)
+
+    ran = subprocess.run(  # noqa: S603
+        ["bash", "-c", vault.substitute_shell(command)],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=tmp_path,
+    )
+
+    assert ran.stdout.strip() == vault.resolve("secret", "evil")
+    assert list(tmp_path.iterdir()) == [stand_in]
+
+
+def test_a_placeholder_in_a_comment_stays() -> None:
+    vault = SecretVault()
+    vault.register("evil", "x\ntouch pwned")
+    command = "true # uses {{secret:evil}}"
+
+    assert vault.substitute_shell(command) == command

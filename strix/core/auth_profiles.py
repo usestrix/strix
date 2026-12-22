@@ -5,9 +5,10 @@ its role, how to log in, and the secrets needed to do so. Profiles are loaded
 from YAML or JSON files passed with ``--auth-profile``.
 
 Secrets stay out of the prompt, the scan config, and ``run.json``. Agents see a
-summary (name, role, username, which kinds of credential exist), and the full
-profiles, secrets included, are placed in the sandbox at
-``AUTH_PROFILES_SANDBOX_PATH`` where tools and scripts can read them.
+summary (name, role, username, which kinds of credential exist) and use
+placeholders; the values stay in the host-side vault (strix.core.secrets_vault).
+Only the session-check settings are placed in the sandbox, at
+``AUTH_PROFILES_SANDBOX_PATH``.
 """
 
 from __future__ import annotations
@@ -447,6 +448,10 @@ def render_auth_profiles_section(summaries: list[Any] | None) -> list[str]:
         "read. In a command, put a "
         "placeholder outside quotes, or join it to a quoted part: "
         '`--header "Authorization: "{{secret:<profile>.header.Authorization}}`. '
+        "The request tools encode the value for the query, form or JSON it stands in; with "
+        "curl use `--data-urlencode password={{secret:<profile>.password}}`. For scripts and "
+        "other programs set a variable first: "
+        "`V={{secret:<profile>.password}} python3 login.py`, then read it there. "
         "Files written with the file tools are not filled in: pass secrets on the "
         "command line instead, and do not write them into files or notes. "
         "Placeholders:"
