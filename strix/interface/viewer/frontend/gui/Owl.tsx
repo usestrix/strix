@@ -7,7 +7,7 @@ const REACH = 3.2;
 /** Two eyes that follow the pointer, blink, open wide for an approval and fall shut at the end. */
 export function Owl({ mood }: { mood: Mood }) {
   const svg = useRef<SVGSVGElement>(null);
-  const [winking, setWinking] = useState(false);
+  const [winking, setWinking] = useState<Record<string, boolean>>({});
   const id = useId();
 
   useEffect(() => {
@@ -35,7 +35,15 @@ export function Owl({ mood }: { mood: Mood }) {
   }, [mood]);
 
   const eye = (cx: number, side: string) => (
-    <g className={`owl-eye ${side}`}>
+    <g
+      className={`owl-eye ${side} ${winking[side] ? "owl-winking" : ""}`}
+      onClick={() => {
+        // Without the animation nothing would end the wink.
+        if (mood === "asleep" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        setWinking((eyes) => ({ ...eyes, [side]: true }));
+      }}
+      onAnimationEnd={(event) => event.animationName === "owl-wink" && setWinking((eyes) => ({ ...eyes, [side]: false }))}
+    >
       <linearGradient id={id + side + "lid"} x1="0" y1="0" x2="0" y2="1">
         <stop offset="0.4" stopColor="#4a3414" />
         <stop offset="1" stopColor="#b9821f" />
@@ -65,13 +73,11 @@ export function Owl({ mood }: { mood: Mood }) {
   return (
     <svg
       ref={svg}
-      className={`owl owl-${mood} ${winking ? "owl-wink" : ""}`}
+      className={`owl owl-${mood}`}
       viewBox="-2 0 58 30"
       width="76"
       height="39"
       aria-hidden="true"
-      onClick={() => setWinking(true)}
-      onAnimationEnd={(event) => event.animationName === "owl-wink" && setWinking(false)}
     >
       {eye(13, "owl-left")}
       {eye(41, "owl-right")}

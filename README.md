@@ -70,6 +70,8 @@ pipx install --editable .        # installs the `amberowl` command from this che
 amberowl --version               # prints "strix <upstream version> (amberowl <version>)"
 ```
 
+pipx and pip install only the Python packages. Docker, a graphical browser (to open links), xdg-utils on Linux and git come from the system; `amberowl doctor` checks them and the sandbox image, and prints how to fix what is missing. If the web GUI finds no browser on Linux, it offers to install one.
+
 `strix` is installed as a second name for the same command, so everything in the documentation works with either one. Already have upstream Strix installed? Install amberowl beside it with a suffix, which gives you `amberowl-dev` and `strix-dev`:
 
 ```bash

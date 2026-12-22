@@ -65,6 +65,7 @@ Additional commands:
   strix cloud ...          Use the managed Strix platform
   strix auth ...           Manage model-subscription sign-in
   strix gui [-t TARGET]    Set up, run and follow a scan in a local web GUI (preview)
+  strix doctor             Check Docker, browser and what else a scan needs
   strix view [RUN]         View a completed or running scan
   strix report [RUN]       Export a run's report as HTML or PDF
   strix completions SHELL  Generate zsh, bash, or fish tab completion
@@ -414,6 +415,12 @@ def _reserve_gui_port(args: argparse.Namespace, port: int) -> socket.socket:
         sys.exit(1)
 
 
+def _can_open_browser(listener: socket.socket) -> bool:
+    from strix.interface.doctor import prepare_browser
+
+    return prepare_browser(listener.getsockname()[1], may_ask=terminal_attached())
+
+
 def _pick_run_to_resume(args: argparse.Namespace) -> None:
     """A bare --resume: let the user pick a run, then load it like --resume <name>."""
     from strix.interface.resume_picker import PickerUnavailableError, pick_run
@@ -495,6 +502,12 @@ def main() -> None:
 
         sys.exit(run_report(sys.argv[2:]))
 
+    # `strix doctor` checks this computer and exits.
+    if len(sys.argv) > 1 and sys.argv[1] == "doctor":
+        from strix.interface.doctor import run_doctor
+
+        sys.exit(run_doctor(sys.argv[2:]))
+
     # `strix auth …` manages model-subscription sign-in and exits; it needs no
     # target, Docker, or scan setup.
     if len(sys.argv) > 1 and sys.argv[1] == "auth":
@@ -534,10 +547,12 @@ def main() -> None:
 
     args = parse_arguments() if gui is None else parse_arguments(gui.scan_argv)
     gui_listener = None
+    open_browser = False
     if gui is None:
         _fall_back_to_headless(args)
     else:
         gui_listener = _reserve_gui_port(args, gui.port)
+        open_browser = gui.open_browser and _can_open_browser(gui_listener)
     if note := instruction_size_note(getattr(args, "instruction", None)):
         Console(stderr=True, soft_wrap=True).print(
             f"strix: note: {note}", markup=False, highlight=False
@@ -577,7 +592,7 @@ def main() -> None:
         elif gui is not None and gui_listener is not None:
             from strix.interface.web.runtime import run_web_gui
 
-            asyncio.run(run_web_gui(args, gui_listener, open_browser=gui.open_browser))
+            asyncio.run(run_web_gui(args, gui_listener, open_browser=open_browser))
         else:
             asyncio.run(run_tui(args))
     except InteractiveSetupUnavailableError as exc:

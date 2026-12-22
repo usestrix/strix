@@ -54,9 +54,9 @@ button.link { padding: 0; border: 0; font-weight: 600; text-decoration: underlin
 .top dt { font-size: 12px; color: var(--faint); }
 .top dd { margin: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.owl { flex: none; cursor: pointer; overflow: visible; }
+.owl { flex: none; overflow: visible; }
 .owl-iris { fill: var(--amber); }
-.owl-eye { transform-box: fill-box; transform-origin: center; transition: transform 250ms ease-out; }
+.owl-eye { cursor: pointer; transform-box: fill-box; transform-origin: center; transition: transform 250ms ease-out; }
 .owl-upper-lid, .owl-lower-lid { transition: transform 250ms ease-out; }
 .owl-upper-lid { transform: translateY(-17px); }
 .owl-lower-lid { fill: #6b4a18; transform: translateY(8px); }
@@ -79,7 +79,7 @@ button.link { padding: 0; border: 0; font-weight: 600; text-decoration: underlin
   .owl-asleep .owl-right .owl-upper-lid { animation-duration: 2.8s; }
   .owl-asleep { animation: owl-breathe 4.8s 2.8s ease-in-out infinite; }
   .owl-alert { animation: owl-glow 1.6s ease-in-out infinite; }
-  .owl-wink:not(.owl-asleep) .owl-right .owl-upper-lid { animation: owl-wink 380ms; }
+  .owl:not(.owl-asleep) .owl-winking .owl-upper-lid { animation: owl-wink 380ms; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

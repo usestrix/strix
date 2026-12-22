@@ -68,6 +68,7 @@ def _launch(
     monkeypatch.setattr(cli_main, "validate_environment", lambda **_kwargs: None)
     monkeypatch.setattr(cli_main, "wait_for_import_warmup", lambda: None)
     monkeypatch.setattr(cli_main, "_bootstrap_scan", lambda _args: calls.append("bootstrap"))
+    monkeypatch.setattr("strix.interface.doctor.prepare_browser", lambda _port, *, may_ask: may_ask)
     monkeypatch.setattr(cli_main, "_pick_run_to_resume", lambda _args: calls.append("pick"))
     monkeypatch.setattr(cli_main, "run_tui", run_tui)
     monkeypatch.setattr(cli_main, "notify_update", lambda _console: None)
@@ -325,6 +326,15 @@ def _stub_gui(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
 
     monkeypatch.setattr("strix.interface.web.runtime.run_web_gui", run_web_gui)
     return opened
+
+
+@pytest.mark.parametrize("has_browser", [True, False])
+def test_gui_opens_the_page_only_if_there_is_a_browser(
+    monkeypatch: pytest.MonkeyPatch, has_browser: bool
+) -> None:
+    opened = _stub_gui(monkeypatch)
+    _launch(monkeypatch, needs_setup=True, argv=("gui",), terminal=has_browser)
+    assert opened == [has_browser]
 
 
 def test_gui_prepares_the_run_and_needs_no_terminal(monkeypatch: pytest.MonkeyPatch) -> None:

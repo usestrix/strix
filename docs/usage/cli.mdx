@@ -235,7 +235,7 @@ strix (--target <target> | --target-list <path>) [options]
 strix gui [-t <target>] [--port PORT] [--no-open] [options]
 ```
 
-Runs a scan and shows it in a local web page: scan state, target, model, cost, agents, findings, approvals, your own notes, report download, stop and quit. Every option above works here except `--non-interactive`. With a target or `--resume`, the scan starts at once. Without one, the page opens a start page first.
+Runs a scan and shows it in a local web page: scan state, target, model, cost, agents, findings, approvals, your own notes, report download, stop and quit. Every option above works here except `--non-interactive`. With a target or `--resume`, the scan starts at once. Without one, the page opens a start page first. The page needs a graphical web browser. If this computer has none, the command offers to install one (Linux with apt, dnf, pacman or zypper) and shows the exact command first. In a shell without a display, such as SSH, it prints the `ssh -L` command that brings the page to the browser of your own computer. Until a browser is there it works as with `--no-open`: the page is not opened, and an AWS sign-in shows a code to enter instead.
 
 ### Start page
 
@@ -352,6 +352,14 @@ Each row shows the evidence. A count per result is shown above the list, and cli
 Findings of this scan that no earlier finding is linked to are listed separately under "Also reported in this scan". A re-test does not search for new problems, so this is no full list of what is new.
 
 The view itself uses no tokens. The re-test does, because agents try each attack again. The verdicts are also written to `retest.json` in the run folder and to the report.
+
+## Doctor
+
+```bash
+strix doctor
+```
+
+Checks what a scan needs from this computer: Docker running, the sandbox image, a folder to write runs to, a graphical web browser (for links) and git. It prints how to fix what is missing. It exits `1` only when a scan cannot run (Docker or the run folder is missing); the other lines are notes.
 
 ## Examples
 

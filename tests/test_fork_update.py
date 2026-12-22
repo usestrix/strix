@@ -787,6 +787,7 @@ def test_update_flag_exit_code(monkeypatch: pytest.MonkeyPatch, result: bool, co
 def test_only_allowed_imports_from_the_upstream_update_module() -> None:
     allowed: dict[str, set[str] | None] = {
         "strix/interface/main.py": {"is_binary_install", "restart_after_update"},
+        "strix/interface/doctor.py": {"restart_env"},
         "strix/interface/fork_update.py": None,  # may import helpers
     }
     module = "strix.interface.update_check"
