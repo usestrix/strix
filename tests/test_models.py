@@ -37,6 +37,7 @@ from strix.config.models import (
     uses_chat_completions_tool_schema,
 )
 from strix.config.settings import Settings
+from strix.core.inputs import make_model_settings
 from strix.llm.request_log import RequestLoggingModel
 
 
@@ -456,3 +457,52 @@ async def test_azure_header_hook_is_installed_once_and_only_changes_azure_ai_cha
     assert await hook.async_pre_call_deployment_hook(kwargs, CallTypes.aembedding) is None
     kwargs["model"] = "azure/first"
     assert await hook.async_pre_call_deployment_hook(kwargs, CallTypes.acompletion) is None
+
+
+@pytest.mark.parametrize("model_name", ["ollama/llama4", "ollama_chat/llama4"])
+async def test_uncatalogued_ollama_models_omit_think_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+    model_name: str,
+) -> None:
+    """LiteLLM translates reasoning_effort into ``think: true`` for Ollama chat
+    requests, which Ollama rejects with HTTP 400 on non-thinking models like Llama 4."""
+    sent: list[httpx.Request] = []
+
+    async def capture(
+        _client: httpx.AsyncClient, request: httpx.Request, **_: Any
+    ) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "model": "llama4",
+                "message": {"role": "assistant", "content": "ok"},
+                "done": True,
+                "prompt_eval_count": 1,
+                "eval_count": 1,
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", capture)
+    monkeypatch.setattr(litellm, "drop_params", True)
+    monkeypatch.setenv("STRIX_LLM", model_name)
+
+    model = StrixProvider(base_url="http://localhost:11434").get_model(model_name)
+    settings = make_model_settings("high", model_name=model_name)
+    await model.get_response(
+        system_instructions=None,
+        input="hi",
+        model_settings=settings,
+        tools=[],
+        output_schema=None,
+        handoffs=[],
+        tracing=ModelTracing.DISABLED,
+        previous_response_id=None,
+        conversation_id=None,
+        prompt=None,
+    )
+
+    assert len(sent) == 1
+    body = json.loads(sent[0].content)
+    assert "think" not in body
