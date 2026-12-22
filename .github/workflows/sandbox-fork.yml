@@ -16,6 +16,10 @@ on:
       - containers/scope-warden.sh
       - containers/strix-scope-gate.sh
       - .github/workflows/sandbox-fork.yml
+      # Copied into the image. A change reaches sandbox scripts only with a new IMAGE_TAG.
+      - strix/core/scope_policy.py
+      - strix/core/secrets_vault.py
+      - strix/tools/proxy/caido_api.py
   push:
     branches:
       - main
@@ -36,7 +40,7 @@ concurrency:
 
 env:
   # RuntimeSettings.image pins this tag's digest once it is published.
-  IMAGE_TAG: 1.4.2-fork.2
+  IMAGE_TAG: 1.4.2-fork.3
 
 jobs:
   # Pull requests: build and run fork-check.sh with a read-only token.

@@ -107,6 +107,11 @@ COPY --chmod=0755 containers/scope-warden.sh /usr/local/bin/strix-scope-warden
 COPY --chmod=0755 containers/strix-scope-gate.sh /usr/local/bin/strix-scope-gate
 USER pentester
 
+# Proxy helpers that sandbox scripts import. The base image ships upstream's copy;
+# this one needs the two strix.core modules next to it (standard library only).
+COPY --chown=pentester:pentester strix/tools/proxy/caido_api.py /opt/strix-python/caido_api.py
+COPY --chown=pentester:pentester strix/core/scope_policy.py strix/core/secrets_vault.py /opt/strix-python/strix/core/
+
 COPY --chown=pentester:pentester containers/fork-check.sh /home/pentester/tools/fork-check.sh
 RUN bash -lc /home/pentester/tools/fork-check.sh
 ENTRYPOINT ["strix-scope-gate"]

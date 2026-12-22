@@ -69,6 +69,12 @@ done
     missing=1
 }
 
+# Sandbox scripts import the fork's proxy helpers.
+python3 -c 'import caido_api; caido_api._uninterrupted' || {
+    echo "caido_api is missing, does not import, or is not the fork's copy" >&2
+    missing=1
+}
+
 for banned in /usr/share/seclists/Web-Shells /usr/share/seclists/Payloads/Zip-Bombs; do
     if [ -e "$banned" ]; then echo "$banned must not ship" >&2; missing=1; fi
 done

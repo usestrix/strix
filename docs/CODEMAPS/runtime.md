@@ -46,7 +46,7 @@ Warden container: containers/scope-warden.sh (nftables + dnsmasq)
 | File | Purpose |
 |------|---------|
 | `Dockerfile` | Upstream-style sandbox image (multi-stage; Go tools built in a builder stage) |
-| `Dockerfile.fork` | Fork sandbox: adds nftables, dnsmasq-base, wordlists, cracking tools; copies the scripts below |
+| `Dockerfile.fork` | Fork sandbox: adds nftables, dnsmasq-base, wordlists, cracking tools; copies the scripts below and the `caido_api` module that sandbox scripts import |
 | `scope-warden.sh` | Warden: reads `STRIX_NFT_RULES` and `STRIX_DNSMASQ_CONF` (base64) and applies them |
 | `strix-scope-gate.sh` | Entrypoint wrapper: under `STRIX_HARD_SCOPE=1` waits for `/run/strix-scope/ready` (written once the warden is up), then execs `docker-entrypoint.sh` |
 | `docker-entrypoint.sh` | Remaps the `pentester` UID/GID to `STRIX_HOST_UID`/`STRIX_HOST_GID`, then runs the command in `/workspace` |
