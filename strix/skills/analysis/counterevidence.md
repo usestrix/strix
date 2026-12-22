@@ -102,6 +102,16 @@ What ships and what is reachable is what matters.
 reduces severity — it does not make the finding unreal. Downgrade it;
 do not delete it.
 
+**A single serving URL for an upload.** Returning PHP/source through
+WebDAV, an API download, or an authenticated Files endpoint does **not**
+prove the same object cannot execute elsewhere. A `404` on
+`/files/shell.php` or `/uploads/shell.php` does not prove a
+`/files/data/.../shell.php` or nginx `alias` route is safe. Closure requires
+testing the upload **serving matrix** (upload download, app-relative paths,
+and discovered storage/data prefixes) or recording which alias paths remain
+untested as `open_proof_gap`. Never pass "upload safe / PHP not executed" to
+another agent unless the evidence lists every URL class you exercised.
+
 {% if coverage_tools %}
 ## Recording Closure
 

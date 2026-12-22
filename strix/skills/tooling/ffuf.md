@@ -33,6 +33,9 @@ Agent-safe baseline for automation:
 `ffuf -w wordlist.txt -u https://target.tld/FUZZ -mc 200,204,301,302,307,401,403,405 -ac -t 20 -rate 50 -timeout 10 -noninteractive -of json -o ffuf.json`
 
 Common patterns:
+- App-prefix discovery after finding `/files/`, `/uploads/`, or similar (upload
+  serving aliases often live here, e.g. `data`, `remote.php`, `status.php`):
+  `ffuf -w prefixes.txt -u https://target.tld/files/FUZZ -mc 200,204,301,302,307,401,403,405 -ac -t 30 -noninteractive -of json -o ffuf-files.json`
 - Basic path fuzzing:
   `ffuf -w /path/wordlist.txt -u https://target.tld/FUZZ -mc 200,204,301,302,307,401,403 -ac -t 40 -rate 200 -noninteractive`
 - Vhost fuzzing:
