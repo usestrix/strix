@@ -9,6 +9,7 @@ import { ScanNotes } from "./Notes";
 import { Owl, type Mood } from "./Owl";
 import { Report } from "./Report";
 import { SCAN } from "./reviews";
+import { Retest, RETEST } from "./Retest";
 import { Setup } from "./Setup";
 import { quit, useStore, type Agent, type Connection, type Finding } from "./store";
 
@@ -142,6 +143,8 @@ export default function App() {
           </Guard>
         ) : findingId === SCAN ? (
           <ScanNotes onBack={back} onSend={compose} />
+        ) : findingId === RETEST ? (
+          <Retest onBack={back} onAsk={compose} onFinding={setFindingId} />
         ) : findingId === LEADS ? (
           <Leads onBack={back} onAsk={compose} />
         ) : findingId === REPORT ? (

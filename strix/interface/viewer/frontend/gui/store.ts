@@ -112,6 +112,21 @@ export interface AnomalyLead extends LeadBase {
 
 export type Lead = AccessLead | AnomalyLead;
 
+/** What a re-test found out about one finding of the earlier run. */
+export interface RetestRow {
+  id: string;
+  title: string;
+  severity: string;
+  method: string;
+  endpoint: string;
+  target: string;
+  status: "fixed" | "still_vulnerable" | "not_reproducible" | "inconclusive" | "not_retested";
+  evidence: string;
+  /** The finding of this run that confirms it. */
+  new_report_id: string;
+  recorded_at: string;
+}
+
 export interface ReportRequest {
   format: "html" | "pdf" | "docx";
   include_notes: boolean;
@@ -227,6 +242,8 @@ export const store = {
   findings: new Map<string, Finding>(),
   reviews: new Map<string, Review>(),
   leads: new Map<string, Lead>(),
+  /** Empty unless this scan re-tests an earlier one. */
+  retest: new Map<string, RetestRow>(),
   /** Approvals this tab has answered and the server has not confirmed yet. */
   answered: new Set<string>(),
   decideFrom: 0,
@@ -330,10 +347,11 @@ function applyItems(name: string, payload: { cursor: number; items?: { id: strin
     if (name === "agents") store.agents.set(item.id, item as Agent);
     else if (name === "reviews") store.reviews.set(item.id, item as Review);
     else if (name === "leads") store.leads.set(item.id, item as Lead);
+    else if (name === "retest") store.retest.set(item.id, item as RetestRow);
     else store.findings.set(item.id, toFinding(item));
   };
   const target: Map<string, unknown> =
-    name === "agents" ? store.agents : name === "reviews" ? store.reviews : name === "leads" ? store.leads : store.findings;
+    name === "agents" ? store.agents : name === "reviews" ? store.reviews : name === "leads" ? store.leads : name === "retest" ? store.retest : store.findings;
   if (payload.items) {
     if (payload.cursor === 0) target.clear();
     payload.items.forEach(put);

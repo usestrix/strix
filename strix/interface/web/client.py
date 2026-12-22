@@ -22,8 +22,10 @@ from strix.interface.tui.backend.server import (
 )
 from strix.interface.web.findings import with_details
 from strix.interface.web.leads import leads
+from strix.interface.web.retest import retest_rows, retest_source
 from strix.interface.web.setup import SETUP_COMMANDS
 from strix.tools.lead_changes import leads_version
+from strix.tools.retest.tools import get_retest_results
 
 
 if TYPE_CHECKING:
@@ -35,6 +37,7 @@ if TYPE_CHECKING:
     from strix.interface.web.export import ReportExport
     from strix.interface.web.review import Review
     from strix.interface.web.setup import ScanSetup
+    from strix.report.state import ReportState
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +77,10 @@ class TabController:
     def set_change_callback(self, _callback: Callable[[], None]) -> None:
         return
 
+    @property
+    def report_state(self) -> ReportState | None:
+        return self._controller.report_state
+
     def snapshot(self) -> dict[str, Any]:
         state = self._controller.snapshot()
         if self._setup is not None and self._controller.setup_mode:
@@ -87,6 +94,8 @@ class TabController:
             return self._review.items()
         if name == "leads":
             return leads()
+        if name == "retest":
+            return retest_rows(self._controller.report_state)
         items = self._controller.collection(name)
         return [with_details(item) for item in items] if name == "vulnerabilities" else items
 
@@ -143,7 +152,8 @@ class WebClient(TuiBackendServer):
         self._review = review
         # Compared by number, because comparing all items on every update would be slow.
         self._sent_versions = {"reviews": -1, "leads": -1}
-        for name in self._sent_versions:
+        self._sent_retest: object = None
+        for name in (*self._sent_versions, "retest"):
             self._collections[name] = _CollectionState()
         self._exports: set[asyncio.Task[None]] = set()
         self._event_cursor: int | None = None
@@ -215,6 +225,14 @@ class WebClient(TuiBackendServer):
                     await asyncio.to_thread(leads)
                 await self._send_collection_if_changed(name)
                 self._sent_versions[name] = version
+        await self._send_retest()
+
+    async def _send_retest(self) -> None:
+        # At most 200 small results, so comparing them beats a counter in the tool.
+        current = (retest_source(self._tab.report_state), get_retest_results())
+        if current != self._sent_retest:
+            await self._send_collection_if_changed("retest")
+            self._sent_retest = current
 
     async def _resync_collection(self, name: str) -> None:
         if name != "events":

@@ -164,7 +164,20 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
 .pill { display: inline-block; padding: 1px 10px; border: 1px solid var(--tone, var(--line)); border-radius: 99px; font-size: 13px; color: var(--tone, var(--muted)); }
 .pill.bad { --tone: var(--red); }
 .pill.warn { --tone: var(--amber); }
+.pill.info-tone { --tone: var(--blue); }
 .pill.ok { --tone: var(--green); }
+.outcome { display: grid; gap: 12px; }
+.outcome .severity-bar { margin: 0; }
+.severity-bar .is-still_vulnerable { color: var(--red); }
+.severity-bar .is-not_reproducible { color: var(--blue); }
+.severity-bar .is-inconclusive { color: var(--amber); }
+.severity-bar .is-fixed { color: var(--green); }
+.severity-bar .is-not_retested { color: var(--line); }
+.retest { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.retest li { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.retest :is(h3, p) { margin: 0; overflow-wrap: anywhere; }
+.retest h3 { font-size: 15px; font-weight: 600; }
+.retest .evidence { white-space: pre-wrap; }
 .doubt { display: block; margin: 0; font-size: 13px; color: var(--amber); }
 .lead-group { display: grid; gap: 10px; }
 .lead-group h3 { margin: 0; font-size: 16px; font-weight: 600; }

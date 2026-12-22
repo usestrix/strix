@@ -1,11 +1,12 @@
 import { memo, useState } from "react";
-import { ArrowLeft, Download, MessageCircleQuestion, NotebookPen, Telescope } from "lucide-react";
+import { ArrowLeft, Download, MessageCircleQuestion, NotebookPen, Repeat2, Telescope } from "lucide-react";
 import { CodeDiffBlock } from "@/components/vulnerability/CodeDiffBlock";
 import { ContentSection } from "@/components/vulnerability/ContentSection";
 import { PocBlock } from "@/components/vulnerability/PocBlock";
 import type { VulnerabilitySeverity } from "@/types/issues";
 import { isOpen, LEADS } from "./Leads";
 import { ReviewBox, STATUSES } from "./Notes";
+import { earlierOf, RETEST } from "./Retest";
 import { reviewOf, SCAN } from "./reviews";
 import { useStore, type Finding } from "./store";
 
@@ -23,7 +24,8 @@ export function Findings({ selected, onSelect }: { selected: string | null; onSe
   const [search, setSearch] = useState("");
   const [severity, setSeverity] = useState<VulnerabilitySeverity | null>(null);
   const [status, setStatus] = useState("all");
-  const { findings, leads } = useStore();
+  const { findings, leads, retest } = useStore();
+  const retested = [...retest.values()].filter(({ status }) => status !== "not_retested").length;
   const openLeads = [...leads.values()].filter(isOpen).length;
   const all = [...findings.values()]
     .map((finding) => ({ finding, review: reviewOf(finding.id) }))
@@ -41,6 +43,9 @@ export function Findings({ selected, onSelect }: { selected: string | null; onSe
       <header>
         <h2>Findings</h2>
         <span className="count" role="status">{shown.length < all.length ? `${shown.length} of ${all.length}` : all.length}</span>
+        {retest.size > 0 && (
+          <button type="button" className="chip" aria-pressed={selected === RETEST} onClick={() => onSelect(RETEST)}><Repeat2 aria-hidden="true" /> Re-test {retested}/{retest.size}</button>
+        )}
         <button type="button" className="chip" aria-pressed={selected === LEADS} onClick={() => onSelect(LEADS)}><Telescope aria-hidden="true" /> Leads{openLeads > 0 && <b className="badge">{openLeads}<span className="sr-only"> to be checked</span></b>}</button>
         <button type="button" className="chip" aria-pressed={selected === SCAN} onClick={() => onSelect(SCAN)}><NotebookPen aria-hidden="true" /> Notes</button>
         <button type="button" className="chip" aria-pressed={selected === REPORT} onClick={() => onSelect(REPORT)}><Download aria-hidden="true" /> Report</button>
@@ -82,8 +87,9 @@ export function Findings({ selected, onSelect }: { selected: string | null; onSe
                 {finding.cvss != null && ` ${finding.cvss}`}
                 {finding.endpoint && ` · ${finding.method ? `${finding.method} ` : ""}${finding.endpoint}`}
               </span>
-              {(review.status || review.note.trim()) && (
+              {(review.status || review.note.trim() || earlierOf(finding.id).length > 0) && (
                 <span className="finding-marks">
+                  {earlierOf(finding.id).length > 0 && <span><Repeat2 aria-hidden="true" /> Still there</span>}
                   {review.status && <span className={`mark is-${review.status}`}>{STATUSES.find(([value]) => value === review.status)?.[1]}</span>}
                   {review.note.trim() && <span><NotebookPen aria-hidden="true" /> Note</span>}
                 </span>
@@ -155,6 +161,7 @@ export function FindingDetail({ finding, onBack, onAsk }: {
   onBack: () => void;
   onAsk: (finding: Finding, note?: string) => void;
 }) {
+  const earlier = earlierOf(finding.id);
   return (
     <section className="panel detail" aria-label="Finding">
       <header>
@@ -166,6 +173,9 @@ export function FindingDetail({ finding, onBack, onAsk }: {
         <p className={`finding-meta ${finding.severity}`}>
           <b>{finding.severity}</b>{finding.cvss != null && ` ${finding.cvss}`} · {finding.id}
         </p>
+        {earlier.map(({ id, title, severity }) => (
+          <p key={id} className="doubt">Still there since the earlier scan: {title} ({id}{severity.toLowerCase() !== finding.severity && `, then ${severity.toLowerCase()}`})</p>
+        ))}
         <ReviewBox id={finding.id} onSend={(note) => onAsk(finding, note)} />
         <FindingBody finding={finding} />
       </div>

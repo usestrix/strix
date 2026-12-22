@@ -314,6 +314,30 @@ The number on the Leads button counts the leads that still need a look. Tests th
 
 Values of query parameters with names that look like credentials are hidden. Responses are not stored, so the view cannot show two answers side by side.
 
+### Re-test
+
+A re-test checks the findings of an earlier run after a fix. Choose it on the command line, not on the start page:
+
+```bash
+strix gui --retest strix_runs/<run-name>
+```
+
+Without `-t`, the earlier run's targets are used. The Re-test button in the Findings column shows how many earlier findings have a result. The view lists every finding of the earlier scan with its result:
+
+- **Still there**: an agent repeated the attack and it still works.
+- **Unclear**: the re-test came to no result.
+- **Not testable as before**: the finding could not be tested as it was reported. This does not mean it is fixed.
+- **No result yet**: the finding has not been re-tested.
+- **Fixed**: an agent tried the reported attack and variants of it, and they failed.
+
+These are the agents' verdicts. Check the evidence before you close a finding.
+
+Each row shows the evidence. A count per result is shown above the list, and clicking one filters the list. If the severity has changed, the earlier and the current severity are both shown. For a finding that is still there, a link opens the finding of this scan that confirms it. That finding is marked Still there in the Findings list. If this scan has not reported it again yet, the row says so.
+
+Findings of this scan that no earlier finding is linked to are listed separately under "Also reported in this scan". A re-test does not search for new problems, so this is no full list of what is new.
+
+The view itself uses no tokens. The re-test does, because agents try each attack again. The verdicts are also written to `retest.json` in the run folder and to the report.
+
 ## Examples
 
 ```bash

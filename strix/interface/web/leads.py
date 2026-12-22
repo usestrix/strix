@@ -124,7 +124,7 @@ def _lead(
             },
             **build(entry, rows),
         }
-        return {**_without_secrets(shown), **base}
+        return {**without_secrets(shown), **base}
     except Exception:
         # Raising here would cut off every tab for as long as this entry exists.
         logger.exception("could not read lead %s", base["id"])
@@ -241,7 +241,7 @@ def _row(row: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _without_secrets(data: dict[str, Any]) -> dict[str, Any]:
+def without_secrets(data: dict[str, Any]) -> dict[str, Any]:
     shown: dict[str, Any] = _mask(redact_data_for_report(data))
     return shown
 

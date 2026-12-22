@@ -1,0 +1,44 @@
+"""Results of a re-test as the page shows them: one row per finding of the earlier run."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from strix.core.retest import as_list, as_mapping, build_retest_document
+from strix.interface.web.leads import without_secrets
+from strix.tools.retest.tools import get_retest_results
+
+
+if TYPE_CHECKING:
+    from strix.report.state import ReportState
+
+_PLACE_FIELDS = ("method", "endpoint", "target")
+_RESULT_FIELDS = ("title", "severity", "status", "evidence", "new_report_id", "recorded_at")
+
+
+def retest_source(state: ReportState | None) -> dict[str, Any] | None:
+    """What this run re-tests, or None when it is no re-test."""
+    return as_mapping((state.scan_config or {}).get("retest")) if state is not None else None
+
+
+def retest_rows(state: ReportState | None) -> list[dict[str, Any]]:
+    """The rows of ``retest.json`` so far, with the place of each earlier finding."""
+    source = retest_source(state)
+    document = build_retest_document(source, get_retest_results())
+    if source is None or document is None:
+        return []
+    earlier = {
+        str(finding.get("id")): finding
+        for finding in map(as_mapping, as_list(source.get("findings")))
+        if finding is not None
+    }
+    return [
+        {
+            "id": row["id"],
+            **without_secrets(
+                {name: str(row.get(name) or "") for name in _RESULT_FIELDS}
+                | {name: str(earlier[row["id"]].get(name) or "") for name in _PLACE_FIELDS}
+            ),
+        }
+        for row in document["findings"]
+    ]
