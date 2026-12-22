@@ -10,7 +10,7 @@ import logging
 import os
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlparse
 
@@ -809,22 +809,24 @@ def resolve_effort_models(main_model: str, settings: Settings) -> list[str]:
     so one that those cannot serve is refused.
     """
     names = settings.llm.effort_models
-    for name in names:
-        refuse_other_provider(f"STRIX_EFFORT_LLMS={name}", name, main_model, settings)
+    check_same_provider(names, main_model, settings, setting="STRIX_EFFORT_LLMS")
     return names
 
 
-def refuse_other_provider(label: str, name: str, main_model: str, settings: Settings) -> None:
-    """Refuse a sub-agent model that the main model's key and base URL cannot serve."""
-    # Only an unwrapped chatgpt/ model uses the subscription client.
-    if codex.auth_mode(name) != codex.auth_mode(main_model) or not (
-        settings.llm.api_base or _credentials_route(name) == _credentials_route(main_model)
-    ):
-        raise ValueError(
-            f"{label} is on a different provider than "
-            f"STRIX_LLM={main_model}. It uses the main model's key and endpoint, "
-            "so both must be on the same provider."
-        )
+def check_same_provider(
+    names: Sequence[str], main_model: str, settings: Settings, *, setting: str
+) -> None:
+    """Refuse a model that the main model's key and base URL cannot serve."""
+    for name in names:
+        # Only an unwrapped chatgpt/ model uses the subscription client.
+        if codex.auth_mode(name) != codex.auth_mode(main_model) or not (
+            settings.llm.api_base or _credentials_route(name) == _credentials_route(main_model)
+        ):
+            raise ValueError(
+                f"{setting}={name} is on a different provider than "
+                f"STRIX_LLM={main_model}. It uses the main model's key and endpoint, "
+                "so both must be on the same provider."
+            )
 
 
 def provider_for_model(model_name: str, settings: Settings) -> StrixProvider:
