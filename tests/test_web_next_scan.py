@@ -255,7 +255,10 @@ async def test_scans_follow_each_other_behind_one_link(tmp_path: Path, ending: s
                 assert defaults["scope_allow"] == []
                 await _launch(tab)
             records = sorted(
-                (json.loads(path.read_text()) for path in tmp_path.glob("strix_runs/*/run.json")),
+                (
+                    json.loads(path.read_text())
+                    for path in tmp_path.glob("amberowl_runs/*/run.json")
+                ),
                 key=lambda record: str(record["start_time"]),
             )
             assert [record["rate_limit"] for record in records] == [7, 7]

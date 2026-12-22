@@ -44,7 +44,7 @@ _FINDINGS = [
 
 
 def _run(tmp_path: Path, findings: list[dict[str, Any]] | None = None, **record: Any) -> Path:
-    run_dir = tmp_path / "strix_runs" / "run-1"
+    run_dir = tmp_path / "amberowl_runs" / "run-1"
     run_dir.mkdir(parents=True)
     base = {"run_name": "run-1", "status": "completed", "targets_info": [{"original": "app.test"}]}
     (run_dir / "run.json").write_text(json.dumps({**base, **record}), encoding="utf-8")
@@ -117,7 +117,7 @@ def test_unknown_fields_warn_and_strict_fails(tmp_path: Path) -> None:
     with pytest.raises(DocxTemplateError, match="titel"):
         render_docx(
             tmp_path / "t.docx",
-            build_template_context(load_run(tmp_path / "strix_runs" / "run-1")),
+            build_template_context(load_run(tmp_path / "amberowl_runs" / "run-1")),
             tmp_path / "strict.docx",
             strict=True,
         )

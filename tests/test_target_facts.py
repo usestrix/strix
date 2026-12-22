@@ -29,7 +29,7 @@ def _run(runs: Path, name: str, status: str = "completed", ended: datetime | Non
 
 @pytest.fixture
 def runs(tmp_path: Path) -> Iterator[Path]:
-    runs_dir = tmp_path / "strix_runs"
+    runs_dir = tmp_path / "amberowl_runs"
     facts.hydrate_target_facts(_run(runs_dir, "current", status="running"))
     yield runs_dir
     facts.hydrate_target_facts(None)

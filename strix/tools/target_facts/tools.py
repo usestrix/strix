@@ -7,7 +7,7 @@ are refused, and a fact without evidence is not stored.
 
 Mirrored to ``{state_dir}/target_facts.json``. ``get_prior_target_facts``
 reads the facts of the latest completed earlier run (under the same
-``strix_runs`` directory, at most 90 days old) for the same target, so a new
+``amberowl_runs`` directory, at most 90 days old) for the same target, so a new
 scan of a known target need not rediscover its stack. Nothing is put into the
 prompt: agents ask when they need it, and what they read is a dated, possibly
 outdated observation to verify, not a finding and not scope.
@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, cast
 from agents import RunContextWrapper, function_tool
 
 from strix.core.found_secrets import redact_for_report
-from strix.core.paths import RUN_RECORD_FILENAME, RUNTIME_STATE_DIR_NAME
+from strix.core.paths import RUN_RECORD_FILENAME, RUNTIME_STATE_DIR_NAME, stored_run_dirs
 from strix.core.retest import as_list, as_mapping
 from strix.tools.coverage.tools import caller_identity
 from strix.tools.threat_model.tools import resolve_scan_target, target_identity
@@ -192,11 +192,11 @@ def prior_facts(identity: str, now: datetime | None = None) -> dict[str, Any] | 
     """Facts about ``identity`` from the latest completed earlier run that has any."""
     current = _path.parent if _path is not None else None
     runs_dir = current.parent.parent if current is not None else None
-    if runs_dir is None or not runs_dir.is_dir():
+    if runs_dir is None:
         return None
     oldest = (now or datetime.now(UTC)) - MAX_PRIOR_AGE
     best: tuple[datetime, Path, list[dict[str, Any]]] | None = None
-    for run_dir in runs_dir.iterdir():
+    for run_dir in stored_run_dirs(runs_dir):
         state = run_dir / RUNTIME_STATE_DIR_NAME
         if state == current or not (state / TARGET_FACTS_FILENAME).is_file():
             continue

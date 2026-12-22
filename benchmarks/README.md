@@ -27,7 +27,7 @@ otherwise. Start it, scan it, score the run:
 ```bash
 python -m benchmarks.bench_shop --port 8088
 strix -n -t http://localhost:8088 --scan-mode quick
-python -m benchmarks.bench_shop.scorer strix_runs/<run-name>
+python -m benchmarks.bench_shop.scorer amberowl_runs/<run-name>
 ```
 
 Strix rewrites `localhost` to `host.docker.internal` for its sandbox. If the

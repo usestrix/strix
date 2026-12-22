@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
-from strix.core.paths import run_record_path
+from strix.core.paths import run_record_path, stored_run_dirs, with_old_folder
 from strix.interface.viewer import auth
 from strix.interface.viewer.transcript import (
     build_run_state,
@@ -56,9 +56,7 @@ def bundle_is_built() -> bool:
 
 def _iter_run_dirs(base_dir: Path) -> list[Path]:
     """Every run directory under ``base_dir``, newest first by record mtime."""
-    if not base_dir.is_dir():
-        return []
-    run_dirs = [child for child in base_dir.iterdir() if run_record_path(child).is_file()]
+    run_dirs = stored_run_dirs(base_dir)
     run_dirs.sort(key=lambda child: run_record_path(child).stat().st_mtime, reverse=True)
     return run_dirs
 
@@ -99,12 +97,13 @@ def resolve_run_dir(base_dir: Path, run_param: str | None, default_run_dir: Path
     """
     if not run_param:
         return default_run_dir
-    base = base_dir.resolve()
-    candidate = (base / run_param).resolve()
-    # Only direct children of the runs base that actually hold a run record.
-    if candidate.parent != base or not run_record_path(candidate).is_file():
-        return None
-    return candidate
+    for folder in with_old_folder(base_dir):
+        base = folder.resolve()
+        candidate = (base / run_param).resolve()
+        # Only direct children of the runs base that actually hold a run record.
+        if candidate.parent == base and run_record_path(candidate).is_file():
+            return candidate
+    return None
 
 
 # Prefix of the cookie carrying the per-process session capability. The bound
@@ -125,7 +124,7 @@ class _ViewerState:
     ) -> None:
         self.run_dir = run_dir
         self.assets_dir = assets_dir
-        # The strix_runs directory that holds the launched run; used to
+        # The directory of runs that holds the launched run; used to
         # enumerate and resolve other runs for the history list.
         self.base_dir = run_dir.parent
         # Set only when the viewer runs inside a live scan process (the TUI

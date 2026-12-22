@@ -52,7 +52,7 @@ _FINDINGS: list[dict[str, Any]] = [
 
 
 def _run_dir(tmp_path: Path, findings: list[dict[str, Any]] | None = None) -> Path:
-    run_dir = tmp_path / "strix_runs" / "run-old"
+    run_dir = tmp_path / "amberowl_runs" / "run-old"
     run_dir.mkdir(parents=True)
     (run_dir / "vulnerabilities.json").write_text(json.dumps(findings or _FINDINGS))
     (run_dir / "run.json").write_text(

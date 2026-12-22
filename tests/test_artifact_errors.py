@@ -132,7 +132,7 @@ def test_html_failure_with_unwritable_rewrite_does_not_escape(
 
 
 def test_resumed_run_does_not_inherit_old_errors(tmp_path: Path) -> None:
-    run_dir = tmp_path / "strix_runs" / "artifact-run"
+    run_dir = tmp_path / "amberowl_runs" / "artifact-run"
     run_dir.mkdir(parents=True)
     old = {"run_name": "artifact-run", "artifact_errors": {"report.html": "OSError: old"}}
     (run_dir / "run.json").write_text(json.dumps(old), encoding="utf-8")

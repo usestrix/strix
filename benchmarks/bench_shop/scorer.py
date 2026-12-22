@@ -1,6 +1,6 @@
 """Score a Strix run against bench_shop's ground truth.
 
-``python -m benchmarks.bench_shop.scorer strix_runs/<run>`` prints JSON.
+``python -m benchmarks.bench_shop.scorer amberowl_runs/<run>`` prints JSON.
 
 A finding is credited with a seeded bug when one of its locations (its own
 method and endpoint, or a merged ``affected_locations`` entry) matches the

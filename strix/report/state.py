@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from strix.config import codex
 from strix.config.loader import load_settings
-from strix.core.paths import run_dir_for, runtime_state_dir
+from strix.core.paths import create_run_dir, run_dir_for, runtime_state_dir
 from strix.core.secrets_vault import get_vault
 from strix.report.coverage import write_coverage
 from strix.report.pricing import resolve_litellm_model
@@ -288,7 +288,7 @@ class ReportState:
         if self._run_dir is None:
             run_dir_name = self.run_name if self.run_name else self.run_id
             self._run_dir = run_dir_for(run_dir_name)
-            self._run_dir.mkdir(parents=True, exist_ok=True)
+            create_run_dir(self._run_dir)
 
         return self._run_dir
 
@@ -1033,7 +1033,7 @@ class ReportState:
     def _write_artifacts_now(self) -> None:
         self._artifact_errors = {}
         run_dir = self.get_run_dir()
-        run_dir.mkdir(parents=True, exist_ok=True)
+        create_run_dir(run_dir)
 
         coverage = self._coverage_document()
         if coverage is not None:

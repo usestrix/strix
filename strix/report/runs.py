@@ -1,4 +1,4 @@
-"""Summaries of the runs under ./strix_runs, for pickers and listings."""
+"""Summaries of the runs of the current folder, for pickers and listings."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from strix.core.paths import run_record_path, runs_base_dir, runtime_state_dir
+from strix.core.paths import run_record_path, runs_base_dir, runtime_state_dir, stored_run_dirs
 
 
 if TYPE_CHECKING:
@@ -28,15 +28,10 @@ class RunSummary:
 
 def list_run_summaries(*, cwd: Path | None = None) -> list[RunSummary]:
     """Every run with a run.json, newest activity first (run.json mtime)."""
-    base = runs_base_dir(cwd=cwd)
-    if not base.is_dir():
-        return []
     rows: list[tuple[float, RunSummary]] = []
-    for child in base.iterdir():
+    for child in stored_run_dirs(runs_base_dir(cwd=cwd)):
         record_path = run_record_path(child)
         try:
-            if not record_path.is_file():
-                continue
             modified = record_path.stat().st_mtime
         except OSError:
             continue

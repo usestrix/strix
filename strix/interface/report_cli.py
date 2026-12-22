@@ -39,7 +39,7 @@ def run_report(argv: list[str]) -> int:
     parser.add_argument(
         "run",
         nargs="?",
-        help="Run name under ./strix_runs or a run directory. Default: the latest run.",
+        help="Run name under ./amberowl_runs or a run directory. Default: the latest run.",
     )
     parser.add_argument("--format", choices=["html", "pdf", "docx"], default="html")
     parser.add_argument("-o", "--output", help="Output file. Default: inside the run directory.")
@@ -65,7 +65,7 @@ def run_report(argv: list[str]) -> int:
 
     run_dir = _resolve(args.run)
     if run_dir is None:
-        target = f"'{args.run}'" if args.run else "any run under ./strix_runs"
+        target = f"'{args.run}'" if args.run else "any run under ./amberowl_runs"
         err.print(f"No run found: {target}.", markup=False)
         return 1
 

@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from strix.config import Settings, codex, load_settings
-from strix.core.paths import run_dir_for
+from strix.core.paths import create_run_dir, run_dir_for
 from strix.interface.utils import (
     assign_workspace_subdirs,
     clone_repository,
@@ -349,7 +349,7 @@ def _persist_run_record(args: argparse.Namespace) -> None:
     from strix.report.writer import write_run_record
 
     run_dir = run_dir_for(args.run_name)
-    run_dir.mkdir(parents=True, exist_ok=True)
+    create_run_dir(run_dir)
     run_record = {
         "run_id": args.run_name,
         "run_name": args.run_name,

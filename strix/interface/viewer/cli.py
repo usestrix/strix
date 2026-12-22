@@ -15,6 +15,7 @@ from strix.core.paths import (
     run_dir_for,
     run_record_path,
     runs_base_dir,
+    stored_run_dirs,
 )
 from strix.interface.viewer.server import authorized_url, bundle_is_built, serve
 from strix.interface.viewer.transcript import read_run_summary
@@ -133,15 +134,7 @@ def _resolve_run_dir(run: str | None, console: Console) -> Path:
 
 
 def _fail_no_run(console: Console, *, requested: str | None) -> NoReturn:
-    base = runs_base_dir()
-    available = (
-        sorted(
-            (child.name for child in base.iterdir() if run_record_path(child).is_file()),
-            reverse=True,
-        )
-        if base.is_dir()
-        else []
-    )
+    available = sorted((run.name for run in stored_run_dirs(runs_base_dir())), reverse=True)
 
     if requested:
         console.print(f"[bold red]No run named '{requested}' under ./{RUNS_DIR_NAME}.[/]")

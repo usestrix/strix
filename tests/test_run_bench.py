@@ -131,7 +131,7 @@ class FakeScan:
         self.calls.append(
             {"cwd": cwd.name, "disabled": disabled, "status": status, "url": target_url}
         )
-        run_dir = cwd / "strix_runs" / "scan-1a2b"
+        run_dir = cwd / "amberowl_runs" / "scan-1a2b"
         run_dir.mkdir(parents=True)
         findings = BASELINE_FINDINGS if disabled else FULL_FINDINGS
         (run_dir / "vulnerabilities.json").write_text(json.dumps(findings), encoding="utf-8")
@@ -328,7 +328,7 @@ def test_verdict_rule() -> None:
 def test_summaries_can_be_rebuilt_from_the_run_directories(tmp_path: Path) -> None:
     batch = run_batch(_config(repeats=1), tmp_path, FakeScan(), base_env={})
     write_results(tmp_path, batch)
-    extra = tmp_path / "baseline-1" / "strix_runs" / "scan-1a2b" / "vulnerabilities.json"
+    extra = tmp_path / "baseline-1" / "amberowl_runs" / "scan-1a2b" / "vulnerabilities.json"
     extra.write_text(json.dumps(FULL_FINDINGS), encoding="utf-8")
     summary = resummarize(tmp_path)
     assert summary["variants"]["baseline"]["hits"]["BS-10"] == 1
@@ -411,7 +411,7 @@ def test_unknown_cost_counts_as_the_whole_run_budget(tmp_path: Path) -> None:
             self, target_url: str, env: dict[str, str], cwd: Path, extra_args: Sequence[str] = ()
         ) -> int:
             code = super().__call__(target_url, env, cwd, extra_args)
-            record_path = next((cwd / "strix_runs").glob("*")) / "run.json"
+            record_path = next((cwd / "amberowl_runs").glob("*")) / "run.json"
             record = json.loads(record_path.read_text(encoding="utf-8"))
             record.pop("llm_usage")
             record_path.write_text(json.dumps(record), encoding="utf-8")
@@ -427,7 +427,7 @@ def test_a_scan_that_never_reached_the_app_does_not_count(tmp_path: Path) -> Non
         target_url: str, env: dict[str, str], cwd: Path, extra_args: Sequence[str] = ()
     ) -> int:
         del target_url, extra_args
-        run_dir = cwd / "strix_runs" / "scan"
+        run_dir = cwd / "amberowl_runs" / "scan"
         run_dir.mkdir(parents=True)
         (run_dir / "vulnerabilities.json").write_text("[]", encoding="utf-8")
         disabled = sorted(filter(None, env["STRIX_DISABLED_TOOLS"].split(",")))
@@ -468,7 +468,7 @@ class ToolUsingScan(FakeScan):
         self, target_url: str, env: dict[str, str], cwd: Path, extra_args: Sequence[str] = ()
     ) -> int:
         code = super().__call__(target_url, env, cwd, extra_args)
-        run_dir = next((cwd / "strix_runs").glob("*"))
+        run_dir = next((cwd / "amberowl_runs").glob("*"))
         record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
         full = not env["STRIX_DISABLED_TOOLS"]
         if self.record_calls:

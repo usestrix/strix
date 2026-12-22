@@ -138,12 +138,12 @@ amberowl --target https://staging.shop.example.com --hard-scope \
   --scope-allow '*.api.shop.example.com' --scope-passage login.idp.example.net
 ```
 
-**5. Read the results** in `strix_runs/<run-name>/`: `penetration_test_report.md` (or `report.html`), one file per finding in `vulnerabilities/`, `findings.sarif`, and `run.json` with status and cost. Findings that a callback or an authorization replay proves carry a **machine-checked evidence** section. `amberowl report <run-name> --format pdf` writes an encrypted PDF.
+**5. Read the results** in `amberowl_runs/<run-name>/`: `penetration_test_report.md` (or `report.html`), one file per finding in `vulnerabilities/`, `findings.sarif`, and `run.json` with status and cost. Findings that a callback or an authorization replay proves carry a **machine-checked evidence** section. `amberowl report <run-name> --format pdf` writes an encrypted PDF.
 
 **6. Re-test after a fix:**
 
 ```bash
-amberowl --retest strix_runs/<run-name>
+amberowl --retest amberowl_runs/<run-name>
 ```
 
 For CI and scripts add `-n` (headless): exit code `2` means findings at the gate (`--fail-on` sets it; informational findings do not fail by default), `1` a fatal error, `0` neither. A `0` also follows a budget stop, so check `status` in `run.json` before calling a run clean. Every option is in the [CLI reference](docs/usage/cli.mdx) and the main environment variables in the [configuration reference](docs/advanced/configuration.mdx).
@@ -156,7 +156,7 @@ For CI and scripts add `-n` (headless): exit code `2` means findings at the gate
 - **Anomaly Probing** - `probe_anomalies` mutates each input of a captured request (quotes, template markers, type flips, boundaries, duplicates) against a repeated baseline, keeps only signals that reproduce, and stops at a WAF block page (`anomalies.json`)
 - **Business-Logic Invariants** - agents record the app's rules (ownership, role gates, step order, single use, ...) and work through the ways each kind of rule usually breaks (`app_model.json`)
 - **Attempt Memory** - agents write down each attempt on an open coverage row (`record_attempt`: what they tried, what happened, what to try next). The attempts stay word for word on the row, come back to the agent after its context is summarized, and reach the next agent that picks the row up, so filtered payloads and failed bypasses are not tried again. A failed attempt never closes a row
-- **Target Facts Across Scans** - agents record what the target is built from (framework, server, auth scheme, API style, hosting) with the evidence they saw it in (`record_target_fact`); security verdicts are refused there. A later scan of the same target can read the facts of the latest completed earlier scan, up to 90 days old, with their date (`get_prior_target_facts`), as leads to verify rather than findings. Facts stay in `strix_runs/<run>/.state/target_facts.json` on your machine; nothing is added to the prompt unless an agent asks
+- **Target Facts Across Scans** - agents record what the target is built from (framework, server, auth scheme, API style, hosting) with the evidence they saw it in (`record_target_fact`); security verdicts are refused there. A later scan of the same target can read the facts of the latest completed earlier scan, up to 90 days old, with their date (`get_prior_target_facts`), as leads to verify rather than findings. Facts stay in `amberowl_runs/<run>/.state/target_facts.json` on your machine; nothing is added to the prompt unless an agent asks
 - **Attack Chains** - findings record what they give an attacker (`grants`), and the root agent links them into end-to-end attacks with their own severity (`attack_chains.json`)
 - **Authenticated Multi-Role Scans** - auth profiles per role, session checks and re-login, TOTP, and a secret vault that keeps credentials away from the model ([see below](#authenticated-testing-credentials-never-reach-the-model)). Agents keep the provided accounts working: deleting an account, changing its password, email or MFA, or revoking its sessions is done on an account they registered themselves, and on a provided account only as the last step. If a provided account is lost anyway, they note it and carry on with their own account instead of reading the failed login as a clean result
 - **Out-of-Band Testing** - background interactsh helper with tagged callbacks for blind SSRF, XXE and command injection (self-hosted server via `STRIX_OAST_SERVER`)
@@ -185,7 +185,7 @@ For CI and scripts add `-n` (headless): exit code `2` means findings at the gate
 - **Findings** - Evidence, proof of concept and fix for each finding. "Ask about this finding" starts a question about it
 - **Review and report** - Search and filter findings by severity and status, set a status (Open, Confirmed, False positive, Fixed) and write a private note per finding and for the scan. Notes stay out of agents and the model, and the report download (HTML, PDF or Word) includes them only when you tick that box. Showing findings, notes and exporting use no model tokens. [Details](docs/usage/cli.mdx#web-gui-preview)
 - **Leads** - Requests that the agents' access and input comparisons flagged, shown as leads, not findings, with the state of each follow-up. "Ask an agent to check" only prepares a message; viewing costs no tokens. [Details](docs/usage/cli.mdx#leads)
-- **Re-test** - `amberowl gui --retest strix_runs/<run-name>` re-tests an earlier run and shows each of its findings as Still there, Unclear, Not testable as before, No result yet or Fixed, with evidence and a link to the finding that confirms it. The re-test uses model tokens, because agents try each attack again; the view itself uses none. [Details](docs/usage/cli.mdx#re-test)
+- **Re-test** - `amberowl gui --retest amberowl_runs/<run-name>` re-tests an earlier run and shows each of its findings as Still there, Unclear, Not testable as before, No result yet or Fixed, with evidence and a link to the finding that confirms it. The re-test uses model tokens, because agents try each attack again; the view itself uses none. [Details](docs/usage/cli.mdx#re-test)
 - **Approvals** - Each card names the kind of risk and offers "Block and suggest" replies. You can also write your own note of up to 500 characters, which the agent reads with the refusal. Approvals that wait are queued, and a long action has to be read to its end before it can be allowed
 - **Stop one agent** - Stops that agent and the agents it started
 - **Owl header** - The owl's eyes show the state: watching, alert when an approval waits, asleep when the scan has ended. On narrow screens the page switches between agents, activity and findings
@@ -252,7 +252,7 @@ A value written directly on the command line is rejected, so it never ends up in
 
 ```bash
 # Re-test the findings of an earlier run after a fix (uses that run's targets)
-amberowl --retest strix_runs/<run-name>
+amberowl --retest amberowl_runs/<run-name>
 
 # Fragile or production system: at most 5 requests per second
 amberowl --target https://your-app.com --rate-limit 5
@@ -304,7 +304,7 @@ export STRIX_SANDBOX_GPU=nvidia   # falls back to the CPU with a warning when no
 
 ### Reports & Exports
 
-Every run directory under `strix_runs/<run-name>/` holds:
+Every run directory under `amberowl_runs/<run-name>/` holds:
 
 | File | Content |
 | --- | --- |
@@ -316,6 +316,8 @@ Every run directory under `strix_runs/<run-name>/` holds:
 | `authz_matrix.json`, `anomalies.json`, `app_model.json` | Results of authorization testing, anomaly probing and business-logic invariants |
 | `retest.json` | Verdicts of a `--retest` run |
 | `run.json` | Run metadata: status, cost, configuration |
+
+Scans from before the rename stay in `strix_runs/<run-name>/` and still work with `--resume`, `--retest`, `view`, `report` and the listings. New scans go to `amberowl_runs/`, which holds a `.gitignore` with `*` so git leaves them alone.
 
 ```bash
 amberowl report                                   # latest run as HTML
@@ -331,7 +333,7 @@ See [Word templates](docs/usage/docx-templates.mdx) for the fields a template ca
 
 ```bash
 python -m benchmarks.bench_shop --port 8088                      # start the app
-python -m benchmarks.bench_shop.scorer strix_runs/<run-name>     # score a scan of it
+python -m benchmarks.bench_shop.scorer amberowl_runs/<run-name>     # score a scan of it
 
 # A/B comparison: full toolset vs. agents without the newer tools
 python -m benchmarks.run_bench --variants full,baseline --repeats 3 --scan-mode quick --max-budget 4 --batch-budget 30

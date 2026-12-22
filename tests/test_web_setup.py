@@ -599,7 +599,7 @@ async def test_quitting_before_the_start_leaves_nothing_behind(page: _Start) -> 
     await _command(tab, "app.quit", {})
     await asyncio.wait_for(page.task, 5)
     assert page.runtime.args.run_name is None
-    assert not Path("strix_runs").exists()
+    assert not Path("amberowl_runs").exists()
 
 
 async def test_quitting_while_preparing_never_starts_the_scan(
@@ -628,7 +628,7 @@ async def test_quitting_while_preparing_never_starts_the_scan(
     release.set()
     assert await asyncio.to_thread(ended.wait, 5)
     # A run that never started must not be listed as running.
-    assert not Path("strix_runs").exists()
+    assert not Path("amberowl_runs").exists()
     assert not page.scan.started.is_set()
     assert page.runtime.scan_task is None
 

@@ -16,6 +16,7 @@ from strix.config import load_settings
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.agents import AgentCoordinator
 from strix.core.auth_profiles import auth_profile_sandbox_files, summarize_auth_profiles
+from strix.core.paths import shown_run_dir
 from strix.core.retest import retest_sandbox_files, retest_scan_config
 from strix.core.runner import run_strix_scan
 from strix.core.scope_policy import hard_scope_config
@@ -63,7 +64,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
     results_text = Text()
     results_text.append("Output", style="dim")
     results_text.append("  ")
-    results_text.append(f"strix_runs/{args.run_name}", style="#60a5fa")
+    results_text.append(shown_run_dir(args.run_name), style="#60a5fa")
 
     note_text = Text()
     note_text.append("\n\n", style="dim")

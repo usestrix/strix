@@ -24,3 +24,4 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0016](0016-aws-sign-in-uses-pkce.md) | AWS SSO sign-in uses the authorization code flow with PKCE | accepted | 2026-12-22 |
 | [0017](0017-start-page-accounts-are-saved-as-auth-profiles.md) | Start page accounts are saved as an auth profile outside the run folder | accepted | 2026-12-22 |
 | [0018](0018-each-following-scan-runs-in-a-fresh-process.md) | Each following scan runs in a fresh process | accepted | 2026-12-22 |
+| [0019](0019-scans-are-stored-in-amberowl-runs.md) | Scans are stored in amberowl_runs | accepted | 2026-12-22 |

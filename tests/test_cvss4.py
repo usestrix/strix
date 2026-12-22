@@ -313,7 +313,7 @@ def test_flag_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _resumable_run(tmp_path: Path, record_extra: dict[str, Any]) -> None:
-    run_dir = tmp_path / "strix_runs" / "pentest_abcd"
+    run_dir = tmp_path / "amberowl_runs" / "pentest_abcd"
     (run_dir / ".state").mkdir(parents=True)
     (run_dir / ".state" / "agents.json").write_text("{}", encoding="utf-8")
     record = {

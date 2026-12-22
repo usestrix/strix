@@ -135,7 +135,7 @@ strix (--target <target> | --target-list <path>) [options]
 
 <ParamField path="--retest" type="string">
   Re-test the findings of an earlier run instead of starting a new assessment.
-  Pass that run's directory (for example `strix_runs/<run-name>`) or its
+  Pass that run's directory (for example `amberowl_runs/<run-name>`) or its
   `vulnerabilities.json`. Without `--target`, the earlier run's targets are used.
   Agents reproduce each finding from its report and record one verdict:
   `fixed`, `still_vulnerable`, `not_reproducible`, or `inconclusive`. The
@@ -347,7 +347,7 @@ Values of query parameters with names that look like credentials are hidden. Res
 A re-test checks the findings of an earlier run after a fix. Choose it on the command line, not on the start page:
 
 ```bash
-strix gui --retest strix_runs/<run-name>
+strix gui --retest amberowl_runs/<run-name>
 ```
 
 Without `-t`, the earlier run's targets are used. The Re-test button in the Findings column shows how many earlier findings have a result. The view lists every finding of the earlier scan with its result:
@@ -427,14 +427,14 @@ strix -n --target https://app.com --hard-scope --scope-allow '*.api.app.com' --s
 strix -n --target https://app.com --report-language de
 
 # Re-test last week's findings after a fix (same targets), or against staging
-strix -n --retest strix_runs/app-com_1a2b
-strix -n --retest strix_runs/app-com_1a2b/vulnerabilities.json --target https://staging.app.com
+strix -n --retest amberowl_runs/app-com_1a2b
+strix -n --retest amberowl_runs/app-com_1a2b/vulnerabilities.json --target https://staging.app.com
 ```
 
 ## Exporting Reports
 
 Every run directory gets a self-contained `report.html` (no scripts, no external requests)
-next to `penetration_test_report.md`. `strix report` re-renders it or exports a PDF:
+next to `penetration_test_report.md`. Scans from before the rename stay in `strix_runs/<run-name>` and still work with `--resume`, `--retest`, `view` and `report`. `strix report` re-renders it or exports a PDF:
 
 ```bash
 # HTML for the latest run, written to its run directory
@@ -444,7 +444,7 @@ strix report
 strix report app-com_1a2b --format pdf
 
 # Unencrypted PDF to a chosen path (it contains full PoC detail)
-strix report strix_runs/app-com_1a2b --format pdf --no-encrypt -o report.pdf
+strix report amberowl_runs/app-com_1a2b --format pdf --no-encrypt -o report.pdf
 
 # Fill your own Word template (unencrypted; see DOCX Templates)
 strix report app-com_1a2b --format docx --template company-template.docx -o report.docx

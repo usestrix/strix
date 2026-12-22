@@ -64,6 +64,9 @@ def test_source_defaults_are_private_and_git_aware(tmp_path: Path) -> None:
     (source / "fixture.zip").write_bytes(b"not really a zip")
     (source / "node_modules").mkdir()
     (source / "node_modules" / "dep.js").write_text("dep\n", encoding="utf-8")
+    for runs in ("amberowl_runs", "strix_runs"):
+        (source / runs).mkdir()
+        (source / runs / "vulnerabilities.json").write_text("[]", encoding="utf-8")
     (source / "linked.py").symlink_to(source / "app.py")
 
     bundle = source_upload.prepare_source(
@@ -81,7 +84,7 @@ def test_source_defaults_are_private_and_git_aware(tmp_path: Path) -> None:
         assert bundle.manifest.excluded["hidden"] == 3
         assert bundle.manifest.excluded["sensitive_filename"] == 1
         assert bundle.manifest.excluded["nested_archive"] == 1
-        assert bundle.manifest.excluded["dependency_or_build_output"] == 1
+        assert bundle.manifest.excluded["dependency_or_build_output"] == 3
         assert bundle.manifest.excluded["symlink_or_non_file"] == 1
         with zipfile.ZipFile(bundle.archive_path) as archive:
             assert archive.namelist() == names

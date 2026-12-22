@@ -61,7 +61,7 @@ from strix.core.inputs import (
     build_scope_context,
     make_model_settings,
 )
-from strix.core.paths import run_dir_for, runtime_state_dir
+from strix.core.paths import create_run_dir, run_dir_for, runtime_state_dir
 from strix.core.scope_policy import ScopePolicy, scan_scope, set_scan_scope
 from strix.core.sessions import open_agent_session
 from strix.core.traffic import set_scan_rate_limit
@@ -389,7 +389,7 @@ async def run_strix_scan(
         scan_id = f"scan-{uuid.uuid4().hex[:8]}"
 
     run_dir = run_dir_for(scan_id)
-    run_dir.mkdir(parents=True, exist_ok=True)
+    create_run_dir(run_dir)
     state_dir = runtime_state_dir(run_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
     teardown_logging = setup_scan_logging(run_dir)

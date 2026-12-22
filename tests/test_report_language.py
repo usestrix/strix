@@ -131,7 +131,7 @@ def test_invalid_flag_or_env_stops_with_usage_error(
 
 
 def _resumable_run(tmp_path: Path, language: str | None) -> None:
-    run_dir = tmp_path / "strix_runs" / "pentest_abcd"
+    run_dir = tmp_path / "amberowl_runs" / "pentest_abcd"
     (run_dir / ".state").mkdir(parents=True)
     (run_dir / ".state" / "agents.json").write_text("{}", encoding="utf-8")
     record = {

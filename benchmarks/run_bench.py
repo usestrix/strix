@@ -253,7 +253,9 @@ def cli_scan(config: BatchConfig, timeout: float = SCAN_TIMEOUT_SECONDS) -> Scan
 
 
 def _run_dir(cwd: Path) -> Path | None:
-    runs = [p for p in (cwd / "strix_runs").glob("*") if (p / "run.json").is_file()]
+    # Older versions that are compared here still write to strix_runs.
+    folders = (cwd / "amberowl_runs", cwd / "strix_runs")
+    runs = [p for folder in folders for p in folder.glob("*") if (p / "run.json").is_file()]
     return runs[0] if len(runs) == 1 else None
 
 

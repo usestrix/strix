@@ -123,7 +123,7 @@ async def test_accounts_reach_the_scan_the_vault_and_a_resumed_run(
     assert "localhost" not in config["auth_profiles"][0]["login_url"]
     assert "{{secret:admin.password}}" in page.runtime.args.user_instruction
 
-    (run,) = Path("strix_runs").iterdir()
+    (run,) = Path("amberowl_runs").glob("*/")
     for text in (
         *(path.read_text(errors="replace") for path in run.rglob("*") if path.is_file()),
         json.dumps(page.runtime.controller.snapshot(), default=str),

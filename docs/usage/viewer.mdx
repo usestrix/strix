@@ -7,7 +7,7 @@ Every scan writes its results to disk as it runs. `strix view` serves those file
 
 ```bash
 strix view                                    # the most recent run
-strix view my-run-name                        # a specific run under ./strix_runs
+strix view my-run-name                        # a specific run under ./amberowl_runs
 strix view --host 0.0.0.0 --port 8080 --no-open
 ```
 
@@ -16,7 +16,7 @@ The UI ships prebuilt with Strix, so there is no extra install and no JavaScript
 ## Options
 
 <ParamField path="run" type="string">
-  Run name under `./strix_runs`. Defaults to the most recent run.
+  Run name under `./amberowl_runs`. Defaults to the most recent run.
 </ParamField>
 
 <ParamField path="--host" type="string" default="127.0.0.1">

@@ -321,7 +321,7 @@ Strix Cloud:
         "--retest",
         metavar="RUN",
         help="Re-test the findings of an earlier run instead of starting a new assessment. "
-        "RUN is that run's directory (for example strix_runs/<run-name>) or its "
+        "RUN is that run's directory (for example amberowl_runs/<run-name>) or its "
         "vulnerabilities.json. Agents verify each finding and record fixed, "
         "still_vulnerable, not_reproducible, or inconclusive; the verdicts are written to "
         "retest.json and the report. Without -t/--target the earlier run's targets are used.",
@@ -452,7 +452,7 @@ Strix Cloud:
         const="",
         metavar="RUN_NAME",
         help=(
-            "Resume a prior scan by its run name (the dir under ./strix_runs/). "
+            "Resume a prior scan by its run name (the dir under ./amberowl_runs/). "
             "Picks up the root + every non-terminal subagent's full LLM history "
             "and agent topology. Skips fresh run-name generation. Without a "
             "name, opens a picker of the prior runs."

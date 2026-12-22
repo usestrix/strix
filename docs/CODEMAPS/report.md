@@ -13,7 +13,7 @@ agents file findings -> tools/reporting/tool.py -> ReportState (state.py)
                                                     |  dedupe.check_duplicate (LLM judge, optional)
                                                     |  cvss_rating / cvss4 (scores)
                                                     v
-                                          run directory (strix_runs/<run>/)
+                                          run directory (amberowl_runs/<run>/; older runs in strix_runs/<run>/)
                                             writer.py   run.json, Markdown, retest, compliance,
                                                         attack chains, authz matrix, anomalies, app model
                                             html_report.py   report.html (on every save)

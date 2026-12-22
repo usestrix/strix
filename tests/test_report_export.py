@@ -23,7 +23,7 @@ _XSS = '<script>alert("x")</script>'
 
 
 def _make_run(base: Path, name: str = "run-1") -> Path:
-    run_dir = base / "strix_runs" / name
+    run_dir = base / "amberowl_runs" / name
     run_dir.mkdir(parents=True)
     record = {"run_name": name, "status": "completed", "start_time": "2026-12-11T10:00:00Z"}
     (run_dir / "run.json").write_text(json.dumps(record), encoding="utf-8")

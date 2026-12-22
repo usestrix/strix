@@ -57,6 +57,9 @@ _ALWAYS_EXCLUDED_DIRS = frozenset(
         ".next",
         ".nuxt",
         ".gradle",
+        # Findings of earlier scans.
+        "amberowl_runs",
+        "strix_runs",
     }
 )
 _SENSITIVE_NAMES = frozenset(
