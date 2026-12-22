@@ -12,6 +12,7 @@ first process is gone and the scan has to stop.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -58,6 +59,7 @@ class NextScan:
     # the next scan would take them for the user's own and send them to another provider.
     environment: dict[str, str] = field(repr=False)
     options: dict[str, Any]
+    folder: str
     # Whether the closed scan ended with an error.
     failed: bool = False
 
@@ -78,27 +80,31 @@ def _leave_it_to_the_scan(_signal: int, _frame: object) -> None:
 
 def serve_next_scans(following: NextScan) -> int:
     """Run one process after another until someone quits. Returns the exit code."""
-    environment, options = following.environment, following.options
+    environment, options, folder = following.environment, following.options, following.folder
     # Ctrl-C reaches both processes. The one with the scan decides when it is over.
     previous = signal.signal(signal.SIGINT, _leave_it_to_the_scan)
     try:
         while True:
-            code, result = _run_worker(following, environment, options)
+            code, result = _run_worker(following, environment, options, folder)
             if result is None:
                 return code
-            environment, options = result["environment"], result["options"]
+            environment, options, folder = (
+                result[name] for name in ("environment", "options", "folder")
+            )
     finally:
         signal.signal(signal.SIGINT, previous)
         following.listener.close()
 
 
 def _run_worker(
-    following: NextScan, environment: dict[str, str], options: dict[str, Any]
+    following: NextScan, environment: dict[str, str], options: dict[str, Any], folder: str
 ) -> tuple[int, dict[str, Any] | None]:
     listener = following.listener
     process = subprocess.Popen(  # noqa: S603
         _command(),
         env=without_credentials(environment),
+        # Not the folder of the scans, which can hold files that Python would import.
+        cwd=Path.home(),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         pass_fds=() if sys.platform == "win32" else (listener.fileno(),),
@@ -114,6 +120,7 @@ def _run_worker(
                 "opens_browser": following.opens_browser,
                 "environment": environment,
                 "options": options,
+                "folder": folder,
                 "listener": _share(listener, int(number)),
             }
             try:
@@ -162,12 +169,16 @@ class Worker:
         sys.argv[0] = request["program"]
         os.environ.clear()
         os.environ.update(request["environment"])
+        # Someone can have removed it meanwhile. The start page shows which one it is.
+        with contextlib.suppress(OSError):
+            os.chdir(request["folder"])
         self.start = NextScan(
             listener=_take(request["listener"]),
             token=request["token"],
             opens_browser=request["opens_browser"],
             environment=request["environment"],
             options=request["options"],
+            folder=request["folder"],
         )
 
     def when_left_alone(self, callback: Callable[[], object]) -> None:
@@ -182,7 +193,7 @@ class Worker:
     def finish(self, following: NextScan) -> NoReturn:
         """Ask for the next process. It starts with the model chosen here."""
         following.listener.close()
-        answer = {"environment": following.environment, "options": following.options}
+        answer = {name: getattr(following, name) for name in ("environment", "options", "folder")}
         with self._results:
             self._results.write(json.dumps(answer).encode())
         sys.exit(0)

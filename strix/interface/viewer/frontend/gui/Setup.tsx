@@ -3,6 +3,7 @@ import { Check, LoaderCircle, Play } from "lucide-react";
 import { Accounts, accountsReady, asSent, type Draft } from "./Accounts";
 import { SignInCode } from "./SignIn";
 import { cancelStep, connectModel, forgetContinue, launch, listModels, setupDefaults, signIn, signOut, store, storedScan, toContinue, useStore, type Defaults, type SetupState, type StoredScan } from "./store";
+import { Folder } from "./Folder";
 
 const MODELS = [
   ["Bedrock", "bedrock/", "AWS model ID, for example bedrock/us.anthropic.claude-…"],
@@ -113,6 +114,7 @@ function Stored({ stored, onLeave }: { stored: StoredScan; onLeave?: () => void 
 }
 
 function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; defaults: Defaults; stored: StoredScan | null; onLeave: () => void }) {
+  const folder = useStore().state?.working_dir ?? "";
   const [model, setModel] = useState(defaults.model);
   const [key, setKey] = useState("");
   const [base, setBase] = useState(defaults.api_base);
@@ -242,7 +244,8 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
   const start = () => {
     if (!idle || missing.length || !verified) return;
     const max_budget_usd = budget.trim() ? Number(budget) : null;
-    void attempt("launching", launch(stored ? { connection: verified, resume: stored.name, max_budget_usd } : {
+    void attempt("launching", launch(stored ? { folder: stored.folder, connection: verified, resume: stored.name, max_budget_usd } : {
+      folder,
       connection: verified,
       name: name.trim(),
       targets: wanted,
@@ -267,6 +270,7 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
   return (
     <main className="setup" onInput={() => { store.typed = true; }}>
       <div className="steps">
+        <Folder locked={!idle || !!stored} />
         <Step number={1} title="Model" done={ready}>
           {verified && (
             <div className="tested" data-current={ready}>

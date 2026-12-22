@@ -142,6 +142,8 @@ export interface ReportFile {
 }
 
 export interface ScanState {
+  /** The folder of the scans, or nothing after someone removed it. */
+  working_dir: string;
   scan_state: string;
   targets: string[];
   target_count: number;
@@ -259,6 +261,8 @@ export interface Account {
 export interface Launch {
   /** Empty: named after the target. */
   name: string;
+  /** The one the page shows: another tab may have changed it since. */
+  folder: string;
   /** Must be the tested one: another tab may have tested a different model since. */
   connection: ModelConnection;
   targets: string[];
@@ -273,6 +277,7 @@ export interface Launch {
 
 /** A stored scan that goes on, with everything it brings along itself. */
 export interface Continued {
+  folder: string;
   resume: string;
   connection: ModelConnection;
   max_budget_usd: number | null;
@@ -281,6 +286,7 @@ export interface Continued {
 /** What someone has to see before a stored scan goes on. */
 export interface StoredScan {
   name: string;
+  folder: string;
   targets: string[];
   folders: string[];
   files: string[];
@@ -534,6 +540,17 @@ export const resumeAfterSignIn = () => send("signin.resume", {});
 export const launch = (scan: Launch | Continued) => send("setup.launch", scan);
 
 export const storedScan = (name: string) => send("setup.stored_scan", { name }) as Promise<StoredScan>;
+
+/** The folders inside one, and how many scans are stored there. */
+export interface FolderList {
+  folder: string;
+  parent: string;
+  folders: { name: string; path: string }[];
+  total: number;
+  scans: number;
+}
+export const listFolders = (path: string) => send("folder.list", { path }) as Promise<FolderList>;
+export const openFolder = (path: string, new_folder = "") => send("folder.open", { path, new_folder });
 
 export const listRuns = () => send("runs.list", {}) as Promise<{ folder: string; total: number; runs: RunSummary[] }>;
 

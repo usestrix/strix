@@ -774,6 +774,7 @@ def register_secret_specs(specs: list[str], vault: SecretVault | None = None) ->
     message.
     """
     vault = get_vault() if vault is None else vault
+    kept: list[str] = []
     for spec in specs:
         name, sep, source = spec.partition("=")
         kind, colon, ref = source.partition(":")
@@ -787,13 +788,15 @@ def register_secret_specs(specs: list[str], vault: SecretVault | None = None) ->
             if not value:
                 raise ValueError(f"{name}: environment variable {ref} is not set or empty")
         else:
-            path = Path(ref).expanduser()
+            path = Path(ref).expanduser().absolute()
+            source = f"file:{path}"
             try:
                 value = path.read_text(encoding="utf-8").strip()
             except (OSError, UnicodeDecodeError) as error:
                 raise ValueError(f"{name}: cannot read {path}: {error}") from error
         vault.register(name, value)
-    return list(specs)
+        kept.append(f"{name}={source}")
+    return kept
 
 
 _VAULT = SecretVault()

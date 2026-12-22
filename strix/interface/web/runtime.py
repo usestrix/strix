@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from rich.console import Console
 
+from strix.core.paths import current_folder
 from strix.interface.terminal_text import sanitize_terminal_text
 from strix.interface.tui.runtime import ScanSession
 from strix.interface.web.next_scan import KEPT_OPTIONS, NextScan, Worker
@@ -89,6 +90,7 @@ class WebRuntime(ScanSession):
             self._open_browser,
             self._environment,
             {name: getattr(self.args, name, None) for name in KEPT_OPTIONS},
+            current_folder(),
         )
         self._quit_requested.set()
 

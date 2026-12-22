@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from strix.core.own_runs import is_own_run
 from strix.core.paths import (
     RUN_RECORD_FILENAME,
+    current_folder,
     runs_base_dir,
     runtime_state_dir,
     stored_run_dirs,
@@ -112,6 +113,8 @@ def _checked(name: str) -> tuple[Path, dict[str, Any]]:
 
 def describe(name: str) -> dict[str, Any]:
     """What someone has to see before this scan goes on."""
+    # Before the scan is read: a change in between must not go unnoticed at the start.
+    folder = current_folder()
     _, record = _checked(name)
     targets = [target for item in as_list(record["targets_info"]) if (target := as_mapping(item))]
     usage = as_mapping(record.get("llm_usage")) or {}
@@ -120,6 +123,7 @@ def describe(name: str) -> dict[str, Any]:
     vault = get_vault()
     return {
         "name": name,
+        "folder": folder,
         "targets": [
             vault.mask(text) for text in _texts(target.get("original") for target in targets)
         ],

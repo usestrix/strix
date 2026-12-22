@@ -13,6 +13,14 @@ RUNTIME_STATE_DIR_NAME = ".state"
 RUN_RECORD_FILENAME = "run.json"
 
 
+def current_folder() -> str:
+    """The folder that scans belong to, or "" after someone removed it."""
+    try:
+        return str(Path.cwd())
+    except FileNotFoundError:
+        return ""
+
+
 def run_dir_for(run_name: str, *, cwd: Path | None = None) -> Path:
     """The directory of a run: the old folder only for a run that is already there."""
     base = cwd or Path.cwd()

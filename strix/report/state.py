@@ -232,7 +232,7 @@ class ReportState:
     It does not consume SDK tracing processors.
     """
 
-    def __init__(self, run_name: str | None = None):
+    def __init__(self, run_name: str | None = None, *, run_dir: Path | None = None) -> None:
         self.run_name = run_name
         self.run_id = run_name or f"run-{uuid4().hex[:8]}"
         self.start_time = datetime.now(UTC).isoformat()
@@ -262,7 +262,7 @@ class ReportState:
             "targets_info": [],
             "llm_usage": self._build_llm_usage_record(),
         }
-        self._run_dir: Path | None = None
+        self._run_dir = run_dir
         self._saved_vuln_ids: set[str] = set()
         self._llm_usage_record_stale = False
         self._last_save_at: float | None = None

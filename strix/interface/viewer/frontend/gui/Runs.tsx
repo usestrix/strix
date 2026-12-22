@@ -51,7 +51,7 @@ export function Runs() {
             <h2>Scans</h2>
             <button type="button" className="chip" onClick={() => dialog.current?.close()}><X aria-hidden="true" /> Close</button>
           </header>
-          {found && <p className="hint">In {found.folder}{found.total > found.runs.length && `, the newest ${found.runs.length} of ${found.total}`}</p>}
+          {found && <p className="hint">{found.folder ? `In ${found.folder}` : "The folder no longer exists"}{found.total > found.runs.length && `, the newest ${found.runs.length} of ${found.total}`}</p>}
           {found && found.runs.length > 5 && (
             <input type="search" value={search} placeholder="Search by name or target" aria-label="Search scans" onChange={({ target }) => setSearch(target.value)} />
           )}

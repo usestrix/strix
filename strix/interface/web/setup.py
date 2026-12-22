@@ -20,6 +20,7 @@ from strix.core.auth_profiles import (
     register_auth_profiles,
     summarize_auth_profiles,
 )
+from strix.core.paths import current_folder
 from strix.core.run_lock import release_runs
 from strix.core.scope_policy import parse_rules
 from strix.core.secrets_vault import get_vault
@@ -36,6 +37,7 @@ from strix.interface.web.connection import (
     with_known_key,
 )
 from strix.interface.web.continue_run import continued_args, describe
+from strix.interface.web.folders import list_folders, usable_folder, work_in
 from strix.interface.web.model_check import ModelChecker
 from strix.interface.web.profiles import MAX_PROFILES, profiles_from_page, save_profiles
 from strix.interface.web.signin import (
@@ -65,11 +67,14 @@ SETUP_COMMANDS = frozenset(
         "setup.cancel",
         "setup.launch",
         "setup.stored_scan",
+        "folder.list",
+        "folder.open",
     }
 )
 # What the controller shows of a scan, and gets back when continuing one fails.
 _SHOWN = ("targets", "scan_mode", "instruction", "max_budget_usd")
 MAX_TARGETS = 50
+MAX_PATH = 4096
 MAX_BRIEF = 40_000
 # A longer brief from the command line is used, but too big to edit in the page.
 _MAX_EDITABLE_BRIEF = 10_000
@@ -199,20 +204,30 @@ class ScanSetup:
     def _has_key(self) -> bool:
         return bool(self._known.api_key and (self._known.model or self._known.api_base))
 
-    async def handle(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
+    async def handle(  # noqa: PLR0912
+        self, command: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
         if not self._controller.setup_mode:
             raise RuntimeError("The scan has already started")
         if command == "setup.defaults":
             return await self._defaults()
         if command == "setup.stored_scan":
             return await asyncio.to_thread(describe, _line(payload, "name", 256))
+        if command == "folder.list":
+            return await asyncio.to_thread(list_folders, _text(payload, "path", MAX_PATH))
         if command == "setup.cancel":
             if self.phase in {"connecting", "listing", "signing_in"} and self._task is not None:
                 self._task.cancel()
             return {}
         if self.phase != "idle":
             raise RuntimeError("Another step is still running")
-        if command == "setup.connect":
+        if command == "folder.open":
+            work_in(
+                usable_folder(_text(payload, "path", MAX_PATH), _text(payload, "new_folder", 255))
+            )
+            # Every tab of the start page shows it.
+            self._controller.notify_changed()
+        elif command == "setup.connect":
             self.connect(self._wanted_connection(payload))
         elif command == "setup.list_models":
             self._list_models(self._wanted_connection(payload))
@@ -400,6 +415,11 @@ class ScanSetup:
         if payload.get("connection") != self._public(self._known):
             # Another tab may have tested a different one since.
             raise ValueError("This is not the tested model. Test it first")
+        if not current_folder():
+            raise ValueError("The folder for the scans no longer exists. Choose another one")
+        if _text(payload, "folder", MAX_PATH) not in {"", current_folder()}:
+            # The page showed the scans, or meant the paths, of the other folder.
+            raise ValueError("Another tab changed the folder. Reload this page and check it again")
         if stored := _line(payload, "resume", 256):
             self._begin("launching", self._continue(environment, stored, _budget(payload)))
             return

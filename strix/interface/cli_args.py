@@ -459,8 +459,9 @@ Examples:
     args.diff_scope = {"active": False}
     args.run_name = None
 
+    # Absolute, because the web GUI can move on to another folder.
     if args.config:
-        apply_config_override(validate_config_file(args.config))
+        apply_config_override(validate_config_file(args.config).absolute())
 
     if args.mcp_config:
         mcp_config_path = Path(args.mcp_config).expanduser()
@@ -469,17 +470,20 @@ Examples:
         # The MCP loader reads this env var as its config-path override, so
         # setting it here makes the flag win over the default location.
         os.environ["STRIX_MCP_CONFIG"] = str(mcp_config_path)
+    if mcp_config := os.environ.get("STRIX_MCP_CONFIG"):
+        os.environ["STRIX_MCP_CONFIG"] = str(Path(mcp_config).expanduser().absolute())
 
     # The skill registry reads this env var on every lookup, so writing the flag
     # into it (ahead of any entries the user already set) is enough to register.
-    if args.skills_dir:
+    if args.skills_dir or env_skill_dirs():
         skill_dirs: list[str] = []
-        for raw in args.skills_dir:
+        for raw in args.skills_dir or []:
             skills_dir = Path(raw).expanduser()
             if not skills_dir.is_dir():
                 parser.error(f"--skills-dir directory not found: {raw}")
-            skill_dirs.append(str(skills_dir))
-        skill_dirs.extend(str(d) for d in env_skill_dirs() if str(d) not in skill_dirs)
+            skill_dirs.append(str(skills_dir.absolute()))
+        given = [str(d.absolute()) for d in env_skill_dirs()]
+        skill_dirs.extend(d for d in given if d not in skill_dirs)
         os.environ[SKILLS_DIR_ENV] = os.pathsep.join(skill_dirs)
 
     args.skills = parse_skill_names(args.skills)

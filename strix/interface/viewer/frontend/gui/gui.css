@@ -207,6 +207,20 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
 .runs.panel:not([open]) { display: none; }
 .runs::backdrop { background: rgb(0 0 0 / 0.6); }
 .runs > :is(.hint, input) { margin: 12px 16px 0; }
+.folder { flex-direction: row; align-items: center; gap: 12px; padding: 12px 16px; }
+.folder > svg { flex: none; color: var(--amber); }
+.folder > p { flex: 1; min-width: 0; margin: 0; }
+.folder > p > * { display: block; margin: 0; overflow-wrap: anywhere; }
+.folders .finding { display: flex; flex-direction: row; justify-content: flex-start; align-items: center; gap: 10px; }
+.runs.folders > ul { min-height: min(260px, 30dvh); }
+.setup .panel.folders { overflow: auto; }
+.folders .finding { overflow-wrap: anywhere; }
+.folders .finding svg { flex: none; color: var(--amber); }
+.folders footer { display: grid; gap: 12px; padding: 14px 16px; border-top: 1px solid var(--line); }
+.field-row { display: flex; align-items: center; gap: 10px; }
+.folders > .field-row { padding: 14px 16px 0; }
+.field-row > :is(input, p) { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.field-row > button { flex: none; }
 .runs > ul { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 8px; list-style: none; }
 .doubt { display: block; margin: 0; font-size: 13px; color: var(--amber); }
 .lead-group { display: grid; gap: 10px; }
@@ -319,6 +333,8 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
 @keyframes spin { to { transform: rotate(1turn); } }
 
 @media (max-width: 900px) {
+  .folder { flex-wrap: wrap; }
+  .folder > p { flex-basis: 70%; }
   .top { flex-wrap: wrap; padding: 10px 14px; }
   .top dl { order: 1; width: 100%; margin: 0; gap: 18px; }
   .top-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }

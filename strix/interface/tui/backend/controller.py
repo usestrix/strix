@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from strix.config import load_settings
 from strix.config.settings import DEFAULT_MAX_TURNS
+from strix.core.paths import current_folder
 from strix.interface.tui.backend.live_view import TuiLiveView
 from strix.interface.tui.backend.projection import (
     MAX_TERMINAL_EVENTS,
@@ -194,7 +195,7 @@ class TuiController:
                 terminal_projection(target, max_string=128) for target in self.targets[:16]
             ],
             "target_count": len(self.targets),
-            "working_dir": str(Path.cwd()),
+            "working_dir": current_folder(),
             "pending_mount": self.pending_workspace_mount or "",
             "pending_approvals": approvals[:8],
             "pending_approval_count": len(approvals),

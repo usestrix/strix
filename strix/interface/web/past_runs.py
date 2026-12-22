@@ -41,12 +41,9 @@ _ACTIVE = frozenset({"running", "waiting", "budget_paused"})
 class PastRun:
     """One stored scan, loaded once and shared by the tabs that show it."""
 
-    def __init__(self, name: str, changed: Callable[[], None]) -> None:
-        # Only the name of a stored scan: never a path that a page made up.
-        run_dir = {path.name: path for path in stored_run_dirs(runs_base_dir())}.get(name)
-        if run_dir is None:
-            raise LookupError("There is no such scan in this folder")
-        state = ReportState(name)
+    def __init__(self, run_dir: Path, changed: Callable[[], None]) -> None:
+        name = run_dir.name
+        state = ReportState(name, run_dir=run_dir)
         state.hydrate_from_run_dir()
         view = TuiLiveView()
         view.hydrate_from_run_dir(run_dir)
@@ -54,6 +51,7 @@ class PastRun:
             if agent.get("status") in _ACTIVE:
                 agent["status"] = "stopped"
         self.name = name
+        self.run_dir = run_dir
         self.controller = TuiController(
             _stored_args(state.run_record), live_view=view, report_state=state
         )
@@ -206,22 +204,27 @@ class PastRuns:
 
     def __init__(self, changed: Callable[[], None]) -> None:
         self._changed = changed
-        self._open: dict[str, tuple[PastRun, int]] = {}
+        # By folder: the start page can move on to one that has a scan of the same name.
+        self._open: dict[Path, tuple[PastRun, int]] = {}
         self._lock = asyncio.Lock()
 
     async def open(self, name: str) -> PastRun:
         async with self._lock:
-            run, tabs = self._open.get(name, (None, 0))
+            # Only the name of a stored scan: never a path that a page made up.
+            run_dir = {path.name: path for path in stored_run_dirs(runs_base_dir())}.get(name)
+            if run_dir is None:
+                raise LookupError("There is no such scan in this folder")
+            run, tabs = self._open.get(run_dir, (None, 0))
             if run is None:
                 # A long scan takes a moment to read, which must not hold up the running one.
-                run = await asyncio.to_thread(PastRun, name, self._changed)
-            self._open[name] = (run, tabs + 1)
+                run = await asyncio.to_thread(PastRun, run_dir, self._changed)
+            self._open[run_dir] = (run, tabs + 1)
             return run
 
     def close(self, run: PastRun) -> None:
-        _, tabs = self._open.pop(run.name)
+        _, tabs = self._open.pop(run.run_dir)
         if tabs > 1:
-            self._open[run.name] = (run, tabs - 1)
+            self._open[run.run_dir] = (run, tabs - 1)
 
     def exports(self) -> list[ReportExport]:
         return [run.export for run, _ in self._open.values()]

@@ -238,6 +238,8 @@ async def test_scans_follow_each_other_behind_one_link(tmp_path: Path, ending: s
         url = f"http://127.0.0.1{url}"
         async with aiohttp.ClientSession() as http:
             tab = await _connect(http, url)
+            chosen = {"path": str(tmp_path), "new_folder": "customer"}
+            assert (await _command(tab, "folder.open", chosen))["ok"]
             await _launch(tab, model="openai/some-model", api_key=SECRET)
             # The worker is only there after the first scan was closed.
             assert (await _command(tab, "run.close", {}))["ok"]
@@ -257,7 +259,7 @@ async def test_scans_follow_each_other_behind_one_link(tmp_path: Path, ending: s
             records = sorted(
                 (
                     json.loads(path.read_text())
-                    for path in tmp_path.glob("amberowl_runs/*/run.json")
+                    for path in tmp_path.glob("customer/amberowl_runs/*/run.json")
                 ),
                 key=lambda record: str(record["start_time"]),
             )
@@ -303,7 +305,12 @@ def test_a_process_that_cannot_start_ends_the_program(
     )
     listener = bind_loopback(0)
     following = next_scan.NextScan(
-        listener, "t", opens_browser=False, environment=dict(os.environ), options={}
+        listener,
+        "t",
+        opens_browser=False,
+        environment=dict(os.environ),
+        options={},
+        folder=str(tmp_path),
     )
     started = time.monotonic()
     assert next_scan.serve_next_scans(following) == 3

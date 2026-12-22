@@ -276,6 +276,18 @@ One button on the start page ends the model connection, so another account or mo
 
 Switching to another model needs no sign-out: enter it and test it.
 
+### Folder for the scans
+
+The start page shows the folder that scans are stored in and read from. **Change folder** opens a dialog to pick another one before a scan starts:
+
+- Browse the folders inside the current one with the list, or go one level up. Hidden folders and the scan folders (`amberowl_runs`, `strix_runs`) are not listed. The dialog says how many scans the shown folder holds.
+- Enter the full path of a folder, or a path that starts with `~`, and press **Go**.
+- **Use this folder** makes the shown folder the one for the scans. **Create and use** first creates a new folder with the given name inside the shown folder, and then uses it. A name is one level only and must not contain `/`, `\`, `:`, `*`, `?`, `"`, `<`, `>` or `|`. If the name exists already, the page asks you to open that folder instead.
+
+amberowl must be allowed to read, write and enter the folder. Otherwise the page says so and keeps the current folder. The Scans list then shows the scans of the new folder, and new scans are stored there, including the ones that **New scan** starts. The following scans stay in the chosen folder.
+
+The change works only before a scan starts. Once a scan runs, or a stored scan is open to continue, the button is not shown. Paths given at the start, such as `--config`, `--mcp-config`, `--skills-dir` and secret files, keep their meaning after a change. If another tab changed the folder, a scan does not start until the page was reloaded. If the folder is removed while amberowl runs, the page says that it no longer exists and asks for another one; a scan does not start until then.
+
 ### While the scan runs
 
 The page shows each agent's messages, tool calls and terminal output, with a "Messages only" filter. You can message any agent. A message interrupts the agent's current step, and a message to an agent paused at the budget limit resumes the scan and its spending. Each finding shows every field the report has: facts, confidence, counterevidence, checked evidence, CVSS reasons, code places and update history, besides its evidence, proof of concept and fix. Approval cards name the kind of risk, offer "Block and suggest" replies, and take an own note of up to 500 characters that the agent reads with the refusal. Waiting approvals are queued.
