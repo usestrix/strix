@@ -389,6 +389,8 @@ strix doctor
 
 Checks what a scan needs from this computer: Docker running, the sandbox image (with the free disk space if it is not downloaded yet), a folder to write runs to, a graphical web browser (for links) and git. It prints how to fix what is missing. It exits `1` only when a scan cannot run (Docker or the run folder is missing); the other lines are notes.
 
+After the rename to `amberowl` in 1.39.1, a pipx install of the old `strix-agent` package can still be there unused. Doctor then adds a note with the command that removes it (`pipx uninstall strix-agent`, plus your `--suffix`, if you used one). Removing it does not change the `strix` or `amberowl` commands.
+
 ## Examples
 
 ```bash

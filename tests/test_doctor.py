@@ -207,6 +207,7 @@ def test_optional_things_do_not_fail_the_check(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(doctor, "has_browser", lambda: False)
+    monkeypatch.setattr(doctor, "former_install", lambda: "pipx uninstall strix-agent")
     monkeypatch.setattr(doctor, "image_exists", lambda _client, _image: False)
     monkeypatch.delenv("DOCKER_HOST", raising=False)
     client: Any = SimpleNamespace(close=lambda: None, info=lambda: {"DockerRootDir": "."})
@@ -216,6 +217,7 @@ def test_optional_things_do_not_fail_the_check(
     said = capsys.readouterr().out
     assert "not downloaded yet" in said
     assert "The web GUI needs one" in said
+    assert "pipx uninstall strix-agent" in said
     assert "3 GB free" in said
     assert "needs about 10 GB" in said
 

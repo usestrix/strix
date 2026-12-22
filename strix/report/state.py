@@ -7,7 +7,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
-from importlib.metadata import PackageNotFoundError, version
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, cast
 from uuid import uuid4
@@ -17,6 +17,7 @@ from strix.config.loader import load_settings
 from strix.core.own_runs import remember_run
 from strix.core.paths import create_run_dir, run_dir_for, runtime_state_dir
 from strix.core.secrets_vault import get_vault
+from strix.fork_version import installed_version
 from strix.report.coverage import write_coverage
 from strix.report.pricing import resolve_litellm_model
 from strix.report.sarif import write_sarif
@@ -74,7 +75,7 @@ class ReportRollbackError(RuntimeError):
 def _strix_version() -> str | None:
     """Best-effort package version for the SARIF tool.driver.version field."""
     try:
-        return version("strix-agent")
+        return installed_version()
     except PackageNotFoundError:
         return None
 

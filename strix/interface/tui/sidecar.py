@@ -10,9 +10,11 @@ import secrets
 import socket
 import subprocess
 import time
-from importlib.metadata import PackageNotFoundError, version
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import Any
+
+from strix.fork_version import installed_version
 
 
 _WINDOWS_AUTH_TIMEOUT = 10.0
@@ -218,6 +220,6 @@ def package_version() -> str:
     """Report the installed package version for the Go splash/stats
     ("dev" when metadata is unavailable)."""
     try:
-        return version("strix-agent")
+        return installed_version()
     except PackageNotFoundError:
         return "dev"

@@ -43,9 +43,9 @@ FAIL_ON_SEVERITIES = ("critical", "high", "medium", "low", "info")
 
 def get_version() -> str:
     try:
-        from importlib.metadata import version
+        from strix.fork_version import installed_version
 
-        return version("strix-agent")
+        return installed_version()
     except Exception:
         return "unknown"
 

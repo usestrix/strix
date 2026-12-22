@@ -18,7 +18,7 @@ import re
 import tempfile
 import zipfile
 from datetime import UTC, datetime
-from importlib.metadata import PackageNotFoundError, version
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +26,7 @@ from markdown_it import MarkdownIt
 
 from strix.core.report_language import report_language_code
 from strix.core.retest import as_list, as_mapping
+from strix.fork_version import installed_version
 from strix.report.compliance import map_finding, owasp_label
 from strix.report.cvss4 import format_cvss4
 from strix.report.cvss_rating import breakdown_vector, rationale_rows
@@ -374,7 +375,7 @@ def _retest_context(document: dict[str, Any] | None) -> dict[str, Any] | None:
 
 def _strix_version() -> str:
     try:
-        return version("strix-agent")
+        return installed_version()
     except PackageNotFoundError:
         return ""
 

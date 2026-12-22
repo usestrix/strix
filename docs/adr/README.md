@@ -28,3 +28,4 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0020](0020-no-strix-name-and-no-strix-servers.md) | No Strix name in the interface and no connection to Strix servers | accepted | 2026-12-22 |
 | [0021](0021-only-own-scans-continue-in-the-gui.md) | The web GUI continues only scans that amberowl started here, with unchanged settings | accepted | 2026-12-22 |
 | [0022](0022-one-process-per-scan-by-file-lock.md) | One process per scan through an operating system file lock | accepted | 2026-12-22 |
+| [0023](0023-installed-package-named-amberowl.md) | The installed package is named amberowl (supersedes the package-name part of ADR-0012) | accepted | 2026-12-22 |

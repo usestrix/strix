@@ -40,7 +40,7 @@ from rich.markup import escape
 from rich.prompt import Prompt
 
 import strix
-from strix.fork_version import FORK_VERSION
+from strix.fork_version import FORK_VERSION, FORMER_PACKAGE, PACKAGE
 from strix.interface.branding import command as installed_command
 from strix.interface.update_check import (
     CHECK_INTERVAL_SECONDS,
@@ -61,7 +61,6 @@ _MAX_BYTES = 8 * 1024
 _REMOTE_RE = re.compile(r'^FORK_VERSION = "(\d+\.\d+\.\d+)"\r?$', re.MULTILINE)
 _CACHE_PATH = Path.home() / ".strix" / "fork-update-check.json"
 _MAIN_BRANCH = "main"
-_DIST_NAME = "strix-agent"
 _SUFFIX_RE = re.compile(r"^[\w.-]*$")
 _GIT_INFO_TIMEOUT_SECONDS = 10
 
@@ -178,7 +177,7 @@ def checkout_root() -> Path | None:
 def _pipx_suffix() -> str:
     """The ``--suffix`` this strix was installed with by pipx, "" without one.
 
-    pipx names the venv ``strix-agent<suffix>`` and records the suffix in
+    pipx names the venv ``amberowl<suffix>`` and records the suffix in
     ``pipx_metadata.json``; whatever the user chose is kept on reinstall.
     """
     venv = Path(sys.prefix)
@@ -187,11 +186,29 @@ def _pipx_suffix() -> str:
         meta = json.loads((venv / "pipx_metadata.json").read_text(encoding="utf-8"))
         suffix = meta["main_package"]["suffix"]
     except (OSError, ValueError, KeyError, TypeError):
-        if venv.name.startswith(_DIST_NAME):
-            suffix = venv.name[len(_DIST_NAME) :]
+        for name in (PACKAGE, FORMER_PACKAGE):
+            if venv.name.startswith(name):
+                suffix = venv.name[len(name) :]
     if isinstance(suffix, str) and _SUFFIX_RE.match(suffix):
         return suffix
     return ""
+
+
+def former_install() -> str:
+    """The command that removes the pipx install from before the package was renamed.
+
+    It is left unused: pipx installs a package with a new name beside the old one.
+    """
+    if sys.platform == "win32":
+        # pipx copies the commands there, and removing the old copies takes the new ones along.
+        return ""
+    if get_install_method() != "pipx" or not Path(sys.prefix).name.startswith(PACKAGE):
+        return ""
+    former = Path(sys.prefix).with_name(f"{FORMER_PACKAGE}{_pipx_suffix()}")
+    # Upstream's own install has the same name, but no amberowl command.
+    if not (former / "bin" / "amberowl").exists():
+        return ""
+    return shlex.join(["pipx", "uninstall", former.name])
 
 
 def _pipx_install(*args: str) -> list[str]:
@@ -208,7 +225,7 @@ def _package_upgrade_argv() -> list[str]:
     # The package keeps upstream's version number, so uv and pip would call
     # the fork "already satisfied" without an explicit reinstall.
     if method == "uv":
-        return ["uv", "tool", "install", source, "--reinstall-package", _DIST_NAME, "--force"]
+        return ["uv", "tool", "install", source, "--reinstall-package", PACKAGE, "--force"]
     return [sys.executable, "-m", "pip", "install", "--upgrade", "--force-reinstall", source]
 
 

@@ -5,6 +5,7 @@ import shlex
 import subprocess
 import sys
 import time
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import Any, Self
 
@@ -12,6 +13,7 @@ import pytest
 import requests
 from rich.console import Console
 
+from strix import fork_version
 from strix.fork_version import FORK_VERSION as REAL_FORK_VERSION
 from strix.interface import cli_args, fork_update, update_check
 
@@ -38,7 +40,7 @@ def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(fork_update, "is_binary_install", lambda: False)
     # A pipx venv without a suffix, unless a test says otherwise.
-    venv = tmp_path / "venvs" / "strix-agent"
+    venv = tmp_path / "venvs" / "amberowl"
     venv.mkdir(parents=True)
     monkeypatch.setattr(fork_update.sys, "prefix", str(venv))
 
@@ -275,7 +277,7 @@ FORK_SOURCE = "git+https://github.com/jakobkretz/amberowl.git"
         ("pipx", ["pipx", "install", FORK_SOURCE, "--force"]),
         (
             "uv",
-            ["uv", "tool", "install", FORK_SOURCE, "--reinstall-package", "strix-agent", "--force"],
+            ["uv", "tool", "install", FORK_SOURCE, "--reinstall-package", "amberowl", "--force"],
         ),
         (
             "pip",
@@ -303,16 +305,17 @@ def _pipx_venv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> Pa
 def test_pipx_suffix_is_read_from_the_metadata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
 ) -> None:
-    venv = _pipx_venv(tmp_path, monkeypatch, f"strix-agent{suffix}")
-    meta = {"main_package": {"package": "strix-agent", "suffix": suffix}}
+    venv = _pipx_venv(tmp_path, monkeypatch, f"amberowl{suffix}")
+    meta = {"main_package": {"package": "amberowl", "suffix": suffix}}
     (venv / "pipx_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
     assert fork_update._pipx_suffix() == suffix
 
 
+@pytest.mark.parametrize("package", ["amberowl", "strix-agent"])
 def test_pipx_suffix_falls_back_to_the_venv_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, package: str
 ) -> None:
-    _pipx_venv(tmp_path, monkeypatch, "strix-agent-work")
+    _pipx_venv(tmp_path, monkeypatch, f"{package}-work")
     assert fork_update._pipx_suffix() == "-work"
 
 
@@ -818,3 +821,41 @@ def test_only_allowed_imports_from_the_upstream_update_module() -> None:
             if permitted is not None and not names <= permitted:
                 offenders.append(f"{rel}: {sorted(names - permitted)}")
     assert offenders == []
+
+
+@pytest.mark.parametrize("suffix", ["", "-dev"])
+def test_the_install_from_before_the_new_name_is_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    monkeypatch.setattr(fork_update, "get_install_method", lambda: "pipx")
+    venv = _pipx_venv(tmp_path, monkeypatch, f"amberowl{suffix}")
+    assert fork_update.former_install() == ""
+    apps = venv.with_name(f"strix-agent{suffix}") / "bin"
+    apps.mkdir(parents=True)
+    # Upstream's own install, which has to stay.
+    (apps / "strix").touch()
+    assert fork_update.former_install() == ""
+    (apps / "amberowl").touch()
+    assert fork_update.former_install() == f"pipx uninstall strix-agent{suffix}"
+    monkeypatch.setattr(fork_update.sys, "platform", "win32")
+    assert fork_update.former_install() == ""
+
+
+def test_the_former_install_does_not_offer_to_remove_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fork_update, "get_install_method", lambda: "pipx")
+    venv = _pipx_venv(tmp_path, monkeypatch, "strix-agent")
+    (venv / "bin").mkdir()
+    (venv / "bin" / "amberowl").touch()
+    assert fork_update.former_install() == ""
+
+
+def test_the_version_is_found_under_the_former_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    def lookup(name: str) -> str:
+        if name == "amberowl":
+            raise PackageNotFoundError(name)
+        return "1.8.1"
+
+    monkeypatch.setattr(fork_version, "version", lookup)
+    assert fork_version.installed_version() == "1.8.1"

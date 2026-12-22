@@ -23,6 +23,7 @@ from rich.prompt import Confirm
 
 from strix.config import load_settings
 from strix.interface.branding import command
+from strix.interface.fork_update import former_install
 from strix.interface.update_check import restart_env
 from strix.interface.utils import image_exists
 from strix.runtime.docker_connection import DockerConnectionError, connect_docker
@@ -245,6 +246,14 @@ def _folder_check() -> Check:
     return Check("Run folder", ok=True, detail=f"runs are saved under {folder}")
 
 
+def _former_install_check() -> list[Check]:
+    if not (fix := former_install()):
+        return []
+    detail = "an unused one from before the package was named amberowl"
+    fix = f"Free the space with: {fix}"
+    return [Check("Old installation", ok=False, detail=detail, fix=fix, required=False)]
+
+
 def run_doctor(argv: list[str]) -> int:
     console = Console(highlight=False)
     if argv:
@@ -252,6 +261,7 @@ def run_doctor(argv: list[str]) -> int:
         console.print(f"Usage: {command()} doctor\n\nCheck what a scan needs from this computer.")
         return 0 if asked else 2
     checks = [*_docker_checks(), _folder_check(), browser_check(), _git_check()]
+    checks += _former_install_check()
     for check in checks:
         mark, style = ("missing", "red") if check.required else ("note", "yellow")
         if check.ok:

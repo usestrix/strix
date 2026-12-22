@@ -3,10 +3,12 @@ from __future__ import annotations
 import logging
 import platform
 import sys
-from importlib.metadata import PackageNotFoundError, version
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
+
+from strix.fork_version import installed_version
 
 
 logger = logging.getLogger(__name__)
@@ -24,9 +26,9 @@ _FIRST_RUN_CACHED: bool | None = None
 
 def get_version() -> str:
     try:
-        return version("strix-agent")
+        return installed_version()
     except PackageNotFoundError:
-        logger.debug("strix-agent version lookup failed", exc_info=True)
+        logger.debug("version lookup failed", exc_info=True)
         return "unknown"
 
 

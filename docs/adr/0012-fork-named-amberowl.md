@@ -12,6 +12,8 @@ The fork was published as `strix-fork`. It has its own releases, sandbox image a
 
 The project, its repository and its banner are named `amberowl`, always in lower case, and the package installs an `amberowl` command. The `strix` command, the Python package, the `strix-agent` distribution, `STRIX_*` variables, `strix_runs/`, the sandbox image and the `fork-v` tags keep their names.
 
+**Note (1.39.1)**: the package-name part of this decision is superseded by [ADR-0023](0023-installed-package-named-amberowl.md); the installed package is now `amberowl`.
+
 ## Alternatives Considered
 
 ### Alternative 1: Rename everything, including the package and variables

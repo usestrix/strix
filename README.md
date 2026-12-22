@@ -62,7 +62,7 @@ amberowl runs a team of AI agents that probe your application like a human pente
 
 ### Names and servers
 
-The terminal, `--help`, the reports (PDF, HTML, and the SARIF tool name) and the local viewer say amberowl. amberowl sends no usage data and does not connect to any Strix server. The `strix cloud` commands and their login, the Strix Cloud adverts, the e-mail verification, report mail and feedback in the viewer are removed. A finished run in the viewer has a PDF download; it is not encrypted, while `amberowl report --format pdf` still encrypts. The package, the `STRIX_*` variables, `~/.strix` and the `strix` command keep their names, so existing scripts keep working. Because the SARIF tool name changed, a code scanning service may list existing findings once as new. See [ADR-0020](docs/adr/0020-no-strix-name-and-no-strix-servers.md).
+The terminal, `--help`, the reports (PDF, HTML, and the SARIF tool name) and the local viewer say amberowl. amberowl sends no usage data and does not connect to any Strix server. The `strix cloud` commands and their login, the Strix Cloud adverts, the e-mail verification, report mail and feedback in the viewer are removed. A finished run in the viewer has a PDF download; it is not encrypted, while `amberowl report --format pdf` still encrypts. The installed package is named `amberowl` (pipx, uv and pip show that name). The import package `strix`, the `strix` command, the `STRIX_*` variables and `~/.strix` keep their names, so existing scripts keep working. Because the SARIF tool name changed, a code scanning service may list existing findings once as new. See [ADR-0020](docs/adr/0020-no-strix-name-and-no-strix-servers.md) and [ADR-0023](docs/adr/0023-installed-package-named-amberowl.md).
 
 ## Quick install
 
@@ -104,6 +104,8 @@ amberowl tells you when a newer version is on `main` (it checks at most once a d
 Every fork version also has a release on the [releases page](https://github.com/jakobkretz/amberowl/releases), tagged `fork-v<version>` (for example `fork-v1.18.0`). To stay on one version instead of following `main`, install its tag: `pipx install "git+https://github.com/jakobkretz/amberowl.git@fork-v1.18.0"`. `amberowl --update` keeps tracking `main`.
 
 Installed before 1.18.0, when the project was called strix-fork? Update once with `strix --update`; if it asks for a reinstall, run the command it prints, and the `amberowl` command is there. If you ran `git pull` yourself, run `pipx install --editable . --force` in the checkout (with your `--suffix`, if you use one). `strix` keeps working either way.
+
+Installed before 1.39.1? The package was named `strix-agent` and is now `amberowl`. With pipx, `amberowl --update` or `pipx install --editable . --force` in the checkout installs `amberowl` beside the old `strix-agent` environment and moves the commands over, also with a `--suffix`. The old environment is then unused; `amberowl doctor` shows the command that removes it (`pipx uninstall strix-agent`, plus your suffix). On Windows, run that command before the installation, because there it can remove the new commands as well. With uv, first run `uv tool uninstall strix-agent`, then `uv tool install "git+https://github.com/jakobkretz/amberowl.git"`; in the other order the command is removed. With pip, run `pip uninstall strix-agent` first, then install, because both packages own the same files. Right after the update, the old process may still print the old version number once; a new `amberowl --version` shows the current one.
 
 ## First steps
 

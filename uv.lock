@@ -2813,7 +2813,7 @@ wheels = [
 ]
 
 [[package]]
-name = "strix-agent"
+name = "amberowl"
 version = "1.8.1"
 source = { editable = "." }
 dependencies = [
