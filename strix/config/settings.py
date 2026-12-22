@@ -213,8 +213,8 @@ class RuntimeSettings(BaseSettings):
     # CI (job sandbox-pin) checks that the tag still points to this digest.
     image: str = Field(
         default=(
-            "ghcr.io/jakobkretz/strix-sandbox:1.4.2-fork.2"
-            "@sha256:9b1f0c48ae556344b6aa8adb1144f9938a5fd844cd01df7a021af875724d9822"
+            "ghcr.io/jakobkretz/strix-sandbox:1.4.2-fork.3"
+            "@sha256:92df0c832768f44aec07a727911252521a8a341507f877283df7ee1d453f65c6"
         ),
         alias="STRIX_IMAGE",
     )
