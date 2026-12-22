@@ -46,6 +46,72 @@ export interface Review {
   revision: number;
 }
 
+/** What became of the coverage row that a lead opened. */
+export interface FollowUp {
+  row: string;
+  surface: string;
+  state: "open" | "closed" | "tested_again";
+  outcome: string;
+  evidence: string;
+}
+
+export interface AccessResult {
+  identity: string;
+  access: string;
+  status: number | null;
+  reason: string;
+  replay: string;
+}
+
+interface LeadBase {
+  id: string;
+  request_id: string;
+  method: string;
+  url: string;
+  note: string;
+  tested_at: string;
+  candidate: boolean;
+  /** Rows of earlier tests that are still open although the latest result no longer shows why. */
+  earlier: (FollowUp & { risk_area: string })[];
+  /** The test stopped early or proved nothing, so it is no negative result. */
+  unclear: boolean;
+  /** Its stored result could not be read; nothing but the id and kind is there. */
+  damaged?: boolean;
+}
+
+/** One request compared across identities by diff_replay. */
+export interface AccessLead extends LeadBase {
+  kind: "access";
+  verdict: string;
+  guidance: string;
+  warning: string;
+  anonymous: AccessResult[];
+  others: AccessResult[];
+  follow_up: FollowUp | null;
+}
+
+/** One request whose inputs probe_anomalies changed. */
+export interface AnomalyLead extends LeadBase {
+  kind: "anomaly";
+  aborted: string;
+  /** Inputs the test did not get to. */
+  untested: string[];
+  tried: number | null;
+  /** All unusual answers; only the strongest are in the list. */
+  total: number | null;
+  anomalies: {
+    point: string;
+    mutation: string;
+    status: number | null;
+    confirmed: boolean;
+    high: boolean;
+    replay: string;
+    signals: { signal: string; detail: string; guidance: string; follow_up: FollowUp | null }[];
+  }[];
+}
+
+export type Lead = AccessLead | AnomalyLead;
+
 export interface ReportRequest {
   format: "html" | "pdf" | "docx";
   include_notes: boolean;
@@ -160,6 +226,7 @@ export const store = {
   agents: new Map<string, Agent>(),
   findings: new Map<string, Finding>(),
   reviews: new Map<string, Review>(),
+  leads: new Map<string, Lead>(),
   /** Approvals this tab has answered and the server has not confirmed yet. */
   answered: new Set<string>(),
   decideFrom: 0,
@@ -262,10 +329,11 @@ function applyItems(name: string, payload: { cursor: number; items?: { id: strin
   const put = (item: { id: string }) => {
     if (name === "agents") store.agents.set(item.id, item as Agent);
     else if (name === "reviews") store.reviews.set(item.id, item as Review);
+    else if (name === "leads") store.leads.set(item.id, item as Lead);
     else store.findings.set(item.id, toFinding(item));
   };
   const target: Map<string, unknown> =
-    name === "agents" ? store.agents : name === "reviews" ? store.reviews : store.findings;
+    name === "agents" ? store.agents : name === "reviews" ? store.reviews : name === "leads" ? store.leads : store.findings;
   if (payload.items) {
     if (payload.cursor === 0) target.clear();
     payload.items.forEach(put);

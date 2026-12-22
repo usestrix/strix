@@ -21,6 +21,7 @@ from strix.core.action_approvals import check_action
 from strix.core.retest import as_list, as_mapping
 from strix.tools.coverage.tools import caller_identity, record_coverage_entry
 from strix.tools.diff_replay.engine import CANDIDATE_VERDICTS, MIN_PRIVATE_VALUES, run_diff_replay
+from strix.tools.lead_changes import leads_changed
 from strix.tools.proxy import tools as proxy_tools
 from strix.tools.proxy.replay_transport import CaidoTransport
 
@@ -46,7 +47,7 @@ _RISK_AREAS = {
     "same_data_without_login": "authentication: same data without login",
     "partial_owner_data": "authorization: another identity gets part of the owner's data",
 }
-_GUIDANCE = {
+GUIDANCE = {
     "other_identity_gets_owner_data": (
         "Likely IDOR/BOLA: another identity received the owner's data. Confirm it is "
         "really the owner's private data (not shared or public by design), then report it."
@@ -79,6 +80,7 @@ def hydrate_authz_matrix(state_dir: Path | None) -> None:
     """Reset the matrix and reload what a resumed run already recorded."""
     global _path  # noqa: PLW0603
     with _lock:
+        leads_changed()
         _matrix.clear()
         _path = state_dir / AUTHZ_MATRIX_FILENAME if state_dir is not None else None
         if _path is None or not _path.exists():
@@ -107,6 +109,7 @@ def get_authz_matrix() -> list[dict[str, Any]]:
 def _store(targets: list[dict[str, Any]]) -> None:
     tested_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     with _lock:
+        leads_changed()
         for target in targets:
             if target.get("verdict") != "skipped":
                 _matrix[str(target["request_id"])] = {**target, "tested_at": tested_at}
@@ -230,9 +233,9 @@ async def diff_replay(
         await asyncio.to_thread(_store, result["targets"])
         result["coverage_rows"] = _record_candidates(ctx, result["targets"])
         result["guidance"] = {
-            verdict: _GUIDANCE[verdict]
+            verdict: GUIDANCE[verdict]
             for verdict in dict.fromkeys(t.get("verdict") for t in result["targets"])
-            if verdict in _GUIDANCE
+            if verdict in GUIDANCE
         }
         result["success"] = True
         return json.dumps(result, ensure_ascii=False, default=str)

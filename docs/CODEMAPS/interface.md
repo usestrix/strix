@@ -1,6 +1,6 @@
 # Interface Codemap (`strix/interface`, Python side)
 
-Generated: 2026-12-22 (web GUI review, notes and report download added)
+Generated: 2026-12-22 (web GUI leads view added)
 
 **Scope:** the Python side only, plus the web GUI page: its built files (`web/static/`) and their React source (`strix/interface/viewer/frontend/gui/`). The Bubble Tea TUI in Go (`strix/interface/tui/cmd`, `strix/interface/tui/internal`) and the React viewer front end (`strix/interface/viewer/frontend/src`) are not covered here.
 
@@ -29,6 +29,7 @@ strix (console script) -> interface/main.py: main
                        -> web/server.py: WebServer (127.0.0.1 HTTP and WebSocket)
                        -> web/client.py: WebClient (protocol v3 per tab)
                           -> web/findings.py, web/review.py, web/export.py (findings, notes, report download)
+                          -> web/leads.py (leads from diff_replay and probe_anomalies, read-only)
                        -> web/setup.py: ScanSetup (start page, no target yet)
                           -> web/connection.py, web/model_check.py (model test in a child process)
                        -> web/static/: index.html, app.js, app.css, icon.png
@@ -58,13 +59,15 @@ strix (console script) -> interface/main.py: main
 | `web/client.py` | One tab speaking the TUI protocol over a WebSocket; command allow list; `review.save` and `report.export` handled outside it; sends the event log last, in pieces | `WebClient`, `TabController`, `ALLOWED_COMMANDS`, `SHOWN_COLLECTIONS`, `_send_events`, `_handle_message` |
 | `web/findings.py` | Adds the facts, CVSS reasons, checked evidence and locations to each finding for the page, with the report's own wording | `with_details` |
 | `web/review.py` | The operator's status and note per finding and for the scan; stored in `~/.strix/reviews/` (owner-only), revision check against other tabs | `Review`, `save`, `for_report`, `_path` |
+| `web/leads.py` | Leads for the page: access comparisons and unusual answers from `diff_replay` and `probe_anomalies`, with the state of each coverage row; hides credential-like query values; cached until the version changes | `leads`, `_leads_at`, `_lead`, `_access`, `_anomaly`, `_follow_up`, `_mask` |
+| `tools/lead_changes.py` (outside `interface/`) | One number that changes whenever a stored lead or coverage row may have changed; the GUI compares it instead of all entries | `leads_changed`, `leads_version` |
 | `web/export.py` | Builds an HTML, PDF or Word report in memory on request (notes only when asked), keeps the latest one for five minutes behind a random ticket | `ReportExport`, `build`, `find`, `KEEP_SECONDS` |
 | `web/setup.py` | Start page for `strix gui` without a target: defaults, model test, sign-in (`setup.sign_in`), targets, scope, brief, launch; one step at a time | `ScanSetup`, `SETUP_COMMANDS`, `_wanted_connection`, `_begin_sign_in`, `_launch` |
 | `web/signin.py` | Sign-ins of the start page: AWS SSO device sign-in for a profile in `~/.aws/config` (tokens into `~/.aws/sso/cache`) and the ChatGPT sign-in on port 1455 | `sign_in_to_aws`, `sign_in_to_chatgpt`, `sso_config` |
 | `web/connection.py` | Model connection as environment values; key reuse per provider and address; side-model check; take-over of the environment at start | `Connection`, `connection_env`, `with_known_key`, `side_model_problem`, `adopt` |
 | `web/model_check.py` | Tries a model connection in a child process and prints the result as JSON | `check_model`, `main` |
 | `web/static/` | The built page (`index.html`, `app.js`, `app.css`) and the tab icon (`icon.png`); committed, holds no scan data | none (generated) |
-| `viewer/frontend/gui/` | Page source: activity, chat, findings, approvals, owl header; shares the viewer's tool renderers, not its network code | `App`, `Activity`, `Approvals`, `Findings`, `Notes` (`ReviewBox`, `ScanNotes`), `Report`, `store.ts` (`connect`, `receive`, `decide`, `sendMessage`, `buildReport`), `reviews.ts` (`editReview`, `flush`, `saveAllReviews`), `suggestions.ts` (`wordingFor`, `repliesFor`) |
+| `viewer/frontend/gui/` | Page source: activity, chat, findings, leads, approvals, owl header; shares the viewer's tool renderers, not its network code | `App`, `Activity`, `Approvals`, `Findings`, `Leads` (`AccessRow`, `AnomalyCard`), `Notes` (`ReviewBox`, `ScanNotes`), `Report`, `store.ts` (`connect`, `receive`, `decide`, `sendMessage`, `buildReport`), `reviews.ts` (`editReview`, `flush`, `saveAllReviews`), `suggestions.ts` (`wordingFor`, `repliesFor`) |
 | `viewer/auth.py`, `viewer/transcript.py`, `viewer/report_pdf.py` | Viewer sign-in state, transcript reading, PDF build and encryption | `read_auth`, `read_run_summary`, `build_run_state`, `encrypt_pdf` |
 | `cloud/__init__.py` | `strix cloud` dispatcher | `run_cloud` |
 | `cloud/spec.py` | Declares every REST operation as a CLI command | `P`, `Cmd` |
@@ -89,7 +92,7 @@ strix (console script) -> interface/main.py: main
 3. `preflight_model_connection` tests the model before the sandbox starts. `validate_environment` checks Docker.
 4. Headless: `run_cli` calls `core/runner.py: run_strix_scan`; back in `main`, `display_completion_message` prints the summary and `findings_fail_build` maps findings to the exit code (`--fail-on`).
 5. TUI: `run_tui` starts `TuiBackendServer` and launches the Go binary through `sidecar.py`; the Go side renders the run from protocol messages.
-5a. Web GUI: `strix gui` reserves the port before Docker or a model is touched, then `run_web_gui` starts `WebServer`. Each browser tab authenticates with the token as its first WebSocket message, then receives state, the agents, findings and notes collections, and finally the event log, newest first, in pieces (`WebClient._send_events`). Commands are limited to send message, stop agent, decide approval and quit. Without a target, the start page commands (test model, cancel, start scan) are also accepted, until the scan starts. Then the start page refuses them. Saving a status or note (`review.save`) and building a report (`report.export`) are handled by `TabController` outside that list; the report is then fetched from `/report/<ticket>` with no token.
+5a. Web GUI: `strix gui` reserves the port before Docker or a model is touched, then `run_web_gui` starts `WebServer`. Each browser tab authenticates with the token as its first WebSocket message, then receives state, the agents, findings, notes and leads collections, and finally the event log, newest first, in pieces (`WebClient._send_events`). Commands are limited to send message, stop agent, decide approval and quit. Without a target, the start page commands (test model, cancel, start scan) are also accepted, until the scan starts. Then the start page refuses them. Saving a status or note (`review.save`) and building a report (`report.export`) are handled by `TabController` outside that list; the report is then fetched from `/report/<ticket>` with no token.
 6. `report`, `view` and `cloud` read the run directory or call the managed API; they never start a scan on their own (`cloud scans start` does, on the platform).
 
 ## Fork Features Here
@@ -100,7 +103,7 @@ strix (console script) -> interface/main.py: main
 - **Managed platform:** `cloud/` (`strix cloud ...`), `platform_cli.py` (`strix cloud login`), `auth_cli.py` (`strix auth`), `workspaces.py`, `billing.py`. Source uploads require digest approval (`--approve-sha256`).
 - **Update check:** `update_check.py` (`--update`, `STRIX_NO_UPDATE_CHECK`, `STRIX_UPDATE_REQUIRE_CHECKSUM` via `REQUIRE_CHECKSUM_ENV`).
 - **Terminal safety:** `terminal_text.py` and `url_safety.py` keep target output out of the terminal and reject unsafe URLs.
-- **Web GUI (preview):** `web/` (`strix gui`), page source in `viewer/frontend/gui/`. Loopback only, token in the URL fragment and first WebSocket message, no cookies, strict CSP. Start page without a target (model test in a child process, key never sent back to the page). Live activity, chat with agents, findings with all their fields, approval notes, operator status and notes per finding (stored outside the run folder, in `~/.strix/reviews/`), and report download (HTML, PDF, Word). See [ADR-0013](../adr/0013-local-web-gui-shares-the-tui-session.md) and [ADR-0015](../adr/0015-operator-notes-live-outside-the-run-folder.md).
+- **Web GUI (preview):** `web/` (`strix gui`), page source in `viewer/frontend/gui/`. Loopback only, token in the URL fragment and first WebSocket message, no cookies, strict CSP. Start page without a target (model test in a child process, key never sent back to the page). Live activity, chat with agents, findings with all their fields, approval notes, operator status and notes per finding (stored outside the run folder, in `~/.strix/reviews/`), report download (HTML, PDF, Word), and a Leads view (read only, no tokens, nothing sent to the target; "Ask an agent to check" only prepares a message). See [ADR-0013](../adr/0013-local-web-gui-shares-the-tui-session.md) and [ADR-0015](../adr/0015-operator-notes-live-outside-the-run-folder.md).
 
 ## External Dependencies
 

@@ -21,7 +21,9 @@ from strix.interface.tui.backend.server import (
     _CollectionState,  # pyright: ignore[reportPrivateUsage]
 )
 from strix.interface.web.findings import with_details
+from strix.interface.web.leads import leads
 from strix.interface.web.setup import SETUP_COMMANDS
+from strix.tools.lead_changes import leads_version
 
 
 if TYPE_CHECKING:
@@ -83,6 +85,8 @@ class TabController:
     def collection(self, name: str) -> list[dict[str, Any]]:
         if name == "reviews":
             return self._review.items()
+        if name == "leads":
+            return leads()
         items = self._controller.collection(name)
         return [with_details(item) for item in items] if name == "vulnerabilities" else items
 
@@ -136,9 +140,11 @@ class WebClient(TuiBackendServer):
     ) -> None:
         self._tab = TabController(controller, review, export, setup, is_stopping)
         super().__init__(cast("TuiController", self._tab))
-        self._collections["reviews"] = _CollectionState()
         self._review = review
-        self._review_version = -1
+        # Compared by number, because comparing all items on every update would be slow.
+        self._sent_versions = {"reviews": -1, "leads": -1}
+        for name in self._sent_versions:
+            self._collections[name] = _CollectionState()
         self._exports: set[asyncio.Task[None]] = set()
         self._event_cursor: int | None = None
         self._websocket = websocket
@@ -202,10 +208,13 @@ class WebClient(TuiBackendServer):
         await self._send_state_if_changed()
         for name in SHOWN_COLLECTIONS:
             await self._send_collection_if_changed(name)
-        if self._review.version != self._review_version:
-            version = self._review.version
-            await self._send_collection_if_changed("reviews")
-            self._review_version = version
+        for name, version in (("reviews", self._review.version), ("leads", leads_version())):
+            if version != self._sent_versions[name]:
+                if name == "leads":
+                    # Hides secrets in every text, too slow for the loop the scan runs on.
+                    await asyncio.to_thread(leads)
+                await self._send_collection_if_changed(name)
+                self._sent_versions[name] = version
 
     async def _resync_collection(self, name: str) -> None:
         if name != "events":

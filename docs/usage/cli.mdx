@@ -291,6 +291,29 @@ To download a report, open Report in the Findings view and choose a format:
 
 Tick "Include my notes and status" to add your statuses and notes to the report. Otherwise the report holds none. Notes must be saved before the report is built. The report is built in memory, and the download link works for five minutes. Save it again from the same page within that time. `strix report` never includes notes.
 
+### Leads
+
+The Leads view, opened with the Leads button in the Findings column, shows what the agents' comparisons stored. Two tools fill it:
+
+- **Access comparison** (`diff_replay`): a request is sent again without a login and with other logins, and the answers are compared.
+- **Unusual answers** (`probe_anomalies`): one input is changed at a time, and an answer that differs from the normal one is shown with the change that caused it.
+
+A lead is not a finding. An agent has to confirm it before it becomes one. Requests without a lead are hidden behind a button that shows how many there are.
+
+Each lead shows what became of its coverage entry:
+
+- **To be checked**: the entry is still open.
+- **Reported** or **Closed** with the reason: the entry was decided.
+- **Tested again since it was closed**: the request was tested after the decision, so the old conclusion may no longer hold.
+- **Earlier test to be checked**: an earlier test of the request opened an entry that is still open, although the latest test no longer shows the problem.
+- **Not tracked**: no coverage entry exists for the request.
+
+The number on the Leads button counts the leads that still need a look. Tests that stopped early or stayed unclear are named as such, because they are no negative result.
+
+"Ask an agent to check" prepares a message that names only the lead and its ids. You read it, and only when you send it does an agent run and use tokens. Viewing leads costs no tokens and sends nothing to the target.
+
+Values of query parameters with names that look like credentials are hidden. Responses are not stored, so the view cannot show two answers side by side.
+
 ## Examples
 
 ```bash

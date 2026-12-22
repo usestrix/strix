@@ -4,6 +4,7 @@ import { Activity } from "./Activity";
 import { Approvals } from "./Approvals";
 import { FindingDetail, Findings, REPORT } from "./Findings";
 import { Guard } from "./Guard";
+import { Leads, LEADS } from "./Leads";
 import { ScanNotes } from "./Notes";
 import { Owl, type Mood } from "./Owl";
 import { Report } from "./Report";
@@ -141,6 +142,8 @@ export default function App() {
           </Guard>
         ) : findingId === SCAN ? (
           <ScanNotes onBack={back} onSend={compose} />
+        ) : findingId === LEADS ? (
+          <Leads onBack={back} onAsk={compose} />
         ) : findingId === REPORT ? (
           <Report onBack={back} />
         ) : agent ? (

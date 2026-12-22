@@ -160,6 +160,32 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
 .detail summary { cursor: pointer; margin-bottom: 12px; color: var(--muted); }
 .code-place { display: grid; gap: 6px; margin: 0; }
 .code-place figcaption { font: 13px var(--font-geist-mono); color: var(--muted); overflow-wrap: anywhere; }
+.badge { padding: 0 7px; border-radius: 99px; background: var(--amber); color: var(--bg); font-size: 12px; }
+.pill { display: inline-block; padding: 1px 10px; border: 1px solid var(--tone, var(--line)); border-radius: 99px; font-size: 13px; color: var(--tone, var(--muted)); }
+.pill.bad { --tone: var(--red); }
+.pill.warn { --tone: var(--amber); }
+.pill.ok { --tone: var(--green); }
+.doubt { display: block; margin: 0; font-size: 13px; color: var(--amber); }
+.lead-group { display: grid; gap: 10px; }
+.lead-group h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.lead-group :is(p, h4) { margin: 0; overflow-wrap: anywhere; }
+.table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+.matrix { width: 100%; min-width: 620px; border-collapse: collapse; }
+.matrix :is(th, td) { padding: 8px 12px; text-align: left; vertical-align: top; font-weight: 400; }
+.matrix thead th { font-size: 12px; color: var(--faint); }
+.matrix tbody tr { border-top: 1px solid var(--line); }
+.matrix tbody tr.is-open { background: var(--raised); }
+.matrix tbody tr.is-open + tr { border-top: 0; background: var(--raised); }
+button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left; overflow-wrap: anywhere; }
+.expand svg { flex: none; margin-top: 4px; transition: transform 150ms; }
+.expand[aria-expanded="true"] svg { transform: rotate(90deg); }
+.lead-detail, .lead, .signal { display: grid; gap: 8px; }
+.lead-detail ul { margin: 0; padding-left: 18px; list-style: disc; font-size: 14px; }
+.lead { padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.lead h4 { font-size: 15px; font-weight: 400; }
+.anomaly { display: grid; gap: 10px; padding: 12px; border-radius: 8px; background: var(--raised); }
+.anomaly code { font: 13px var(--font-geist-mono); }
+.signal { padding-left: 12px; border-left: 2px solid var(--line); }
 .detail .rows > * { min-width: 0; }
 .detail .rows { display: grid; align-content: start; gap: 20px; }
 .detail-title { margin: 0; font-size: 21px; font-weight: 600; overflow-wrap: anywhere; }

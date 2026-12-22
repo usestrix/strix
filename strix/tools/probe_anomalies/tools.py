@@ -21,6 +21,7 @@ from agents import RunContextWrapper, function_tool
 from strix.core.action_approvals import check_action
 from strix.core.retest import as_list, as_mapping
 from strix.tools.coverage.tools import caller_identity, record_coverage_entry
+from strix.tools.lead_changes import leads_changed
 from strix.tools.probe_anomalies.engine import run_probe_anomalies
 from strix.tools.proxy import tools as proxy_tools
 from strix.tools.proxy.replay_transport import CaidoTransport
@@ -39,7 +40,7 @@ _lock = threading.RLock()
 _results: dict[str, dict[str, Any]] = {}
 _path: Path | None = None
 
-_GUIDANCE = {
+GUIDANCE = {
     "server_error": (
         "The input crashed the handler. Find out what it reached (query, parser, template) "
         "and whether it is exploitable, or close the row with the reason."
@@ -70,10 +71,14 @@ _GUIDANCE = {
 }
 
 
+_LOW_TIER = frozenset({"verbose_validation", "shape_change", "status_change"})
+
+
 def hydrate_anomalies(state_dir: Path | None) -> None:
     """Reset the results and reload what a resumed run already recorded."""
     global _path  # noqa: PLW0603
     with _lock:
+        leads_changed()
         _results.clear()
         _path = state_dir / ANOMALIES_FILENAME if state_dir is not None else None
         if _path is None or not _path.exists():
@@ -104,6 +109,7 @@ def _store(result: dict[str, Any]) -> None:
         return
     tested_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     with _lock:
+        leads_changed()
         _results[str(result["request_id"])] = {**result, "tested_at": tested_at}
         if _path is None:
             return
@@ -116,36 +122,35 @@ def _store(result: dict[str, Any]) -> None:
             logger.exception("could not persist anomaly results to %s", _path)
 
 
+def coverage_key(
+    result: dict[str, Any], anomaly: dict[str, Any], signal: str
+) -> tuple[str, str] | None:
+    """The surface and risk area of the coverage row a signal opens, or None."""
+    if not anomaly.get("confirmed") or signal not in GUIDANCE or signal in _LOW_TIER:
+        return None
+    surface = f"{result.get('method', '')} {urlsplit(str(result.get('url', ''))).path}".strip()
+    return surface, f"anomaly: {signal} at {anomaly['point']} (probe_anomalies)"
+
+
 def _record_candidates(ctx: RunContextWrapper[Any], result: dict[str, Any]) -> list[str]:
     raw_context: object = ctx.context
     inner = cast("dict[str, Any]", raw_context) if isinstance(raw_context, dict) else {}
     if not inner.get("coverage_tools", True):
         return []
     agent_id, agent_name = caller_identity(ctx)
-    surface = f"{result.get('method', '')} {urlsplit(str(result.get('url', ''))).path}".strip()
     entry_ids: list[str] = []
     seen: set[tuple[str, str]] = set()
     for anomaly in result.get("anomalies", []):
-        if not anomaly.get("confirmed"):
-            continue
         for signal in anomaly.get("signals", []):
             name = signal["signal"]
-            if (
-                name not in _GUIDANCE
-                or (anomaly["point"], name) in seen
-                or name
-                in {
-                    "verbose_validation",
-                    "shape_change",
-                    "status_change",
-                }
-            ):
+            key = coverage_key(result, anomaly, name)
+            if key is None or (anomaly["point"], name) in seen:
                 continue
             seen.add((anomaly["point"], name))
             replay = anomaly.get("replay_request_id")
             recorded = record_coverage_entry(
-                surface=surface,
-                risk_area=f"anomaly: {name} at {anomaly['point']} (probe_anomalies)",
+                surface=key[0],
+                risk_area=key[1],
                 outcome="needs_follow_up",
                 evidence=(
                     f"probe_anomalies on request {result['request_id']}: {anomaly['mutation']} "
@@ -224,7 +229,7 @@ async def probe_anomalies(
             for anomaly in result.get("anomalies", [])
             for signal in anomaly.get("signals", [])
         )
-        result["guidance"] = {name: _GUIDANCE[name] for name in names if name in _GUIDANCE}
+        result["guidance"] = {name: GUIDANCE[name] for name in names if name in GUIDANCE}
         if result.get("aborted"):
             result["guidance"]["aborted"] = (
                 "The target started blocking or rate limiting: call target_health and slow "

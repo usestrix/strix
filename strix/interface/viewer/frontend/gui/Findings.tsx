@@ -1,9 +1,10 @@
 import { memo, useState } from "react";
-import { ArrowLeft, Download, MessageCircleQuestion, NotebookPen } from "lucide-react";
+import { ArrowLeft, Download, MessageCircleQuestion, NotebookPen, Telescope } from "lucide-react";
 import { CodeDiffBlock } from "@/components/vulnerability/CodeDiffBlock";
 import { ContentSection } from "@/components/vulnerability/ContentSection";
 import { PocBlock } from "@/components/vulnerability/PocBlock";
 import type { VulnerabilitySeverity } from "@/types/issues";
+import { isOpen, LEADS } from "./Leads";
 import { ReviewBox, STATUSES } from "./Notes";
 import { reviewOf, SCAN } from "./reviews";
 import { useStore, type Finding } from "./store";
@@ -22,7 +23,9 @@ export function Findings({ selected, onSelect }: { selected: string | null; onSe
   const [search, setSearch] = useState("");
   const [severity, setSeverity] = useState<VulnerabilitySeverity | null>(null);
   const [status, setStatus] = useState("all");
-  const all = [...useStore().findings.values()]
+  const { findings, leads } = useStore();
+  const openLeads = [...leads.values()].filter(isOpen).length;
+  const all = [...findings.values()]
     .map((finding) => ({ finding, review: reviewOf(finding.id) }))
     .sort((a, b) => ORDER.indexOf(a.finding.severity) - ORDER.indexOf(b.finding.severity));
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
@@ -38,6 +41,7 @@ export function Findings({ selected, onSelect }: { selected: string | null; onSe
       <header>
         <h2>Findings</h2>
         <span className="count" role="status">{shown.length < all.length ? `${shown.length} of ${all.length}` : all.length}</span>
+        <button type="button" className="chip" aria-pressed={selected === LEADS} onClick={() => onSelect(LEADS)}><Telescope aria-hidden="true" /> Leads{openLeads > 0 && <b className="badge">{openLeads}<span className="sr-only"> to be checked</span></b>}</button>
         <button type="button" className="chip" aria-pressed={selected === SCAN} onClick={() => onSelect(SCAN)}><NotebookPen aria-hidden="true" /> Notes</button>
         <button type="button" className="chip" aria-pressed={selected === REPORT} onClick={() => onSelect(REPORT)}><Download aria-hidden="true" /> Report</button>
       </header>

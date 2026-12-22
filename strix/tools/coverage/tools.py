@@ -30,6 +30,7 @@ from typing import Any, cast
 from agents import RunContextWrapper, function_tool
 
 from strix.core.secrets_vault import get_vault
+from strix.tools.lead_changes import leads_changed
 
 
 logger = logging.getLogger(__name__)
@@ -117,6 +118,7 @@ def hydrate_coverage_from_disk(state_dir: Path) -> None:
     global _coverage_path  # noqa: PLW0603
     _coverage_path = state_dir / "coverage.json"
     with _coverage_lock:
+        leads_changed()
         _coverage_storage.clear()
         if not _coverage_path.exists():
             return
@@ -152,6 +154,7 @@ def _persist_locked() -> None:
     the rename and silently roll back a concurrent agent's entry, so the
     ledger would hydrate short on resume.
     """
+    leads_changed()
     path = _coverage_path
     if path is None:
         return
