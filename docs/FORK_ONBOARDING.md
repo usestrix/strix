@@ -82,7 +82,7 @@ One agent action, from decision to result:
 | Lean per-scan prompts | automatic | `strix/agents/prompts/system_prompt.jinja`, `strix/agents/factory.py` |
 | Fork sandbox image | `STRIX_SANDBOX_GPU`, `STRIX_DOCKER_SANDBOX_DEVICES` | `containers/Dockerfile.fork` |
 | A/B bench | `STRIX_DISABLED_TOOLS` | `benchmarks/` |
-| Local web GUI (preview) | `strix gui` | `strix/interface/web/`, page source in `strix/interface/viewer/frontend/gui/` |
+| Local web GUI (preview), with a start page | `strix gui` | `strix/interface/web/` (start page: `setup.py`, sign-in: `signin.py`, model connection: `connection.py`, `model_check.py`), page source in `strix/interface/viewer/frontend/gui/` |
 
 ## Conventions
 

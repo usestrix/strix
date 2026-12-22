@@ -33,7 +33,7 @@ def _missing_web_search_vars(integrations: IntegrationSettings) -> list[str]:
     return ["EXA_API_KEY", "PERPLEXITY_API_KEY"]
 
 
-def validate_environment() -> None:
+def validate_environment(*, needs_model: bool = True) -> None:
     logger.info("Validating environment")
     console = Console()
     missing_required_vars = []
@@ -47,6 +47,9 @@ def validate_environment() -> None:
         console.print(f"[red]{exc}[/]")
         report_error("unknown_disabled_tool")
         sys.exit(1)
+
+    if not needs_model:
+        return
 
     if codex.subscription_model(settings.llm.model):
         if not codex.is_authenticated():

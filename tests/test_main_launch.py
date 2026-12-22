@@ -15,6 +15,7 @@ cli_main: Any = importlib.import_module("strix.interface.main")
 cli_args: Any = importlib.import_module("strix.interface.cli_args")
 report_state_module: Any = importlib.import_module("strix.report.state")
 interactive: Any = importlib.import_module("strix.interface.interactive")
+environment: Any = importlib.import_module("strix.interface.environment")
 tui_runtime: Any = importlib.import_module("strix.interface.tui.runtime")
 tui_sidecar: Any = importlib.import_module("strix.interface.tui.sidecar")
 
@@ -64,7 +65,7 @@ def _launch(
     monkeypatch.setattr(cli_main, "prompt_update_if_available", lambda _console: False)
     monkeypatch.setattr(cli_main, "check_docker_installed", lambda: None)
     monkeypatch.setattr(cli_main, "pull_docker_image", lambda: None)
-    monkeypatch.setattr(cli_main, "validate_environment", lambda: None)
+    monkeypatch.setattr(cli_main, "validate_environment", lambda **_kwargs: None)
     monkeypatch.setattr(cli_main, "wait_for_import_warmup", lambda: None)
     monkeypatch.setattr(cli_main, "_bootstrap_scan", lambda _args: calls.append("bootstrap"))
     monkeypatch.setattr(cli_main, "_pick_run_to_resume", lambda _args: calls.append("pick"))
@@ -139,7 +140,7 @@ def test_tui_startup_failure_marks_the_prepared_run_failed(monkeypatch: pytest.M
     monkeypatch.setattr(cli_main, "prompt_update_if_available", lambda _console: False)
     monkeypatch.setattr(cli_main, "check_docker_installed", lambda: None)
     monkeypatch.setattr(cli_main, "pull_docker_image", lambda: None)
-    monkeypatch.setattr(cli_main, "validate_environment", lambda: None)
+    monkeypatch.setattr(cli_main, "validate_environment", lambda **_kwargs: None)
     monkeypatch.setattr(cli_main, "wait_for_import_warmup", lambda: None)
     monkeypatch.setattr(cli_main, "_bootstrap_scan", lambda _args: calls.append("bootstrap"))
     monkeypatch.setattr(cli_main, "run_tui", run_tui)
@@ -277,7 +278,7 @@ def test_tui_process_dying_after_startup_prints_a_panel_instead_of_a_traceback(
     monkeypatch.setattr(cli_main, "prompt_update_if_available", lambda _console: False)
     monkeypatch.setattr(cli_main, "check_docker_installed", lambda: None)
     monkeypatch.setattr(cli_main, "pull_docker_image", lambda: None)
-    monkeypatch.setattr(cli_main, "validate_environment", lambda: None)
+    monkeypatch.setattr(cli_main, "validate_environment", lambda **_kwargs: None)
     monkeypatch.setattr(cli_main, "wait_for_import_warmup", lambda: None)
     monkeypatch.setattr(cli_main, "_bootstrap_scan", lambda _args: calls.append("bootstrap"))
     monkeypatch.setattr(cli_main, "run_tui", run_tui)
@@ -343,23 +344,42 @@ def test_gui_prepares_the_run_and_needs_no_terminal(monkeypatch: pytest.MonkeyPa
     assert sys.argv[1] == "gui"
 
 
-@pytest.mark.parametrize("needs_setup,non_interactive", [(True, False), (False, True)])
-def test_gui_without_a_target_or_headless_stops_before_docker(
-    monkeypatch: pytest.MonkeyPatch, needs_setup: bool, non_interactive: bool
+def test_gui_without_a_target_opens_the_start_page_and_asks_for_the_model_there(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    opened = _stub_gui(monkeypatch)
+    assert _launch(monkeypatch, needs_setup=True, argv=("gui",)) == []
+    assert opened == [True]
+
+
+def test_only_the_start_page_goes_on_without_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = SimpleNamespace(
+        llm=SimpleNamespace(model=None, api_key=None, api_base=None),
+        integrations=SimpleNamespace(
+            web_search_provider=None, exa_api_key=None, perplexity_api_key=None
+        ),
+    )
+    monkeypatch.setattr(environment, "load_settings", lambda: settings)
+    monkeypatch.setattr(environment, "report_error", lambda *_args: None)
+    environment.validate_environment(needs_model=False)
+    with pytest.raises(SystemExit):
+        environment.validate_environment()
+
+
+def test_headless_gui_stops_before_docker(monkeypatch: pytest.MonkeyPatch) -> None:
     opened = _stub_gui(monkeypatch)
     checks: list[str] = []
     calls: list[str] = []
     monkeypatch.setattr(cli_main, "_print_cli_error", checks.append)
     args = argparse.Namespace(
-        non_interactive=non_interactive,
-        needs_setup=needs_setup,
+        non_interactive=True,
+        needs_setup=False,
         resume_picker=False,
         run_name=None,
         fail_on=None,
     )
     with pytest.raises(SystemExit) as stopped:
-        _launch(monkeypatch, needs_setup=needs_setup, args=args, argv=("gui",), calls=calls)
+        _launch(monkeypatch, needs_setup=False, args=args, argv=("gui",), calls=calls)
     assert calls == []
     assert stopped.value.code == 2
     assert len(checks) == 1

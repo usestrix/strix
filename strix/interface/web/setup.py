@@ -1,0 +1,328 @@
+"""The start page: choose the model, targets, scope and brief, then start the scan."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import math
+import os
+import re
+from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import urlsplit
+
+from botocore.exceptions import BotoCoreError
+
+from strix.config import codex, load_settings
+from strix.core.scope_policy import parse_rules
+from strix.core.secrets_vault import get_vault
+from strix.interface.tui.backend.projection import SCAN_MODES
+from strix.interface.web.connection import (
+    Connection,
+    adopt,
+    configured_connection,
+    connection_env,
+    side_model_problem,
+    with_known_key,
+)
+from strix.interface.web.model_check import check_model
+from strix.interface.web.signin import (
+    read_aws_config,
+    sign_in_to_aws,
+    sign_in_to_chatgpt,
+    sso_config,
+)
+
+
+if TYPE_CHECKING:
+    from collections.abc import Coroutine
+
+    from strix.interface.tui.runtime import ScanSession
+
+logger = logging.getLogger(__name__)
+
+SETUP_COMMANDS = frozenset(
+    {"setup.defaults", "setup.connect", "setup.sign_in", "setup.cancel", "setup.launch"}
+)
+MAX_TARGETS = 50
+MAX_BRIEF = 40_000
+# A longer brief from the command line is used, but too big to edit in the page.
+_MAX_EDITABLE_BRIEF = 10_000
+_AWS_NAME = re.compile(r"[\w.@:+/ -]{0,128}")
+_AWS_REGION = re.compile(r"[a-z0-9-]{0,32}")
+
+
+def _text(payload: dict[str, Any], name: str, maximum: int) -> str:
+    value = payload.get(name, "")
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string")
+    value = value.strip()
+    if len(value) > maximum:
+        raise ValueError(f"{name} is longer than {maximum} characters")
+    return value
+
+
+def _line(payload: dict[str, Any], name: str, maximum: int) -> str:
+    value = _text(payload, name, maximum)
+    if any(char.isspace() or not char.isprintable() for char in value):
+        raise ValueError(f"{name} must not contain spaces or control characters")
+    return value
+
+
+def _lines(payload: dict[str, Any], name: str) -> list[str]:
+    values = payload.get(name, [])
+    if not isinstance(values, list) or not all(
+        isinstance(value, str) for value in cast("list[object]", values)
+    ):
+        raise TypeError(f"{name} must be a list of strings")
+    cleaned = [value.strip() for value in cast("list[str]", values)]
+    if len(cleaned) > MAX_TARGETS or any(len(value) > 2048 for value in cleaned):
+        raise ValueError(f"{name} has too many or too long entries")
+    if any(not value.isprintable() for value in cleaned):
+        raise ValueError(f"{name} must not contain control characters")
+    return list(dict.fromkeys(value for value in cleaned if value))
+
+
+def _flag(payload: dict[str, Any], name: str) -> bool:
+    value = payload.get(name, False)
+    if not isinstance(value, bool):
+        raise TypeError(f"{name} must be a boolean")
+    return value
+
+
+def _budget(payload: dict[str, Any]) -> float | None:
+    value = payload.get("max_budget_usd")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise TypeError("max_budget_usd must be a number")
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("The budget must be greater than 0")
+    return float(value)
+
+
+def _aws_profiles() -> list[dict[str, Any]]:
+    try:
+        config = read_aws_config()
+    except (BotoCoreError, OSError):
+        logger.warning("could not read the AWS configuration", exc_info=True)
+        return []
+    profiles = cast("dict[str, dict[str, Any]]", config.get("profiles", {}))
+    return [
+        {
+            "name": name,
+            "region": str(profile.get("region", "")),
+            "sso": sso_config(config, name) is not None,
+        }
+        for name, profile in sorted(profiles.items())
+    ][:200]
+
+
+class ScanSetup:
+    """What the start page may do, one step at a time, whichever tab asks."""
+
+    def __init__(self, session: ScanSession, *, opens_browser: bool = False) -> None:
+        self._opens_browser = opens_browser
+        self._sign_in: dict[str, str] | None = None
+        self._signed_in = ""
+        self._chatgpt = False
+        self._session = session
+        self._controller = session.controller
+        self._startup = dict(os.environ)
+        self._configured = configured_connection()
+        self._known = self._configured
+        self._environment: dict[str, str] | None = None
+        self._task: asyncio.Task[None] | None = None
+        self.phase = "idle"
+        self.error = ""
+        self._failed_step = ""
+        self._given_brief = self._controller.instruction
+
+    def snapshot(self) -> dict[str, Any]:
+        verified = self._known if self._environment is not None else None
+        return {
+            "phase": self.phase,
+            "error": self.error,
+            "failed_step": self._failed_step if self.error else "",
+            "sign_in": self._sign_in,
+            "signed_in": self._signed_in,
+            "chatgpt_signed_in": self._chatgpt,
+            "verified": self._public(verified) if verified else None,
+        }
+
+    @staticmethod
+    def _public(connection: Connection) -> dict[str, Any]:
+        """Everything but the key, which never goes back to a page."""
+        return {
+            "model": connection.model,
+            "api_base": connection.api_base,
+            "aws_profile": connection.aws_profile,
+            "aws_region": connection.aws_region,
+        }
+
+    async def handle(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if not self._controller.setup_mode:
+            raise RuntimeError("The scan has already started")
+        if command == "setup.defaults":
+            return await self._defaults()
+        if command == "setup.cancel":
+            if self.phase in {"connecting", "signing_in"} and self._task is not None:
+                self._task.cancel()
+            return {}
+        if self.phase != "idle":
+            raise RuntimeError("Another step is still running")
+        if command == "setup.connect":
+            self.connect(self._wanted_connection(payload))
+        elif command == "setup.sign_in":
+            self._begin_sign_in(payload)
+        else:
+            self._launch(payload)
+        return {}
+
+    async def _defaults(self) -> dict[str, Any]:
+        args = self._session.args
+        brief = self._given_brief
+        return {
+            **self._public(self._known),
+            "has_key": bool(self._known.api_key and (self._known.model or self._known.api_base)),
+            "chatgpt_signed_in": await asyncio.to_thread(codex.read_record) is not None,
+            "aws_profiles": await asyncio.to_thread(_aws_profiles),
+            "targets": list(self._controller.targets),
+            "brief": brief if len(brief) <= _MAX_EDITABLE_BRIEF else "",
+            "long_brief": len(brief) if len(brief) > _MAX_EDITABLE_BRIEF else 0,
+            "scan_mode": self._controller.scan_mode,
+            "max_budget_usd": self._controller.max_budget_usd,
+            "hard_scope": bool(getattr(args, "hard_scope", False)),
+            "scope_allow": list(getattr(args, "scope_allow", None) or []),
+            "scope_passage": list(getattr(args, "scope_passage", None) or []),
+        }
+
+    # --- model connection ---
+
+    def check_configured(self) -> None:
+        """Try what the shell or the config file already names, like the TUI does."""
+        if self._configured.model:
+            self.connect(self._configured)
+
+    def _wanted_connection(self, payload: dict[str, Any]) -> Connection:
+        wanted = Connection(
+            model=_line(payload, "model", 256),
+            api_key=_line(payload, "api_key", 8192),
+            api_base=_line(payload, "api_base", 2048),
+            aws_profile=_text(payload, "aws_profile", 128),
+            aws_region=_text(payload, "aws_region", 32),
+        )
+        if not wanted.model:
+            raise ValueError("Enter a model first")
+        if wanted.api_base:
+            address = urlsplit(wanted.api_base)
+            if address.scheme not in {"http", "https"} or not address.hostname:
+                raise ValueError("The API address must start with http:// or https://")
+        if not _AWS_NAME.fullmatch(wanted.aws_profile):
+            raise ValueError("The AWS profile name has unexpected characters")
+        if not _AWS_REGION.fullmatch(wanted.aws_region):
+            raise ValueError("The AWS region has unexpected characters")
+        wanted = with_known_key(wanted, self._known, self._startup)
+        if problem := side_model_problem(wanted, self._configured, load_settings()):
+            raise ValueError(problem)
+        return wanted
+
+    def connect(self, wanted: Connection) -> None:
+        self._environment = None
+        self._begin("connecting", self._connect(wanted))
+
+    async def _connect(self, wanted: Connection) -> None:
+        environment = connection_env(wanted, self._configured, self._startup)
+        self.error = await check_model(environment)
+        if not self.error:
+            self._known = wanted
+            self._environment = environment
+
+    def _begin_sign_in(self, payload: dict[str, Any]) -> None:
+        service = payload.get("service")
+        if service == "chatgpt":
+            step = sign_in_to_chatgpt(self._show_sign_in, opens=self._opens_browser)
+        elif service == "aws":
+            profile = _text(payload, "aws_profile", 128)
+            if not profile:
+                raise ValueError("Choose an AWS profile first")
+            step = sign_in_to_aws(profile, self._show_sign_in, opens=self._opens_browser)
+        else:
+            raise ValueError("Unknown sign-in")
+        self._begin("signing_in", self._complete_sign_in(step, service))
+
+    async def _complete_sign_in(self, step: Coroutine[Any, Any, None], service: str) -> None:
+        await step
+        self._signed_in = service
+        self._chatgpt = self._chatgpt or service == "chatgpt"
+
+    def _show_sign_in(self, url: str, code: str) -> None:
+        self._sign_in = {"url": url, "code": code}
+        self._controller.notify_changed()
+
+    # --- start ---
+
+    def _launch(self, payload: dict[str, Any]) -> None:
+        environment = self._environment
+        if environment is None:
+            raise ValueError("Test the model connection first")
+        targets = _lines(payload, "targets")
+        if not targets:
+            raise ValueError("Add at least one target")
+        scan_mode = payload.get("scan_mode")
+        if scan_mode not in SCAN_MODES:
+            raise ValueError(f"scan_mode must be one of: {', '.join(SCAN_MODES)}")
+        budget = _budget(payload)
+        hard_scope = _flag(payload, "hard_scope")
+        scope = {
+            name: _lines(payload, name) if hard_scope else []
+            for name in ("scope_allow", "scope_passage")
+        }
+        for rules in scope.values():
+            parse_rules(rules)
+        # None keeps a brief from the command line that is too long for the page.
+        brief = self._given_brief
+        if payload.get("brief") is not None:
+            brief = get_vault().mask(_text(payload, "brief", MAX_BRIEF))
+        self._controller.instruction = brief
+        self._controller.targets = targets
+        self._controller.scan_mode = str(scan_mode)
+        self._controller.max_budget_usd = budget
+        vars(self._session.args).update(hard_scope=hard_scope, **scope)
+        self._begin("launching", self._start(environment))
+
+    async def _start(self, environment: dict[str, str]) -> None:
+        adopt(environment)
+        self._session.model_verified = True
+        await self._controller.handle("setup.start", {})
+
+    # --- one step at a time ---
+
+    def _begin(self, phase: str, step: Coroutine[Any, Any, None]) -> None:
+        self.phase = phase
+        self.error = ""
+        self._signed_in = ""
+        self._failed_step = phase
+        self._task = asyncio.create_task(self._run(step))
+        # Not in _run: a task cancelled before its first step never gets there.
+        self._task.add_done_callback(lambda _task: self._finished(step))
+        self._controller.notify_changed()
+
+    async def _run(self, step: Coroutine[Any, Any, None]) -> None:
+        try:
+            await step
+        except Exception as exc:
+            logger.exception("start page step %s failed", self.phase)
+            self.error = str(exc) or type(exc).__name__
+
+    def _finished(self, step: Coroutine[Any, Any, None]) -> None:
+        step.close()
+        self._sign_in = None
+        self.phase = "idle"
+        self._controller.notify_changed()
+
+    async def close(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task

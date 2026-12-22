@@ -5,6 +5,7 @@ import { Approvals } from "./Approvals";
 import { FindingDetail, Findings } from "./Findings";
 import { Guard } from "./Guard";
 import { Owl, type Mood } from "./Owl";
+import { Setup } from "./Setup";
 import type { Vulnerability } from "@/types/issues";
 import { quit, useStore, type Agent, type Connection } from "./store";
 
@@ -62,6 +63,7 @@ export default function App() {
   const over = ["ended", "refused", "stopping"].includes(connection) || (!!state && !["running", "setup"].includes(state.scan_state));
   const mood: Mood = waiting ? "alert" : over ? "asleep" : "watching";
   const cost = state?.usage?.cost;
+  const setup = state?.setup;
 
   const selectAgent = useCallback((id: string) => {
     setChosen(id);
@@ -79,7 +81,7 @@ export default function App() {
     selectAgent(rootId);
     setTimeout(() => document.getElementById("composer")?.focus(), 50);
   }, [rootId, editDraft, selectAgent]);
-  const facts: [string, string][] = state
+  const facts: [string, string][] = state && !setup
     ? [
         ["Target", state.targets.join(", ") + (state.target_count > state.targets.length ? ` and ${state.target_count - state.targets.length} more` : "")],
         ["Model", state.model],
@@ -94,7 +96,7 @@ export default function App() {
         <div className="brand">
           <h1>amber<span>owl</span></h1>
           <p role="status">
-            {CONNECTION[connection] || (waiting ? `${waiting} waiting for you` : `Scan ${state?.scan_state ?? "starting"}`)}
+            {CONNECTION[connection] || (waiting ? `${waiting} waiting for you` : (setup ? "Set up your scan" : `Scan ${state?.scan_state ?? "starting"}`))}
           </p>
         </div>
         <dl>
@@ -107,7 +109,7 @@ export default function App() {
             type="button"
             className="danger"
             onClick={() => {
-              if (confirm("Stop the scan and quit amberowl?")) quit().catch((reason: Error) => setError(reason.message));
+              if (confirm(setup ? "Quit amberowl? What you typed is lost." : "Stop the scan and quit amberowl?")) quit().catch((reason: Error) => setError(reason.message));
             }}
           >
             <Power aria-hidden="true" /> Quit
@@ -119,6 +121,7 @@ export default function App() {
         {/* Below the approvals, so a new message never moves their buttons. */}
         {[problem, error, state?.error].filter(Boolean).map((text) => <p key={text} className="error" role="alert">{text}</p>)}
       </div>
+      {setup ? <Setup setup={setup} /> : <>
       <nav className="tabs" aria-label="Views">
         {([["agents", "Agents"], ["main", "Activity"], ["findings", `Findings ${findings.size}`]] as [Pane, string][]).map(([id, label]) => (
           <button key={id} type="button" aria-current={pane === id} onClick={() => setPane(id)}>{label}</button>
@@ -145,6 +148,7 @@ export default function App() {
         )}
         <Findings selected={finding?.id ?? null} onSelect={(id) => { setFindingId(id); setPane("main"); }} />
       </main>
+      </>}
     </div>
   );
 }

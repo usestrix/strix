@@ -61,6 +61,22 @@ def apply_config_override(path: Path) -> None:
     logger.info("config override applied: %s", path)
 
 
+def config_override() -> Path | None:
+    """The config file chosen with ``--config``, if any."""
+    return _override
+
+
+def reload_settings() -> None:
+    """Read env and file again on the next :func:`load_settings`."""
+    global _cached  # noqa: PLW0603
+    _cached = None
+
+
+def llm_env_names(field: str) -> list[str]:
+    """Every environment variable that sets this field of :class:`LlmSettings`."""
+    return [alias.upper() for alias in _aliases_for(LlmSettings.model_fields[field])]
+
+
 def persist_current() -> None:
     """Merge currently-set env vars into the active config file (0o600).
 

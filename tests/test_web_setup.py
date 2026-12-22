@@ -1,0 +1,636 @@
+"""The start page of the web GUI: what it accepts, where a key may go, how it starts and stops."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import aiohttp
+import pytest
+
+from strix.config import codex, loader
+from strix.core.secrets_vault import get_vault
+from strix.interface import utils
+from strix.interface.cli_args import parse_arguments
+from strix.interface.tui import runtime as session_module
+from strix.interface.web import model_check
+from strix.interface.web import setup as web_setup
+from strix.interface.web.connection import Connection, adopt, connection_env, with_known_key
+from strix.interface.web.runtime import WebRuntime
+from strix.interface.web.server import bind_loopback
+from tests.test_web_gui import _command, _eventually, _Gui, _Scan, _until
+
+
+if TYPE_CHECKING:
+    import argparse
+    from collections.abc import AsyncIterator, Iterator, Mapping
+
+
+KEY = "key-" + "a1b2c3d4"
+LAUNCH = {"targets": ["https://shop.example.com"], "scan_mode": "quick", "brief": "Test the shop"}
+
+
+@pytest.fixture(autouse=True)
+def _own_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    """No test may read or write the real settings, and each starts without a model."""
+    before = dict(os.environ)
+    get_vault().clear()
+    for name in list(os.environ):
+        if name.startswith(("STRIX_LLM", "LLM_", "OPENAI_", "AWS_")):
+            del os.environ[name]
+    os.environ["AWS_CONFIG_FILE"] = str(tmp_path / "aws-config")
+    monkeypatch.setattr(codex, "read_record", lambda: None)
+    monkeypatch.setattr(loader, "_DEFAULT_PATH", tmp_path / "cli-config.json")
+    monkeypatch.setattr(loader, "_override", None)
+    monkeypatch.setattr(loader, "_cached", None)
+    yield
+    os.environ.clear()
+    os.environ.update(before)
+    get_vault().clear()
+    loader.reload_settings()
+
+
+class _Models:
+    """Stands in for the child process that tries a connection."""
+
+    def __init__(self) -> None:
+        self.tried: list[dict[str, str]] = []
+        self.error = ""
+        self.hold: asyncio.Event | None = None
+
+    async def __call__(self, environment: Mapping[str, str]) -> str:
+        self.tried.append(dict(environment))
+        if self.hold is not None:
+            await self.hold.wait()
+        return self.error
+
+
+class _Start(_Gui):
+    models: _Models
+
+    @property
+    def setup(self) -> web_setup.ScanSetup:
+        assert self.runtime.setup is not None
+        return self.runtime.setup
+
+    async def connect(self, tab: aiohttp.ClientWebSocketResponse, **fields: str) -> None:
+        answer = await _command(tab, "setup.connect", {"model": "openai/gpt-5.4", **fields})
+        assert answer["ok"], answer
+        await _eventually(lambda: self.setup.phase == "idle")
+
+
+@pytest.fixture
+async def models(monkeypatch: pytest.MonkeyPatch) -> _Models:
+    models = _Models()
+    monkeypatch.setattr(web_setup, "check_model", models)
+    return models
+
+
+@contextlib.asynccontextmanager
+async def _open(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, models: _Models, argv: list[str]
+) -> AsyncIterator[_Start]:
+    monkeypatch.chdir(tmp_path)
+    scan = _Scan()
+    monkeypatch.setattr(session_module, "run_strix_scan", scan)
+    monkeypatch.setattr(session_module, "telemetry_start", lambda _args: None)
+    monkeypatch.setattr(session_module, "report_error", lambda *_args, **_kwargs: None)
+    runtime = WebRuntime(parse_arguments(argv), bind_loopback(0), open_browser=False)
+    async with aiohttp.ClientSession() as http:
+        page = _Start(runtime, scan, http)
+        page.models = models
+        await _eventually(lambda: runtime.web._site is not None)
+        yield page
+        page.task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await page.task
+
+
+@pytest.fixture
+async def page(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, models: _Models
+) -> AsyncIterator[_Start]:
+    async with _open(monkeypatch, tmp_path, models, []) as opened:
+        yield opened
+
+
+# --- the whole way -------------------------------------------------------------
+
+
+async def test_from_an_empty_page_to_a_running_scan(page: _Start) -> None:
+    tab = await page.tab()
+    await page.connect(tab, api_key=KEY)
+    answer = await _command(
+        tab,
+        "setup.launch",
+        {
+            **LAUNCH,
+            "max_budget_usd": 12.5,
+            "hard_scope": True,
+            "scope_allow": ["api.example.com"],
+            "scope_passage": ["login.example.com"],
+        },
+    )
+    assert answer["ok"], answer
+    state = await _until(
+        tab, lambda message: message["payload"].get("state", {}).get("scan_state") == "running"
+    )
+    assert "setup" not in state["payload"]["state"]
+    await asyncio.wait_for(page.scan.started.wait(), 5)
+
+    args = page.runtime.args
+    assert args.targets_info[0]["details"]["target_url"] == "https://shop.example.com"
+    assert (args.scan_mode, args.max_budget_usd) == ("quick", 12.5)
+    assert args.user_instruction == "Test the shop"
+    scope = page.runtime.scan_config["hard_scope"]
+    assert scope["allow"] == ["shop.example.com", "api.example.com"]
+    assert scope["passage"] == ["login.example.com"]
+    assert loader.load_settings().llm.model == "openai/gpt-5.4"
+    assert loader.load_settings().llm.api_key == KEY
+    # Only the start page may change these, and it is gone now.
+    assert not (await _command(tab, "setup.launch", LAUNCH))["ok"]
+
+
+async def test_the_key_never_comes_back_to_a_page(page: _Start) -> None:
+    tab = await page.tab()
+    seen: list[str] = []
+    receive = tab.receive_str
+
+    async def record() -> str:
+        seen.append(await receive())
+        return seen[-1]
+
+    tab.receive_str = record  # type: ignore[method-assign]
+    await page.connect(tab, api_key=KEY)
+    defaults = await _command(tab, "setup.defaults", {})
+    assert defaults["result"]["has_key"] is True
+    assert seen
+    assert all(KEY not in frame for frame in seen)
+    assert KEY not in repr(page.setup._known)
+
+
+async def test_command_line_flags_fill_the_page(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, models: _Models
+) -> None:
+    argv = ["--hard-scope", "--scope-allow", "api.example.com", "--instruction", "x" * 20_000]
+    async with _open(monkeypatch, tmp_path, models, [*argv, "--max-budget", "7"]) as page:
+        tab = await page.tab()
+        defaults = (await _command(tab, "setup.defaults", {}))["result"]
+        assert defaults["hard_scope"] is True
+        assert defaults["scope_allow"] == ["api.example.com"]
+        assert defaults["max_budget_usd"] == 7
+        assert (defaults["brief"], defaults["long_brief"]) == ("", 20_000)
+        await page.connect(tab)
+        await _command(tab, "setup.launch", {**LAUNCH, "brief": None})
+        await asyncio.wait_for(page.scan.started.wait(), 5)
+        assert page.runtime.args.user_instruction == "x" * 20_000
+
+
+async def test_the_model_from_the_shell_is_tried_at_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, models: _Models
+) -> None:
+    os.environ["STRIX_LLM"] = "openai/gpt-5.4"
+    async with _open(monkeypatch, tmp_path, models, []) as page:
+        await _eventually(lambda: page.setup.snapshot()["verified"] is not None)
+        assert [tried["STRIX_LLM"] for tried in models.tried] == ["openai/gpt-5.4"]
+
+
+async def test_a_known_secret_in_the_brief_is_masked(page: _Start) -> None:
+    get_vault().register("shop.password", "hunter2-hunter2")
+    tab = await page.tab()
+    await page.connect(tab)
+    await _command(tab, "setup.launch", {**LAUNCH, "brief": "Log in with hunter2-hunter2"})
+    await asyncio.wait_for(page.scan.started.wait(), 5)
+    assert "hunter2" not in page.runtime.args.user_instruction
+
+
+# --- what is refused -------------------------------------------------------------
+
+
+async def test_nothing_starts_without_a_tested_model(page: _Start) -> None:
+    tab = await page.tab()
+    assert "model" in (await _command(tab, "setup.launch", LAUNCH))["error"]["message"]
+    await page.connect(tab)
+    page.models.error = "401 wrong key"
+    await page.connect(tab)
+    assert page.setup.error == "401 wrong key"
+    assert not (await _command(tab, "setup.launch", LAUNCH))["ok"]
+    assert not page.scan.started.is_set()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"targets": []},
+        {"targets": "https://shop.example.com"},
+        {"targets": ["https://a.example\nhttps://b.example"]},
+        {"scan_mode": "reckless"},
+        {"max_budget_usd": 0},
+        {"max_budget_usd": True},
+        {"max_budget_usd": "5"},
+        {"hard_scope": "yes"},
+        {"hard_scope": True, "scope_allow": ["*"]},
+        {"brief": "x" * 40_001},
+    ],
+)
+async def test_a_bad_form_changes_nothing(page: _Start, change: dict[str, Any]) -> None:
+    tab = await page.tab()
+    await page.connect(tab)
+    before = (list(page.runtime.controller.targets), page.runtime.args.hard_scope)
+    assert not (await _command(tab, "setup.launch", {**LAUNCH, **change}))["ok"]
+    assert (page.runtime.controller.targets, page.runtime.args.hard_scope) == before
+    assert page.setup.phase == "idle"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"model": ""},
+        {"model": "openai/gpt 5"},
+        {"api_key": "two words"},
+        {"api_base": "file:///etc/passwd"},
+        {"api_base": "localhost:11434"},
+        {"aws_profile": "a\nb"},
+        {"aws_region": "eu-central-1/../x"},
+    ],
+)
+async def test_a_bad_connection_is_not_tried(page: _Start, fields: dict[str, str]) -> None:
+    tab = await page.tab()
+    answer = await _command(tab, "setup.connect", {"model": "openai/gpt-5.4", **fields})
+    assert not answer["ok"]
+    assert page.models.tried == []
+
+
+async def test_a_bad_target_can_be_corrected(page: _Start) -> None:
+    tab = await page.tab()
+    await page.connect(tab)
+    await _command(tab, "setup.launch", {**LAUNCH, "targets": ["not a target"]})
+    await _eventually(lambda: page.setup.phase == "idle")
+    assert "Invalid target" in page.setup.error
+    assert page.runtime.controller.setup_mode
+    await _command(tab, "setup.launch", LAUNCH)
+    await asyncio.wait_for(page.scan.started.wait(), 5)
+
+
+async def test_a_failed_start_is_shown_at_its_step_and_keeps_the_given_brief(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, models: _Models
+) -> None:
+    given = "x" * 20_000
+    async with _open(monkeypatch, tmp_path, models, ["--instruction", given]) as page:
+        tab = await page.tab()
+        await page.connect(tab)
+        await _command(tab, "setup.launch", {**LAUNCH, "targets": ["not a target"]})
+        await _eventually(lambda: page.setup.phase == "idle")
+        assert page.setup.snapshot()["failed_step"] == "launching"
+        await _command(tab, "setup.launch", {**LAUNCH, "brief": None})
+        await asyncio.wait_for(page.scan.started.wait(), 5)
+        assert page.runtime.args.user_instruction == given
+
+
+async def test_a_failed_test_does_not_replace_the_known_key(page: _Start) -> None:
+    tab = await page.tab()
+    await page.connect(tab, api_key=KEY)
+    page.models.error = "401"
+    await page.connect(tab, api_key="wrong", api_base="https://other.example/v1")
+    page.models.error = ""
+    await page.connect(tab)
+    assert page.models.tried[-1]["LLM_API_KEY"] == KEY
+
+
+async def test_a_repository_from_the_page_is_cloned_without_a_terminal(
+    page: _Start, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cloned: list[bool] = []
+
+    def clone(_url: str, _run: str, _dest: str, *, stop: Any = None) -> str:
+        cloned.append(stop is not None)
+        return str(tmp_path)
+
+    monkeypatch.setattr("strix.interface.scan_setup.clone_repository", clone)
+    tab = await page.tab()
+    await page.connect(tab)
+    await _command(tab, "setup.launch", {**LAUNCH, "targets": ["https://github.com/acme/shop"]})
+    await _eventually(lambda: page.setup.phase == "idle")
+    assert cloned == [True]
+
+
+async def test_two_tabs_cannot_start_two_scans(
+    page: _Start, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = threading.Event()
+    prepared: list[str] = []
+    prepare = session_module.prepare_run
+
+    def slow(args: argparse.Namespace) -> None:
+        release.wait(5)
+        prepared.append(args.targets_info[0]["original"])
+        prepare(args)
+
+    monkeypatch.setattr(session_module, "prepare_run", slow)
+    first, second = await page.tab(), await page.tab()
+    await page.connect(first)
+    assert (await _command(first, "setup.launch", LAUNCH))["ok"]
+    other = {**LAUNCH, "targets": ["https://other.example.com"]}
+    assert not (await _command(second, "setup.launch", other))["ok"]
+    assert not (await _command(second, "setup.connect", {"model": "openai/other"}))["ok"]
+    release.set()
+    await asyncio.wait_for(page.scan.started.wait(), 5)
+    assert prepared == ["https://shop.example.com"]
+
+
+# --- stopping --------------------------------------------------------------------
+
+
+async def test_a_model_test_can_be_cancelled_from_the_same_tab(page: _Start) -> None:
+    page.models.hold = asyncio.Event()
+    tab = await page.tab()
+    await _command(tab, "setup.connect", {"model": "openai/gpt-5.4"})
+    assert page.setup.phase == "connecting"
+    await _command(tab, "setup.cancel", {})
+    await _eventually(lambda: page.setup.phase == "idle")
+    assert page.setup.snapshot()["verified"] is None
+
+
+async def test_a_step_cancelled_before_it_began_does_not_block_the_page(page: _Start) -> None:
+    page.setup.connect(Connection("openai/gpt-5.4"))
+    await page.setup.handle("setup.cancel", {})
+    await _eventually(lambda: page.setup.phase == "idle")
+    await page.connect(await page.tab())
+    assert page.setup.snapshot()["verified"]
+
+
+async def test_quitting_before_the_start_leaves_nothing_behind(page: _Start) -> None:
+    page.models.hold = asyncio.Event()
+    tab = await page.tab()
+    await _command(tab, "setup.connect", {"model": "openai/gpt-5.4"})
+    await _command(tab, "app.quit", {})
+    await asyncio.wait_for(page.task, 5)
+    assert page.runtime.args.run_name is None
+    assert not Path("strix_runs").exists()
+
+
+async def test_quitting_while_preparing_never_starts_the_scan(
+    page: _Start, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = threading.Event()
+    prepare = session_module.prepare_run
+    ended = threading.Event()
+
+    def slow(args: argparse.Namespace) -> None:
+        release.wait(5)
+        try:
+            prepare(args)
+        finally:
+            ended.set()
+
+    monkeypatch.setattr(session_module, "prepare_run", slow)
+    tab = await page.tab()
+    await page.connect(tab)
+    await _command(tab, "setup.launch", LAUNCH)
+    await _command(tab, "app.quit", {})
+    await asyncio.wait_for(page.task, 5)
+    release.set()
+    assert await asyncio.to_thread(ended.wait, 5)
+    # A run that never started must not be listed as running.
+    assert not Path("strix_runs").exists()
+    assert not page.scan.started.is_set()
+    assert page.runtime.scan_task is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses a shell script as git")
+def test_a_hanging_clone_ends_with_the_session(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    git = tmp_path / "git"
+    git.write_text(
+        '#!/bin/sh\necho "$@" > "$0.args"\necho "$GIT_TERMINAL_PROMPT" >> "$0.args"\nsleep 30\n'
+    )
+    git.chmod(0o755)
+    monkeypatch.setattr(utils.shutil, "which", lambda _name: str(git))
+    monkeypatch.setattr(utils.tempfile, "gettempdir", lambda: str(tmp_path))
+    failed: list[BaseException] = []
+    stop = threading.Event()
+
+    def clone() -> None:
+        try:
+            utils.clone_repository("--upload-pack=x.git", "run", "repo", stop=stop)
+        except ValueError as exc:
+            failed.append(exc)
+
+    thread = threading.Thread(target=clone)
+    thread.start()
+    written = tmp_path / "git.args"
+    deadline = time.monotonic() + 5
+    while not (written.exists() and written.read_text().count("\n") == 2):
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    stop.set()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert failed
+    # After "--" git cannot take a target for an option.
+    assert written.read_text().startswith("clone -- --upload-pack=x.git ")
+    assert written.read_text().endswith("\n0\n")
+
+
+# --- where a key may go ----------------------------------------------------------
+
+OPENAI = Connection("openai/gpt-5.4", api_key=KEY)
+
+
+@pytest.mark.parametrize(
+    ("wanted", "kept"),
+    [
+        (Connection("openai/gpt-5.4-mini"), True),
+        (Connection("gpt-5.4-mini"), True),
+        (Connection("anthropic/claude-opus-5-5"), False),
+        (Connection("bedrock/us.anthropic.claude-opus-5-5"), False),
+        (Connection("openai/gpt-5.4", api_base="https://other.example/v1"), False),
+    ],
+)
+def test_a_blank_key_is_only_kept_for_the_same_endpoint(wanted: Connection, kept: bool) -> None:
+    startup = {
+        "STRIX_LLM": OPENAI.model,
+        "OPENAI_API_BASE": "",
+        "LLM_API_KEY": KEY,
+        "LLM_EXTRA_HEADERS": '{"X-Team": "a"}',
+        "STRIX_EFFORT_LLMS": "openai/small",
+        "PATH": "/bin",
+    }
+    environment = connection_env(with_known_key(wanted, OPENAI, startup), OPENAI, startup)
+    assert (KEY in environment.values()) is kept
+    assert (environment["LLM_EXTRA_HEADERS"] != "{}") is kept
+    assert bool(environment["STRIX_EFFORT_LLMS"]) is kept
+    assert "OPENAI_API_BASE" not in environment
+    assert environment["PATH"] == "/bin"
+
+
+def test_an_openai_key_in_the_shell_only_goes_to_openai() -> None:
+    startup = {"OPENAI_API_KEY": KEY}
+    nothing = Connection("")
+    openai = with_known_key(Connection("openai/gpt-5.4"), nothing, startup)
+    assert openai.api_key == KEY
+    for wanted in (
+        Connection("anthropic/claude-opus-5-5"),
+        Connection("openai/x", api_base="https://other.example/v1"),
+    ):
+        environment = connection_env(with_known_key(wanted, nothing, startup), nothing, startup)
+        assert KEY not in environment.values()
+
+
+def test_the_key_of_a_proxy_never_goes_to_openai() -> None:
+    startup = {"OPENAI_BASE_URL": "https://proxy.example/v1", "OPENAI_API_KEY": KEY}
+    known = Connection("", api_key=KEY, api_base="https://proxy.example/v1")
+    assert with_known_key(Connection("openai/gpt-5.4"), known, startup).api_key == ""
+    same = Connection("openai/gpt-5.4", api_base="https://proxy.example/v1")
+    assert with_known_key(same, known, startup).api_key == KEY
+
+
+def test_gateway_headers_without_a_model_stay_with_the_gateway() -> None:
+    startup = {"LLM_API_BASE": "https://gw.example", "LLM_EXTRA_HEADERS": '{"X-Token": "t"}'}
+    known = Connection("", api_base="https://gw.example")
+    away = connection_env(Connection("anthropic/claude"), known, startup)
+    assert away["LLM_EXTRA_HEADERS"] == "{}"
+    there = Connection("anthropic/claude", api_base="https://gw.example")
+    assert connection_env(there, known, startup)["LLM_EXTRA_HEADERS"] == '{"X-Token": "t"}'
+
+
+def test_a_provider_key_from_the_shell_does_not_go_to_a_typed_address() -> None:
+    startup = {"ANTHROPIC_API_KEY": KEY, "EXA_API_KEY": "search"}
+    os.environ.update(startup)
+    wanted = Connection("anthropic/claude", api_base="https://typed.example")
+    environment = connection_env(wanted, Connection(""), startup)
+    assert KEY not in environment.values()
+    adopt(environment)
+    assert "ANTHROPIC_API_KEY" not in os.environ
+    assert os.environ["EXA_API_KEY"] == "search"
+    direct = connection_env(Connection("anthropic/claude"), Connection(""), startup)
+    assert direct["ANTHROPIC_API_KEY"] == KEY
+
+
+def test_a_bearer_key_does_not_override_a_newly_chosen_profile() -> None:
+    model = "bedrock/us.anthropic.claude-opus-5-5"
+    known = Connection(model, api_key=KEY)
+    assert with_known_key(Connection(model, aws_profile="pentest"), known, {}).api_key == ""
+    assert with_known_key(Connection(model), known, {}).api_key == KEY
+
+
+@pytest.mark.parametrize(
+    ("variables", "refused"),
+    [
+        ({"STRIX_DEDUPE_MODEL": "openai/small"}, True),
+        ({"STRIX_ACTION_APPROVAL_MODEL": "openai/small"}, True),
+        ({"ACTION_APPROVAL_API_BASE": "https://judge.example"}, True),
+        ({"STRIX_DEDUPE_MODEL": "openai/small", "DEDUPE_LLM_API_KEY": "own"}, False),
+        ({"STRIX_DEDUPE_MODEL": "anthropic/small"}, False),
+        ({}, False),
+    ],
+)
+async def test_a_side_model_never_gets_the_key_of_another_provider(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    models: _Models,
+    variables: dict[str, str],
+    refused: bool,
+) -> None:
+    for name in (
+        "STRIX_DEDUPE_MODEL",
+        "DEDUPE_LLM_API_KEY",
+        "STRIX_ACTION_APPROVAL_MODEL",
+        "ACTION_APPROVAL_API_BASE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    os.environ.update(variables)
+    async with _open(monkeypatch, tmp_path, models, []) as page:
+        tab = await page.tab()
+        answer = await _command(tab, "setup.connect", {"model": "anthropic/claude", "api_key": KEY})
+        assert answer["ok"] is not refused
+        assert bool(models.tried) is not refused
+
+
+def test_a_chosen_aws_profile_wins_over_keys_from_the_shell() -> None:
+    startup = {
+        "AWS_ACCESS_KEY_ID": "id",
+        "AWS_SECRET_ACCESS_KEY": "other",
+        "AWS_BEARER_TOKEN_BEDROCK": "token",
+        "AWS_REGION_NAME": "us-east-1",
+    }
+    model = "bedrock/us.anthropic.claude-opus-5-5"
+    chosen = Connection(model, aws_profile="pentest", aws_region="eu-central-1")
+    environment = connection_env(chosen, Connection(""), startup)
+    assert environment["AWS_PROFILE"] == "pentest"
+    assert environment["AWS_REGION_NAME"] == environment["AWS_REGION"] == "eu-central-1"
+    assert not {"AWS_ACCESS_KEY_ID", "AWS_BEARER_TOKEN_BEDROCK"} & set(environment)
+    # An unchanged connection behaves as it does on the command line.
+    shell = startup | {"AWS_PROFILE": "work"}
+    unchanged = Connection(model, aws_profile="work")
+    assert connection_env(unchanged, unchanged, shell) == shell
+    without = connection_env(Connection(model), Connection(""), startup)
+    assert without["AWS_ACCESS_KEY_ID"] == "id"
+
+
+def test_adopting_a_connection_replaces_the_one_from_the_config_file(tmp_path: Path) -> None:
+    (tmp_path / "cli-config.json").write_text(
+        json.dumps({"env": {"STRIX_LLM": "openai/old", "LLM_API_KEY": "old-key"}})
+    )
+    assert loader.load_settings().llm.model == "openai/old"
+    os.environ["OPENAI_API_KEY"] = "stale"
+    startup = dict(os.environ)
+    adopt(connection_env(Connection("anthropic/claude"), Connection("openai/old"), startup))
+    llm = loader.load_settings().llm
+    assert (llm.model, llm.api_key or None) == ("anthropic/claude", None)
+    assert "OPENAI_API_KEY" not in os.environ
+    loader.persist_current()
+    assert "old-key" not in (tmp_path / "cli-config.json").read_text()
+
+
+# --- the child process -------------------------------------------------------------
+
+
+async def test_the_real_check_reports_a_reason_and_no_key(tmp_path: Path) -> None:
+    """Nothing listens on the port: this runs the whole child without leaving the machine."""
+    with contextlib.closing(bind_loopback(0)) as listener:
+        port = listener.getsockname()[1]
+    wanted = Connection("openai/x", api_key=KEY, api_base=f"http://127.0.0.1:{port}/v1")
+    startup = {**os.environ, "HOME": str(tmp_path), "LLM_PREFLIGHT_TIMEOUT": "2"}
+    error = await model_check.check_model(connection_env(wanted, Connection(""), startup))
+    assert error
+    assert "without a result" not in error
+    assert KEY not in error
+
+
+def test_a_key_quoted_by_the_provider_is_hidden(monkeypatch: pytest.MonkeyPatch) -> None:
+    os.environ |= {"STRIX_LLM": "openai/x", "LLM_API_KEY": KEY}
+
+    async def refuse() -> None:
+        raise RuntimeError(f"Incorrect API key provided: {KEY}")
+
+    monkeypatch.setattr(model_check, "warm_up_llm", refuse)
+    assert model_check._try_model() == "Incorrect API key provided: [hidden]"
+
+
+async def test_a_cancelled_check_ends_its_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[subprocess.Popen[bytes]] = []
+    popen = subprocess.Popen
+
+    def record(*args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
+        started.append(popen(*args, **kwargs))
+        return started[-1]
+
+    sleeper = [sys.executable, "-c", "import time; time.sleep(30)"]
+    monkeypatch.setattr(model_check, "_command", lambda: sleeper)
+    monkeypatch.setattr(model_check.subprocess, "Popen", record)
+    check = asyncio.create_task(model_check.check_model(os.environ))
+    await _eventually(lambda: bool(started))
+    check.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await check
+    await _eventually(lambda: started[0].poll() is not None)

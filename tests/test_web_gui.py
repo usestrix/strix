@@ -18,7 +18,6 @@ from strix.config.settings import DEFAULT_MAX_TURNS, ActionApprovalSettings
 from strix.core.action_approvals import ActionApprovalGuard, _Approval
 from strix.interface.tui import runtime as session_module
 from strix.interface.web import client as web_client
-from strix.interface.web import runtime as web_runtime
 from strix.interface.web import server as web_server
 from strix.interface.web.cli import parse_gui_options
 from strix.interface.web.runtime import WebRuntime
@@ -189,7 +188,7 @@ async def test_the_page_is_served_without_any_scan_data_or_token(gui: _Gui) -> N
             body = await response.text()
             assert response.status == 200
             assert gui.token not in body
-            assert "example.com" not in body
+            assert "https://example.com" not in body
             assert "Set-Cookie" not in response.headers
 
 
@@ -675,7 +674,7 @@ async def test_the_browser_opens_with_the_link_unless_told_not_to(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     opened: list[str] = []
-    monkeypatch.setattr(web_runtime.webbrowser, "open", opened.append)
+    monkeypatch.setattr("webbrowser.open", opened.append)
     monkeypatch.setattr(session_module, "run_strix_scan", scan := _Scan())
     runtime = WebRuntime(_args(), bind_loopback(0), open_browser=open_browser)
     task = asyncio.create_task(runtime.run())

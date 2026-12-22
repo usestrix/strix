@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from strix.interface.tui.backend.controller import TuiController
+    from strix.interface.web.setup import ScanSetup
 
 logger = logging.getLogger(__name__)
 
@@ -79,8 +80,14 @@ def bind_loopback(port: int) -> socket.socket:
 class WebServer:
     """Serve one scan to the browser tabs that hold the token."""
 
-    def __init__(self, controller: TuiController, listener: socket.socket) -> None:
+    def __init__(
+        self,
+        controller: TuiController,
+        listener: socket.socket,
+        setup: ScanSetup | None = None,
+    ) -> None:
         self._controller = controller
+        self._setup = setup
         self._listener = listener
         self._token = secrets.token_urlsafe(32)
         port = int(listener.getsockname()[1])
@@ -198,7 +205,7 @@ class WebServer:
         return websocket
 
     async def _serve_client(self, websocket: web.WebSocketResponse) -> None:
-        client = WebClient(self._controller, websocket)
+        client = WebClient(self._controller, websocket, self._setup)
         self._clients.add(client)
         try:
             await client.serve()

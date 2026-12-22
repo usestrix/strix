@@ -1,3 +1,4 @@
+import contextlib
 import ipaddress
 import json
 import logging
@@ -5,9 +6,11 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -1596,7 +1599,49 @@ def stage_api_specs(targets_info: list[dict[str, Any]], run_name: str) -> list[d
     ]
 
 
-def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None) -> str:
+def _kill_clone(process: subprocess.Popen[str]) -> None:
+    # git leaves the transfer to child processes, so they have to end as well.
+    if os.name == "nt":
+        subprocess.run(  # noqa: S603
+            ["taskkill", "/T", "/F", "/PID", str(process.pid)],  # noqa: S607
+            capture_output=True,
+            check=False,
+        )
+        return
+    # macOS answers EPERM for a group that is just starting or ending.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
+
+
+def _clone_until_stopped(command: list[str], stop: threading.Event) -> None:
+    """Clone without a terminal, so git and ssh fail instead of asking unseen."""
+    process = subprocess.Popen(  # noqa: S603
+        command,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    while True:
+        try:
+            _, stderr = process.communicate(timeout=0.2)
+            break
+        except subprocess.TimeoutExpired:
+            if stop.is_set():
+                _kill_clone(process)
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command, stderr=stderr)
+
+
+def clone_repository(
+    repo_url: str,
+    run_name: str,
+    dest_name: str | None = None,
+    *,
+    stop: threading.Event | None = None,
+) -> str:
     console = Console()
 
     git_executable = shutil.which("git")
@@ -1618,17 +1663,11 @@ def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None)
 
     try:
         with console.status(f"[bold cyan]Cloning repository {repo_url}...", spinner="dots"):
-            subprocess.run(  # noqa: S603
-                [
-                    git_executable,
-                    "clone",
-                    repo_url,
-                    str(clone_path),
-                ],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
+            command = [git_executable, "clone", "--", repo_url, str(clone_path)]
+            if stop is not None:
+                _clone_until_stopped(command, stop)
+            else:
+                subprocess.run(command, capture_output=True, text=True, check=True)  # noqa: S603
 
         return str(clone_path.absolute())
 

@@ -232,12 +232,35 @@ strix (--target <target> | --target-list <path>) [options]
 ## Web GUI (preview)
 
 ```bash
-strix gui -t <target> [--port PORT] [--no-open] [options]
+strix gui [-t <target>] [--port PORT] [--no-open] [options]
 ```
 
-Runs a scan and shows it in a local web page: scan state, target, model, cost, agents, findings, approvals, stop and quit. Every option above works here except `--non-interactive`. It needs a target, or `--resume`.
+Runs a scan and shows it in a local web page: scan state, target, model, cost, agents, findings, approvals, stop and quit. Every option above works here except `--non-interactive`. With a target or `--resume`, the scan starts at once. Without one, the page opens a start page first.
 
-The page shows each agent's messages, tool calls and terminal output, with a "Messages only" filter. You can message any agent. A message interrupts the agent's current step, and a message to an agent paused at the budget limit resumes the scan and its spending. Each finding opens with its evidence, proof of concept and fix. Approval cards name the kind of risk, offer "Block and suggest" replies, and take an own note of up to 500 characters that the agent reads with the refusal. Waiting approvals are queued. The start form is not in the GUI yet; use the TUI or the options above to start a scan.
+### Start page
+
+The start page asks for:
+
+- **Model**: a LiteLLM model name, its API key and, optionally, its API address. For `bedrock/` models, an existing AWS profile and region. For `chatgpt/` models, and for an AWS profile with SSO settings, a sign-in button starts the sign-in in the browser. A test checks the model before the scan can start. The test runs in a separate process. A blank key is reused only for the same provider and address. A profile other than the shell's `AWS_PROFILE` takes precedence over static AWS keys from the shell. The page never shows the key again.
+- **Targets**, one per line.
+- **Scope** (optional): enforce it, add hosts to test, and add hosts to reach but never attack.
+- **Brief** (optional), with buttons that add the usual sections.
+- **Depth** (`quick`, `standard` or `deep`) and an optional budget in US dollars.
+
+Options given on the command line fill in the page, for example `strix gui --hard-scope --max-budget 10`. Other options, such as `--secret` and `--auth-profile`, apply as usual.
+
+Model, key and address are saved to `~/.strix/cli-config.json` when the scan starts, like values from the shell. The AWS profile is not saved. A separate model for deduplication or action approvals from another provider needs its own key.
+
+Signing in from the start page:
+
+- **AWS SSO**: the profile must already exist in `~/.aws/config` with SSO settings (also through `source_profile`). The page shows a code and an address. Check that the browser shows the same code, then sign in. The tokens go to `~/.aws/sso/cache`, where boto3 and the `aws` CLI read them. The page cannot create the profile.
+- **ChatGPT**: the same sign-in as `strix auth login chatgpt`. It needs local port 1455 to be free for the return address.
+
+After the sign-in, test the model. With `--no-open`, the browser does not open, so copy the address the page shows into one yourself.
+
+### While the scan runs
+
+The page shows each agent's messages, tool calls and terminal output, with a "Messages only" filter. You can message any agent. A message interrupts the agent's current step, and a message to an agent paused at the budget limit resumes the scan and its spending. Each finding opens with its evidence, proof of concept and fix. Approval cards name the kind of risk, offer "Block and suggest" replies, and take an own note of up to 500 characters that the agent reads with the refusal. Waiting approvals are queued.
 
 The page listens on `127.0.0.1` only and opens up to four tabs. The link printed in the terminal is the only way in, and anyone with it can steer and stop the scan. Closing the tab does not stop the scan. The scan ends with the stop button, with Ctrl-C, or when the terminal closes.
 
@@ -251,6 +274,7 @@ The page listens on `127.0.0.1` only and opens up to four tabs. The link printed
 
 ```bash
 strix gui -t https://app.example.com --instruction "Focus on IDOR and auth bypass"
+strix gui --hard-scope --max-budget 10   # start page with scope and budget filled in
 ```
 
 ## Examples

@@ -54,7 +54,7 @@ amberowl runs a team of AI agents that probe your application like a human pente
 | Testing depth | `diff_replay`, `probe_anomalies`, invariants, attempt memory, target facts, race helper, attack chains, account-safe multi-role scans | [Deeper testing](#deeper-testing) |
 | Engagement brief | Your instructions reach every agent verbatim, sub-agents included | [Instructions guide](docs/usage/instructions.mdx), [ADR-0006](docs/adr/0006-engagement-brief-verbatim-in-every-agent.md) |
 | Reporting | Machine-checked evidence, CVSS 4.0 with reasons, compliance mapping, root-cause merging, re-tests, report language, HTML/PDF/Word export | [Reporting](#reporting), [ADR-0005](docs/adr/0005-machine-checked-evidence-never-blocks-a-report.md) |
-| Interface | Local web GUI (preview) that follows a scan in the browser: live activity, chat with agents, findings, approvals, stop and quit | [Local web GUI](#local-web-gui-preview), [ADR-0013](docs/adr/0013-local-web-gui-shares-the-tui-session.md) |
+| Interface | Local web GUI (preview) with a start page for model, targets, scope and brief, and a live view of the scan: activity, chat with agents, findings, approvals, stop and quit | [Local web GUI](#local-web-gui-preview), [ADR-0013](docs/adr/0013-local-web-gui-shares-the-tui-session.md) |
 | Sandbox | Image built on the upstream image plus wordlists, cracking and metadata tools, with pinned versions | [Sandbox image](#sandbox-image-and-password-cracking), [ADR-0001](docs/adr/0001-fork-sandbox-image-extends-upstream.md) |
 | Bench tooling | A seeded test app, a scorer, an A/B runner and switchable tools (`STRIX_DISABLED_TOOLS`) | [Benchmark](#-benchmark) |
 | Updates | The update notice and `amberowl --update` follow this fork (`git pull --ff-only` on `main`), never upstream releases; each fork version has a `fork-v` release to pin to | [Updating the fork](#updating-the-fork) |
@@ -175,18 +175,20 @@ For CI and scripts add `-n` (headless): exit code `2` means findings at the gate
 ### Local Web GUI (Preview)
 
 - **Scan in the browser** - `amberowl gui -t TARGET` runs a scan and shows it on a local page: scan state, target, model, cost, agents, findings, stop and quit. Every scan flag works except `-n`
+- **Start page** - `amberowl gui` without a target opens a page for the model (tested before use), targets, optional enforced scope, brief, depth and budget. Scan flags on the command line fill it in. For a ChatGPT model, or a Bedrock model with an AWS SSO profile, the page can also sign in: it shows a code and an address to open, and the tokens are saved where the `aws` CLI and `strix auth` keep them, so you then test the model
 - **Live activity** - Each agent's messages, tool calls and terminal output, with a "Messages only" filter. The activity arrives in the background, so the scan and approvals never wait for it
 - **Chat with any agent** - A message interrupts the agent's current step. A message to an agent that is paused at the budget limit resumes the scan and its spending. Quick replies fit the moment: answers when an agent asks a question, next steps when a scan completes or an agent fails. They are fixed texts on the page
 - **Findings** - Evidence, proof of concept and fix for each finding. "Ask about this finding" starts a question about it
 - **Approvals** - Each card names the kind of risk and offers "Block and suggest" replies. You can also write your own note of up to 500 characters, which the agent reads with the refusal. Approvals that wait are queued, and a long action has to be read to its end before it can be allowed
 - **Stop one agent** - Stops that agent and the agents it started
 - **Owl header** - The owl's eyes show the state: watching, alert when an approval waits, asleep when the scan has ended. On narrow screens the page switches between agents, activity and findings
-- **Not there yet** - the start form; use the TUI or the command-line flags to start a scan
+- **Not there yet** - the start page cannot create an AWS profile; the profile must already be in `~/.aws/config`
 - **Local only** - the page listens on 127.0.0.1 and accepts up to four tabs. The printed link is the only way in, and anyone with it can steer and stop the scan, so keep it to yourself. The scan goes on when the tab closes and ends with the stop button, with Ctrl-C or when the terminal closes. The GUI contacts no Strix service of its own
 
 ```bash
 amberowl gui -t https://staging.shop.example.com --instruction-file ./brief.md
 amberowl gui -t ./my-app --port 8765 --no-open   # fixed port, no browser launch
+amberowl gui --hard-scope --max-budget 10        # start page, with scope and budget filled in
 ```
 
 See the [CLI reference](docs/usage/cli.mdx#web-gui-preview) and [ADR-0013](docs/adr/0013-local-web-gui-shares-the-tui-session.md).

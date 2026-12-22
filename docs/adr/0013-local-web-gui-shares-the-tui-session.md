@@ -10,7 +10,7 @@ Users who run a scan in a terminal want the same controls in a browser: scan sta
 
 ## Decision
 
-`strix gui` runs the scan in its own process as a `WebRuntime` built on `ScanSession`, with the same controller and protocol v3 as the TUI. An aiohttp server listens on 127.0.0.1 only. The access token travels in the URL fragment and as the first WebSocket message, and the page holds no cookies. Responses carry a strict Content-Security-Policy, and the server checks the Host and Origin headers. Tabs may only send commands on an allow list: send a message to an agent, stop an agent, decide an approval, and quit.
+`strix gui` runs the scan in its own process as a `WebRuntime` built on `ScanSession`, with the same controller and protocol v3 as the TUI. An aiohttp server listens on 127.0.0.1 only. The access token travels in the URL fragment and as the first WebSocket message, and the page holds no cookies. Responses carry a strict Content-Security-Policy, and the server checks the Host and Origin headers. Tabs may only send commands on an allow list: send a message to an agent, stop an agent, decide an approval, and quit. The setup commands of the start page (test the model, sign in to AWS SSO or ChatGPT, cancel, start the scan) are on the list too, but they exist only before the scan starts and are refused afterwards.
 
 The page is a React app in `strix/interface/viewer/frontend/gui`, built by `make viewer` into three static files that are committed. It shares the viewer's tool renderers but none of the viewer's network code. A new tab receives state, then the agents and findings, and then the event log, newest first, in pieces of about 8 ms, so neither the scan nor an approval waits for the page.
 
@@ -45,7 +45,7 @@ Approval cards name the kind of risk and offer replies. A refusal can carry a no
 - Running the page needs no build step. The built files are committed, and CI checks that they match the source.
 
 ### Negative
-- The GUI has no start form, so scans still start from the TUI or the command line.
+- The start page exists only before the scan starts, so a running scan cannot be reconfigured from the GUI. Its model test and key handling are described in [ADR-0014](0014-model-connection-tried-in-a-child-process.md).
 - The event log is sent in small pieces after the rest of the state, because sending all of it at once would hold the scan's loop for too long. Every new tab receives its own copy.
 - Each command is handled by the same controller code as the TUI, so GUI changes can affect the TUI too. The approval note is one such case: the TUI accepts it as well.
 

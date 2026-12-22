@@ -272,7 +272,9 @@ def prepare_run(args: argparse.Namespace) -> None:
         if target_info["type"] == "repository":
             repo_url = target_info["details"]["target_repo"]
             dest_name = target_info["details"].get("workspace_subdir")
-            cloned_path = clone_repository(repo_url, args.run_name, dest_name)
+            cloned_path = clone_repository(
+                repo_url, args.run_name, dest_name, stop=getattr(args, "stop_preparing", None)
+            )
             target_info["details"]["cloned_repo_path"] = cloned_path
 
     args.local_sources = collect_local_sources(args.targets_info)
@@ -291,6 +293,9 @@ def prepare_run(args: argparse.Namespace) -> None:
             args.instruction = diff_scope.instruction_block
 
     attach_workspace_mount(args)
+    stop = getattr(args, "stop_preparing", None)
+    if stop is not None and stop.is_set():
+        raise RuntimeError("Quit before the scan started")
     _persist_run_record(args)
 
 

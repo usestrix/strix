@@ -9,6 +9,7 @@ import logging
 import os
 import shutil
 import sys
+import threading
 from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
@@ -100,6 +101,8 @@ class ScanSession:
         self._error_noted_agents: set[str] = set()
         self._output_syncs: set[asyncio.Task[None]] = set()
         self.model_verified = False
+        # Preparing runs in a thread, which cannot be cancelled.
+        self._stop_preparing = threading.Event()
         self._setup_preflight: asyncio.Task[None] | None = None
         self.controller = TuiController(
             args,
@@ -229,12 +232,14 @@ class ScanSession:
             # deduplication match the CLI.
             candidate.target = list(self.controller.targets)
             candidate.target_list = []
-            build_targets_info(candidate)
+            await asyncio.to_thread(build_targets_info, candidate)
+        candidate.stop_preparing = self._stop_preparing
         try:
-            prepare_run(candidate)
+            await asyncio.to_thread(prepare_run, candidate)
         except Exception as exc:
             report_error("scan_preparation_failed", exc)
             raise
+        candidate.stop_preparing = None
         telemetry_start(candidate)
 
         vars(self.args).update(vars(candidate))
@@ -465,6 +470,7 @@ class ScanSession:
         await self.quit()
 
     async def quit(self) -> None:
+        self._stop_preparing.set()
         self.controller.close_viewer()
         self.coordinator.mark_shutting_down()
         scan_task = self.scan_task

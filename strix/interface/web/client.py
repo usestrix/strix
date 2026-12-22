@@ -17,6 +17,7 @@ from strix.interface.tui.backend.projection import (
 )
 from strix.interface.tui.backend.protocol import PROTOCOL_CAPABILITIES, envelope
 from strix.interface.tui.backend.server import TuiBackendServer
+from strix.interface.web.setup import SETUP_COMMANDS
 
 
 if TYPE_CHECKING:
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
     from aiohttp import web
 
     from strix.interface.tui.backend.controller import TuiController
+    from strix.interface.web.setup import ScanSetup
 
 logger = logging.getLogger(__name__)
 
@@ -46,14 +48,18 @@ class TabController:
     listens once and wakes every tab.
     """
 
-    def __init__(self, controller: TuiController) -> None:
+    def __init__(self, controller: TuiController, setup: ScanSetup | None = None) -> None:
         self._controller = controller
+        self._setup = setup
 
     def set_change_callback(self, _callback: Callable[[], None]) -> None:
         return
 
     def snapshot(self) -> dict[str, Any]:
-        return self._controller.snapshot()
+        state = self._controller.snapshot()
+        if self._setup is not None and self._controller.setup_mode:
+            state["setup"] = self._setup.snapshot()
+        return state
 
     def collection(self, name: str) -> list[dict[str, Any]]:
         return self._controller.collection(name)
@@ -72,6 +78,8 @@ class TabController:
         return next_cursor, events[-MAX_TERMINAL_EVENTS:]
 
     async def handle(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if self._setup is not None and command in SETUP_COMMANDS:
+            return await self._setup.handle(command, payload)
         if command not in ALLOWED_COMMANDS:
             raise ValueError(f"Command is not available in the web GUI: {command}")
         if command == "approval.decide" and payload.get("approved") is True:
@@ -89,8 +97,13 @@ class TabController:
 class WebClient(TuiBackendServer):
     """Reuses revisions, deltas and commands of the TUI backend; only the transport differs."""
 
-    def __init__(self, controller: TuiController, websocket: web.WebSocketResponse) -> None:
-        self._tab = TabController(controller)
+    def __init__(
+        self,
+        controller: TuiController,
+        websocket: web.WebSocketResponse,
+        setup: ScanSetup | None = None,
+    ) -> None:
+        self._tab = TabController(controller, setup)
         super().__init__(cast("TuiController", self._tab))
         self._event_cursor: int | None = None
         self._websocket = websocket

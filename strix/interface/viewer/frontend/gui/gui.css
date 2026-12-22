@@ -29,7 +29,7 @@ button {
 }
 button:hover:not(:disabled) { border-color: var(--amber); }
 button:active:not(:disabled) { transform: scale(0.98); }
-button:disabled { opacity: 0.5; cursor: default; }
+button:is(:disabled, [aria-disabled="true"]) { opacity: 0.5; cursor: default; }
 button svg { width: 15px; height: 15px; }
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 button.primary { background: var(--amber); border-color: var(--amber); color: var(--bg); font-weight: 600; }
@@ -48,6 +48,8 @@ button.link { padding: 0; border: 0; font-weight: 600; text-decoration: underlin
 .brand h1 span { color: var(--amber); }
 .brand p { margin: 0; font-size: 13px; color: var(--muted); }
 .top dl { display: flex; gap: 28px; margin: 0 0 0 auto; min-width: 0; }
+.top dl:empty { display: none; }
+.top dl:empty + button { margin-left: auto; }
 .top dl div { min-width: 0; }
 .top dt { font-size: 12px; color: var(--faint); }
 .top dd { margin: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -166,6 +168,40 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
 .panel [class*="border-[#"] { border-color: var(--line); }
 .panel :is([class*="bg-[#"], .bg-black) { background-color: var(--bg); }
 
+.setup { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); align-items: start; overflow: auto; width: 100%; max-width: 1180px; margin: 0 auto; }
+.steps { display: grid; gap: 14px; }
+.setup .panel { display: flex; min-height: auto; overflow: visible; }
+.step-mark { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 50%; font-size: 13px; color: var(--muted); transition: background-color 250ms, border-color 250ms; }
+.step-mark[data-done="true"] { background: var(--amber); border-color: var(--amber); color: var(--bg); }
+.step-mark svg { width: 14px; height: 14px; }
+.step-body, .step form, .step fieldset { display: grid; gap: 12px; min-width: 0; }
+.step .error { white-space: pre-line; }
+.step-body { padding: 14px 16px 16px; }
+.step fieldset { margin: 0; padding: 0; border: 0; }
+.step fieldset:disabled { opacity: 0.6; }
+.step label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+.step :is(input:not([type="checkbox"], [type="radio"]), textarea) { width: 100%; min-width: 0; font-size: 15px; color: var(--text); }
+.step textarea { resize: vertical; field-sizing: content; max-height: 50vh; }
+.step textarea.brief { min-height: 11em; }
+.step [aria-invalid="true"] { border-color: var(--red); }
+.step small { display: block; font-size: 13px; color: var(--faint); }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.step :is(.check, .mode) { display: flex; align-items: flex-start; gap: 10px; font-size: 15px; color: var(--text); cursor: pointer; }
+.step :is(.check, .mode) input { margin-top: 5px; accent-color: var(--amber); }
+.modes { display: grid; gap: 8px; }
+.mode { padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; text-transform: none; transition: border-color 120ms, background-color 120ms; }
+.mode:has(:checked) { border-color: var(--amber); background: var(--raised); }
+.mode span::first-letter { text-transform: uppercase; }
+.launch { position: sticky; top: 0; }
+.start { justify-content: center; padding: 11px 14px; }
+.step .status { display: inline-flex; align-items: center; gap: 6px; }
+.sign-in { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--amber); border-radius: 8px; }
+.sign-in p { margin: 0; }
+.sign-in strong { color: var(--amber); font: 600 17px var(--font-geist-mono); }
+.sign-in code { font: 13px/1.5 var(--font-geist-mono); overflow-wrap: anywhere; user-select: all; }
+.spin { width: 15px; height: 15px; animation: spin 900ms linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+
 @media (max-width: 900px) {
   .top { flex-wrap: wrap; padding: 10px 14px; }
   .top dl { order: 1; width: 100%; margin: 0; gap: 18px; }
@@ -181,4 +217,8 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
   main { grid-template-columns: minmax(0, 1fr); padding: 12px 14px 14px; }
   .panel { display: none; }
   [data-pane="agents"] .agents, [data-pane="findings"] .findings, [data-pane="main"] :is(.activity, .detail) { display: flex; }
+  .setup .panel { display: flex; }
+  .setup { grid-template-columns: minmax(0, 1fr); }
+  .launch { position: static; }
+  .pair { grid-template-columns: minmax(0, 1fr); }
 }

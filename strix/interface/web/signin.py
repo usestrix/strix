@@ -1,0 +1,203 @@
+"""Sign-ins the start page can run: AWS SSO and the ChatGPT subscription.
+
+Both end in the browser of the user. The page only shows the address and the code.
+The tokens go where the ``aws`` command line and ``strix auth`` keep them.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import webbrowser
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from urllib.parse import urlsplit
+
+from botocore import UNSIGNED
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
+from botocore.session import Session
+from botocore.utils import JSONFileCache, SSOTokenLoader
+
+from strix.config import codex
+from strix.interface.auth_cli import (
+    _finish,  # pyright: ignore[reportPrivateUsage]
+    _try_start_callback_server,  # pyright: ignore[reportPrivateUsage]
+)
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+logger = logging.getLogger(__name__)
+
+_DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+_DEFAULT_SCOPE = "sso:account:access"
+_CHATGPT_TIMEOUT = 300.0
+
+
+class SsoConfig(NamedTuple):
+    start_url: str
+    region: str
+    # Profiles without an sso-session section keep their token under the start URL.
+    session_name: str | None
+    scopes: list[str]
+
+
+def read_aws_config(profile: str | None = None) -> dict[str, Any]:
+    return cast("dict[str, Any]", cast("Any", Session(profile=profile)).full_config)
+
+
+def sso_config(config: dict[str, Any], profile: str) -> SsoConfig | None:
+    """The SSO settings behind a profile, also through ``source_profile``."""
+    profiles: dict[str, dict[str, Any]] = config.get("profiles", {})
+    seen: set[str] = set()
+    while profile in profiles and profile not in seen:
+        seen.add(profile)
+        section = profiles[profile]
+        name = section.get("sso_session")
+        found = config.get("sso_sessions", {}).get(name, {}) if name else section
+        if found.get("sso_start_url") and found.get("sso_region"):
+            scopes = str(found.get("sso_registration_scopes") or _DEFAULT_SCOPE)
+            return SsoConfig(
+                start_url=found["sso_start_url"],
+                region=found["sso_region"],
+                session_name=name,
+                scopes=[scope.strip() for scope in scopes.split(",") if scope.strip()],
+            )
+        profile = str(section.get("source_profile", ""))
+    return None
+
+
+def _oidc_client(profile: str, region: str) -> Any:
+    config = Config(
+        region_name=region,
+        signature_version=UNSIGNED,
+        connect_timeout=5,
+        read_timeout=10,
+        retries={"max_attempts": 2},
+    )
+    return cast("Any", Session(profile=profile)).create_client("sso-oidc", config=config)
+
+
+def _token_cache() -> Any:
+    return JSONFileCache(str(Path.home() / ".aws" / "sso" / "cache"))
+
+
+def _timestamp(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def open_in_browser(url: str) -> None:
+    """Open the address without waiting: a text-mode browser blocks until it is closed."""
+    threading.Thread(target=_open_url, args=(url,), daemon=True).start()
+
+
+def _open_url(url: str) -> None:
+    try:
+        webbrowser.open(url)
+    except Exception:  # noqa: BLE001 - the address is shown as well
+        logger.debug("could not open the browser", exc_info=True)
+
+
+async def sign_in_to_aws(profile: str, show: Callable[[str, str], None], *, opens: bool) -> None:
+    try:
+        sso = sso_config(await asyncio.to_thread(read_aws_config, profile), profile)
+        if sso is None:
+            raise ValueError(f"The AWS profile '{profile}' has no SSO settings")
+        client = await asyncio.to_thread(_oidc_client, profile, sso.region)
+        token = await _device_sign_in(client, sso, show, opens=opens)
+    except ClientError as exc:
+        error = cast("dict[str, str]", cast("Any", exc).response.get("Error", {}))
+        raise ValueError(
+            f"AWS refused the sign-in: {error.get('Message') or error.get('Code')}"
+        ) from None
+    except BotoCoreError as exc:
+        raise ValueError(f"AWS sign-in failed: {exc}") from None
+    loader = cast("Any", SSOTokenLoader(cache=_token_cache()))
+    await asyncio.to_thread(loader.save_token, sso.start_url, token, sso.session_name)
+
+
+async def _device_sign_in(
+    client: Any, sso: SsoConfig, show: Callable[[str, str], None], *, opens: bool
+) -> dict[str, Any]:
+    request: dict[str, Any] = {"clientName": "amberowl", "clientType": "public"}
+    if sso.session_name:
+        request["scopes"] = sso.scopes
+    registration = await asyncio.to_thread(lambda: client.register_client(**request))
+    registered = {key: registration[key] for key in ("clientId", "clientSecret")}
+    device = await asyncio.to_thread(
+        lambda: client.start_device_authorization(**registered, startUrl=sso.start_url)
+    )
+    url: str = device.get("verificationUriComplete") or device["verificationUri"]
+    if urlsplit(url).scheme != "https":
+        raise ValueError("AWS returned a sign-in address without https")
+    show(url, device["userCode"])
+    if opens:
+        open_in_browser(url)
+
+    interval = device.get("interval") or 5
+    deadline = asyncio.get_running_loop().time() + device["expiresIn"]
+    while asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(interval)
+        try:
+            answer = await asyncio.to_thread(
+                lambda: client.create_token(
+                    **registered, grantType=_DEVICE_GRANT, deviceCode=device["deviceCode"]
+                )
+            )
+        except client.exceptions.AuthorizationPendingException:
+            continue
+        except client.exceptions.SlowDownException:
+            interval += 5
+            continue
+        except client.exceptions.ExpiredTokenException:
+            break
+        token = {
+            **registered,
+            "startUrl": sso.start_url,
+            "region": sso.region,
+            "accessToken": answer["accessToken"],
+            "expiresAt": _timestamp(datetime.now(UTC) + timedelta(seconds=answer["expiresIn"])),
+            "registrationExpiresAt": _timestamp(
+                datetime.fromtimestamp(registration["clientSecretExpiresAt"], UTC)
+            ),
+        }
+        if answer.get("refreshToken"):
+            token["refreshToken"] = answer["refreshToken"]
+        return token
+    raise ValueError("The AWS sign-in was not confirmed in time")
+
+
+async def sign_in_to_chatgpt(show: Callable[[str, str], None], *, opens: bool) -> None:
+    verifier, challenge = codex.generate_pkce()
+    state = codex.create_state()
+    url = codex.build_authorize_url(challenge, state)
+    server = _try_start_callback_server()
+    if server is None:
+        raise ValueError(
+            f"Port {codex.CALLBACK_PORT} is in use, so the sign-in cannot return here. "
+            "Run 'strix auth login chatgpt --manual' in a terminal instead."
+        )
+    try:
+        show(url, "")
+        if opens:
+            open_in_browser(url)
+        async with asyncio.timeout(_CHATGPT_TIMEOUT):
+            while (answer := server.wait(0)) is None:
+                await asyncio.sleep(0.3)
+    except TimeoutError:
+        raise ValueError("The ChatGPT sign-in was not finished in time") from None
+    finally:
+        await asyncio.to_thread(server.shutdown)
+    code, returned_state, error = answer
+    # Any web page can call the address, so its text counts only with our state.
+    if error and returned_state == state:
+        raise ValueError(f"ChatGPT refused the sign-in: {error}")
+    record = await asyncio.to_thread(
+        lambda: _finish(code, returned_state, verifier, state, require_state=True)
+    )
+    codex.save_record(record)

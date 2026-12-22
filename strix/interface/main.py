@@ -64,7 +64,7 @@ _ROOT_SUBCOMMAND_HELP = """
 Additional commands:
   strix cloud ...          Use the managed Strix platform
   strix auth ...           Manage model-subscription sign-in
-  strix gui -t TARGET      Run a scan and follow it in a local web GUI (preview)
+  strix gui [-t TARGET]    Set up, run and follow a scan in a local web GUI (preview)
   strix view [RUN]         View a completed or running scan
   strix report [RUN]       Export a run's report as HTML or PDF
   strix completions SHELL  Generate zsh, bash, or fish tab completion
@@ -405,9 +405,6 @@ def _reserve_gui_port(args: argparse.Namespace, port: int) -> socket.socket:
     if args.non_interactive:
         _print_cli_error("gui cannot be combined with -n/--non-interactive")
         sys.exit(2)
-    if args.needs_setup:
-        _print_cli_error("gui needs a target: strix gui -t <target>")
-        sys.exit(2)
     try:
         return bind_loopback(port)
     except OSError as exc:
@@ -516,7 +513,14 @@ def main() -> None:
 
         sys.exit(run_cloud(sys.argv[2:]))
 
-    # `strix gui -t … [scan flags]` is a normal scan shown in the browser. sys.argv
+    # The web GUI tries model connections in a process of its own. The packaged
+    # binary has no python to run a module with, so it calls itself.
+    if sys.argv[1:3] == ["gui", "--check-model"]:
+        from strix.interface.web.model_check import main as check_model
+
+        sys.exit(check_model(sys.argv[3:]))
+
+    # `strix gui [-t …] [scan flags]` is a normal scan shown in the browser. sys.argv
     # stays as typed, because an update restarts the binary with it.
     gui = None
     if len(sys.argv) > 1 and sys.argv[1] == "gui":
@@ -548,7 +552,8 @@ def main() -> None:
 
     check_docker_installed()
     pull_docker_image()
-    validate_environment()
+    # The start page of the web GUI asks for the model.
+    validate_environment(needs_model=gui is None or not args.needs_setup)
 
     # Everything below imports the scan engine; do not race the warm-up thread.
     wait_for_import_warmup()

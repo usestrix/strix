@@ -136,6 +136,7 @@ pretty = true
 # Allow some flexibility for third-party libraries
 [[tool.mypy.overrides]]
 module = [
+    "botocore.*",
     "litellm.*",
     "rich.*",
     "jinja2.*",

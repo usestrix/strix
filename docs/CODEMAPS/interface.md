@@ -28,6 +28,8 @@ strix (console script) -> interface/main.py: main
        -> web GUI:   web/runtime.py: run_web_gui -> WebRuntime
                        -> web/server.py: WebServer (127.0.0.1 HTTP and WebSocket)
                        -> web/client.py: WebClient (protocol v3 per tab)
+                       -> web/setup.py: ScanSetup (start page, no target yet)
+                          -> web/connection.py, web/model_check.py (model test in a child process)
                        -> web/static/: index.html, app.js, app.css
                           (built by `make viewer` from viewer/frontend/gui/)
 ```
@@ -53,6 +55,10 @@ strix (console script) -> interface/main.py: main
 | `web/runtime.py` | Keeps the scan running until quit; prints the link, opens the browser, stops the scan | `WebRuntime`, `run_web_gui` |
 | `web/server.py` | Loopback HTTP and WebSocket server; token check, Host and Origin checks, security headers, tab limit | `WebServer`, `bind_loopback`, `MAX_TABS` |
 | `web/client.py` | One tab speaking the TUI protocol over a WebSocket; command allow list; sends the event log last, in pieces | `WebClient`, `TabController`, `ALLOWED_COMMANDS`, `SHOWN_COLLECTIONS`, `_send_events` |
+| `web/setup.py` | Start page for `strix gui` without a target: defaults, model test, sign-in (`setup.sign_in`), targets, scope, brief, launch; one step at a time | `ScanSetup`, `SETUP_COMMANDS`, `_wanted_connection`, `_begin_sign_in`, `_launch` |
+| `web/signin.py` | Sign-ins of the start page: AWS SSO device sign-in for a profile in `~/.aws/config` (tokens into `~/.aws/sso/cache`) and the ChatGPT sign-in on port 1455 | `sign_in_to_aws`, `sign_in_to_chatgpt`, `sso_config` |
+| `web/connection.py` | Model connection as environment values; key reuse per provider and address; side-model check; take-over of the environment at start | `Connection`, `connection_env`, `with_known_key`, `side_model_problem`, `adopt` |
+| `web/model_check.py` | Tries a model connection in a child process and prints the result as JSON | `check_model`, `main` |
 | `web/static/` | The built page (`index.html`, `app.js`, `app.css`); committed, holds no scan data | none (generated) |
 | `viewer/frontend/gui/` | Page source: activity, chat, findings, approvals, owl header; shares the viewer's tool renderers, not its network code | `App`, `Activity`, `Approvals`, `Findings`, `store.ts` (`connect`, `receive`, `decide`, `sendMessage`), `suggestions.ts` (`wordingFor`, `repliesFor`) |
 | `viewer/auth.py`, `viewer/transcript.py`, `viewer/report_pdf.py` | Viewer sign-in state, transcript reading, PDF build and encryption | `read_auth`, `read_run_summary`, `build_run_state`, `encrypt_pdf` |
@@ -79,7 +85,7 @@ strix (console script) -> interface/main.py: main
 3. `preflight_model_connection` tests the model before the sandbox starts. `validate_environment` checks Docker.
 4. Headless: `run_cli` calls `core/runner.py: run_strix_scan`; back in `main`, `display_completion_message` prints the summary and `findings_fail_build` maps findings to the exit code (`--fail-on`).
 5. TUI: `run_tui` starts `TuiBackendServer` and launches the Go binary through `sidecar.py`; the Go side renders the run from protocol messages.
-5a. Web GUI: `strix gui` reserves the port before Docker or a model is touched, then `run_web_gui` starts `WebServer`. Each browser tab authenticates with the token as its first WebSocket message, then receives state, the agents and findings collections, and finally the event log, newest first, in pieces (`WebClient._send_events`). Commands are limited to send message, stop agent, decide approval and quit.
+5a. Web GUI: `strix gui` reserves the port before Docker or a model is touched, then `run_web_gui` starts `WebServer`. Each browser tab authenticates with the token as its first WebSocket message, then receives state, the agents and findings collections, and finally the event log, newest first, in pieces (`WebClient._send_events`). Commands are limited to send message, stop agent, decide approval and quit. Without a target, the start page commands (test model, cancel, start scan) are also accepted, until the scan starts. Then the start page refuses them.
 6. `report`, `view` and `cloud` read the run directory or call the managed API; they never start a scan on their own (`cloud scans start` does, on the platform).
 
 ## Fork Features Here
@@ -90,7 +96,7 @@ strix (console script) -> interface/main.py: main
 - **Managed platform:** `cloud/` (`strix cloud ...`), `platform_cli.py` (`strix cloud login`), `auth_cli.py` (`strix auth`), `workspaces.py`, `billing.py`. Source uploads require digest approval (`--approve-sha256`).
 - **Update check:** `update_check.py` (`--update`, `STRIX_NO_UPDATE_CHECK`, `STRIX_UPDATE_REQUIRE_CHECKSUM` via `REQUIRE_CHECKSUM_ENV`).
 - **Terminal safety:** `terminal_text.py` and `url_safety.py` keep target output out of the terminal and reject unsafe URLs.
-- **Web GUI (preview):** `web/` (`strix gui`), page source in `viewer/frontend/gui/`. Loopback only, token in the URL fragment and first WebSocket message, no cookies, strict CSP. Live activity, chat with agents, findings and approval notes. See [ADR-0013](../adr/0013-local-web-gui-shares-the-tui-session.md).
+- **Web GUI (preview):** `web/` (`strix gui`), page source in `viewer/frontend/gui/`. Loopback only, token in the URL fragment and first WebSocket message, no cookies, strict CSP. Start page without a target (model test in a child process, key never sent back to the page). Live activity, chat with agents, findings and approval notes. See [ADR-0013](../adr/0013-local-web-gui-shares-the-tui-session.md).
 
 ## External Dependencies
 

@@ -5,6 +5,8 @@ import type { Vulnerability } from "@/types/issues";
 const PROTOCOL_VERSION = 3;
 const TOKEN_KEY = "amberowl-token";
 const MAX_EVENTS = 5000;
+/** The server closes the connection on a longer command. */
+const MAX_COMMAND = 64 * 1024;
 /** A click meant for the card that was there before must never decide another request. */
 export const DECIDE_DELAY = 700;
 
@@ -31,6 +33,54 @@ export interface ScanState {
   pending_approvals: Approval[];
   pending_approval_count: number;
   approval_on_timeout: string;
+  /** Only there until the scan starts. */
+  setup?: SetupState;
+}
+
+export interface ModelConnection {
+  model: string;
+  api_base: string;
+  aws_profile: string;
+  aws_region: string;
+}
+
+export type Service = "aws" | "chatgpt";
+
+export interface SetupState {
+  phase: "idle" | "connecting" | "signing_in" | "launching";
+  error: string;
+  /** The step the error belongs to. */
+  failed_step: "" | SetupState["phase"];
+  verified: ModelConnection | null;
+  /** Where to confirm a running sign-in. */
+  sign_in: { url: string; code: string } | null;
+  signed_in: "" | Service;
+  chatgpt_signed_in: boolean;
+}
+
+export interface Defaults extends ModelConnection {
+  has_key: boolean;
+  chatgpt_signed_in: boolean;
+  aws_profiles: { name: string; region: string; sso: boolean }[];
+  targets: string[];
+  brief: string;
+  /** Length of a brief from the command line that is too long to edit here. */
+  long_brief: number;
+  scan_mode: string;
+  max_budget_usd: number | null;
+  hard_scope: boolean;
+  scope_allow: string[];
+  scope_passage: string[];
+}
+
+export interface Launch {
+  targets: string[];
+  hard_scope: boolean;
+  scope_allow: string[];
+  scope_passage: string[];
+  brief: string | null;
+  scan_mode: string;
+  max_budget_usd: number | null;
 }
 
 export interface Agent {
@@ -59,7 +109,7 @@ interface Operation {
   item?: { id: string };
 }
 
-type Answer = { resolve: () => void; reject: (error: Error) => void };
+type Answer = { resolve: (result: unknown) => void; reject: (error: Error) => void };
 
 export const store = {
   connection: "connecting" as Connection,
@@ -187,21 +237,26 @@ function receive({ type, payload, request_id }: { type: string; payload: any; re
   } else if (type === "command_result" && request_id) {
     const answer = answers.get(request_id);
     answers.delete(request_id);
-    if (payload.ok) answer?.resolve();
+    if (payload.ok) answer?.resolve(payload.result);
     else answer?.reject(new Error(payload.error.message));
   }
   changed();
 }
 
-function send(type: string, payload: Record<string, unknown>): Promise<void> {
+function send(type: string, payload: object): Promise<unknown> {
   return new Promise((resolve, reject) => {
     if (socket?.readyState !== WebSocket.OPEN) {
       reject(new Error("Not connected to the scan"));
       return;
     }
     const request_id = String(nextRequest++);
+    const text = JSON.stringify({ version: PROTOCOL_VERSION, type, request_id, payload });
+    if (new Blob([text]).size > MAX_COMMAND) {
+      reject(new Error("Too long to send. Shorten the text."));
+      return;
+    }
     answers.set(request_id, { resolve, reject });
-    socket.send(JSON.stringify({ version: PROTOCOL_VERSION, type, request_id, payload }));
+    socket.send(text);
   });
 }
 
@@ -209,6 +264,12 @@ export const sendMessage = (agent_id: string, message: string) =>
   send("agent.send_message", { agent_id, message });
 
 export const stopAgent = (agent_id: string) => send("agent.stop", { agent_id });
+
+export const setupDefaults = () => send("setup.defaults", {}) as Promise<Defaults>;
+export const connectModel = (connection: ModelConnection & { api_key: string }) => send("setup.connect", connection);
+export const signIn = (service: Service, aws_profile = "") => send("setup.sign_in", { service, aws_profile });
+export const cancelStep = () => send("setup.cancel", {});
+export const launch = (scan: Launch) => send("setup.launch", scan);
 
 export async function quit() {
   await send("app.quit", {});

@@ -32,6 +32,22 @@ export AWS_REGION="us-east-1"
 
 Automatically uses instance role credentials.
 
+With `strix gui` and no target, the start page can use an existing AWS profile and region. The profile must already exist. For an AWS SSO profile, the page can also sign in: it shows a code and an address, and the tokens go to `~/.aws/sso/cache`, where the `aws` CLI and boto3 read them. The page cannot create the profile, so add it to `~/.aws/config` first:
+
+```ini
+[profile <profile-name>]
+sso_session = <session-name>
+sso_account_id = <account-id>
+sso_role_name = <role-name>
+region = <region>
+
+[sso-session <session-name>]
+sso_start_url = <start-url>
+sso_region = <sso-region>
+```
+
+Replace each value in angle brackets with your own. After the sign-in, test the model.
+
 ## Example Models
 
 Use any model on AWS Bedrock with the format `bedrock/<model-id>`:

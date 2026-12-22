@@ -12,7 +12,7 @@ import base64
 import logging
 import threading
 import webbrowser
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlparse
@@ -230,7 +230,8 @@ def _try_start_callback_server() -> _CallbackServer | None:
             event.set()
 
     try:
-        httpd = HTTPServer(("127.0.0.1", codex.CALLBACK_PORT), Handler)
+        # One idle connection must not block the redirect or the shutdown.
+        httpd = ThreadingHTTPServer(("127.0.0.1", codex.CALLBACK_PORT), Handler)
     except OSError:
         logger.debug("could not bind callback port %d", codex.CALLBACK_PORT, exc_info=True)
         return None
@@ -396,11 +397,10 @@ _CALLBACK_HTML = """<!doctype html>
     <span>Strix</span>
   </a>
   <div class="brand">Strix</div>
-  <h1>You're signed in</h1>
+  <h1>Sign-in received</h1>
   <main class="card">
     <div class="badge">✓</div>
-    <p class="msg">Strix is connected to your ChatGPT subscription. Head back to your
-      terminal — your security test runs there.</p>
+    <p class="msg">You can close this tab and go back to where you started the sign-in.</p>
     <div class="rule"></div>
     <p class="tagline">Autonomous AI hackers that <b>find and fix</b> your app's
       vulnerabilities.</p>
