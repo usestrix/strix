@@ -107,6 +107,24 @@ def persist_current() -> None:
     write_secret_text(target, json.dumps({"env": env_block}, indent=2))
 
 
+def forget_connection() -> None:
+    """Remove the saved model, its key and its address from the active config file."""
+    target = _override or _DEFAULT_PATH
+    saved = _read_env_block(target)
+    # Headers for a gateway can hold a key as well.
+    names = {*_linked_names(), *llm_env_names("extra_headers"), *llm_env_names("extra_body")}
+    if names & saved.keys():
+        kept = {name: value for name, value in saved.items() if name not in names}
+        write_secret_text(target, json.dumps({"env": kept}, indent=2))
+    reload_settings()
+
+
+def _linked_names() -> set[str]:
+    # The saved effort models belong to the connection too.
+    fields = (*_LINKED_LLM_FIELDS, "effort_models")
+    return {name for field in fields for name in llm_env_names(field)}
+
+
 def _aliases_for(finfo: FieldInfo) -> list[str]:
     """Collect every env-var name that should populate ``finfo``."""
     aliases: list[str] = []
@@ -190,9 +208,7 @@ def _drop_stale_llm_connection(env_block: dict[str, Any]) -> dict[str, Any]:
     )
     if not changed:
         return env_block
-    stale = {alias for aliases in linked_aliases for alias in aliases}
-    # The saved effort models belonged to the old connection; the reverse does not hold.
-    stale.update(a.upper() for a in _aliases_for(LlmSettings.model_fields["effort_models"]))
+    stale = _linked_names()
     return {k: v for k, v in env_block.items() if k not in stale}
 
 

@@ -23,6 +23,7 @@ from strix.interface.web.connection import (
     adopt,
     configured_connection,
     connection_env,
+    forget,
     side_model_problem,
     with_known_key,
 )
@@ -31,6 +32,8 @@ from strix.interface.web.signin import (
     read_aws_config,
     sign_in_to_aws,
     sign_in_to_chatgpt,
+    sign_out_of_aws,
+    sign_out_of_chatgpt,
     sso_config,
 )
 
@@ -48,6 +51,7 @@ SETUP_COMMANDS = frozenset(
         "setup.connect",
         "setup.list_models",
         "setup.sign_in",
+        "setup.sign_out",
         "setup.cancel",
         "setup.launch",
     }
@@ -133,7 +137,9 @@ class ScanSetup:
         self._opens_browser = opens_browser
         self._sign_in: dict[str, str] | None = None
         self._signed_in = ""
-        self._chatgpt = False
+        self._signed_out = ""
+        # Unknown until this page signs in or out.
+        self._chatgpt: bool | None = None
         self._session = session
         self._controller = session.controller
         self._startup = dict(os.environ)
@@ -158,6 +164,8 @@ class ScanSetup:
             "failed_step": self._failed_step if self.error else "",
             "sign_in": self._sign_in,
             "signed_in": self._signed_in,
+            "signed_out": self._signed_out,
+            "has_key": self._has_key(),
             "chatgpt_signed_in": self._chatgpt,
             "test": self._test,
             "offered": self._offered,
@@ -173,6 +181,9 @@ class ScanSetup:
             "aws_profile": connection.aws_profile,
             "aws_region": connection.aws_region,
         }
+
+    def _has_key(self) -> bool:
+        return bool(self._known.api_key and (self._known.model or self._known.api_base))
 
     async def handle(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
         if not self._controller.setup_mode:
@@ -191,6 +202,8 @@ class ScanSetup:
             self._list_models(self._wanted_connection(payload))
         elif command == "setup.sign_in":
             self._begin_sign_in(payload)
+        elif command == "setup.sign_out":
+            self._begin_sign_out(payload)
         else:
             self._launch(payload)
         return {}
@@ -200,7 +213,6 @@ class ScanSetup:
         brief = self._given_brief
         return {
             **self._public(self._known),
-            "has_key": bool(self._known.api_key and (self._known.model or self._known.api_base)),
             "chatgpt_signed_in": await asyncio.to_thread(codex.read_record) is not None,
             "aws_profiles": await asyncio.to_thread(_aws_profiles),
             "targets": list(self._controller.targets),
@@ -309,7 +321,47 @@ class ScanSetup:
     async def _complete_sign_in(self, step: Coroutine[Any, Any, None], service: str) -> None:
         await step
         self._signed_in = service
-        self._chatgpt = self._chatgpt or service == "chatgpt"
+        self._chatgpt = service == "chatgpt" or self._chatgpt
+
+    def _begin_sign_out(self, payload: dict[str, Any]) -> None:
+        service = payload.get("service")
+        if service == "aws":
+            profile = _text(payload, "aws_profile", 128)
+            if not profile:
+                raise ValueError("Choose an AWS profile first")
+            step = self._leave_aws(profile)
+        elif service == "chatgpt":
+            step = self._leave_chatgpt()
+        elif service == "key":
+            step = self._forget()
+        else:
+            raise ValueError("Unknown sign-in")
+        # Whatever happens next, a scan must not start on what was just given up.
+        self._environment = None
+        self._test = None
+        self._offered = None
+        self._begin("signing_out", step)
+
+    async def _leave_aws(self, profile: str) -> None:
+        self._signed_out = (
+            "Signed out of AWS. Access that was already given out can last until it expires."
+            if await sign_out_of_aws(profile)
+            else "There was no AWS sign-in to end."
+        )
+
+    async def _leave_chatgpt(self) -> None:
+        await sign_out_of_chatgpt()
+        self._chatgpt = False
+        self._signed_out = "Signed out. The ChatGPT sign-in was removed from this computer."
+
+    async def _forget(self) -> None:
+        # First, so that no key is filled in again if the settings file cannot be written.
+        self._configured = self._known = Connection(model="")
+        from_shell = forget(self._startup)
+        self._configured = self._known = configured_connection()
+        self._signed_out = "Model, key and address are forgotten."
+        if from_shell:
+            self._signed_out += " Your shell sets some of them, so they return with the next start."
 
     def _show_sign_in(self, url: str, code: str) -> None:
         self._sign_in = {"url": url, "code": code}
@@ -361,6 +413,7 @@ class ScanSetup:
         self.phase = phase
         self.error = ""
         self._signed_in = ""
+        self._signed_out = ""
         self._failed_step = phase
         self._task = asyncio.create_task(self._run(step))
         # Not in _run: a task cancelled before its first step never gets there.

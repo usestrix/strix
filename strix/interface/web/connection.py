@@ -12,7 +12,12 @@ import os
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from strix.config.loader import llm_env_names, load_settings, reload_settings
+from strix.config.loader import (
+    forget_connection,
+    llm_env_names,
+    load_settings,
+    reload_settings,
+)
 from strix.config.models import (
     _credentials_route,  # pyright: ignore[reportPrivateUsage]
     is_bedrock_route,
@@ -20,7 +25,7 @@ from strix.config.models import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, MutableMapping
 
     from strix.config import Settings
 
@@ -53,7 +58,13 @@ _MANAGED = (
 
 
 _OTHER_KEYS = frozenset(
-    {"DEDUPE_LLM_API_KEY", "ACTION_APPROVAL_API_KEY", "EXA_API_KEY", "PERPLEXITY_API_KEY"}
+    {
+        "DEDUPE_LLM_API_KEY",
+        "ACTION_APPROVAL_API_KEY",
+        "EXA_API_KEY",
+        "PERPLEXITY_API_KEY",
+        "POSTMAN_API_KEY",
+    }
 )
 
 
@@ -188,6 +199,29 @@ def without_credentials(environment: Mapping[str, str]) -> dict[str, str]:
         for name, value in environment.items()
         if not (name.upper() in _MANAGED or name.upper().startswith("AWS_") or is_credential(name))
     }
+
+
+def forget(startup: MutableMapping[str, str]) -> bool:
+    """Drop model, key and address here and in the settings file.
+
+    AWS settings stay: they belong to this computer. Returns whether the shell sets some
+    of it, because then it comes back with the next start.
+    """
+    names = {*_CONNECTION_NAMES, "LLM_EXTRA_HEADERS", "LLM_EXTRA_BODY", "STRIX_EFFORT_LLMS"}
+    settings = load_settings()
+    sides = (settings.dedupe.model, settings.action_approvals.model)
+    kept = {f"{_credentials_route(model)}_API_KEY".upper() for model in sides if model}
+    dropped = {
+        name
+        for name in (*startup, *os.environ)
+        if name.upper() in names or (_is_provider_key(name) and name.upper() not in kept)
+    }
+    from_shell = any(name in startup for name in dropped)
+    for name in dropped:
+        startup.pop(name, None)
+        os.environ.pop(name, None)
+    forget_connection()
+    return from_shell
 
 
 def adopt(environment: Mapping[str, str]) -> None:

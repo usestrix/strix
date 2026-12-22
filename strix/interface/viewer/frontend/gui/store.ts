@@ -186,7 +186,7 @@ export interface LostSignIn {
 }
 
 export interface SetupState {
-  phase: "idle" | "connecting" | "listing" | "signing_in" | "launching";
+  phase: "idle" | "connecting" | "listing" | "signing_in" | "signing_out" | "launching";
   error: string;
   /** The step the error belongs to. */
   failed_step: "" | SetupState["phase"];
@@ -197,11 +197,15 @@ export interface SetupState {
   offered: { aws_profile: string; aws_region: string; models: { id: string; name: string; tools: boolean }[] } | null;
   sign_in: SignInPlace | null;
   signed_in: "" | Service;
-  chatgpt_signed_in: boolean;
+  /** What the latest sign-out did. */
+  signed_out: string;
+  /** The server knows a key for the current connection. */
+  has_key: boolean;
+  /** Null until this page signed in or out. */
+  chatgpt_signed_in: boolean | null;
 }
 
 export interface Defaults extends ModelConnection {
-  has_key: boolean;
   chatgpt_signed_in: boolean;
   aws_profiles: { name: string; region: string; sso: boolean }[];
   targets: string[];
@@ -448,6 +452,7 @@ export const setupDefaults = () => send("setup.defaults", {}) as Promise<Default
 export const connectModel = (connection: ModelConnection & { api_key: string }) => send("setup.connect", connection);
 export const listModels = (connection: ModelConnection & { api_key: string }) => send("setup.list_models", connection);
 export const signIn = (service: Service, aws_profile = "", device_code = false) => send("setup.sign_in", { service, aws_profile, device_code });
+export const signOut = (service: Service | "key", aws_profile = "") => send("setup.sign_out", { service, aws_profile });
 export const cancelStep = () => send("setup.cancel", {});
 export const signInAgain = (device_code = false) => send("signin.start", { device_code });
 export const cancelSignIn = () => send("signin.cancel", {});

@@ -31,6 +31,7 @@ from strix.interface.web.connection import (
     Connection,
     adopt,
     connection_env,
+    forget,
     with_known_key,
     without_credentials,
 )
@@ -200,7 +201,8 @@ async def test_the_key_never_comes_back_to_a_page(page: _Start) -> None:
     tab.receive_str = record  # type: ignore[method-assign]
     await page.connect(tab, api_key=KEY)
     defaults = await _command(tab, "setup.defaults", {})
-    assert defaults["result"]["has_key"] is True
+    assert defaults["ok"]
+    assert page.setup.snapshot()["has_key"] is True
     assert seen
     assert all(KEY not in frame for frame in seen)
     assert KEY not in repr(page.setup._known)
@@ -322,6 +324,131 @@ async def test_a_failed_start_is_shown_at_its_step_and_keeps_the_given_brief(
         await _command(tab, "setup.launch", {**LAUNCH, "brief": None})
         await asyncio.wait_for(page.scan.started.wait(), 5)
         assert page.runtime.args.user_instruction == given
+
+
+async def _sign_out(
+    page: _Start, tab: aiohttp.ClientWebSocketResponse, service: str, profile: str = ""
+) -> dict[str, Any]:
+    answer = await _command(tab, "setup.sign_out", {"service": service, "aws_profile": profile})
+    assert answer["ok"], answer
+    await _eventually(lambda: page.setup.phase == "idle")
+    return page.setup.snapshot()
+
+
+async def test_a_forgotten_connection_is_gone_everywhere(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, models: _Models
+) -> None:
+    saved = {
+        "STRIX_LLM": "openai/gpt-5.4",
+        "LLM_API_KEY": KEY,
+        "LLM_EXTRA_HEADERS": '{"x-gateway": "secret"}',
+        "STRIX_REASONING_EFFORT": "high",
+    }
+    config = tmp_path / "cli-config.json"
+    config.write_text(json.dumps({"env": saved}))
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    async with _open(monkeypatch, tmp_path, models, []) as page:
+        tab = await page.tab()
+        await _eventually(lambda: page.setup.snapshot()["verified"] is not None)
+        state = await _sign_out(page, tab, "key")
+        assert (state["verified"], state["test"], state["has_key"]) == (None, None, False)
+        assert "return with the next start" in state["signed_out"]
+        assert json.loads(config.read_text()) == {"env": {"STRIX_REASONING_EFFORT": "high"}}
+        defaults = (await _command(tab, "setup.defaults", {}))["result"]
+        assert defaults["model"] == ""
+        assert not (await _command(tab, "setup.launch", LAUNCH))["ok"]
+
+        # A blank key is not filled in again, and another one can be used.
+        await page.connect(tab)
+        assert KEY not in models.tried[-1].values()
+        await page.connect(tab, api_key="sk-another")
+        assert (await _command(tab, "setup.launch", LAUNCH))["ok"]
+        await asyncio.wait_for(page.scan.started.wait(), 5)
+        assert loader.load_settings().llm.api_key == "sk-another"
+        assert "OPENAI_API_KEY" not in os.environ
+
+
+def test_forgetting_keeps_what_belongs_to_something_else(monkeypatch: pytest.MonkeyPatch) -> None:
+    startup = {
+        "POSTMAN_API_KEY": "postman",
+        "STRIX_DEDUPE_MODEL": "anthropic/small",
+        "ANTHROPIC_API_KEY": "for the side model",
+        "OPENROUTER_API_KEY": "main",
+        "AWS_PROFILE": "pentest",
+    }
+    for name, value in startup.items():
+        monkeypatch.setenv(name, value)
+    # Set by the page for a start that failed, so the shell has no part in it.
+    monkeypatch.setenv("LLM_API_KEY", KEY)
+    loader.reload_settings()
+    assert forget(startup) is True
+    assert startup.keys() == {
+        "POSTMAN_API_KEY",
+        "STRIX_DEDUPE_MODEL",
+        "ANTHROPIC_API_KEY",
+        "AWS_PROFILE",
+    }
+    assert startup.items() <= dict(os.environ).items()
+    assert not {"LLM_API_KEY", "OPENROUTER_API_KEY"} & os.environ.keys()
+
+    monkeypatch.setenv("LLM_API_KEY", KEY)
+    assert forget(startup) is False
+
+
+async def test_a_key_is_not_used_again_if_it_could_not_be_removed(
+    monkeypatch: pytest.MonkeyPatch, page: _Start
+) -> None:
+    def denied(_startup: Any) -> bool:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(web_setup, "forget", denied)
+    tab = await page.tab()
+    await page.connect(tab, api_key=KEY)
+    state = await _sign_out(page, tab, "key")
+    assert "Permission denied" in state["error"]
+    assert (state["failed_step"], state["has_key"]) == ("signing_out", False)
+    await page.connect(tab)
+    assert KEY not in page.models.tried[-1].values()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_signing_out_leaves_nothing_a_scan_could_start_with(
+    monkeypatch: pytest.MonkeyPatch, page: _Start, fails: bool
+) -> None:
+    ended: list[str] = []
+
+    async def sign_out(profile: str) -> bool:
+        ended.append(profile)
+        if fails:
+            raise ValueError("AWS did not confirm its end")
+        return True
+
+    monkeypatch.setattr(web_setup, "sign_out_of_aws", sign_out)
+    tab = await page.tab()
+    await page.connect(tab, model="bedrock/x", aws_profile="pentest")
+    state = await _sign_out(page, tab, "aws", "pentest")
+    assert ended == ["pentest"]
+    assert state["verified"] is None
+    assert state["error"] == ("AWS did not confirm its end" if fails else "")
+    assert bool(state["signed_out"]) is not fails
+    assert not (await _command(tab, "setup.launch", LAUNCH))["ok"]
+
+
+async def test_the_page_knows_that_chatgpt_was_signed_out(
+    monkeypatch: pytest.MonkeyPatch, page: _Start
+) -> None:
+    monkeypatch.setattr(codex, "logout", lambda: None)
+    tab = await page.tab()
+    assert page.setup.snapshot()["chatgpt_signed_in"] is None
+    assert (await _sign_out(page, tab, "chatgpt"))["chatgpt_signed_in"] is False
+
+
+async def test_a_running_scan_keeps_its_sign_in(page: _Start) -> None:
+    tab = await page.tab()
+    await page.connect(tab)
+    assert (await _command(tab, "setup.launch", LAUNCH))["ok"]
+    await asyncio.wait_for(page.scan.started.wait(), 5)
+    assert not (await _command(tab, "setup.sign_out", {"service": "key"}))["ok"]
 
 
 async def test_a_failed_test_of_another_model_keeps_the_tested_one(page: _Start) -> None:

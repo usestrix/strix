@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Check, LoaderCircle, Play } from "lucide-react";
 import { SignInCode } from "./SignIn";
-import { cancelStep, connectModel, launch, listModels, setupDefaults, signIn, useStore, type Defaults, type SetupState } from "./store";
+import { cancelStep, connectModel, launch, listModels, setupDefaults, signIn, signOut, useStore, type Defaults, type SetupState } from "./store";
 
 const MODELS = [
   ["Bedrock", "bedrock/", "AWS model ID, for example bedrock/us.anthropic.claude-…"],
@@ -104,6 +104,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
   /** Provider the key was typed for, and the key a running test uses. */
   const keyFor = useRef("");
   const tested = useRef("");
+  const forgetting = useRef(false);
   const briefField = useRef<HTMLTextAreaElement>(null);
 
   const bedrock = model.trim().startsWith("bedrock/");
@@ -117,6 +118,13 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
   const typedKey = chatgpt ? "" : key;
   const serviceName = chatgpt ? "ChatGPT" : "AWS";
   const launching = phase === "launching";
+  const signingOut = phase === "signing_out";
+  const inChatgpt = setup.chatgpt_signed_in ?? defaults.chatgpt_signed_in;
+  /** Signing out ends what was tested, or else what the fields name. */
+  const current = verified ?? { model: model.trim(), aws_profile: profile.trim() };
+  const leaving = current.model.startsWith("chatgpt/") ? (inChatgpt ? "chatgpt" : "")
+    : current.model.startsWith("bedrock/") && defaults.aws_profiles.some(({ name, sso }) => sso && name === current.aws_profile) ? "aws"
+    : verified || setup.has_key ? "key" : "";
   // A key typed after the test has not been tested, so it counts as a change.
   const ready = !!verified && !typedKey && verified.model === model.trim() && verified.api_base === (chatgpt ? "" : base.trim())
     && (!bedrock || (verified.aws_profile === profile.trim() && verified.aws_region === region.trim()));
@@ -148,6 +156,11 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
     if (setup.phase !== "idle") return;
     if (setup.test?.answer !== undefined && tested.current) setKey((current) => (current === tested.current ? "" : current));
     tested.current = "";
+    if (forgetting.current && setup.failed_step !== "signing_out") {
+      setModel("");
+      setBase("");
+    }
+    forgetting.current = false;
   }, [setup]);
 
   const attempt = (step: Phase, action: Promise<unknown>) => {
@@ -172,6 +185,19 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
   const list = () => {
     if (!idle || keyIsForAnother("listing")) return;
     void attempt("listing", listModels({ ...connection, api_key: typedKey }));
+  };
+  const leave = () => {
+    if (!idle || !leaving) return;
+    const question = {
+      aws: "Sign out of AWS? This also ends the sign-in of the aws command line and of other scans that use it.",
+      chatgpt: "Sign out of ChatGPT? Other scans on this computer that use this sign-in stop working.",
+      key: "Forget the model, its key and its address? They are also removed from your settings file.",
+    }[leaving];
+    if (!confirm(question)) return;
+    setKey("");
+    // The button can go away or change its meaning.
+    document.getElementById("model")?.focus();
+    void attempt("signing_out", signOut(leaving, current.aws_profile).then(() => { forgetting.current = leaving === "key"; }));
   };
   const useTested = () => {
     if (!verified) return;
@@ -255,7 +281,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
               {choices && <Offered {...choices} model={connection.model} onChoose={setModel} />}
               {!chatgpt && <div className="pair">
                 <label>API key
-                  <input type="password" value={key} onChange={(event) => { keyFor.current = provider(model); setKey(event.target.value); }} placeholder={defaults.has_key || verified ? "Keep the current key" : bedrock ? "Not needed with a profile" : "Only sent to this provider"} autoComplete="off" />
+                  <input type="password" value={key} onChange={(event) => { keyFor.current = provider(model); setKey(event.target.value); }} placeholder={setup.has_key ? "Keep the current key" : bedrock ? "Not needed with a profile" : "Only sent to this provider"} autoComplete="off" />
                 </label>
                 <label>API address (optional)
                   <input value={base} onChange={(event) => setBase(event.target.value)} placeholder="Provider default" autoComplete="off" spellCheck={false} />
@@ -268,24 +294,25 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
               <button ref={testButton} type="submit" className={ready ? "" : "primary"} aria-disabled={!idle} disabled={!model.trim()}>{ready ? "Test again" : "Test the model"}</button>
               {service && (
                 <button type="button" aria-disabled={!idle} onClick={() => idle && void attempt("signing_in", signIn(service, profile.trim()))}>
-                  {chatgpt && (defaults.chatgpt_signed_in || setup.chatgpt_signed_in) ? "Sign in again" : `Sign in to ${serviceName}`}
+                  {chatgpt && inChatgpt ? "Sign in again" : `Sign in to ${serviceName}`}
                 </button>
               )}
               {service === "aws" && <button type="button" aria-disabled={!idle} onClick={() => idle && void attempt("signing_in", signIn(service, profile.trim(), true))}>Use a code instead</button>}
               {bedrock && !base.trim() && <button type="button" aria-disabled={!idle} onClick={list}>List available models</button>}
+              {leaving && <button type="button" aria-disabled={!idle} onClick={leave}>{{ aws: "Sign out of AWS", chatgpt: "Sign out of ChatGPT", key: "Forget this model" }[leaving]}</button>}
               {(connecting || listing || signingIn) && (
                 <button type="button" onClick={() => {
                   testButton.current?.focus();
                   void attempt("connecting", cancelStep());
                 }}>Cancel</button>
               )}
-              <span className={`status ${connecting || listing ? "" : "running"}`} role="status">
-                {connecting ? <><LoaderCircle className="spin" aria-hidden="true" /> Asking the model…</> : listing ? <><LoaderCircle className="spin" aria-hidden="true" /> Asking AWS…</> : signingIn ? <><LoaderCircle className="spin" aria-hidden="true" /> Waiting for the sign-in…</> : service && setup.signed_in === service ? "Signed in. Now test the model." : ready && "The model answers."}
+              <span className={`status ${connecting || listing || signingOut ? "" : "running"}`} role="status">
+                {connecting ? <><LoaderCircle className="spin" aria-hidden="true" /> Asking the model…</> : listing ? <><LoaderCircle className="spin" aria-hidden="true" /> Asking AWS…</> : signingIn ? <><LoaderCircle className="spin" aria-hidden="true" /> Waiting for the sign-in…</> : signingOut ? <><LoaderCircle className="spin" aria-hidden="true" /> Signing out…</> : service && setup.signed_in === service ? "Signed in. Now test the model." : setup.signed_out ? setup.signed_out : ready && "The model answers."}
               </span>
             </div>
             {setup.sign_in && <SignInCode place={setup.sign_in} aws={service === "aws"} />}
             {setup.test && testIsCurrent && (connecting || setup.test.answer !== undefined || setup.failed_step === "connecting") && <Exchange test={setup.test} running={connecting} />}
-            {failure("connecting") || failure("listing") || failure("signing_in")}
+            {failure("connecting") || failure("listing") || failure("signing_in") || failure("signing_out")}
           </form>
         </Step>
         <Step number={2} title="Targets and scope" done={wanted.length > 0}>

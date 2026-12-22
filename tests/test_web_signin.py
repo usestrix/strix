@@ -415,3 +415,63 @@ async def test_the_page_shows_a_sign_in_and_can_cancel_it(
     await _command(tab, "setup.sign_in", payload)
     await _eventually(lambda: page.setup.phase == "idle")
     assert page.setup.snapshot()["signed_in"] == "aws"
+
+
+# --- signing out ---------------------------------------------------------------
+
+
+class _SignedIn:
+    """A stored AWS token and the real client with canned answers."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, profile: str) -> None:
+        sso = signin.sso_config(signin.read_aws_config(profile), profile)
+        assert sso is not None
+        loader: Any = signin.SSOTokenLoader(cache=signin._token_cache())
+        loader.save_token(sso.start_url, {"accessToken": "at"}, sso.session_name)
+        self.folder = tmp_path / ".aws" / "sso" / "cache"
+        (self.folder / "other.json").write_text("{}")
+        client: Any = signin._sso_client(profile, "eu-west-1")
+        self.stub = Stubber(client)
+        self.stub.activate()
+        monkeypatch.setattr(signin, "_sso_client", lambda _profile, _region: client)
+
+    def left(self) -> list[str]:
+        return [path.name for path in self.folder.iterdir()]
+
+
+@pytest.mark.parametrize("profile", ["pentest", "chained", "legacy"])
+async def test_signing_out_of_aws_ends_the_session_there_and_here(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, profile: str
+) -> None:
+    aws = _SignedIn(monkeypatch, tmp_path, profile)
+    aws.stub.add_response("logout", {}, {"accessToken": "at"})
+    assert await signin.sign_out_of_aws(profile) is True
+    aws.stub.assert_no_pending_responses()
+    assert aws.left() == ["other.json"]
+    assert await signin.sign_out_of_aws(profile) is False
+
+
+async def test_a_session_that_had_ended_is_no_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    aws = _SignedIn(monkeypatch, tmp_path, "pentest")
+    aws.stub.add_client_error("logout", "UnauthorizedException")
+    assert await signin.sign_out_of_aws("pentest") is True
+    assert aws.left() == ["other.json"]
+
+
+async def test_a_sign_out_aws_did_not_confirm_is_reported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    aws = _SignedIn(monkeypatch, tmp_path, "pentest")
+    aws.stub.add_client_error("logout", "TooManyRequestsException")
+    with pytest.raises(ValueError, match=r"AWS did not confirm.*TooManyRequests"):
+        await signin.sign_out_of_aws("pentest")
+    assert aws.left() == ["other.json"]
+
+
+async def test_a_chatgpt_sign_in_that_stays_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(codex, "logout", lambda: None)
+    monkeypatch.setattr(codex, "read_record", lambda: {"access": "a"})
+    with pytest.raises(ValueError, match="could not be removed"):
+        await signin.sign_out_of_chatgpt()

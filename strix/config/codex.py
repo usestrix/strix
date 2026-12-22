@@ -92,15 +92,17 @@ def save_record(record: dict[str, Any]) -> None:
 
 
 def logout() -> None:
-    data = _read_store()
-    if PROVIDER not in data:
-        return
-    del data[PROVIDER]
-    if data:
-        _write_store(data)
-        return
-    with contextlib.suppress(OSError):
-        AUTH_PATH.unlink()
+    # Else a refresh running in another process could save the sign-in again.
+    with _refresh_guard():
+        data = _read_store()
+        if PROVIDER not in data:
+            return
+        del data[PROVIDER]
+        if data:
+            _write_store(data)
+            return
+        with contextlib.suppress(OSError):
+            AUTH_PATH.unlink()
 
 
 @contextlib.contextmanager

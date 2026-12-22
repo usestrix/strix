@@ -1,6 +1,6 @@
-"""Sign-ins the start page can run: AWS SSO and the ChatGPT subscription.
+"""Sign-ins the start page can run and end: AWS SSO and the ChatGPT subscription.
 
-Both end in the browser of the user. The page only shows the address, and the code if
+Both sign-ins end in the browser of the user. The page only shows the address, and the code if
 there is one.
 The tokens go where the ``aws`` command line and ``strix auth`` keep them.
 """
@@ -8,6 +8,8 @@ The tokens go where the ``aws`` command line and ``strix auth`` keep them.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import hashlib
 import logging
 import threading
 import webbrowser
@@ -76,6 +78,14 @@ def sso_config(config: dict[str, Any], profile: str) -> SsoConfig | None:
 
 
 def _oidc_client(profile: str, region: str) -> Any:
+    return _unsigned_client("sso-oidc", profile, region)
+
+
+def _sso_client(profile: str, region: str) -> Any:
+    return _unsigned_client("sso", profile, region)
+
+
+def _unsigned_client(service: str, profile: str, region: str) -> Any:
     config = Config(
         region_name=region,
         signature_version=UNSIGNED,
@@ -83,7 +93,7 @@ def _oidc_client(profile: str, region: str) -> Any:
         read_timeout=10,
         retries={"max_attempts": 2},
     )
-    return cast("Any", Session(profile=profile)).create_client("sso-oidc", config=config)
+    return cast("Any", Session(profile=profile)).create_client(service, config=config)
 
 
 def _token_cache() -> Any:
@@ -285,3 +295,45 @@ async def sign_in_to_chatgpt(show: Callable[[str, str], None], *, opens: bool) -
         lambda: _finish(code, returned_state, verifier, state, require_state=True)
     )
     codex.save_record(record)
+
+
+async def sign_out_of_aws(profile: str) -> bool:
+    """End the SSO session at AWS and remove its token. Returns whether there was one."""
+    sso = sso_config(await asyncio.to_thread(read_aws_config, profile), profile)
+    if sso is None:
+        raise ValueError(f"The AWS profile '{profile}' has no SSO settings")
+    return await asyncio.to_thread(_end_aws_session, profile, sso)
+
+
+def _end_aws_session(profile: str, sso: SsoConfig) -> bool:
+    cache = _token_cache()
+    name = (sso.session_name or sso.start_url).encode()
+    key = hashlib.sha1(name, usedforsecurity=False).hexdigest()  # the name AWS gives the file
+    if key not in cache:
+        return False
+    try:
+        token = cache[key].get("accessToken")
+    except (KeyError, AttributeError):
+        token = None  # An unreadable file is only removed.
+    # Before asking AWS: without the file nothing here can use the session any more.
+    with contextlib.suppress(KeyError):
+        del cache[key]
+    if not token:
+        return True
+    try:
+        client = _sso_client(profile, sso.region)
+        client.logout(accessToken=token)
+    except (BotoCoreError, ClientError) as exc:
+        code = getattr(exc, "response", {}).get("Error", {}).get("Code")
+        if code != "UnauthorizedException":  # That one had already ended.
+            raise ValueError(
+                "The sign-in was removed from this computer, but AWS did not confirm its "
+                f"end, so it may stay valid until it expires: {code or exc}"
+            ) from None
+    return True
+
+
+async def sign_out_of_chatgpt() -> None:
+    await asyncio.to_thread(codex.logout)
+    if codex.read_record() is not None:
+        raise ValueError(f"The sign-in could not be removed from {codex.AUTH_PATH}")

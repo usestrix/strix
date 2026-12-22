@@ -262,6 +262,14 @@ A test process stays ready while the page is open, so only the first test may ta
 
 For `bedrock/` models, "List available models" asks AWS for the models of the chosen profile and region, without a model charge, and offers them in a list grouped by whether tool use is known. It needs `bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles`. Listing a model does not mean the account may use it; the test shows that. You can still type a model ID. Application inference profiles are not listed.
 
+One button on the start page ends the model connection, so another account or model can be used. It depends on the connection and is not available while a scan runs.
+
+- **Sign out of AWS** ends the SSO session at AWS and removes its token. That also signs out the `aws` command line and other scans. Access already given out can last until it expires.
+- **Sign out of ChatGPT** removes the sign-in from this computer only.
+- **Forget this model** removes the model, key, address, gateway headers and other model settings from this process and from `~/.strix/cli-config.json`. An API key itself stays valid at the provider and has to be revoked there. Values set in the shell return with the next start.
+
+Switching to another model needs no sign-out: enter it and test it.
+
 ### While the scan runs
 
 The page shows each agent's messages, tool calls and terminal output, with a "Messages only" filter. You can message any agent. A message interrupts the agent's current step, and a message to an agent paused at the budget limit resumes the scan and its spending. Each finding shows every field the report has: facts, confidence, counterevidence, checked evidence, CVSS reasons, code places and update history, besides its evidence, proof of concept and fix. Approval cards name the kind of risk, offer "Block and suggest" replies, and take an own note of up to 500 characters that the agent reads with the refusal. Waiting approvals are queued.
