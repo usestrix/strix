@@ -1525,6 +1525,40 @@ async def test_first_pass_turns_reasoning_off_on_openrouter(
     assert full is None
 
 
+@pytest.mark.asyncio
+async def test_first_pass_keeps_reasoning_when_the_model_requires_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, model = _fake_llm(monkeypatch)
+    monkeypatch.setattr(action_approvals, "_MANDATORY_REASONING", set())
+    answer = SimpleNamespace(
+        output=[
+            ResponseOutputMessage(
+                id="judge-message",
+                type="message",
+                role="assistant",
+                status="completed",
+                content=[ResponseOutputText(type="output_text", text="safe", annotations=[])],
+            )
+        ]
+    )
+
+    class RejectedError(Exception):
+        status_code = 400
+
+    def respond(**kwargs: Any) -> Any:
+        if kwargs["model_settings"].extra_body:
+            raise RejectedError("Reasoning is mandatory for this endpoint and cannot be disabled.")
+        return answer
+
+    model.side_effect = respond
+    judge = LlmJudge(_settings(model="openrouter/vendor/model"))
+    assert await judge.evaluate({}) == (False, "safe", "First pass found no risk.")
+    assert await judge.evaluate({}) == (False, "safe", "First pass found no risk.")
+    sent = [call.kwargs["model_settings"].extra_body or None for call in model.call_args_list]
+    assert sent == [{"reasoning": {"enabled": False}}, None, None]
+
+
 def _message(text: str) -> SimpleNamespace:
     return SimpleNamespace(
         output=[
