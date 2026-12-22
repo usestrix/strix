@@ -27,6 +27,8 @@ from strix.interface.utils import image_exists
 from strix.runtime.docker_connection import DockerConnectionError, connect_docker
 
 
+# The sandbox image unpacked, with room for what a scan writes into it.
+_IMAGE_SPACE_GB = 10
 _TEXT_BROWSERS = frozenset({"www-browser", "links", "elinks", "lynx", "w3m"})
 # These hand the link to whatever browser is there, which can be none.
 _OPENERS = frozenset({"xdg-open", "gio", "gvfs-open"})
@@ -193,6 +195,8 @@ def _docker_checks() -> list[Check]:
     image = str(load_settings().runtime.image)
     try:
         present = image_exists(client, image)
+        if not present:
+            checks.extend(_space_check(str(client.info().get("DockerRootDir", ""))))
     except (DockerException, OSError) as exc:
         return [*checks, Check("Sandbox image", ok=False, detail=str(exc))]
     finally:
@@ -200,6 +204,24 @@ def _docker_checks() -> list[Check]:
     detail = "downloaded" if present else "not downloaded yet"
     fix = "" if present else "The first scan downloads it, which can take a few minutes."
     return [*checks, Check("Sandbox image", ok=present, detail=detail, fix=fix, required=False)]
+
+
+def _space_check(docker_folder: str) -> list[Check]:
+    """Room for the sandbox image, where this computer can tell."""
+    if os.environ.get("DOCKER_HOST", "").startswith(("tcp://", "ssh://")):
+        return []
+    folder = Path(docker_folder)
+    if not docker_folder or not folder.exists():
+        if platform.system() == "Linux":
+            return []  # Docker runs elsewhere.
+        folder = Path.home()  # Docker Desktop keeps its disk there.
+    try:
+        free = shutil.disk_usage(folder).free / 1e9
+    except OSError:
+        return []
+    ok = free >= _IMAGE_SPACE_GB
+    fix = "" if ok else f"The sandbox image needs about {_IMAGE_SPACE_GB} GB."
+    return [Check("Disk space", ok=ok, detail=f"{free:.0f} GB free", fix=fix, required=False)]
 
 
 def _git_check() -> Check:

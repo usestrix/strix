@@ -45,7 +45,7 @@ strix (console script) -> interface/main.py: main
 | `cli.py` | Headless scan driver | `run_cli`, `_resolve_sandbox_image` |
 | `scan_setup.py` | Turns flags into a scan config; model and header checks | `prepare_run`, `build_targets_info`, `preflight_model_connection`, `check_header_safe_credentials`, `attach_workspace_mount`, `telemetry_start` |
 | `environment.py` | Checks Docker and required env before a scan; tags the pinned sandbox image locally after the pull | `validate_environment`, `check_docker_installed`, `pull_docker_image` |
-| `doctor.py` | `strix doctor`: checks Docker, sandbox image, run folder, graphical browser and git; exits 1 only when a scan cannot run; also used by `gui`, which offers to install a missing browser before anything else | `run_doctor`, `browser_check`, `has_browser`, `prepare_browser` |
+| `doctor.py` | `strix doctor`: checks Docker, sandbox image (and free disk space if it is not downloaded), run folder, graphical browser and git; exits 1 only when a scan cannot run; also used by `gui`, which offers to install a missing browser before anything else | `run_doctor`, `browser_check`, `has_browser`, `prepare_browser` |
 | `interactive.py` | TUI entry used by `main` | `run_tui`, `InteractiveSetupUnavailableError` |
 | `tui/runtime.py` | Scan session shared by the TUI and the web GUI; starts the Go TUI and the backend | `ScanSession`, `GoTuiRuntime`, `run_go_tui` |
 | `tui/sidecar.py` | Locates and launches the Go binary; authenticates the socket | `tui_executable`, `child_environment`, `_authenticate_connection` |

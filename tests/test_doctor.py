@@ -208,10 +208,26 @@ def test_optional_things_do_not_fail_the_check(
 ) -> None:
     monkeypatch.setattr(doctor, "has_browser", lambda: False)
     monkeypatch.setattr(doctor, "image_exists", lambda _client, _image: False)
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    client: Any = SimpleNamespace(close=lambda: None, info=lambda: {"DockerRootDir": "."})
+    monkeypatch.setattr(doctor, "connect_docker", lambda: client)
+    monkeypatch.setattr(doctor.shutil, "disk_usage", lambda _path: SimpleNamespace(free=3e9))
     assert doctor.run_doctor([]) == 0
     said = capsys.readouterr().out
     assert "not downloaded yet" in said
     assert "The web GUI needs one" in said
+    assert "3 GB free" in said
+    assert "needs about 10 GB" in said
+
+
+def test_space_of_another_computer_is_not_guessed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.setattr(doctor.platform, "system", lambda: "Linux")
+    assert doctor._space_check("/not/on/this/computer") == []
+    monkeypatch.setattr(doctor.platform, "system", lambda: "Darwin")
+    assert len(doctor._space_check("/not/on/this/computer")) == 1
+    monkeypatch.setenv("DOCKER_HOST", "ssh://build.example")
+    assert doctor._space_check("/not/on/this/computer") == []
 
 
 @pytest.mark.usefixtures("_ready")
