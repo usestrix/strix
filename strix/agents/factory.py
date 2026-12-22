@@ -757,12 +757,50 @@ _CVSS31_EXAMPLE = re.compile(
     r"\n\nExample::\n\n    \{\n        \"attack_vector\".*?\n    \}", re.DOTALL
 )
 _CVSS40_FORMAT = re.compile(r"\n\n\*\*CVSS 4\.0 vector\*\*.*?(?=\n\n)", re.DOTALL)
+# The impact rules are written with 3.1 names. A 4.0 scan gets its own names, so an
+# agent does not have to translate them, or score a metric 4.0 does not have.
+_CVSS40_MAPPING = re.compile(r" The impact rules below\s+apply to ``VC``.*?``A``\.", re.DOTALL)
+_CVSS40_NAMES: tuple[tuple[str, str], ...] = (
+    ("Use ``S:C`` only when", "Set ``SC``/``SI``/``SA`` above ``N`` only when"),
+    (
+        "``privileges_required:N`` with ``attack_complexity:L``",
+        "``PR:N`` with ``AC:L`` and ``AT:N``",
+    ),
+    ("``attack_complexity`` / ``user_interaction`` instead", "``AT`` / ``UI`` instead"),
+    *((f"``{metric}:{level}``", f"``V{metric}:{level}``") for metric in "CIA" for level in "NLH"),
+)
+_CVSS31_FIELD_ON_40 = (
+    "Optional CVSS 3.1 rating: an object with ``attack_vector`` (N/A/L/P), "
+    "``attack_complexity`` (L/H), ``privileges_required`` (N/L/H), ``user_interaction`` (N/R), "
+    "``scope`` (U/C) and ``confidentiality`` / ``integrity`` / ``availability`` (N/L/H)."
+)
+_GIT_BLAME_NOTE = re.compile(r"\n\nNice to have: for code findings.*?command fails\.", re.DOTALL)
+_REACHABILITY_VERDICTS = re.compile(
+    r"The verdict answers one question for this advisory.*?does not run on\.", re.DOTALL
+)
+_CONTEXTUAL_RATING = re.compile(
+    r"``contextual_cvss_breakdown`` is optional.*?informational severity\. ", re.DOTALL
+)
 _WHITEBOX_REQUIREMENT = re.compile(r"\n\n\*\*White-box requirement\*\*.*?(?=\n\n)", re.DOTALL)
 _SOURCE_ONLY_FIELDS = {
     "code_locations": "Source-code locations; this scan has no source code, so omit it.",
     "fix_verification": "Only for source-code fixes; this scan has no source code, so omit it.",
     "fix_pr_body": "Only for source-code fixes; this scan has no source code, so omit it.",
+    "contextual_cvss_breakdown": "Needs a code trace; this scan has no source code, so omit it.",
+    "contextual_cvss_reasoning": "Only with ``contextual_cvss_breakdown``; omit it.",
+    "reachability_evidence": (
+        "**Required.** What you observed: the bundle URL, the version banner or the scanner output."
+    ),
 }
+
+
+def _with_field_texts(schema: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
+    schema = copy.deepcopy(schema)
+    for name, text in texts.items():
+        field = schema["properties"].get(name)
+        if field is not None:
+            field["description"] = text
+    return schema
 
 
 def _report_tool_for_scan(
@@ -770,19 +808,30 @@ def _report_tool_for_scan(
 ) -> FunctionTool:
     """The report tool without text this scan cannot use."""
     description = tool.description
+    texts: dict[str, str] = {}
     if cvss_version == "4.0":
-        for pattern in (_CVSS31_KEYS, _CVSS31_FORMAT, _CVSS31_EXAMPLE):
+        for pattern in (_CVSS31_KEYS, _CVSS31_FORMAT, _CVSS31_EXAMPLE, _CVSS40_MAPPING):
             description = pattern.sub("", description, count=1)
+        for old, new in _CVSS40_NAMES:
+            description = description.replace(old, new)
+        texts["cvss_breakdown"] = _CVSS31_FIELD_ON_40
     else:
         description = _CVSS40_FORMAT.sub("", description, count=1)
-    schema = tool.params_json_schema
     if not has_source:
-        description = _WHITEBOX_REQUIREMENT.sub("", description, count=1)
-        schema = copy.deepcopy(schema)
-        for name, text in _SOURCE_ONLY_FIELDS.items():
-            field = schema["properties"].get(name)
-            if field is not None:
-                field["description"] = text
+        for pattern in (_WHITEBOX_REQUIREMENT, _GIT_BLAME_NOTE):
+            description = pattern.sub("", description, count=1)
+        texts |= _SOURCE_ONLY_FIELDS
+    schema = _with_field_texts(tool.params_json_schema, texts)
+    return dataclasses.replace(tool, description=description, params_json_schema=schema)
+
+
+def _dependency_tool_without_source(tool: FunctionTool) -> FunctionTool:
+    """The dependency report tool for a scan that cannot trace code."""
+    description = _REACHABILITY_VERDICTS.sub(
+        "The tool rejects a report without it or without evidence.", tool.description, count=1
+    )
+    description = _CONTEXTUAL_RATING.sub("", description, count=1)
+    schema = _with_field_texts(tool.params_json_schema, _SOURCE_ONLY_FIELDS)
     return dataclasses.replace(tool, description=description, params_json_schema=schema)
 
 
@@ -999,6 +1048,12 @@ def build_strix_agent(
             report_tool, cvss_version=get_cvss_version(), has_source=is_whitebox
         )
     base_tools = [report_tool if t is create_vulnerability_report else t for t in _BASE_TOOLS]
+    dependency_tool = (
+        create_dependency_report
+        if is_whitebox
+        else _dependency_tool_without_source(create_dependency_report)
+    )
+    base_tools = [dependency_tool if t is create_dependency_report else t for t in base_tools]
     if not coverage_tools:
         base_tools = [t for t in base_tools if t not in _COVERAGE_TOOLS]
         if finish_tool is finish_scan:

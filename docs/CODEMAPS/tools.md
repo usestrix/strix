@@ -32,6 +32,7 @@ output_store.bound_and_store  bounds every long result before it returns
 | `agents_graph/tools.py` | Sub-agent graph and messaging | `view_agent_graph`, `send_message_to_agent`, `wait_for_agents`, `create_agent`, `agent_finish`, `stop_agent` |
 | `finish/tool.py` | Ends the scan with a coverage summary | `finish_scan` |
 | `coverage/tools.py` | Records which surfaces were tested, and the attempts made on open ones | `record_coverage`, `update_coverage`, `list_coverage`, `record_attempt`, `open_leads_block` |
+| `coverage/replay_hint.py` | One reminder per agent and tool when a row closes as safe and a replay tool fits captured requests; never blocks | `replay_hint` (used by `coverage/tools.py`) |
 | `todo/tools.py` | Per-agent task list | `create_todo`, `list_todos`, `update_todo`, `mark_todo_done`, `mark_todo_pending`, `delete_todo` |
 | `notes/tools.py` | Shared run notes | `create_note`, `list_notes`, `get_note`, `update_note`, `delete_note` |
 | `thinking/tool.py` | Scratch reasoning, no side effects | `think` |

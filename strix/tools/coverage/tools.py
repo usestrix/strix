@@ -656,6 +656,25 @@ def _list_impl(
     }
 
 
+async def _add_replay_hint(ctx: RunContextWrapper, result: dict[str, Any]) -> None:
+    """Point the agent at a replay tool that fits the row it just closed as safe."""
+    # Imported late: the replay tools import this module.
+    from strix.tools.coverage.replay_hint import replay_hint  # noqa: PLC0415
+
+    if not result.get("success"):
+        return
+    with _coverage_lock:
+        entry = dict(_coverage_storage.get(str(result.get("entry_id")), {}))
+    hint = await replay_hint(
+        ctx,
+        surface=str(entry.get("surface", "")),
+        risk_area=str(entry.get("risk_area", "")),
+        outcome=str(entry.get("outcome", "")),
+    )
+    if hint:
+        result["hint"] = hint
+
+
 @function_tool(timeout=30)
 async def record_coverage(
     ctx: RunContextWrapper,
@@ -729,6 +748,7 @@ async def record_coverage(
         agent_name=agent_name,
         near_duplicates=True,
     )
+    await _add_replay_hint(ctx, result)
     return json.dumps(result, ensure_ascii=False, default=str)
 
 
@@ -783,6 +803,7 @@ async def update_coverage(
         agent_id=agent_id,
         agent_name=agent_name,
     )
+    await _add_replay_hint(ctx, result)
     return json.dumps(result, ensure_ascii=False, default=str)
 
 

@@ -543,9 +543,9 @@ PROXY & INTERCEPTION:
 - Every proxied exchange has a request id (`list_requests`/`view_request`). Note the ids of the
   requests that prove a finding as you test — they go into `http_exchange_ids` when you report it.
 {% if 'diff_replay' not in disabled_tools -%}
-- `diff_replay` tests authorization across identities in one call: capture requests as their owner,
-  then replay them as `anonymous` and/or as another user (pass the id of any request that user
-  made; its cookies/auth headers are reused). It compares response content, keeps the results in
+- `diff_replay` tests authorization across identities in one call. Use it before you close any
+  authorization check: capture requests as their owner, then replay them as `anonymous` and/or as
+  another user (pass the id of any request that user made; its cookies/auth headers are reused). It compares response content, keeps the results in
   `authz_matrix.json`, and adds every candidate to coverage as `needs_follow_up`. When you file
   a finding a replay proved, pass that request id in `authz_request_ids`.
 - Identities are not limited to the configured accounts. Any session you hold is one: an account
@@ -561,7 +561,7 @@ PROXY & INTERCEPTION:
   Unicode lookalike) compared with unchanged replays. It flags crashes, database/template error
   text, evaluated expressions, last-value-wins duplicates, normalized input and negative numbers
   flowing into results{% if coverage_tools %}; confirmed ones are added to coverage for follow-up{% endif %}.
-  Run it on parameterized requests early, then test the flagged inputs by hand.
+  Run it on each parameterized request before manual payloads, then test the flagged inputs by hand.
 {% endif -%}
 - `target_health` tells you whether a host is rate limiting (429), failing under load (5xx) or
   behind a WAF that blocks your payloads. Call it after fuzzing or scanning bursts and before you

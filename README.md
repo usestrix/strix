@@ -149,7 +149,7 @@ For CI and scripts add `-n` (headless): exit code `2` means findings at the gate
 
 ### Deeper Testing
 
-- **Multi-Identity Authorization Testing** - `diff_replay` replays captured requests as every other identity (and anonymously), compares the response content and flags IDOR/BOLA and partial leaks of the owner's data, with results in `authz_matrix.json`
+- **Multi-Identity Authorization Testing** - `diff_replay` replays captured requests as every other identity (and anonymously), compares the response content and flags IDOR/BOLA and partial leaks of the owner's data, with results in `authz_matrix.json`. An agent that closes an authorization check as safe without it is reminded once, with the captured requests to use; the same goes for injection checks and `probe_anomalies`
 - **Anomaly Probing** - `probe_anomalies` mutates each input of a captured request (quotes, template markers, type flips, boundaries, duplicates) against a repeated baseline, keeps only signals that reproduce, and stops at a WAF block page (`anomalies.json`)
 - **Business-Logic Invariants** - agents record the app's rules (ownership, role gates, step order, single use, ...) and work through the ways each kind of rule usually breaks (`app_model.json`)
 - **Attempt Memory** - agents write down each attempt on an open coverage row (`record_attempt`: what they tried, what happened, what to try next). The attempts stay word for word on the row, come back to the agent after its context is summarized, and reach the next agent that picks the row up, so filtered payloads and failed bypasses are not tried again. A failed attempt never closes a row
@@ -167,7 +167,7 @@ For CI and scripts add `-n` (headless): exit code `2` means findings at the gate
 - **Exports** - self-contained `report.html` once a scan has findings or a final result; `amberowl report` writes an encrypted PDF or fills your own Word template
 - **Compliance Mapping** - findings mapped by CWE to OWASP Top 10 (2021) and CWE Top 25 (2024) in `compliance.json` and the report
 - **Root-Cause Merging** - the same flaw at several endpoints becomes one finding with all affected locations, not many reports
-- **CVSS 4.0 or 3.1** - findings are rated with CVSS 4.0 by default (`--cvss-version 3.1` to switch); the score is computed from the vector, and each metric carries the reason it was chosen
+- **CVSS 4.0 or 3.1** - findings are rated with CVSS 4.0 by default (`--cvss-version 3.1` to switch); the score is computed from the vector, and each metric carries the reason it was chosen. With CVSS 4.0, agents get the rating rules in 4.0 metric names
 - **Report Language** - `--report-language German` (or `de`, `fr`, `pt-BR`, ...) writes findings and the summary in that language
 - **Re-Tests** - `--retest` checks the findings of an earlier run and marks each `fixed`, `still_vulnerable`, `not_reproducible` or `inconclusive`
 
