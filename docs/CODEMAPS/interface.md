@@ -34,7 +34,7 @@ strix (console script) -> interface/main.py: main
 | `cli_args.py` | All scan flags (argparse) and resume handling | `parse_arguments`, `get_version`, `parse_skill_names`, `load_resume_state`, `terminal_attached` |
 | `cli.py` | Headless scan driver | `run_cli`, `_resolve_sandbox_image` |
 | `scan_setup.py` | Turns flags into a scan config; model and header checks | `prepare_run`, `build_targets_info`, `preflight_model_connection`, `check_header_safe_credentials`, `attach_workspace_mount`, `telemetry_start` |
-| `environment.py` | Checks Docker and required env before a scan | `validate_environment`, `check_docker_installed`, `pull_docker_image` |
+| `environment.py` | Checks Docker and required env before a scan; tags the pinned sandbox image locally after the pull | `validate_environment`, `check_docker_installed`, `pull_docker_image` |
 | `interactive.py` | TUI entry used by `main` | `run_tui`, `InteractiveSetupUnavailableError` |
 | `tui/runtime.py` | Starts the Go TUI and the backend | `GoTuiRuntime`, `run_go_tui` |
 | `tui/sidecar.py` | Locates and launches the Go binary; authenticates the socket | `tui_executable`, `child_environment`, `_authenticate_connection` |

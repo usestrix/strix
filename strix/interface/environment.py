@@ -3,6 +3,7 @@
 import logging
 import shutil
 import sys
+from typing import Any
 
 from rich.console import Console
 from rich.panel import Panel
@@ -196,6 +197,26 @@ def check_docker_installed() -> None:
     logger.debug("Docker CLI present")
 
 
+def _tag_pinned_image(client: Any, image: str) -> None:
+    """Give an image pinned as ``name:tag@digest`` its tag locally.
+
+    Docker drops the tag when it pulls by digest and lists the image as ``<none>``.
+    The tag is only for people reading ``docker images``: scans keep using the digest,
+    so a failure is not worth stopping for, and a tag already in use is left alone.
+    """
+    from docker.errors import DockerException
+
+    name, _, digest = image.partition("@")
+    repository, _, tag = name.rpartition(":")
+    if not digest or not repository or "/" in tag:
+        return
+    try:
+        if not image_exists(client, name):
+            client.images.get(image).tag(repository, tag=tag)
+    except (DockerException, OSError):
+        logger.warning("Could not tag the sandbox image as %s", name, exc_info=True)
+
+
 def pull_docker_image() -> None:
     from docker.errors import DockerException
 
@@ -206,6 +227,7 @@ def pull_docker_image() -> None:
 
     if image_exists(client, image):
         logger.debug("Docker image already present locally: %s", image)
+        _tag_pinned_image(client, image)
         return
 
     logger.info("Pulling docker image: %s", image)
@@ -242,6 +264,7 @@ def pull_docker_image() -> None:
             report_error("image_pull_failed", e)
             sys.exit(1)
 
+    _tag_pinned_image(client, image)
     logger.info("Docker image %s ready", image)
     success_text = Text()
     success_text.append("Docker image ready", style="#22c55e")

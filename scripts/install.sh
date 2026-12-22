@@ -174,6 +174,15 @@ download_and_install() {
     echo -e "${GREEN}✓ Strix installed to $INSTALL_DIR${NC}"
 }
 
+# Docker drops the tag when it pulls by digest and lists the image as <none>.
+# Scans use the digest, so this only makes `docker images` readable.
+tag_sandbox_image() {
+    local name="${STRIX_IMAGE%@*}"
+    docker image inspect "$name" >/dev/null 2>&1 ||
+        docker tag "$STRIX_IMAGE" "$name" >/dev/null 2>&1 ||
+        echo -e "${MUTED}Could not tag the image as ${NC}$name"
+}
+
 check_docker() {
     echo ""
     if ! command -v docker >/dev/null 2>&1; then
@@ -193,10 +202,12 @@ check_docker() {
 
     echo -e "${MUTED}Checking for sandbox image...${NC}"
     if docker image inspect "$STRIX_IMAGE" >/dev/null 2>&1; then
+        tag_sandbox_image
         echo -e "${GREEN}✓ Sandbox image already available${NC}"
     else
         echo -e "${MUTED}Pulling sandbox image (this may take a few minutes)...${NC}"
         if docker pull "$STRIX_IMAGE"; then
+            tag_sandbox_image
             echo -e "${GREEN}✓ Sandbox image pulled successfully${NC}"
         else
             echo -e "${YELLOW}⚠ Failed to pull sandbox image${NC}"
