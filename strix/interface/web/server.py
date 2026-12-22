@@ -21,8 +21,9 @@ from typing import TYPE_CHECKING, Any, cast
 from aiohttp import WSCloseCode, WSMsgType, web
 
 from strix.interface.tui.backend.protocol import MAX_COMMAND_BYTES
-from strix.interface.web.client import WebClient
+from strix.interface.web.client import TabController, WebClient
 from strix.interface.web.export import ReportExport
+from strix.interface.web.past_runs import PastRuns, PastTab
 from strix.interface.web.review import Review
 
 
@@ -40,6 +41,7 @@ MAX_TABS = 4
 MAX_PENDING_AUTH = 8
 AUTH_TIMEOUT = 5.0
 CLOSE_UNAUTHORIZED = 4401
+CLOSE_NO_SUCH_RUN = 4404
 CLOSE_AUTH_TIMEOUT = 4408
 # The page waits for the next process and starts over.
 CLOSE_NEXT_SCAN = 4410
@@ -102,6 +104,7 @@ class WebServer:
         self._close_run = close_run
         self._review = Review(lambda: controller.report_state, self.notify_changed)
         self._export = ReportExport(lambda: controller.report_state, self._review)
+        self._past_runs = PastRuns(self.notify_changed)
         self._listener = listener
         self._token = token or secrets.token_urlsafe(32)
         port = int(listener.getsockname()[1])
@@ -198,7 +201,9 @@ class WebServer:
 
     async def _report(self, request: web.Request) -> web.Response:
         """Hand out an exported report. Its random ticket stands in for the token."""
-        report = self._export.find(request.match_info["ticket"])
+        ticket = request.match_info["ticket"]
+        exports = [self._export, *self._past_runs.exports()]
+        report = next((found for export in exports if (found := export.find(ticket))), None)
         if report is None:
             raise web.HTTPNotFound(text="This download has expired. Export the report again.")
         # Never a type the browser would show: the HTML report must not run in this origin.
@@ -221,7 +226,7 @@ class WebServer:
         try:
             await websocket.prepare(request)
             self._websockets.add(websocket)
-            refusal = await self._authorize(websocket)
+            refusal, run_name = await self._authorize(websocket)
         except BaseException:
             self._websockets.discard(websocket)
             raise
@@ -233,22 +238,61 @@ class WebServer:
             elif len(self._clients) >= MAX_TABS:
                 await websocket.close(code=CLOSE_TOO_MANY_TABS)
             else:
-                await self._serve_client(websocket)
+                await self._serve_tab(websocket, run_name)
         finally:
             self._websockets.discard(websocket)
         return websocket
 
-    async def _serve_client(self, websocket: web.WebSocketResponse) -> None:
-        client = WebClient(
-            self._controller,
-            websocket,
-            self._review,
-            self._export,
-            self._sign_in,
-            self._setup,
-            lambda: self._closing,
-            close_run=self._close_run,
+    def _current_run(self) -> str:
+        state = self._controller.report_state
+        return str(state.run_name) if state is not None else ""
+
+    def _needs_someone(self) -> bool:
+        return (
+            bool(self._controller.snapshot()["pending_approval_count"])
+            or self._sign_in.snapshot() is not None
         )
+
+    async def _serve_tab(self, websocket: web.WebSocketResponse, run_name: str) -> None:
+        if not run_name or run_name == self._current_run():
+            await self._serve_client(
+                websocket,
+                TabController(
+                    self._controller,
+                    self._review,
+                    self._export,
+                    self._sign_in,
+                    self._setup,
+                    lambda: self._closing,
+                    close_run=self._close_run,
+                    current_run=self._current_run,
+                ),
+            )
+            return
+        try:
+            run = await self._past_runs.open(run_name)
+        except Exception:
+            # Its files can be damaged in any way, and the page says that it cannot be shown.
+            logger.exception("could not open the scan %s", run_name)
+            await websocket.close(code=CLOSE_NO_SUCH_RUN)
+            return
+        try:
+            tab = PastTab(
+                run,
+                self._sign_in,
+                lambda: self._closing,
+                current_run=self._current_run,
+                needs_someone=self._needs_someone,
+            )
+            await self._serve_client(websocket, tab)
+        finally:
+            self._past_runs.close(run)
+
+    async def _serve_client(self, websocket: web.WebSocketResponse, tab: TabController) -> None:
+        if len(self._clients) >= MAX_TABS:  # others may have connected while a scan was read
+            await websocket.close(code=CLOSE_TOO_MANY_TABS)
+            return
+        client = WebClient(tab, websocket)
         self._clients.add(client)
         try:
             await client.serve()
@@ -257,22 +301,24 @@ class WebServer:
         finally:
             self._clients.discard(client)
 
-    async def _authorize(self, websocket: web.WebSocketResponse) -> int | None:
-        """Read the token. Returns the close code when the tab may not connect."""
+    async def _authorize(self, websocket: web.WebSocketResponse) -> tuple[int | None, str]:
+        """Read the token and the earlier scan to show, if any.
+
+        Returns the close code when the tab may not connect.
+        """
         try:
             message = await asyncio.wait_for(websocket.receive(), timeout=AUTH_TIMEOUT)
         except TimeoutError:
-            return CLOSE_AUTH_TIMEOUT
+            return CLOSE_AUTH_TIMEOUT, ""
         if message.type is not WSMsgType.TEXT:
-            return CLOSE_UNAUTHORIZED
+            return CLOSE_UNAUTHORIZED, ""
         body: Any = None
         with contextlib.suppress(ValueError, RecursionError):
             body = json.loads(message.data)
-        token: object = (
-            cast("dict[str, Any]", body).get("token") if isinstance(body, dict) else None
-        )
+        fields = cast("dict[str, Any]", body) if isinstance(body, dict) else {}
+        token: object = fields.get("token")
         if isinstance(token, str) and secrets.compare_digest(
             token.encode("utf-8", "replace"), self._token.encode()
         ):
-            return None
-        return CLOSE_UNAUTHORIZED
+            return None, str(fields.get("run") or "")
+        return CLOSE_UNAUTHORIZED, ""

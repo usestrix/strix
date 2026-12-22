@@ -272,7 +272,9 @@ def prepare_run(args: argparse.Namespace) -> None:
     user has supplied a target via ``/target``). Mutates *args* in place and
     raises :class:`ValueError` on any preparation failure.
     """
-    args.run_name = args.resume or generate_run_name(args.targets_info)
+    args.run_name = args.resume or generate_run_name(
+        args.targets_info, getattr(args, "chosen_name", "")
+    )
 
     if args.resume:
         return

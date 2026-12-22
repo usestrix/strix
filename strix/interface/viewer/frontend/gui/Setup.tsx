@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { Check, LoaderCircle, Play } from "lucide-react";
 import { Accounts, accountsReady, asSent, type Draft } from "./Accounts";
 import { SignInCode } from "./SignIn";
-import { cancelStep, connectModel, launch, listModels, setupDefaults, signIn, signOut, useStore, type Defaults, type SetupState } from "./store";
+import { cancelStep, connectModel, launch, listModels, setupDefaults, signIn, signOut, store, useStore, type Defaults, type SetupState } from "./store";
 
 const MODELS = [
   ["Bedrock", "bedrock/", "AWS model ID, for example bedrock/us.anthropic.claude-…"],
@@ -98,6 +98,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
   const [passage, setPassage] = useState(defaults.scope_passage.join("\n"));
   const [accounts, setAccounts] = useState<Draft[]>([]);
   const [brief, setBrief] = useState(defaults.brief);
+  const [name, setName] = useState("");
   const [mode, setMode] = useState(defaults.scan_mode);
   const [budget, setBudget] = useState(defaults.max_budget_usd?.toString() ?? "");
   const [problem, setProblem] = useState("");
@@ -215,6 +216,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
     if (!idle || missing.length || !verified) return;
     void attempt("launching", launch({
       connection: verified,
+      name: name.trim(),
       targets: wanted,
       hard_scope: hardScope,
       scope_allow: lines(allow),
@@ -235,7 +237,7 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
   };
 
   return (
-    <main className="setup">
+    <main className="setup" onInput={() => { store.typed = true; }}>
       <div className="steps">
         <Step number={1} title="Model" done={ready}>
           {verified && (
@@ -361,6 +363,9 @@ function Form({ setup, defaults }: { setup: SetupState; defaults: Defaults }) {
       <aside className="panel step launch" aria-label="Start">
         <div className="step-body">
           <fieldset disabled={launching}>
+            <label>Name of the scan (optional)
+              <input value={name} maxLength={100} onChange={(event) => setName(event.target.value)} placeholder="Named after the target" autoComplete="off" spellCheck={false} />
+            </label>
             <div className="modes" role="radiogroup" aria-label="Depth">
               {MODES.map(([name, help]) => (
                 <label key={name} className="mode">

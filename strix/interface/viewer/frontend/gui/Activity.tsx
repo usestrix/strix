@@ -134,7 +134,7 @@ export function Activity({ agent, draft, setDraft }: {
   draft: string;
   setDraft: SetDraft;
 }) {
-  useStore();
+  const past = !!useStore().state?.past;
   const all = eventsOf(agent.id);
   const [chatOnly, setChatOnly] = useState(false);
   // null follows the newest rows; an event id pins the first row while someone reads further up.
@@ -210,7 +210,7 @@ export function Activity({ agent, draft, setDraft }: {
           <ArrowDown aria-hidden="true" /> Latest
         </button>
       )}
-      <Composer agent={agent} events={all} draft={draft} setDraft={setDraft} />
+      {!past && <Composer agent={agent} events={all} draft={draft} setDraft={setDraft} />}
     </section>
   );
 }

@@ -60,7 +60,7 @@ export function Report({ onBack }: { onBack: () => void }) {
       </header>
       <form className="rows" onSubmit={(event) => void submit(event)}>
         <h2 className="detail-title">Download the report</h2>
-        {state?.scan_state === "running" && <p className="hint">The scan is still running. The report holds what it has found so far.</p>}
+        {state?.scan_state === "running" && !state.past && <p className="hint">The scan is still running. The report holds what it has found so far.</p>}
         <fieldset disabled={busy}>
           <div className="modes" role="radiogroup" aria-label="Format">
             {FORMATS.map(([format, name, about]) => (

@@ -113,6 +113,11 @@ export function reviewsArrived() {
 export const saveAllReviews = () => Promise.all([...drafts.keys()].map(flush));
 export const unsavedReviews = () => drafts.size > 0;
 
+export function dropUnsavedReviews() {
+  for (const draft of drafts.values()) clearTimeout(draft.timer);
+  drafts.clear();
+}
+
 addEventListener("beforeunload", (event) => {
   if (unsavedReviews()) event.preventDefault();
 });

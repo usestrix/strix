@@ -1,6 +1,6 @@
 import { memo, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronRight, MessageCircleQuestion } from "lucide-react";
-import { useStore, type AccessLead, type AccessResult, type AnomalyLead, type FollowUp, type Lead } from "./store";
+import { store, useStore, type AccessLead, type AccessResult, type AnomalyLead, type FollowUp, type Lead } from "./store";
 
 /** What the middle column can show besides an agent or a finding. */
 export const LEADS = "leads";
@@ -88,6 +88,8 @@ function Earlier({ lead, tool, onAsk }: { lead: Lead; tool: string; onAsk: (text
 }
 
 function AskButton({ about, onClick }: { about: string; onClick: () => void }) {
+  // No agent of an earlier scan is there to answer.
+  if (store.state?.past) return null;
   return <button type="button" className="chip" onClick={onClick}><MessageCircleQuestion aria-hidden="true" /> Ask an agent to check<span className="sr-only"> {about}</span></button>;
 }
 

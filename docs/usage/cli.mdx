@@ -246,6 +246,7 @@ The start page asks for:
 - **Test accounts** (optional): a name and a password, TOTP secret, header or cookie, with optionally a role, user name, login page, notes and a session check, as in [Auth profiles](/usage/instructions#auth-profiles). At the start of the scan they are saved as an auth profile file in `~/.strix/auth-profiles`, under a random name and readable only by you, and their secrets go into the vault, as with `--auth-profile`. The run remembers the file, so `--resume` works. The file holds the passwords and stays after the scan until you delete it; without it the run cannot be resumed with these accounts. A start that fails removes it. For secrets from environment variables (`password_env`), use `--auth-profile`.
 - **Scope** (optional): enforce it, add hosts to test, and add hosts to reach but never attack.
 - **Brief** (optional), with buttons that add the usual sections.
+- **Name** (optional): becomes the folder name of the scan under `amberowl_runs`. Letters, digits and dashes; other characters become dashes, the name is lower case and up to 60 characters. A random four-character suffix follows, for example `shop-release_3f2a`. Without a name the folder is named after the target.
 - **Depth** (`quick`, `standard` or `deep`) and an optional budget in US dollars.
 
 Options given on the command line fill in the page, for example `strix gui --hard-scope --max-budget 10`. Other options, such as `--secret`, apply as usual. Accounts from `--auth-profile` are kept, and the test accounts typed on the page are added to them.
@@ -293,6 +294,12 @@ While a scan is shown, the **New scan** button closes it. A scan that still runs
 strix gui -t https://app.example.com --instruction "Focus on IDOR and auth bypass"
 strix gui --hard-scope --max-budget 10   # start page with scope and budget filled in
 ```
+
+### Scans
+
+The **Scans** button lists the scans of the current folder, newest first, with a search by name, target or title. It reads `amberowl_runs` and the older `strix_runs` folder; a name in both shows the one in `amberowl_runs`. Each row shows the start time, the status and the number of findings, and the current scan is marked.
+
+Clicking a scan opens it in the same tab, read-only: its agents and activity, findings, leads, re-test results, the report download, and your own notes and status, which you can still change. It cannot be messaged, stopped or re-tested from there. A scan that was not finished shows as not finished. The current scan keeps running meanwhile. If it waits for an approval or a sign-in while you look at another scan, the page says so and offers a link back to it. The **Current scan** button returns to it. The list shows the newest 500 scans of the folder.
 
 ### Sign in again
 

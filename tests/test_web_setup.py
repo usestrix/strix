@@ -326,6 +326,16 @@ async def test_a_failed_start_is_shown_at_its_step_and_keeps_the_given_brief(
         assert page.runtime.args.user_instruction == given
 
 
+async def test_a_typed_name_reaches_the_scan_and_an_unusable_one_is_refused(page: _Start) -> None:
+    tab = await page.tab()
+    await page.connect(tab)
+    refused = await _command(tab, "setup.launch", {**LAUNCH, "name": "..."})
+    assert "letter or a digit" in refused["error"]["message"]
+    await _command(tab, "setup.launch", {**LAUNCH, "name": "Kunde A"})
+    await asyncio.wait_for(page.scan.started.wait(), 5)
+    assert page.runtime.args.chosen_name == "kunde-a"
+
+
 async def _sign_out(
     page: _Start, tab: aiohttp.ClientWebSocketResponse, service: str, profile: str = ""
 ) -> dict[str, Any]:

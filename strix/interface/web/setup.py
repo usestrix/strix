@@ -24,7 +24,7 @@ from strix.core.scope_policy import parse_rules
 from strix.core.secrets_vault import get_vault
 from strix.interface.scan_setup import HOST_GATEWAY_HOSTNAME, PREFLIGHT_QUESTION
 from strix.interface.tui.backend.projection import SCAN_MODES
-from strix.interface.utils import rewrite_localhost_auth_profiles
+from strix.interface.utils import chosen_run_name, rewrite_localhost_auth_profiles
 from strix.interface.web.connection import (
     Connection,
     adopt,
@@ -400,6 +400,8 @@ class ScanSetup:
         if scan_mode not in SCAN_MODES:
             raise ValueError(f"scan_mode must be one of: {', '.join(SCAN_MODES)}")
         budget = _budget(payload)
+        name = _text(payload, "name", 100)
+        chosen_name = chosen_run_name(name) if name else ""
         hard_scope = flag(payload, "hard_scope")
         scope = {
             name: _lines(payload, name) if hard_scope else []
@@ -427,7 +429,7 @@ class ScanSetup:
         self._controller.targets = targets
         self._controller.scan_mode = str(scan_mode)
         self._controller.max_budget_usd = budget
-        vars(self._session.args).update(hard_scope=hard_scope, **scope)
+        vars(self._session.args).update(hard_scope=hard_scope, chosen_name=chosen_name, **scope)
         self._begin("launching", self._start(environment, profiles))
 
     def _register(self, profiles: list[AuthProfile]) -> None:

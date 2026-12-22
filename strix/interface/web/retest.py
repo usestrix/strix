@@ -12,8 +12,8 @@ from strix.tools.retest.tools import get_retest_results
 if TYPE_CHECKING:
     from strix.report.state import ReportState
 
-_PLACE_FIELDS = ("method", "endpoint", "target")
-_RESULT_FIELDS = ("title", "severity", "status", "evidence", "new_report_id", "recorded_at")
+PLACE_FIELDS = ("method", "endpoint", "target")
+RESULT_FIELDS = ("title", "severity", "status", "evidence", "new_report_id", "recorded_at")
 
 
 def retest_source(state: ReportState | None) -> dict[str, Any] | None:
@@ -36,8 +36,8 @@ def retest_rows(state: ReportState | None) -> list[dict[str, Any]]:
         {
             "id": row["id"],
             **without_secrets(
-                {name: str(row.get(name) or "") for name in _RESULT_FIELDS}
-                | {name: str(earlier[row["id"]].get(name) or "") for name in _PLACE_FIELDS}
+                {name: str(row.get(name) or "") for name in RESULT_FIELDS}
+                | {name: str(earlier[row["id"]].get(name) or "") for name in PLACE_FIELDS}
             ),
         }
         for row in document["findings"]

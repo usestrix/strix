@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -532,10 +533,21 @@ def _derive_target_label_for_run_name(targets_info: list[dict[str, Any]] | None)
     return str(original or "pentest")
 
 
-def generate_run_name(targets_info: list[dict[str, Any]] | None = None) -> str:
-    base_label = _derive_target_label_for_run_name(targets_info)
-    slug = _slugify_for_run_name(base_label)
+def chosen_run_name(text: str) -> str:
+    """The folder name for a name someone typed."""
+    plain = unicodedata.normalize("NFKD", text.replace("ß", "ss")).encode("ascii", "ignore")
+    name = re.sub(r"[^a-z0-9]+", "-", plain.decode().lower()).strip("-")
+    if not name:
+        raise ValueError("The name of the scan needs a letter or a digit")
+    return name[:60].rstrip("-")
 
+
+def generate_run_name(
+    targets_info: list[dict[str, Any]] | None = None, chosen_name: str = ""
+) -> str:
+    slug = chosen_name or _slugify_for_run_name(_derive_target_label_for_run_name(targets_info))
+
+    # Also after a chosen name: clones and API specs of all folders share one temporary place.
     random_suffix = secrets.token_hex(2)
 
     return f"{slug}_{random_suffix}"

@@ -56,7 +56,7 @@ class Review:
         state = self._report_state()
         if state is None:
             raise ValueError("The scan has not started yet")
-        items = self._load()
+        items = self._load(again=True)
         if self.problem:
             raise RuntimeError(self.problem)
         item_id, status, note = (payload.get(key) for key in ("id", "status", "note"))
@@ -105,23 +105,29 @@ class Review:
                 notes[item["id"]] = text
         return notes
 
-    def _load(self) -> dict[str, dict[str, Any]]:
-        if self._items is not None:
+    def _load(self, *, again: bool = False) -> dict[str, dict[str, Any]]:
+        """``again`` also sees what another amberowl with this run open has saved."""
+        if self._items is not None and (self.problem or not again):
             return self._items
         state = self._report_state()
         if state is None:
             return {}
         path = _path(state)
-        self._items = {}
-        self.version += 1
+        items: dict[str, dict[str, Any]] = {}
         try:
-            self._items = _parse(path.read_text(encoding="utf-8"))
+            items = _parse(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, KeyError) as exc:
             logger.exception("could not read %s", path)
+            items = self._items or {}
             self.problem = f"Your notes could not be read, so they cannot be changed: {path}: {exc}"
-        return self._items
+        if items != self._items:
+            self._items = items
+            self.version += 1
+            if again:
+                self._changed()
+        return items
 
 
 def _path(state: ReportState) -> Path:

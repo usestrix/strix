@@ -18,7 +18,8 @@ def run_dir_for(run_name: str, *, cwd: Path | None = None) -> Path:
     base = cwd or Path.cwd()
     run_dir = base / RUNS_DIR_NAME / run_name
     old = base / OLD_RUNS_DIR_NAME / run_name
-    return old if not run_dir.exists() and run_record_path(old).is_file() else run_dir
+    stored_there = run_record_path(old).is_file() and not run_record_path(run_dir).is_file()
+    return old if stored_there else run_dir
 
 
 def shown_run_dir(run_name: str) -> str:

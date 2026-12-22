@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { parseVulnerabilitiesJson } from "@/lib/local-run-parser";
 import type { Vulnerability } from "@/types/issues";
-import { reviewsArrived, saveAllReviews, unsavedReviews } from "./reviews";
+import { dropUnsavedReviews, reviewsArrived, saveAllReviews, unsavedReviews } from "./reviews";
 
 const PROTOCOL_VERSION = 3;
 const TOKEN_KEY = "amberowl-token";
@@ -160,6 +160,23 @@ export interface ScanState {
   sign_in: LostSignIn | null;
   /** Only there until the scan starts. */
   setup?: SetupState;
+  /** Name of the scan that amberowl runs now, empty on the start page. */
+  run: string;
+  /** Name of the earlier scan this tab shows instead. */
+  past?: string;
+  /** The current scan waits for an approval or a sign-in while this tab shows another one. */
+  current_needs_you?: boolean;
+}
+
+/** One stored scan of the current folder. */
+export interface RunSummary {
+  name: string;
+  target: string;
+  title: string;
+  started_at: string;
+  status: string;
+  findings: number;
+  current: boolean;
 }
 
 export interface ModelConnection {
@@ -237,6 +254,8 @@ export interface Account {
 }
 
 export interface Launch {
+  /** Empty: named after the target. */
+  name: string;
   /** Must be the tested one: another tab may have tested a different model since. */
   connection: ModelConnection;
   targets: string[];
@@ -290,7 +309,12 @@ export const store = {
   /** Approvals this tab has answered and the server has not confirmed yet. */
   answered: new Set<string>(),
   decideFrom: 0,
+  /** Something was typed on the start page. */
+  typed: false,
 };
+
+/** The earlier scan that the address asks for. */
+export const wantedRun = new URLSearchParams(location.hash.slice(1)).get("run") ?? "";
 
 let socket: WebSocket | null = null;
 let nextRequest = 1;
@@ -304,6 +328,8 @@ const events = new Map<string, ScanEvent>();
 const byAgent = new Map<string, Map<string, ScanEvent>>();
 const sorted = new Map<string, ScanEvent[]>();
 const NO_EVENTS: ScanEvent[] = [];
+
+const addressOf = (run: string) => (run ? `/#run=${encodeURIComponent(run)}` : "/");
 
 /** Repaint at most once per frame, however fast updates come in. */
 export function changed() {
@@ -423,7 +449,7 @@ function applyState(state: ScanState) {
   store.state = state;
   if (state.stopping && store.connection === "open") store.connection = "stopping";
   const count = state.pending_approval_count;
-  document.title = count ? `(${count}) Approval needed · amberowl` : state.sign_in ? "Sign-in needed · amberowl" : "amberowl";
+  document.title = count ? `(${count}) Approval needed · amberowl` : state.sign_in ? "Sign-in needed · amberowl" : state.current_needs_you ? "The current scan needs you · amberowl" : state.past ? `${state.past} · amberowl` : "amberowl";
 }
 
 function receive({ type, payload, request_id }: { type: string; payload: any; request_id?: string }) {
@@ -480,6 +506,8 @@ export const cancelSignIn = () => send("signin.cancel", {});
 export const resumeAfterSignIn = () => send("signin.resume", {});
 export const launch = (scan: Launch) => send("setup.launch", scan);
 
+export const listRuns = () => send("runs.list", {}) as Promise<{ folder: string; total: number; runs: RunSummary[] }>;
+
 export const saveReview = (review: Review) => send("review.save", review) as Promise<Review>;
 export const buildReport = (request: ReportRequest) => send("report.export", request) as Promise<ReportFile>;
 
@@ -487,6 +515,17 @@ const notesAreSafe = async (action: string) => {
   await saveAllReviews();
   return !unsavedReviews() || confirm(`Some notes could not be saved. ${action} and lose them?`);
 };
+
+/** Show an earlier scan, or with an empty name what amberowl runs now. */
+export async function openRun(name: string) {
+  if (name === wantedRun) return;
+  if (store.typed && store.state?.setup && !confirm("Open this scan? What you typed on the start page is lost.")) return;
+  if (!(await notesAreSafe("Leave this scan"))) return;
+  dropUnsavedReviews(); // or the browser would ask a second time
+  // Not a step in the history: going back would skip these questions.
+  history.replaceState(null, "", addressOf(name));
+  location.reload();
+}
 
 /** End this scan and come back to the start page. */
 export async function closeRun() {
@@ -530,7 +569,7 @@ function takeToken(): string | null {
   const token = new URLSearchParams(location.hash.slice(1)).get("token");
   if (token) {
     sessionStorage.setItem(TOKEN_KEY, token);
-    history.replaceState(null, "", "/");
+    history.replaceState(null, "", addressOf(wantedRun));
   }
   return sessionStorage.getItem(TOKEN_KEY);
 }
@@ -554,6 +593,9 @@ function closed(code: number) {
     sessionStorage.removeItem(TOKEN_KEY);
     store.connection = "refused";
     store.problem = "This link is no longer valid. Open the one printed in the terminal.";
+  } else if (code === 4404) {
+    store.connection = "refused";
+    store.problem = `The scan ${wantedRun} is not in this folder, or its files cannot be read.`;
   } else if (code === 4429) {
     store.connection = "refused";
     store.problem = "Too many tabs are open. Close one and reload.";
@@ -574,7 +616,7 @@ export function connect() {
     return;
   }
   socket = new WebSocket(`ws://${location.host}/ws`);
-  socket.addEventListener("open", () => socket?.send(JSON.stringify({ token })));
+  socket.addEventListener("open", () => socket?.send(JSON.stringify({ token, run: wantedRun })));
   socket.addEventListener("message", (event) => receive(JSON.parse(event.data)));
   socket.addEventListener("close", (event) => closed(event.code));
 }

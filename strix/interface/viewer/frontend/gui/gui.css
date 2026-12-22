@@ -201,6 +201,13 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
 .retest :is(h3, p) { margin: 0; overflow-wrap: anywhere; }
 .retest h3 { font-size: 15px; font-weight: 600; }
 .retest .evidence { white-space: pre-wrap; }
+.runs { width: min(620px, calc(100vw - 32px)); max-height: min(720px, calc(100dvh - 64px)); margin: auto; padding: 0; color: var(--text); }
+/* Also where narrow windows hide the panels that are not chosen. */
+.runs.panel[open] { display: flex; }
+.runs.panel:not([open]) { display: none; }
+.runs::backdrop { background: rgb(0 0 0 / 0.6); }
+.runs > :is(.hint, input) { margin: 12px 16px 0; }
+.runs > ul { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 8px; list-style: none; }
 .doubt { display: block; margin: 0; font-size: 13px; color: var(--amber); }
 .lead-group { display: grid; gap: 10px; }
 .lead-group h3 { margin: 0; font-size: 16px; font-weight: 600; }

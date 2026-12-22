@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { Plus, Power } from "lucide-react";
+import { ArrowLeft, Plus, Power } from "lucide-react";
 import { Activity } from "./Activity";
 import { Approvals } from "./Approvals";
 import { FindingDetail, Findings, REPORT } from "./Findings";
@@ -10,9 +10,10 @@ import { Owl, type Mood } from "./Owl";
 import { Report } from "./Report";
 import { SCAN } from "./reviews";
 import { Retest, RETEST } from "./Retest";
+import { Runs, runStatus } from "./Runs";
 import { Setup } from "./Setup";
 import { SignInAgain } from "./SignIn";
-import { closeRun, quit, statusText, useStore, type Agent, type Connection, type Finding } from "./store";
+import { closeRun, openRun, quit, statusText, useStore, wantedRun, type Agent, type Connection, type Finding } from "./store";
 
 const CONNECTION: Record<Connection, string> = {
   connecting: "Connecting…",
@@ -66,9 +67,11 @@ export default function App() {
   const agent = (chosen && agents.get(chosen)) || root;
   const finding = findingId ? findings.get(findingId) : undefined;
   const waiting = state?.pending_approval_count ?? 0;
+  const past = state?.past;
+  const needed = connection === "open" && !!state?.current_needs_you;
   const lost = connection === "open" ? state?.sign_in : null;
   const over = ["ended", "refused", "retrying", "stopping", "closing"].includes(connection) || (!!state && !["running", "setup"].includes(state.scan_state));
-  const mood: Mood = waiting || lost ? "alert" : over ? "asleep" : "watching";
+  const mood: Mood = waiting || lost || needed ? "alert" : over ? "asleep" : "watching";
   const cost = state?.usage?.cost;
   const setup = state?.setup;
 
@@ -91,6 +94,7 @@ export default function App() {
   const ask = useCallback(({ id }: Finding, note = "") => compose(`About finding ${id}: ${note}`), [compose]);
   const facts: [string, string][] = state && !setup
     ? [
+        ["Scan", past || state.run],
         ["Target", state.targets.join(", ") + (state.target_count > state.targets.length ? ` and ${state.target_count - state.targets.length} more` : "")],
         ["Model", state.model],
         ["Cost", state.subscription ? "Subscription" : typeof cost === "number" ? `$${cost.toFixed(2)}` : ""],
@@ -104,7 +108,7 @@ export default function App() {
         <div className="brand">
           <h1>amber<span>owl</span></h1>
           <p role="status">
-            {CONNECTION[connection] || (waiting ? `${waiting} waiting for you` : lost ? "Paused, sign in again" : (setup ? "Set up your scan" : `Scan ${state?.scan_state ?? "starting"}`))}
+            {CONNECTION[connection] || (waiting ? `${waiting} waiting for you` : lost ? "Paused, sign in again" : (setup ? "Set up your scan" : past ? `Earlier scan, ${runStatus(state.scan_state)}` : `Scan ${state?.scan_state ?? "starting"}`))}
           </p>
         </div>
         <dl>
@@ -113,7 +117,13 @@ export default function App() {
           ))}
         </dl>
         <div className="top-actions">
-          {connection === "open" && state && !setup && (
+          {wantedRun && (
+            <button type="button" onClick={() => void openRun("")}>
+              <ArrowLeft aria-hidden="true" /> {!state ? "Back" : state.run ? "Current scan" : "Start page"}
+            </button>
+          )}
+          {connection === "open" && <Runs />}
+          {connection === "open" && state && !setup && !past && (
             <button
               type="button"
               onClick={() => {
@@ -123,7 +133,7 @@ export default function App() {
               <Plus aria-hidden="true" /> New scan
             </button>
           )}
-          {connection === "open" && (
+          {connection === "open" && !past && (
             <button
               type="button"
               className="danger"
@@ -139,6 +149,11 @@ export default function App() {
       <div className="notices">
         <Approvals onAgent={selectAgent} />
         {lost && <SignInAgain lost={lost} />}
+        {needed && (
+          <p className="doubt" role="alert">
+            The current scan is waiting for you. <button type="button" className="link" onClick={() => void openRun("")}>Go there</button>
+          </p>
+        )}
         {/* Below the approvals, so a new message never moves their buttons. */}
         {[problem, error, state?.error].filter(Boolean).map((text) => <p key={text} className="error" role="alert">{text}</p>)}
       </div>
@@ -158,7 +173,7 @@ export default function App() {
             <FindingDetail finding={finding} onBack={back} onAsk={ask} />
           </Guard>
         ) : findingId === SCAN ? (
-          <ScanNotes onBack={back} onSend={compose} />
+          <ScanNotes onBack={back} onSend={past ? undefined : compose} />
         ) : findingId === RETEST ? (
           <Retest onBack={back} onAsk={compose} onFinding={setFindingId} />
         ) : findingId === LEADS ? (
@@ -173,7 +188,7 @@ export default function App() {
             setDraft={(update) => editDraft(agent.id, update)}
           />
         ) : (
-          <section className="panel activity"><p className="empty">The owl is waking up. The first agent appears here.</p></section>
+          <section className="panel activity"><p className="empty">{past ? "No activity was saved for this scan." : "The owl is waking up. The first agent appears here."}</p></section>
         )}
         <Findings selected={findingId} onSelect={(id) => { setFindingId(id); setPane("main"); }} />
       </main>

@@ -24,7 +24,7 @@ from strix.tools.probe_anomalies import tools as probe_anomalies
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 logger = logging.getLogger(__name__)
 
@@ -62,10 +62,10 @@ _places: dict[str, int] = {}
 class _Rows:
     """The coverage rows, by exact key and, for those the two tools opened, by surface."""
 
-    def __init__(self) -> None:
+    def __init__(self, coverage: Iterable[dict[str, Any]]) -> None:
         self.by_key: dict[tuple[str, str], dict[str, Any]] = {}
         self.by_surface: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for row in get_coverage_entries():
+        for row in coverage:
             surface, risk_area = key = _row_key(
                 str(row.get("surface", "")), str(row.get("risk_area", ""))
             )
@@ -98,14 +98,25 @@ def leads() -> list[dict[str, Any]]:
 @functools.lru_cache(maxsize=1)
 def _leads_at(_version: int) -> list[dict[str, Any]]:
     """Kept until something changes, because every tab asks on every update."""
-    rows = _Rows()
-    items = [_lead("access", _access, entry, rows) for entry in diff_replay.get_authz_matrix()]
-    items += [_lead("anomaly", _anomaly, entry, rows) for entry in probe_anomalies.get_anomalies()]
-    if len(items) > MAX_LEADS:
-        items = sorted(items, key=lambda item: str(item.get("tested_at")))[-MAX_LEADS:]
+    items = build_leads(
+        diff_replay.get_authz_matrix(), probe_anomalies.get_anomalies(), get_coverage_entries()
+    )
     for item in items:
         _places.setdefault(item["id"], len(_places))
     return sorted(items, key=lambda item: _places[item["id"]])
+
+
+def build_leads(
+    matrix: Iterable[dict[str, Any]],
+    anomalies: Iterable[dict[str, Any]],
+    coverage: Iterable[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    rows = _Rows(coverage)
+    items = [_lead("access", _access, entry, rows) for entry in matrix]
+    items += [_lead("anomaly", _anomaly, entry, rows) for entry in anomalies]
+    if len(items) > MAX_LEADS:
+        items = sorted(items, key=lambda item: str(item.get("tested_at")))[-MAX_LEADS:]
+    return items
 
 
 def _lead(

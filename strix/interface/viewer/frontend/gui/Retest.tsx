@@ -79,9 +79,11 @@ export function Retest({ onBack, onAsk, onFinding }: {
                 {row.status === "still_vulnerable" && !now && <p className="doubt">Not reported again in this scan yet.</p>}
                 <div className="actions">
                   {now && <button type="button" className="chip" onClick={() => onFinding(now.id)}><ArrowRight aria-hidden="true" /> New finding: {now.title}</button>}
-                  <button type="button" className="chip" onClick={() => onAsk(`About the re-test of the earlier finding ${row.id}: `)}>
-                    <MessageCircleQuestion aria-hidden="true" /> Ask about it<span className="sr-only">: {row.title}</span>
-                  </button>
+                  {!store.state?.past && (
+                    <button type="button" className="chip" onClick={() => onAsk(`About the re-test of the earlier finding ${row.id}: `)}>
+                      <MessageCircleQuestion aria-hidden="true" /> Ask about it<span className="sr-only">: {row.title}</span>
+                    </button>
+                  )}
                 </div>
               </li>
             );

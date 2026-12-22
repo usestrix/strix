@@ -56,6 +56,7 @@ def _summarize(run_dir: Path, record: Any) -> RunSummary:
     )
 
 
+_MAX_BYTES = 50 * 1024 * 1024
 _SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 
@@ -73,7 +74,7 @@ def _describe_target(record: dict[str, Any]) -> str:
     targets = record.get("targets_info")
     originals = [
         str(entry["original"])
-        for entry in targets or []
+        for entry in (targets if isinstance(targets, list) else [])
         if isinstance(entry, dict) and entry.get("original")
     ]
     if originals:
@@ -88,9 +89,12 @@ def _describe_target(record: dict[str, Any]) -> str:
 
 
 def _load_json(path: Path, *, default: Any) -> Any:
+    """One damaged or planted file must not take the list of all runs away."""
     try:
+        if not path.is_file() or path.stat().st_size > _MAX_BYTES:
+            return default
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return default
 
 

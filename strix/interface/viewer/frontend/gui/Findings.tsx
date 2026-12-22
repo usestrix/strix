@@ -162,11 +162,12 @@ export function FindingDetail({ finding, onBack, onAsk }: {
   onAsk: (finding: Finding, note?: string) => void;
 }) {
   const earlier = earlierOf(finding.id);
+  const past = !!useStore().state?.past;
   return (
     <section className="panel detail" aria-label="Finding">
       <header>
         <button type="button" className="chip" onClick={onBack}><ArrowLeft aria-hidden="true" /> Activity</button>
-        <button type="button" className="chip" onClick={() => onAsk(finding)}><MessageCircleQuestion aria-hidden="true" /> Ask about this finding</button>
+        {!past && <button type="button" className="chip" onClick={() => onAsk(finding)}><MessageCircleQuestion aria-hidden="true" /> Ask about this finding</button>}
       </header>
       <div className="rows">
         <h2 className="detail-title">{finding.title}</h2>
@@ -176,7 +177,7 @@ export function FindingDetail({ finding, onBack, onAsk }: {
         {earlier.map(({ id, title, severity }) => (
           <p key={id} className="doubt">Still there since the earlier scan: {title} ({id}{severity.toLowerCase() !== finding.severity && `, then ${severity.toLowerCase()}`})</p>
         ))}
-        <ReviewBox id={finding.id} onSend={(note) => onAsk(finding, note)} />
+        <ReviewBox id={finding.id} onSend={past ? undefined : (note) => onAsk(finding, note)} />
         <FindingBody finding={finding} />
       </div>
     </section>

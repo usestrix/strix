@@ -66,7 +66,7 @@ export function ReviewBox({ id, onSend }: { id: string; onSend?: (note: string) 
   );
 }
 
-export function ScanNotes({ onBack, onSend }: { onBack: () => void; onSend: (note: string) => void }) {
+export function ScanNotes({ onBack, onSend }: { onBack: () => void; onSend?: (note: string) => void }) {
   const { reviews, findings } = useStore();
   const withdrawn = [...reviews.values()].filter(({ id, note }) => id !== SCAN && note.trim() && !findings.has(id));
   return (

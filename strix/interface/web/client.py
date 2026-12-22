@@ -23,6 +23,7 @@ from strix.interface.tui.backend.server import (
 from strix.interface.web.findings import with_details
 from strix.interface.web.leads import leads
 from strix.interface.web.retest import retest_rows, retest_source
+from strix.interface.web.run_list import list_runs
 from strix.interface.web.setup import SETUP_COMMANDS
 from strix.interface.web.sign_in_again import SIGN_IN_COMMANDS
 from strix.tools.lead_changes import leads_version
@@ -72,9 +73,11 @@ class TabController:
         is_stopping: Callable[[], bool] = lambda: False,
         *,
         close_run: Callable[[], None],
+        current_run: Callable[[], str] = lambda: "",
     ) -> None:
         self._controller = controller
         self._close_run = close_run
+        self._current_run = current_run
         self._sign_in = sign_in
         self._is_stopping = is_stopping
         self._review = review
@@ -83,6 +86,10 @@ class TabController:
 
     def set_change_callback(self, _callback: Callable[[], None]) -> None:
         return
+
+    @property
+    def review(self) -> Review:
+        return self._review
 
     @property
     def report_state(self) -> ReportState | None:
@@ -95,6 +102,7 @@ class TabController:
         state["stopping"] = self._is_stopping()
         state["sign_in"] = self._sign_in.snapshot()
         state["review_error"] = self._review.problem
+        state["run"] = self._current_run()
         return state
 
     def collection(self, name: str) -> list[dict[str, Any]]:
@@ -122,7 +130,9 @@ class TabController:
         next_cursor, events = self._controller.live_view.event_changes_since(cursor)
         return next_cursor, events[-MAX_TERMINAL_EVENTS:]
 
-    async def handle(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
+    async def handle(  # noqa: PLR0911
+        self, command: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
         if self._setup is not None and command in SETUP_COMMANDS:
             return await self._setup.handle(command, payload)
         if command in SIGN_IN_COMMANDS:
@@ -131,6 +141,8 @@ class TabController:
             return self._review.save(payload)
         if command == EXPORT_COMMAND:
             return await self._export.build(payload)
+        if command == "runs.list":
+            return await asyncio.to_thread(list_runs, self._current_run())
         if command == "run.close":
             self._close_run()
             return {}
@@ -151,23 +163,10 @@ class TabController:
 class WebClient(TuiBackendServer):
     """Reuses revisions, deltas and commands of the TUI backend; only the transport differs."""
 
-    def __init__(
-        self,
-        controller: TuiController,
-        websocket: web.WebSocketResponse,
-        review: Review,
-        export: ReportExport,
-        sign_in: SignInAgain,
-        setup: ScanSetup | None = None,
-        is_stopping: Callable[[], bool] = lambda: False,
-        *,
-        close_run: Callable[[], None],
-    ) -> None:
-        self._tab = TabController(
-            controller, review, export, sign_in, setup, is_stopping, close_run=close_run
-        )
-        super().__init__(cast("TuiController", self._tab))
-        self._review = review
+    def __init__(self, tab: TabController, websocket: web.WebSocketResponse) -> None:
+        self._tab = tab
+        super().__init__(cast("TuiController", tab))
+        self._review = tab.review
         # Compared by number, because comparing all items on every update would be slow.
         self._sent_versions = {"reviews": -1, "leads": -1}
         self._sent_retest: object = None
