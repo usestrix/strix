@@ -648,6 +648,7 @@ class StrixProvider(MultiProvider):
         )
         self._override_api_key = api_key
         self._override_base_url = base_url
+        self._override_use_responses = use_responses
 
     def _create_fallback_provider(self, prefix: str) -> ModelProvider:
         if prefix == "litellm":
@@ -655,7 +656,15 @@ class StrixProvider(MultiProvider):
         if prefix == "any-llm" and self._override_api_key is not None:
             from agents.extensions.models.any_llm_provider import AnyLLMProvider
 
-            return AnyLLMProvider(api_key=self._override_api_key, base_url=self._override_base_url)
+            return AnyLLMProvider(
+                api_key=self._override_api_key,
+                base_url=self._override_base_url,
+                api=(
+                    ("responses" if self._override_use_responses else "chat_completions")
+                    if self._override_use_responses is not None
+                    else None
+                ),
+            )
         return super()._create_fallback_provider(prefix)
 
     def _resolve_prefixed_model(
