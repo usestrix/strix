@@ -192,6 +192,34 @@ class ContextSettings(BaseSettings):
     model_config = _BASE_CONFIG
 
     auto_compact: bool = Field(default=True, alias="STRIX_CONTEXT_AUTO_COMPACT")
+    compaction_model: str | None = Field(default=None, alias="STRIX_COMPACTION_MODEL")
+    compaction_reasoning_effort: ReasoningEffort | None = Field(
+        default=None,
+        alias="STRIX_COMPACTION_REASONING_EFFORT",
+    )
+    compaction_api_key: str | None = Field(
+        default=None,
+        alias="COMPACTION_LLM_API_KEY",
+        repr=False,
+    )
+    compaction_api_base: str | None = Field(
+        default=None,
+        alias="COMPACTION_LLM_API_BASE",
+    )
+    compaction_api_type: ApiType | None = Field(
+        default=None,
+        alias="COMPACTION_LLM_API_TYPE",
+    )
+    compaction_extra_headers: dict[str, str] | None = Field(
+        default=None,
+        alias="COMPACTION_LLM_EXTRA_HEADERS",
+        repr=False,
+    )
+    compaction_extra_body: dict[str, Any] | None = Field(
+        default=None,
+        alias="COMPACTION_LLM_EXTRA_BODY",
+        repr=False,
+    )
     compact_buffer_tokens: int = Field(default=20_000, gt=0, alias="STRIX_CONTEXT_BUFFER_TOKENS")
     keep_tokens: int = Field(default=8_000, gt=0, alias="STRIX_CONTEXT_KEEP_TOKENS")
     fallback_context_tokens: int = Field(
@@ -204,6 +232,11 @@ class ContextSettings(BaseSettings):
     tool_output_max_bytes: int = Field(
         default=50 * 1024, ge=1024, alias="STRIX_TOOL_OUTPUT_MAX_BYTES"
     )
+
+    @field_validator("compaction_api_type", "compaction_reasoning_effort", mode="before")
+    @classmethod
+    def _normalize_case(cls, value: object) -> object:
+        return _lowercase(value)
 
 
 class RuntimeSettings(BaseSettings):
