@@ -1,40 +1,89 @@
-import { memo } from "react";
-import { ArrowLeft, MessageCircleQuestion } from "lucide-react";
+import { memo, useState } from "react";
+import { ArrowLeft, Download, MessageCircleQuestion, NotebookPen } from "lucide-react";
 import { CodeDiffBlock } from "@/components/vulnerability/CodeDiffBlock";
 import { ContentSection } from "@/components/vulnerability/ContentSection";
 import { PocBlock } from "@/components/vulnerability/PocBlock";
-import type { Vulnerability, VulnerabilitySeverity } from "@/types/issues";
-import { useStore } from "./store";
+import type { VulnerabilitySeverity } from "@/types/issues";
+import { ReviewBox, STATUSES } from "./Notes";
+import { reviewOf, SCAN } from "./reviews";
+import { useStore, type Finding } from "./store";
 
+/** What the middle column can show besides an agent or a finding. */
+export const REPORT = "report";
 const ORDER: VulnerabilitySeverity[] = ["critical", "high", "medium", "low", "info"];
 
+function matches(finding: Finding, note: string, words: string[]) {
+  if (words.length === 0) return true;
+  const text = [finding.id, finding.title, finding.description, finding.target, note, ...finding.facts.map(([, value]) => value)].join("\n").toLowerCase();
+  return words.every((word) => text.includes(word));
+}
+
 export function Findings({ selected, onSelect }: { selected: string | null; onSelect: (id: string) => void }) {
-  const findings = [...useStore().findings.values()].sort(
-    (a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity)
+  const [search, setSearch] = useState("");
+  const [severity, setSeverity] = useState<VulnerabilitySeverity | null>(null);
+  const [status, setStatus] = useState("all");
+  const all = [...useStore().findings.values()]
+    .map((finding) => ({ finding, review: reviewOf(finding.id) }))
+    .sort((a, b) => ORDER.indexOf(a.finding.severity) - ORDER.indexOf(b.finding.severity));
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = all.filter(({ finding, review }) =>
+    (!severity || finding.severity === severity) &&
+    (status === "all" || review.status === status) &&
+    matches(finding, review.note, words)
   );
-  const counts = ORDER.map((severity) => ({
-    severity,
-    count: findings.filter((finding) => finding.severity === severity).length,
-  })).filter(({ count }) => count > 0);
+  const counts = ORDER.map((name) => ({ name, count: all.filter(({ finding }) => finding.severity === name).length }))
+    .filter(({ name, count }) => count > 0 || name === severity);
   return (
     <section className="panel findings" aria-label="Findings">
-      <header><h2>Findings</h2><span className="count">{findings.length}</span></header>
-      {counts.length > 0 && (
-        <div className="severity-bar" role="img" aria-label={counts.map(({ severity, count }) => `${count} ${severity}`).join(", ")}>
-          {counts.map(({ severity, count }) => <span key={severity} className={severity} style={{ flexGrow: count }} />)}
+      <header>
+        <h2>Findings</h2>
+        <span className="count" role="status">{shown.length < all.length ? `${shown.length} of ${all.length}` : all.length}</span>
+        <button type="button" className="chip" aria-pressed={selected === SCAN} onClick={() => onSelect(SCAN)}><NotebookPen aria-hidden="true" /> Notes</button>
+        <button type="button" className="chip" aria-pressed={selected === REPORT} onClick={() => onSelect(REPORT)}><Download aria-hidden="true" /> Report</button>
+      </header>
+      {all.length > 0 && (
+        <div className="filters">
+          <div className="severity-bar" aria-hidden="true">
+            {counts.map(({ name, count }) => <span key={name} className={name} style={{ flexGrow: count }} />)}
+          </div>
+          <div className="actions" role="group" aria-label="Severity">
+            {counts.map(({ name, count }) => (
+              <button key={name} type="button" className={`chip level ${name}`} aria-pressed={severity === name} onClick={() => setSeverity(severity === name ? null : name)}>
+                {count} {name}
+              </button>
+            ))}
+          </div>
+          <div className="pair">
+            <input type="search" value={search} placeholder="Search" aria-label="Search findings and notes" onChange={({ target }) => setSearch(target.value)} />
+            <select value={status} aria-label="Status" onChange={({ target }) => setStatus(target.value)}>
+              <option value="all">Any status</option>
+              {STATUSES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </div>
         </div>
       )}
       <ul>
-        {findings.length === 0 && <li className="empty">No findings yet.</li>}
-        {findings.map((finding) => (
+        {all.length === 0 && <li className="empty">No findings yet.</li>}
+        {all.length > 0 && shown.length === 0 && (
+          <li className="empty">
+            No finding matches. <button type="button" className="link" onClick={() => { setSearch(""); setSeverity(null); setStatus("all"); }}>Show all</button>
+          </li>
+        )}
+        {shown.map(({ finding, review }) => (
           <li key={finding.id}>
-            <button type="button" className={`finding ${finding.severity}`} aria-current={finding.id === selected} onClick={() => onSelect(finding.id)}>
+            <button type="button" className={`finding ${finding.severity} is-${review.status}`} aria-current={finding.id === selected} onClick={() => onSelect(finding.id)}>
               <span className="finding-title">{finding.title}</span>
               <span className="finding-meta">
                 <b>{finding.severity}</b>
                 {finding.cvss != null && ` ${finding.cvss}`}
                 {finding.endpoint && ` · ${finding.method ? `${finding.method} ` : ""}${finding.endpoint}`}
               </span>
+              {(review.status || review.note.trim()) && (
+                <span className="finding-marks">
+                  {review.status && <span className={`mark is-${review.status}`}>{STATUSES.find(([value]) => value === review.status)?.[1]}</span>}
+                  {review.note.trim() && <span><NotebookPen aria-hidden="true" /> Note</span>}
+                </span>
+              )}
             </button>
           </li>
         ))}
@@ -44,18 +93,64 @@ export function Findings({ selected, onSelect }: { selected: string | null; onSe
 }
 
 /** Memoized: its Markdown and highlighting must not run again for every update of the scan. */
-export const FindingDetail = memo(function FindingDetail({ finding, onBack, onAsk }: {
-  finding: Vulnerability;
-  onBack: () => void;
-  onAsk: (finding: Vulnerability) => void;
-}) {
-  const sections: [string, string | null][] = [
+const FindingBody = memo(function FindingBody({ finding }: { finding: Finding }) {
+  const before: [string, string | null][] = [
     ["Description", finding.description],
     ["Impact", finding.impact],
     ["Technical details", finding.technical_analysis],
     ["Evidence", finding.evidence],
+    ["Machine-checked evidence", finding.checked.map((line) => `- ${line}`).join("\n")],
+    ["Counterevidence", finding.counterevidence],
     ["Assumptions", finding.assumptions],
+    ["Why this confidence", finding.confidence_rationale],
+    ["What would change the severity", finding.severity_change_conditions],
+    ["Potential CVSS", finding.cvss_reasoning],
   ];
+  return (
+    <>
+      {finding.shortened && <p className="hint">This finding is too long to show in full here. The report has all of it.</p>}
+      <dl className="facts">
+        {finding.facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+      </dl>
+      {before.map(([title, content]) => content && <ContentSection key={title} title={title} content={content} />)}
+      {finding.cvss_reasons.length > 0 && (
+        <details>
+          <summary>How the CVSS score came about</summary>
+          <dl className="facts">
+            {finding.cvss_reasons.map(({ metric, value, reason }) => <div key={metric}><dt>{metric}: {value}</dt><dd>{reason}</dd></div>)}
+          </dl>
+        </details>
+      )}
+      <PocBlock description={finding.poc_description} scriptCode={finding.poc_script_code} />
+      {finding.code_locations?.map((location, index) => (
+        location.fix_before && location.fix_after ? (
+          <CodeDiffBlock
+            key={index}
+            file={location.file}
+            startLine={location.start_line}
+            endLine={location.end_line}
+            before={location.fix_before}
+            after={location.fix_after}
+          />
+        ) : (
+          <figure key={index} className="code-place">
+            <figcaption>{location.file}{location.start_line ? `:${location.start_line}` : ""}{location.label ? ` · ${location.label}` : ""}</figcaption>
+            {location.snippet && <pre>{location.snippet}</pre>}
+          </figure>
+        )
+      ))}
+      {finding.remediation_steps && <ContentSection title="How to fix it" content={finding.remediation_steps} />}
+      {finding.fix_verification && <ContentSection title="Check of the fix" content={finding.fix_verification} />}
+      {finding.more && <ContentSection content={finding.more} />}
+    </>
+  );
+});
+
+export function FindingDetail({ finding, onBack, onAsk }: {
+  finding: Finding;
+  onBack: () => void;
+  onAsk: (finding: Finding, note?: string) => void;
+}) {
   return (
     <section className="panel detail" aria-label="Finding">
       <header>
@@ -65,26 +160,11 @@ export const FindingDetail = memo(function FindingDetail({ finding, onBack, onAs
       <div className="rows">
         <h2 className="detail-title">{finding.title}</h2>
         <p className={`finding-meta ${finding.severity}`}>
-          <b>{finding.severity}</b>
-          {finding.cvss != null && ` ${finding.cvss}`}
-          {finding.cwe && ` · ${finding.cwe.join(", ")}`}
-          {finding.cve && ` · ${finding.cve}`}
-          {(finding.endpoint || finding.target) && ` · ${finding.method ?? ""} ${finding.endpoint ?? finding.target}`}
+          <b>{finding.severity}</b>{finding.cvss != null && ` ${finding.cvss}`} · {finding.id}
         </p>
-        {sections.map(([title, content]) => content && <ContentSection key={title} title={title} content={content} />)}
-        <PocBlock description={finding.poc_description} scriptCode={finding.poc_script_code} />
-        {finding.remediation_steps && <ContentSection title="How to fix it" content={finding.remediation_steps} />}
-        {finding.code_locations?.filter((location) => location.fix_before && location.fix_after).map((location) => (
-          <CodeDiffBlock
-            key={`${location.file}:${location.start_line}`}
-            file={location.file}
-            startLine={location.start_line}
-            endLine={location.end_line}
-            before={location.fix_before!}
-            after={location.fix_after!}
-          />
-        ))}
+        <ReviewBox id={finding.id} onSend={(note) => onAsk(finding, note)} />
+        <FindingBody finding={finding} />
       </div>
     </section>
   );
-});
+}

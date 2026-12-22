@@ -20,3 +20,4 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0012](0012-fork-named-amberowl.md) | The fork is named amberowl, internal names stay Strix | accepted | 2026-12-21 |
 | [0013](0013-local-web-gui-shares-the-tui-session.md) | The local web GUI shares the TUI's scan session | accepted | 2026-12-22 |
 | [0014](0014-model-connection-tried-in-a-child-process.md) | Model connections are tried in a child process and adopted once | accepted | 2026-12-22 |
+| [0015](0015-operator-notes-live-outside-the-run-folder.md) | Operator notes live outside the run folder and reports download through a ticket | accepted | 2026-12-22 |

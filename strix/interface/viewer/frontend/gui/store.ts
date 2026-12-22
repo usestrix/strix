@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { parseVulnerabilitiesJson } from "@/lib/local-run-parser";
 import type { Vulnerability } from "@/types/issues";
+import { reviewsArrived, saveAllReviews, unsavedReviews } from "./reviews";
 
 const PROTOCOL_VERSION = 3;
 const TOKEN_KEY = "amberowl-token";
@@ -22,6 +23,43 @@ export interface Approval {
   truncated: boolean;
 }
 
+/** A finding with everything the reports derive from it. */
+export interface Finding extends Vulnerability {
+  facts: [string, string][];
+  cvss_reasons: { metric: string; value: string; reason: string }[];
+  checked: string[];
+  counterevidence: string;
+  confidence_rationale: string;
+  severity_change_conditions: string;
+  fix_verification: string;
+  cvss_reasoning: string;
+  more: string;
+  /** Something was too long to show here in full. */
+  shortened: boolean;
+}
+
+/** The operator's own status and note, for a finding or the whole scan. */
+export interface Review {
+  id: string;
+  status: "" | "confirmed" | "false_positive" | "fixed";
+  note: string;
+  revision: number;
+}
+
+export interface ReportRequest {
+  format: "html" | "pdf" | "docx";
+  include_notes: boolean;
+  encrypt: boolean;
+  template: string;
+}
+
+export interface ReportFile {
+  url: string;
+  name: string;
+  password: string;
+  incomplete: string[];
+}
+
 export interface ScanState {
   scan_state: string;
   targets: string[];
@@ -33,6 +71,10 @@ export interface ScanState {
   pending_approvals: Approval[];
   pending_approval_count: number;
   approval_on_timeout: string;
+  /** Someone quit, here or with Ctrl-C in the terminal. */
+  stopping: boolean;
+  /** Why the operator's notes could not be read. */
+  review_error: string;
   /** Only there until the scan starts. */
   setup?: SetupState;
 }
@@ -116,7 +158,8 @@ export const store = {
   problem: "",
   state: null as ScanState | null,
   agents: new Map<string, Agent>(),
-  findings: new Map<string, Vulnerability>(),
+  findings: new Map<string, Finding>(),
+  reviews: new Map<string, Review>(),
   /** Approvals this tab has answered and the server has not confirmed yet. */
   answered: new Set<string>(),
   decideFrom: 0,
@@ -135,7 +178,7 @@ const sorted = new Map<string, ScanEvent[]>();
 const NO_EVENTS: ScanEvent[] = [];
 
 /** Repaint at most once per frame, however fast updates come in. */
-function changed() {
+export function changed() {
   if (frame) return;
   frame = requestAnimationFrame(() => {
     frame = 0;
@@ -194,12 +237,35 @@ function applyEvents(operations: Operation[], reset: boolean) {
   }
 }
 
+function toFinding(item: { id: string }): Finding {
+  const raw = item as Record<string, any>;
+  const text = (name: string) => (typeof raw[name] === "string" ? raw[name] : "");
+  return {
+    ...parseVulnerabilitiesJson(JSON.stringify([raw]))[0],
+    facts: raw.facts ?? [],
+    cvss_reasons: raw.cvss_reasons ?? [],
+    checked: raw.checked ?? [],
+    counterevidence: text("counterevidence"),
+    confidence_rationale: text("confidence_rationale"),
+    severity_change_conditions: text("severity_change_conditions"),
+    fix_verification: text("fix_verification"),
+    cvss_reasoning: raw.dependency_metadata?.contextual_cvss_reasoning ?? "",
+    more: text("more"),
+    shortened:
+      raw.projection_truncated === true ||
+      raw.details_missing === true ||
+      JSON.stringify(raw).includes("omitted from terminal projection"),
+  };
+}
+
 function applyItems(name: string, payload: { cursor: number; items?: { id: string }[]; operations?: Operation[] }) {
   const put = (item: { id: string }) => {
     if (name === "agents") store.agents.set(item.id, item as Agent);
-    else store.findings.set(item.id, parseVulnerabilitiesJson(JSON.stringify([item]))[0]);
+    else if (name === "reviews") store.reviews.set(item.id, item as Review);
+    else store.findings.set(item.id, toFinding(item));
   };
-  const target: Map<string, unknown> = name === "agents" ? store.agents : store.findings;
+  const target: Map<string, unknown> =
+    name === "agents" ? store.agents : name === "reviews" ? store.reviews : store.findings;
   if (payload.items) {
     if (payload.cursor === 0) target.clear();
     payload.items.forEach(put);
@@ -208,6 +274,7 @@ function applyItems(name: string, payload: { cursor: number; items?: { id: strin
     if (op === "delete") target.delete(id!);
     else put(item!);
   }
+  if (name === "reviews") reviewsArrived();
 }
 
 const cards = (state: ScanState | null) =>
@@ -220,6 +287,7 @@ function applyState(state: ScanState) {
     for (const id of store.answered) if (!waiting.has(id)) store.answered.delete(id);
   }
   store.state = state;
+  if (state.stopping && store.connection === "open") store.connection = "stopping";
   const count = state.pending_approval_count;
   document.title = count ? `(${count}) Approval needed · amberowl` : "amberowl";
 }
@@ -271,7 +339,12 @@ export const signIn = (service: Service, aws_profile = "") => send("setup.sign_i
 export const cancelStep = () => send("setup.cancel", {});
 export const launch = (scan: Launch) => send("setup.launch", scan);
 
+export const saveReview = (review: Review) => send("review.save", review) as Promise<Review>;
+export const buildReport = (request: ReportRequest) => send("report.export", request) as Promise<ReportFile>;
+
 export async function quit() {
+  await saveAllReviews();
+  if (unsavedReviews() && !confirm("Some notes could not be saved. Quit and lose them?")) return;
   await send("app.quit", {});
   store.connection = "stopping";
   changed();

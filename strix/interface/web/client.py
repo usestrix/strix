@@ -16,7 +16,11 @@ from strix.interface.tui.backend.projection import (
     collection_item_projection,
 )
 from strix.interface.tui.backend.protocol import PROTOCOL_CAPABILITIES, envelope
-from strix.interface.tui.backend.server import TuiBackendServer
+from strix.interface.tui.backend.server import (
+    TuiBackendServer,
+    _CollectionState,  # pyright: ignore[reportPrivateUsage]
+)
+from strix.interface.web.findings import with_details
 from strix.interface.web.setup import SETUP_COMMANDS
 
 
@@ -26,6 +30,8 @@ if TYPE_CHECKING:
     from aiohttp import web
 
     from strix.interface.tui.backend.controller import TuiController
+    from strix.interface.web.export import ReportExport
+    from strix.interface.web.review import Review
     from strix.interface.web.setup import ScanSetup
 
 logger = logging.getLogger(__name__)
@@ -35,6 +41,7 @@ ALLOWED_COMMANDS = frozenset({"agent.send_message", "agent.stop", "approval.deci
 
 # The event log goes last and in pieces, see WebClient._send_events.
 SHOWN_COLLECTIONS = ("agents", "vulnerabilities")
+EXPORT_COMMAND = "report.export"
 # The scan runs on the same loop, so no piece may keep it waiting noticeably.
 _PIECE_SECONDS = 0.008
 _PIECE_BYTES = 512 * 1024
@@ -48,8 +55,18 @@ class TabController:
     listens once and wakes every tab.
     """
 
-    def __init__(self, controller: TuiController, setup: ScanSetup | None = None) -> None:
+    def __init__(
+        self,
+        controller: TuiController,
+        review: Review,
+        export: ReportExport,
+        setup: ScanSetup | None = None,
+        is_stopping: Callable[[], bool] = lambda: False,
+    ) -> None:
         self._controller = controller
+        self._is_stopping = is_stopping
+        self._review = review
+        self._export = export
         self._setup = setup
 
     def set_change_callback(self, _callback: Callable[[], None]) -> None:
@@ -59,13 +76,20 @@ class TabController:
         state = self._controller.snapshot()
         if self._setup is not None and self._controller.setup_mode:
             state["setup"] = self._setup.snapshot()
+        state["stopping"] = self._is_stopping()
+        state["review_error"] = self._review.problem
         return state
 
     def collection(self, name: str) -> list[dict[str, Any]]:
-        return self._controller.collection(name)
+        if name == "reviews":
+            return self._review.items()
+        items = self._controller.collection(name)
+        return [with_details(item) for item in items] if name == "vulnerabilities" else items
 
     def collection_snapshot(self, name: str) -> tuple[int | None, list[dict[str, Any]]]:
-        return self._controller.collection_snapshot(name)
+        if name == "events":
+            return self._controller.collection_snapshot(name)
+        return None, self.collection(name)
 
     def collection_changes(self, name: str, cursor: int) -> tuple[int, list[dict[str, Any]]]:
         return self._controller.collection_changes(name, cursor)
@@ -80,6 +104,10 @@ class TabController:
     async def handle(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
         if self._setup is not None and command in SETUP_COMMANDS:
             return await self._setup.handle(command, payload)
+        if command == "review.save":
+            return self._review.save(payload)
+        if command == EXPORT_COMMAND:
+            return await self._export.build(payload)
         if command not in ALLOWED_COMMANDS:
             raise ValueError(f"Command is not available in the web GUI: {command}")
         if command == "approval.decide" and payload.get("approved") is True:
@@ -101,10 +129,17 @@ class WebClient(TuiBackendServer):
         self,
         controller: TuiController,
         websocket: web.WebSocketResponse,
+        review: Review,
+        export: ReportExport,
         setup: ScanSetup | None = None,
+        is_stopping: Callable[[], bool] = lambda: False,
     ) -> None:
-        self._tab = TabController(controller, setup)
+        self._tab = TabController(controller, review, export, setup, is_stopping)
         super().__init__(cast("TuiController", self._tab))
+        self._collections["reviews"] = _CollectionState()
+        self._review = review
+        self._review_version = -1
+        self._exports: set[asyncio.Task[None]] = set()
         self._event_cursor: int | None = None
         self._websocket = websocket
         self._close_task: asyncio.Task[None] | None = None
@@ -120,6 +155,8 @@ class WebClient(TuiBackendServer):
             await self._read_loop()
         finally:
             self.activated = False
+            for task in self._exports:
+                task.cancel()
             await self.close()
             if self._close_task is not None:
                 await self._close_task
@@ -132,15 +169,43 @@ class WebClient(TuiBackendServer):
             logger.error("web GUI updates stopped", exc_info=error)
         self._close_socket()
 
+    async def _handle_message(self, raw: bytes) -> tuple[dict[str, Any] | None, str | None]:
+        if EXPORT_COMMAND.encode() in raw and self._is_export(raw):
+            # Building a report takes seconds, and an approval must not wait behind it.
+            task = asyncio.create_task(self._answer_later(raw))
+            self._exports.add(task)
+            task.add_done_callback(self._exports.discard)
+            return None, None
+        return await super()._handle_message(raw)
+
+    @staticmethod
+    def _is_export(raw: bytes) -> bool:
+        with contextlib.suppress(ValueError, RecursionError):
+            message: Any = json.loads(raw)
+            if isinstance(message, dict):
+                return cast("dict[str, Any]", message).get("type") == EXPORT_COMMAND
+        return False
+
+    async def _answer_later(self, raw: bytes) -> None:
+        response, _ = await super()._handle_message(raw)
+        if response is not None:
+            with contextlib.suppress(ConnectionError):
+                await self._send_command_response(response)
+
     async def _flush_updates(self) -> None:
         async with self._sync_lock:
             await self._send_overview()
             await self._send_events()
 
     async def _send_overview(self) -> None:
+        self._review.items()  # loads them as soon as the run has a folder
         await self._send_state_if_changed()
         for name in SHOWN_COLLECTIONS:
             await self._send_collection_if_changed(name)
+        if self._review.version != self._review_version:
+            version = self._review.version
+            await self._send_collection_if_changed("reviews")
+            self._review_version = version
 
     async def _resync_collection(self, name: str) -> None:
         if name != "events":

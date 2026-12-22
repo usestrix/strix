@@ -26,10 +26,12 @@ from strix.report.writer import atomic_write_text, render_vulnerability_md
 
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
 
 HTML_REPORT_FILENAME = "report.html"
+SCAN_NOTE = "scan"
 _SEVERITIES: tuple[str, ...] = ("critical", "high", "medium", "low", "info")
 _COLORS = {
     "critical": "#7f1d1d",
@@ -88,8 +90,13 @@ def _severity(value: Any) -> str:
     return severity if severity in _SEVERITIES else "info"
 
 
-def render_html_report(run_dir: Path) -> str:
-    """The full report for ``run_dir`` as one HTML document."""
+def render_html_report(run_dir: Path, notes: Mapping[str, str] | None = None) -> str:
+    """The full report for ``run_dir`` as one HTML document.
+
+    ``notes`` are the operator's own, as Markdown: by finding id, or under
+    ``SCAN_NOTE`` for the whole scan.
+    """
+    notes = notes or {}
     record = as_mapping(load_json(run_record_path(run_dir), {})) or {}
     vulns: list[dict[str, Any]] = [
         entry
@@ -157,12 +164,17 @@ def render_html_report(run_dir: Path) -> str:
         parts.append(md.render(executive.replace("# Security Penetration Test Report", "", 1)))
         parts.append("</section>")
 
+    if scan_note := notes.get(SCAN_NOTE):
+        parts.append(f'<section id="notes"><h2>Notes</h2>{md.render(scan_note)}</section>')
+
     if vulns:
         parts.append("<h2>Finding Details</h2>")
         for vuln in vulns:
             vid = esc(str(vuln.get("id") or ""))
             parts.append(f'<section class="finding" id="{vid}">')
             parts.append(md.render(render_vulnerability_md(vuln)))
+            if note := notes.get(str(vuln.get("id"))):
+                parts.append(f"<h2>Notes</h2>{md.render(note)}")
             parts.append("</section>")
 
     parts.append("</body></html>")

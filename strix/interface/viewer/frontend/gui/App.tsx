@@ -2,12 +2,14 @@ import { useCallback, useState } from "react";
 import { Power } from "lucide-react";
 import { Activity } from "./Activity";
 import { Approvals } from "./Approvals";
-import { FindingDetail, Findings } from "./Findings";
+import { FindingDetail, Findings, REPORT } from "./Findings";
 import { Guard } from "./Guard";
+import { ScanNotes } from "./Notes";
 import { Owl, type Mood } from "./Owl";
+import { Report } from "./Report";
+import { SCAN } from "./reviews";
 import { Setup } from "./Setup";
-import type { Vulnerability } from "@/types/issues";
-import { quit, useStore, type Agent, type Connection } from "./store";
+import { quit, useStore, type Agent, type Connection, type Finding } from "./store";
 
 const CONNECTION: Record<Connection, string> = {
   connecting: "Connecting…",
@@ -60,7 +62,7 @@ export default function App() {
   const agent = (chosen && agents.get(chosen)) || root;
   const finding = findingId ? findings.get(findingId) : undefined;
   const waiting = state?.pending_approval_count ?? 0;
-  const over = ["ended", "refused", "stopping"].includes(connection) || (!!state && !["running", "setup"].includes(state.scan_state));
+  const over = ["ended", "refused", "retrying", "stopping"].includes(connection) || (!!state && !["running", "setup"].includes(state.scan_state));
   const mood: Mood = waiting ? "alert" : over ? "asleep" : "watching";
   const cost = state?.usage?.cost;
   const setup = state?.setup;
@@ -75,12 +77,13 @@ export default function App() {
   }, []);
   const back = useCallback(() => setFindingId(null), []);
   const rootId = root?.id;
-  const ask = useCallback(({ id }: Vulnerability) => {
+  const compose = useCallback((text: string) => {
     if (!rootId) return;
-    editDraft(rootId, (current) => `${current ? `${current}\n` : ""}About finding ${id}: `);
+    editDraft(rootId, (current) => `${current ? `${current}\n` : ""}${text}`);
     selectAgent(rootId);
     setTimeout(() => document.getElementById("composer")?.focus(), 50);
   }, [rootId, editDraft, selectAgent]);
+  const ask = useCallback(({ id }: Finding, note = "") => compose(`About finding ${id}: ${note}`), [compose]);
   const facts: [string, string][] = state && !setup
     ? [
         ["Target", state.targets.join(", ") + (state.target_count > state.targets.length ? ` and ${state.target_count - state.targets.length} more` : "")],
@@ -130,12 +133,16 @@ export default function App() {
       <main>
         <section className="panel agents" aria-label="Agents">
           <header><h2>Agents</h2><span className="count">{all.length}</span></header>
-          <Tree agents={all} selected={finding ? undefined : agent?.id} onSelect={selectAgent} />
+          <Tree agents={all} selected={findingId ? undefined : agent?.id} onSelect={selectAgent} />
         </section>
         {finding ? (
           <Guard key={finding.id} fallback={`${finding.title}\n\n${finding.description}`}>
             <FindingDetail finding={finding} onBack={back} onAsk={ask} />
           </Guard>
+        ) : findingId === SCAN ? (
+          <ScanNotes onBack={back} onSend={compose} />
+        ) : findingId === REPORT ? (
+          <Report onBack={back} />
         ) : agent ? (
           <Activity
             key={agent.id}
@@ -146,7 +153,7 @@ export default function App() {
         ) : (
           <section className="panel activity"><p className="empty">The owl is waking up. The first agent appears here.</p></section>
         )}
-        <Findings selected={finding?.id ?? null} onSelect={(id) => { setFindingId(id); setPane("main"); }} />
+        <Findings selected={findingId} onSelect={(id) => { setFindingId(id); setPane("main"); }} />
       </main>
       </>}
     </div>

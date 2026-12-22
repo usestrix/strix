@@ -1,6 +1,6 @@
 # Report Codemap (`strix/report`)
 
-Generated: 2026-12-17
+Generated: 2026-12-22
 
 **Purpose:** turns what the agents filed into the run's artefacts: the Markdown report, HTML, SARIF, DOCX and PDF exports, `run.json`, plus the CVSS 4.0, OWASP/CWE mapping, duplicate detection, attack chains, coverage gaps and LLM usage/cost accounting.
 
@@ -29,12 +29,12 @@ agents file findings -> tools/reporting/tool.py -> ReportState (state.py)
 | Module | Purpose | Key symbols |
 |--------|---------|-------------|
 | `state.py` | Owns the run's report state and writes artefacts; rolls back on error | `ReportState`, `ReportRollbackError`, `get_global_report_state`, `set_global_report_state`, `openrouter_stream_cost` |
-| `writer.py` | Safe writers for each artefact and Markdown escaping | `write_run_record`, `write_executive_report`, `write_retest`, `write_compliance`, `write_attack_chains`, `write_authz_matrix`, `write_anomalies`, `write_app_model`, `neutralize_html`, `csv_safe` |
+| `writer.py` | Safe writers for each artefact and Markdown escaping; the facts line of a finding in plain text | `write_run_record`, `write_executive_report`, `write_retest`, `write_compliance`, `write_attack_chains`, `write_authz_matrix`, `write_anomalies`, `write_app_model`, `neutralize_html`, `csv_safe`, `finding_facts`, `render_vulnerability_md` |
 | `run_data.py` | Reads a run directory into one object | `RunData`, `load_run` |
 | `runs.py` | Lists runs for resume and the viewer | `RunSummary`, `list_run_summaries` |
-| `html_report.py` | Self-contained HTML report | `render_html_report`, `write_html_report`, `ReportDataError` |
+| `html_report.py` | Self-contained HTML report; optional operator notes per finding or for the scan (`SCAN_NOTE`) | `render_html_report`, `write_html_report`, `ReportDataError`, `SCAN_NOTE` |
 | `sarif.py` | SARIF 2.1.0 export | `build_sarif_report`, `write_sarif_report`, `write_sarif`, `build_sarif_document` |
-| `docx_report.py` | Fills a user DOCX template | `render_docx`, `build_template_context`, `labels_for`, `DocxTemplateError` |
+| `docx_report.py` | Fills a user DOCX template; `notes` and `notes_paragraphs` per finding and for the scan, empty unless notes are passed | `render_docx`, `build_template_context`, `export_docx`, `labels_for`, `DocxTemplateError` |
 | `cvss4.py` | CVSS 4.0 vector scoring | `score_cvss4`, `format_cvss4` |
 | `cvss_rating.py` | Selects the CVSS version (`--cvss-version`, `STRIX_CVSS_VERSION`), validates rationale | `set_cvss_version`, `get_cvss_version`, `validate_rationale`, `vector_values` |
 | `compliance.py` | OWASP and CWE mapping | `map_finding`, `build_compliance_document`, `render_compliance_markdown`, `cwe_number` |
@@ -51,7 +51,7 @@ agents file findings -> tools/reporting/tool.py -> ReportState (state.py)
 2. `ReportState` stores the finding, updates `run.json` and rewrites `report.html`; on failure it rolls back (`ReportRollbackError`).
 3. At the end of the scan, `writer.py` functions write the Markdown report and the side documents (compliance, attack chains, retest, authz matrix, anomalies, app model).
 4. `LLMUsageLedger` (held by `ReportState`) totals per-model usage and cost into `run.json`.
-5. `strix report` reloads the run with `load_run` and writes HTML, SARIF, DOCX or PDF on demand.
+5. `strix report` reloads the run with `load_run` and writes HTML, SARIF, DOCX or PDF on demand. The web GUI's download (`web/export.py`) builds the same HTML, DOCX and PDF in memory, and passes the operator's notes only when the operator asks for them. The PDF renderer is in `viewer/report_pdf.py` and takes the same notes argument.
 
 ## Fork Features Here
 
@@ -61,6 +61,7 @@ agents file findings -> tools/reporting/tool.py -> ReportState (state.py)
 - **Attack chains:** `attack_chains.py`.
 - **Coverage gaps:** `coverage.py`.
 - **Retest report:** `writer.write_retest`, `strix/core/retest.py`.
+- **Operator notes in reports:** `html_report.py`, `docx_report.py`, `viewer/report_pdf.py` take an optional `notes` mapping (by finding id, or `SCAN_NOTE`). The CLI passes none. Notes are stored by `web/review.py`, outside the run folder (see [ADR-0015](../adr/0015-operator-notes-live-outside-the-run-folder.md)).
 - **DOCX templates and PDF encryption:** `docx_report.py` (`--template`, `--strict`); the PDF is built and AES-256 encrypted in `strix/interface/viewer/report_pdf.py` (`encrypt_pdf`, `--no-encrypt`).
 - **Report language:** `STRIX_REPORT_LANGUAGE` and `--report-language` (normalised in `strix/core/report_language.py`).
 - **Cost accounting:** `usage.py`, `pricing.py` (`STRIX_LLM_INPUT_COST_PER_MTOK` and related overrides).

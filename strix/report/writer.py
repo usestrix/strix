@@ -237,10 +237,12 @@ def write_run_record(run_dir: Path, run_record: dict[str, Any]) -> None:
 
 def write_executive_report(run_dir: Path, final_scan_result: str) -> None:
     path = run_dir / "penetration_test_report.md"
-    with path.open("w", encoding="utf-8") as f:
-        f.write("# Security Penetration Test Report\n\n")
-        f.write(f"**Generated:** {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}\n\n")
-        f.write(f"{neutralize_html(redact_for_report(final_scan_result))}\n")
+    generated = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+    # Redacted before escaping, which could otherwise split up a credential.
+    text = neutralize_html(redact_for_report(final_scan_result))
+    atomic_write_text(
+        path, f"# Security Penetration Test Report\n\n**Generated:** {generated}\n\n{text}\n"
+    )
     logger.info("Saved final penetration test report to: %s", path)
 
 
@@ -371,15 +373,9 @@ def atomic_write_text(path: Path, payload: str) -> None:
     tmp_path.replace(path)
 
 
-def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PLR0915
-    lines: list[str] = [
-        f"# {md_inline(report.get('title') or 'Untitled Vulnerability')}\n",
-        f"**ID:** {md_inline(report.get('id', 'unknown'))}",
-        f"**Severity:** {md_inline(str(report.get('severity', 'unknown')).upper())}",
-        f"**Found:** {md_inline(report.get('timestamp', 'unknown'))}",
-    ]
-
-    dep_meta = report.get("dependency_metadata") or {}
+def finding_facts(report: dict[str, Any]) -> list[tuple[str, str]]:
+    """``[(label, value)]`` for every short fact a finding carries, plain text."""
+    dep_meta: dict[str, Any] = report.get("dependency_metadata") or {}
     metadata: list[tuple[str, Any]] = [
         ("Target", report.get("target")),
         ("Package", dep_meta.get("package_name")),
@@ -411,9 +407,18 @@ def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PL
     if gains := describe_grants(report.get("grants")):
         metadata.append(("Attacker Gains", gains))
     metadata.append(("Recommendation", report.get("remediation_summary")))
-    for label, value in metadata:
-        if value:
-            lines.append(f"**{label}:** {md_inline(value)}")
+    return [(label, str(value)) for label, value in metadata if value]
+
+
+def render_vulnerability_md(report: dict[str, Any]) -> str:  # noqa: PLR0912, PLR0915
+    lines: list[str] = [
+        f"# {md_inline(report.get('title') or 'Untitled Vulnerability')}\n",
+        f"**ID:** {md_inline(report.get('id', 'unknown'))}",
+        f"**Severity:** {md_inline(str(report.get('severity', 'unknown')).upper())}",
+        f"**Found:** {md_inline(report.get('timestamp', 'unknown'))}",
+    ]
+    lines.extend(f"**{label}:** {md_inline(value)}" for label, value in finding_facts(report))
+    dep_meta: dict[str, Any] = report.get("dependency_metadata") or {}
 
     lines.append("")
     lines.append("## Description\n")

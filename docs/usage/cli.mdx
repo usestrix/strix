@@ -235,7 +235,7 @@ strix (--target <target> | --target-list <path>) [options]
 strix gui [-t <target>] [--port PORT] [--no-open] [options]
 ```
 
-Runs a scan and shows it in a local web page: scan state, target, model, cost, agents, findings, approvals, stop and quit. Every option above works here except `--non-interactive`. With a target or `--resume`, the scan starts at once. Without one, the page opens a start page first.
+Runs a scan and shows it in a local web page: scan state, target, model, cost, agents, findings, approvals, your own notes, report download, stop and quit. Every option above works here except `--non-interactive`. With a target or `--resume`, the scan starts at once. Without one, the page opens a start page first.
 
 ### Start page
 
@@ -260,7 +260,7 @@ After the sign-in, test the model. With `--no-open`, the browser does not open, 
 
 ### While the scan runs
 
-The page shows each agent's messages, tool calls and terminal output, with a "Messages only" filter. You can message any agent. A message interrupts the agent's current step, and a message to an agent paused at the budget limit resumes the scan and its spending. Each finding opens with its evidence, proof of concept and fix. Approval cards name the kind of risk, offer "Block and suggest" replies, and take an own note of up to 500 characters that the agent reads with the refusal. Waiting approvals are queued.
+The page shows each agent's messages, tool calls and terminal output, with a "Messages only" filter. You can message any agent. A message interrupts the agent's current step, and a message to an agent paused at the budget limit resumes the scan and its spending. Each finding shows every field the report has: facts, confidence, counterevidence, checked evidence, CVSS reasons, code places and update history, besides its evidence, proof of concept and fix. Approval cards name the kind of risk, offer "Block and suggest" replies, and take an own note of up to 500 characters that the agent reads with the refusal. Waiting approvals are queued.
 
 The page listens on `127.0.0.1` only and opens up to four tabs. The link printed in the terminal is the only way in, and anyone with it can steer and stop the scan. Closing the tab does not stop the scan. The scan ends with the stop button, with Ctrl-C, or when the terminal closes.
 
@@ -276,6 +276,20 @@ The page listens on `127.0.0.1` only and opens up to four tabs. The link printed
 strix gui -t https://app.example.com --instruction "Focus on IDOR and auth bypass"
 strix gui --hard-scope --max-budget 10   # start page with scope and budget filled in
 ```
+
+### Findings, notes and report
+
+The Findings view searches findings and notes, and filters them by severity and by status. Each finding has a status: Open, Confirmed, False positive or Fixed. You can also write a private note for each finding and one for the whole scan. Changes save by themselves a moment after you stop typing, and a note can have up to 20,000 characters.
+
+Notes and statuses are stored in `~/.strix/reviews/` as a file readable only by your user. They are not stored in the run folder, because a run folder can sit inside a source tree that the sandbox mounts. A file is bound to the run folder path and the run's start time. Moving the run folder hides its notes, and a new run that reuses the name starts with no notes. Agents and the model never read them. A note reaches a message only when you put it there with "Put into a message".
+
+To download a report, open Report in the Findings view and choose a format:
+
+- **Web page (HTML)**: one file, not encrypted.
+- **PDF**: encrypted with a new password unless you untick the box. The password is shown once, and Strix does not store it.
+- **Word**: fills your own template. Enter the path of the `.docx` file on your computer. The fields are in [DOCX Templates](docx-templates.mdx).
+
+Tick "Include my notes and status" to add your statuses and notes to the report. Otherwise the report holds none. Notes must be saved before the report is built. The report is built in memory, and the download link works for five minutes. Save it again from the same page within that time. `strix report` never includes notes.
 
 ## Examples
 

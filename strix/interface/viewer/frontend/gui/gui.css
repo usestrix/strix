@@ -58,7 +58,7 @@ button.link { padding: 0; border: 0; font-weight: 600; text-decoration: underlin
 .owl-iris { fill: var(--amber); }
 .owl-eye { transform-box: fill-box; transform-origin: center; transition: transform 250ms ease-out; }
 .owl-pupil { transform-box: fill-box; transform-origin: center; transform: translate(var(--x, 0), var(--y, 0)); transition: transform 120ms ease-out; }
-.owl-asleep .owl-eye { transform: scaleY(0.1); }
+.owl-asleep .owl-eye { transform: scaleY(0.1); transition-duration: 700ms; }
 .owl-alert .owl-eye { transform: scale(1.1); }
 .owl-alert { filter: drop-shadow(0 0 7px rgb(244 169 28 / 0.65)); }
 @media (prefers-reduced-motion: no-preference) {
@@ -91,7 +91,7 @@ button.link { padding: 0; border: 0; font-weight: 600; text-decoration: underlin
 .divider { margin-left: 8px; font-size: 13px; color: var(--faint); }
 .note { display: flex; gap: 8px; }
 .note input { flex: 1; min-width: 0; }
-input, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; }
+input, textarea, select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; }
 input::placeholder, textarea::placeholder { color: var(--faint); }
 @keyframes rise { from { opacity: 0; transform: translateY(-6px); } }
 
@@ -130,6 +130,37 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
 .finding-title { overflow-wrap: anywhere; }
 .finding-meta { font-size: 13px; color: var(--faint); overflow-wrap: anywhere; }
 .finding-meta b { font-weight: 600; text-transform: capitalize; }
+.filters { display: grid; gap: 9px; padding: 12px 16px 8px; border-bottom: 1px solid var(--line); }
+.filters .severity-bar { margin: 0; }
+.filters .pair { gap: 8px; }
+.filters :is(input, select) { width: 100%; min-width: 0; padding: 5px 10px; font-size: 13px; color: var(--text); }
+.level { text-transform: capitalize; }
+.level[aria-pressed="true"] { color: var(--severity) !important; border-color: var(--severity) !important; }
+.finding-marks { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); }
+.finding-marks span { display: inline-flex; align-items: center; gap: 4px; }
+.finding-marks svg { width: 12px; height: 12px; }
+.mark.is-confirmed { --mark: var(--red); }
+.mark.is-fixed { --mark: var(--green); }
+.mark.is-false_positive { --mark: var(--muted); }
+.finding-marks .mark, .mark[aria-pressed="true"] { color: var(--mark, var(--text)) !important; }
+.finding:is(.is-false_positive, .is-fixed) .finding-title { color: var(--faint); }
+.finding.is-false_positive .finding-title { text-decoration: line-through; }
+.review { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+.review textarea { width: 100%; min-width: 0; resize: vertical; field-sizing: content; min-height: 5em; max-height: 60vh; }
+.review textarea.wide { min-height: 45vh; }
+.review-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.review-foot .hint { color: var(--muted); }
+.conflict { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--amber); border-radius: 8px; }
+.conflict p { margin: 0; }
+.conflict pre, .code-place pre { margin: 0; padding: 10px 12px; max-height: 40vh; overflow: auto; background: var(--bg); border-radius: 8px; font: 13px/1.5 var(--font-geist-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px 20px; margin: 0; }
+.facts:empty { display: none; }
+.facts dt { font-size: 12px; color: var(--faint); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.detail summary { cursor: pointer; margin-bottom: 12px; color: var(--muted); }
+.code-place { display: grid; gap: 6px; margin: 0; }
+.code-place figcaption { font: 13px var(--font-geist-mono); color: var(--muted); overflow-wrap: anywhere; }
+.detail .rows > * { min-width: 0; }
 .detail .rows { display: grid; align-content: start; gap: 20px; }
 .detail-title { margin: 0; font-size: 21px; font-weight: 600; overflow-wrap: anywhere; }
 .detail > header { justify-content: space-between; }
@@ -181,6 +212,7 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
 .step fieldset:disabled { opacity: 0.6; }
 .step label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
 .step :is(input:not([type="checkbox"], [type="radio"]), textarea) { width: 100%; min-width: 0; font-size: 15px; color: var(--text); }
+.step form.rows { gap: 20px; }
 .step textarea { resize: vertical; field-sizing: content; max-height: 50vh; }
 .step textarea.brief { min-height: 11em; }
 .step [aria-invalid="true"] { border-color: var(--red); }

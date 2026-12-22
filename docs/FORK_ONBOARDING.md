@@ -82,7 +82,7 @@ One agent action, from decision to result:
 | Lean per-scan prompts | automatic | `strix/agents/prompts/system_prompt.jinja`, `strix/agents/factory.py` |
 | Fork sandbox image | `STRIX_SANDBOX_GPU`, `STRIX_DOCKER_SANDBOX_DEVICES` | `containers/Dockerfile.fork` |
 | A/B bench | `STRIX_DISABLED_TOOLS` | `benchmarks/` |
-| Local web GUI (preview), with a start page | `strix gui` | `strix/interface/web/` (start page: `setup.py`, sign-in: `signin.py`, model connection: `connection.py`, `model_check.py`), page source in `strix/interface/viewer/frontend/gui/` |
+| Local web GUI (preview), with a start page | `strix gui` | `strix/interface/web/` (start page: `setup.py`, sign-in: `signin.py`, model connection: `connection.py`, `model_check.py`; findings: `findings.py`; status and notes: `review.py`; report download: `export.py`), page source in `strix/interface/viewer/frontend/gui/` (findings, notes and report views: `Findings.tsx`, `Notes.tsx`, `Report.tsx`) |
 
 ## Conventions
 
@@ -115,6 +115,6 @@ One agent action, from decision to result:
 | Change scope rules | `strix/core/scope_policy.py` (tools), `strix/runtime/scope_warden.py` (network) |
 | Change secret handling | `strix/core/secrets_vault.py`, `strix/core/found_secrets.py` |
 | Change report output | `strix/report/` |
-| Change the web GUI | Page: `strix/interface/viewer/frontend/gui/` (then `make viewer`, which rebuilds and commits `web/static/`). Server and client: `strix/interface/web/`. Shared session: `strix/interface/tui/runtime.py` (`ScanSession`) |
+| Change the web GUI | Page: `strix/interface/viewer/frontend/gui/` (then `make viewer`, which rebuilds and commits `web/static/`). Server and client: `strix/interface/web/`. Notes and reports: `web/review.py`, `web/export.py` (notes live in `~/.strix/reviews/`, not in the run folder). Shared session: `strix/interface/tui/runtime.py` (`ScanSession`) |
 | Add a sandbox tool | `containers/Dockerfile.fork` and `containers/fork-check.sh` |
 | Add a test | `tests/test_<module>.py` |

@@ -22,6 +22,8 @@ from aiohttp import WSCloseCode, WSMsgType, web
 
 from strix.interface.tui.backend.protocol import MAX_COMMAND_BYTES
 from strix.interface.web.client import WebClient
+from strix.interface.web.export import ReportExport
+from strix.interface.web.review import Review
 
 
 if TYPE_CHECKING:
@@ -45,6 +47,7 @@ _STATIC_FILES = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
     "/app.css": ("app.css", "text/css"),
+    "/icon.png": ("icon.png", "image/png"),
 }
 _SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -88,6 +91,8 @@ class WebServer:
     ) -> None:
         self._controller = controller
         self._setup = setup
+        self._review = Review(lambda: controller.report_state, self.notify_changed)
+        self._export = ReportExport(lambda: controller.report_state, self._review)
         self._listener = listener
         self._token = secrets.token_urlsafe(32)
         port = int(listener.getsockname()[1])
@@ -127,6 +132,7 @@ class WebServer:
         for path in _STATIC_FILES:
             app.router.add_get(path, self._static)
         app.router.add_get("/ws", self._websocket)
+        app.router.add_get("/report/{ticket}", self._report, allow_head=False)
         self._runner = web.AppRunner(
             app, handle_signals=False, access_log=None, shutdown_timeout=2.0
         )
@@ -137,6 +143,7 @@ class WebServer:
     async def stop_accepting(self) -> None:
         """Take no new tabs; open ones keep watching the scan wind down."""
         self._closing = True
+        self.notify_changed()
         if self._site is not None:
             await self._site.stop()
             self._site = None
@@ -171,7 +178,21 @@ class WebServer:
     async def _static(request: web.Request) -> web.Response:
         name, content_type = _STATIC_FILES[request.path]
         return web.Response(
-            body=(_STATIC_DIR / name).read_bytes(), content_type=content_type, charset="utf-8"
+            body=(_STATIC_DIR / name).read_bytes(),
+            content_type=content_type,
+            charset="utf-8" if content_type.startswith("text/") else None,
+        )
+
+    async def _report(self, request: web.Request) -> web.Response:
+        """Hand out an exported report. Its random ticket stands in for the token."""
+        report = self._export.find(request.match_info["ticket"])
+        if report is None:
+            raise web.HTTPNotFound(text="This download has expired. Export the report again.")
+        # Never a type the browser would show: the HTML report must not run in this origin.
+        return web.Response(
+            body=report.content,
+            content_type="application/octet-stream",
+            headers={"Content-Disposition": f'attachment; filename="{report.name}"'},
         )
 
     async def _websocket(self, request: web.Request) -> web.StreamResponse:
@@ -205,7 +226,14 @@ class WebServer:
         return websocket
 
     async def _serve_client(self, websocket: web.WebSocketResponse) -> None:
-        client = WebClient(self._controller, websocket, self._setup)
+        client = WebClient(
+            self._controller,
+            websocket,
+            self._review,
+            self._export,
+            self._setup,
+            lambda: self._closing,
+        )
         self._clients.add(client)
         try:
             await client.serve()

@@ -46,9 +46,11 @@ from strix.interface.viewer.transcript import (
     severity_counts,
 )
 from strix.report.cvss_rating import cvss_ratings, rationale_markdown
+from strix.report.html_report import SCAN_NOTE
 
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from markdown_it.token import Token
@@ -568,7 +570,7 @@ def _field_block(
 
 
 def _finding_flowables(
-    styles: dict[str, ParagraphStyle], index: int, vuln: dict[str, Any]
+    styles: dict[str, ParagraphStyle], index: int, vuln: dict[str, Any], note: str = ""
 ) -> list[Flowable]:
     title = vuln.get("title") or "Untitled finding"
     severity = _normalize_severity(vuln.get("severity"))
@@ -604,6 +606,7 @@ def _finding_flowables(
     if isinstance(remediation, list):
         remediation = "\n".join(str(step) for step in remediation)
     story.extend(_field_block(styles, "Remediation", remediation))
+    story.extend(_field_block(styles, "Notes", note))
 
     story.append(Spacer(1, 22))
     return story
@@ -640,8 +643,12 @@ def _overview_flowables(
     return story
 
 
-def generate_report_pdf(run_dir: Path) -> bytes:
-    """Render a branded, full-detail PDF report for the run at ``run_dir``."""
+def generate_report_pdf(run_dir: Path, notes: Mapping[str, str] | None = None) -> bytes:
+    """Render a branded, full-detail PDF report for the run at ``run_dir``.
+
+    ``notes`` as in :func:`strix.report.html_report.render_html_report`.
+    """
+    notes = notes or {}
     record = read_run_summary(run_dir)
     vulns = [v for v in read_vulnerabilities(run_dir) if isinstance(v, dict)]
     counts = severity_counts(vulns)
@@ -663,13 +670,17 @@ def generate_report_pdf(run_dir: Path) -> bytes:
     story: list[Flowable] = []
     story.extend(_cover(styles, record, run_name))
     story.extend(_overview_flowables(styles, record, len(vulns), counts))
+    if scan_note := notes.get(SCAN_NOTE):
+        story.extend([Spacer(1, 20), _section(styles, "Notes"), Spacer(1, 12)])
+        story.extend(_markdown_flowables(scan_note, styles))
 
     story.append(PageBreak())
     story.append(_section(styles, "Findings"))
     story.append(Spacer(1, 16))
     if vulns:
         for index, vuln in enumerate(vulns, start=1):
-            story.extend(_finding_flowables(styles, index, vuln))
+            note = notes.get(str(vuln.get("id")), "")
+            story.extend(_finding_flowables(styles, index, vuln, note))
     else:
         story.append(Paragraph("No findings were recorded for this run.", styles["body"]))
 

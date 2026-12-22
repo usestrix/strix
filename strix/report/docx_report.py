@@ -29,11 +29,14 @@ from strix.core.retest import as_list, as_mapping
 from strix.report.compliance import map_finding, owasp_label
 from strix.report.cvss4 import format_cvss4
 from strix.report.cvss_rating import breakdown_vector, rationale_rows
+from strix.report.html_report import SCAN_NOTE
 from strix.report.run_data import RunData, load_run
 from strix.report.writer import parse_fenced_code
 
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from jinja2 import Undefined
     from markdown_it.token import Token
 
@@ -376,8 +379,14 @@ def _strix_version() -> str:
         return ""
 
 
-def build_template_context(run: RunData, *, generated_at: str | None = None) -> dict[str, Any]:
-    """The values a template can use. Plain JSON types only, so it stays serialisable."""
+def build_template_context(
+    run: RunData, *, generated_at: str | None = None, notes: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """The values a template can use. Plain JSON types only, so it stays serialisable.
+
+    ``notes`` as in :func:`strix.report.html_report.render_html_report`.
+    """
+    notes = notes or {}
     record = run.record
     language_code = report_language_code(
         str(record.get("report_language")) if record.get("report_language") else None
@@ -390,6 +399,11 @@ def build_template_context(run: RunData, *, generated_at: str | None = None) -> 
     findings = [
         _finding_context(number, report, labels) for number, report in enumerate(ordered, 1)
     ]
+    for finding, report in zip(findings, ordered, strict=True):
+        finding["notes"], finding["notes_paragraphs"] = _text_field(
+            notes.get(str(report.get("id")))
+        )
+    scan_notes, scan_notes_paragraphs = _text_field(notes.get(SCAN_NOTE))
     counts = dict.fromkeys(SEVERITIES, 0)
     for finding in findings:
         counts[finding["severity"]] += 1
@@ -420,6 +434,8 @@ def build_template_context(run: RunData, *, generated_at: str | None = None) -> 
             {"severity": s, "label": labels["severity"][s], "count": counts[s]} for s in SEVERITIES
         ],
         **_scan_sections(run),
+        "notes": scan_notes,
+        "notes_paragraphs": scan_notes_paragraphs,
         "findings": findings,
         "compliance": compliance,
         "attack_chains": chains,
@@ -572,10 +588,17 @@ def render_docx(
     return warnings
 
 
-def export_docx(run_dir: Path, template: Path, output: Path, *, strict: bool = False) -> list[str]:
+def export_docx(
+    run_dir: Path,
+    template: Path,
+    output: Path,
+    *,
+    strict: bool = False,
+    notes: Mapping[str, str] | None = None,
+) -> list[str]:
     """Load ``run_dir`` and render it into ``output`` through ``template``; returns warnings."""
     run = load_run(run_dir)
-    context = build_template_context(run)
+    context = build_template_context(run, notes=notes)
     warnings = render_docx(template, context, output, strict=strict)
     if run.artifact_errors:
         warnings.append(
