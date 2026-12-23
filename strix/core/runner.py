@@ -42,7 +42,7 @@ from strix.core.action_approvals import (
     build_execution_facts,
 )
 from strix.core.agents import AgentCoordinator, BudgetPolicy
-from strix.core.checks import FixedChecks, fixed_checks_wanted, set_current_checks
+from strix.core.checks import FixedChecks, fixed_checks_wanted, set_current_checks, source
 from strix.core.checks.fresh_rules import fetch_fresh_rules
 from strix.core.execution import (
     respawn_subagents,
@@ -249,10 +249,12 @@ def _with_builtin_helpers(
 ) -> list[dict[str, Any]] | Awaitable[list[dict[str, Any]] | None]:
     """Add the helpers every scan gets (OAST, race, fixed checks) to ``extra_files``."""
     from strix.core.checks.probe import probe_sandbox_files
+    from strix.core.checks.source_probe import source_probe_files
     from strix.core.oast import oast_sandbox_files
     from strix.core.race import race_sandbox_files
 
     helpers = [*oast_sandbox_files(), *race_sandbox_files(), *probe_sandbox_files()]
+    helpers += source_probe_files()
     if fresh_rules is not None:
         helpers += fresh_rules.sandbox_files()
     if not inspect.isawaitable(extra_files):
@@ -691,6 +693,7 @@ async def run_strix_scan(
                 earlier=(scan_config.get("retest") or {}).get("checks"),
                 fresh=fresh_rules,
                 all_ports=bool(scan_config.get("all_ports")),
+                folders=source.folders(targets),
             )
             checks.start()
             set_current_checks(checks)

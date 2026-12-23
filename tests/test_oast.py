@@ -13,6 +13,7 @@ import pytest
 
 from strix.agents.prompt import render_system_prompt
 from strix.core.checks.probe import PROBE_SANDBOX_PATH
+from strix.core.checks.source_probe import SOURCE_PROBE_PATH
 from strix.core.oast import (
     OAST_CONFIG_SANDBOX_PATH,
     OAST_HELPER_SANDBOX_PATH,
@@ -188,6 +189,7 @@ async def test_runner_adds_helper_to_plain_and_awaitable_extra_files() -> None:
         OAST_HELPER_SANDBOX_PATH,
         RACE_HELPER_SANDBOX_PATH,
         PROBE_SANDBOX_PATH,
+        SOURCE_PROBE_PATH,
     ]
 
     async def _later() -> list[dict[str, Any]] | None:
@@ -201,6 +203,7 @@ async def test_runner_adds_helper_to_plain_and_awaitable_extra_files() -> None:
         OAST_HELPER_SANDBOX_PATH,
         RACE_HELPER_SANDBOX_PATH,
         PROBE_SANDBOX_PATH,
+        SOURCE_PROBE_PATH,
     ]
 
     none = _with_builtin_helpers(None)
@@ -209,6 +212,7 @@ async def test_runner_adds_helper_to_plain_and_awaitable_extra_files() -> None:
         OAST_HELPER_SANDBOX_PATH,
         RACE_HELPER_SANDBOX_PATH,
         PROBE_SANDBOX_PATH,
+        SOURCE_PROBE_PATH,
     ]
 
 

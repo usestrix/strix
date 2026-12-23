@@ -56,7 +56,7 @@ print(f"sg-targets: {len(bounded)}")
 PY
 xargs -r -n 200 sg run --pattern '$F($$$ARGS)' --json=stream < "$ART/sg-targets.txt" \
   > "$ART/ast-grep.json" 2> "$ART/ast-grep.log" || true
-gitleaks detect --source . --report-format json --report-path "$ART/gitleaks.json" || true
+gitleaks detect --source . --redact --report-format json --report-path "$ART/gitleaks.json" || true
 trufflehog filesystem --no-update --json --no-verification . > "$ART/trufflehog.json" || true
 # Keep trivy focused on vuln/misconfig (secrets already covered above) and increase timeout for large repos
 trivy fs --scanners vuln,misconfig --timeout 30m --offline-scan \
@@ -144,7 +144,7 @@ Load `infrastructure_lifecycle` when source, images, firmware, or history contai
 Detect hardcoded credentials:
 
 ```bash
-gitleaks detect --source . --report-format json --report-path /workspace/.source-aware/gitleaks.json
+gitleaks detect --source . --redact --report-format json --report-path /workspace/.source-aware/gitleaks.json
 trufflehog filesystem --json . > /workspace/.source-aware/trufflehog.json
 ```
 

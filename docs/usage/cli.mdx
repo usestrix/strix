@@ -148,7 +148,8 @@ strix (--target <target> | --target-list <path>) [options]
 <ParamField path="--fresh-rules" type="boolean">
   Loads the newest rules for the fixed checks from GitHub before this scan: the latest
   release of the nuclei templates and the library rules of retire. Your computer loads them,
-  not the sandbox, and nothing about the scan is sent. Only templates that are approved by
+  not the sandbox, and nothing about the scan is sent. The trivy database for known flaws in
+  dependencies always stays the one of the sandbox image. Only templates that are approved by
   name are taken, each after the same filter as the built-in ones, so new templates come
   with an update of amberowl. Without this option a scan uses the rules of the sandbox
   image. Leave it out for scans you want to compare, because newer rules can change a result
@@ -158,7 +159,7 @@ strix (--target <target> | --target-list <path>) [options]
 </ParamField>
 
 <ParamField path="--checks" type="string">
-  `new` (default) runs the fixed checks in every scan of a web target, beside the agents and
+  `new` (default) runs the fixed checks in every scan of a web target or source code, beside the agents and
   without model costs: security headers, cookie attributes, CORS, exposed standard files,
   error pages with details, GraphQL introspection, JavaScript libraries with known flaws,
   source maps, the redirect to HTTPS, TLS protocols and certificate, the most
@@ -169,7 +170,12 @@ strix (--target <target> | --target-list <path>) [options]
   their address and not requested. The library rules and templates ship with the sandbox
   image; an image without them skips these two checks. They look at the start page without a
   login (and at `https://` of the same host when an `http://` target leads there), keep to `--hard-scope`, use at most half of `--rate-limit` (TLS then runs its short
-  set only), and store their results in `checks.json`. `classic` leaves them out. A
+  set only), and store their results in `checks.json`. For source code (a folder or a repository) trivy
+  looks up known flaws in the dependencies named in lock files, and gitleaks looks for
+  secrets: in the files, and in `standard` and `deep` also in the git history. Both work
+  offline and ignore settings and exceptions in the repository. A result names rule, file and
+  line of a secret, never its value. Hits go to an agent and are never filed by themselves.
+  All packages are in `components.json`. `classic` leaves them out. A
   scan limited to code changes runs without them. A `--retest` repeats them when the
   earlier scan ran them, and compares. `--resume` keeps the
   run's choice (`classic` for runs from before this option).
@@ -191,7 +197,9 @@ strix (--target <target> | --target-list <path>) [options]
   the same depth and every problem is compared: `unchanged`, `new`, `gone` (no longer
   present, for example a cookie that is not set any more), `fixed`, or `not_compared`.
   `fixed` needs a new check that ran to its end; a blocked or interrupted one, another
-  target or changed rules give `not_compared`. Findings that the checks filed themselves
+  target or changed rules give `not_compared`. A known flaw in a dependency is `fixed` when
+  trivy no longer reports it for the version now installed. A secret that was removed is
+  `gone`, because it works until somebody revokes it. Findings that the checks filed themselves
   get their verdict this way, without an agent. The full comparison is in `retest.json`
   and `checks.json`; the report lists what the checks prove by themselves.
 </ParamField>

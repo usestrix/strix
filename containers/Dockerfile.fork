@@ -3,7 +3,8 @@
 # Everything in the upstream image stays (FROM it, pinned by digest), and
 # containers/fork-check.sh fails the build if any upstream tool goes missing.
 # Every addition comes from the signed Kali archive, a release verified by
-# SHA256, or a fixed git commit. Nothing is fetched from a moving branch.
+# SHA256, or a fixed git commit. The one exception is the database of trivy, which
+# has no fixed releases: the build takes the one of the day and notes its state.
 #
 # Build: docker build -f containers/Dockerfile.fork -t amberowl-sandbox:fork .
 
@@ -125,6 +126,20 @@ RUN set -eux; \
     curl -fsSL -o "${rules}/retire/LICENSE.md" "${raw}/LICENSE.md"; \
     printf '{"date": "%s", "nuclei_templates": "%s", "retire": "%s"}\n' \
         "${RULES_DATE}" "${NUCLEI_TEMPLATES_VERSION}" "${RETIRE_COMMIT}" > "${rules}/rules.json"; \
+    chmod -R a+rX,go-w "${rules}"
+# Known flaws in dependencies. Two gigabytes unpacked, so a scan with source code unpacks it.
+# A new RULES_DATE above loads it again.
+RUN set -eux; \
+    rules=/opt/amberowl-rules; \
+    new="$(mktemp -d)"; \
+    trivy fs --cache-dir "${new}" --download-db-only --no-progress --quiet \
+        --disable-telemetry --skip-version-check; \
+    mkdir -p "${rules}/trivy"; \
+    tar -C "${new}" -czf "${rules}/trivy/db.tar.gz" db; \
+    state="$(jq -re '.UpdatedAt[:19]' "${new}/db/metadata.json")"; \
+    jq -c --arg state "${state}" '.trivy_db = $state' "${rules}/rules.json" > "${new}/rules.json"; \
+    cat "${new}/rules.json" > "${rules}/rules.json"; \
+    rm -rf "${new}"; \
     chmod -R a+rX,go-w "${rules}"
 USER pentester
 # nuclei does not follow a link, so its own settings name the folder. No update by itself.

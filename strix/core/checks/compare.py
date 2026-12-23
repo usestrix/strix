@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from strix.core.checks import nuclei, ports, scripts, tls, web
+from strix.core.checks import nuclei, ports, scripts, source, tls, web
 from strix.core.checks.findings import REPORTER, TEMPLATES
 
 
@@ -30,10 +30,18 @@ CHECKS_FILENAME = "checks.json"
 FINISHED = frozenset({"done", "not_applicable"})
 SPECS = {
     spec.id: spec
-    for spec in (*web.WEB_CHECKS, *scripts.SCRIPT_CHECKS, nuclei.NUCLEI, ports.PORTS, tls.TLS)
+    for spec in (
+        *web.WEB_CHECKS,
+        *scripts.SCRIPT_CHECKS,
+        *source.SOURCE_CHECKS,
+        nuclei.NUCLEI,
+        ports.PORTS,
+        tls.TLS,
+    )
 }
 # These note for every address or file whether the problem is there.
 _BY_NAME = {web.FILES.id, web.ERRORS.id, web.GRAPHQL.id, scripts.SOURCE_MAPS.id}
+_OF_SOURCE = {spec.id for spec in source.SOURCE_CHECKS}
 _ABSENT = ("not found", "refused", "no details")
 _MODES = ("quick", "standard", "deep")
 _MAX_FILE = 5_000_000
@@ -115,6 +123,8 @@ def items_of(result: CheckResult) -> list[Item]:
         for name, facts in result.findings.items()
         for fact in facts
     ]
+    of_source = source.problems(result) if check in _OF_SOURCE else {}
+    items += [Item(asset, check, name, f"{name}: {text}") for name, text in of_source.items()]
     if check == web.COOKIES.id:
         for cookie, seen in result.observations.items():
             items += [
@@ -256,11 +266,52 @@ def _port(
     }.get(new.data.get(item.key), ("gone", "the port gives no answer any more"))
 
 
+def _dependency(
+    item: Item, old: CheckResult | None, new: CheckResult | None, *, is_new: bool
+) -> tuple[str, str]:
+    """trivy judges the versions. It is believed when it knew at least as much as before."""
+    if old is None or new is None or _incomplete(new) or (is_new and old.status != "done"):
+        return "not_compared", _incomplete(new) or _incomplete(old)
+    known, knows = old.data.get(source.STATE, ""), new.data.get(source.STATE, "")
+    if is_new:
+        changed = "the database of known flaws changed"
+        return ("new", "") if known == knows else ("not_compared", changed)
+    place = item.key.rpartition(" ")[0]
+    now = new.data.get(f"{source.NOW}{place}", source.NO_FILE)
+    status, reason = "not_compared", "the database of known flaws changed"
+    if now == source.NO_FILE:
+        reason = "its lock file was not read this time"
+    elif now == source.NO_PACKAGE and place.endswith("requirements.txt"):
+        reason = "no fixed version of it is named any more"
+    elif now == source.NO_PACKAGE:
+        status, reason = "gone", "the package is not in the lock file any more"
+    elif source.UNKNOWN in now.split(", "):
+        reason = "its version is not readable"
+    elif knows == known or (knows > known and not item.text.startswith(f"{item.key}: {now} (")):
+        status, reason = "fixed", ""
+    return status, reason
+
+
+def _secret(
+    _item: Item, old: CheckResult | None, new: CheckResult | None, *, is_new: bool
+) -> tuple[str, str]:
+    """Never "fixed": a secret that was removed still works until somebody revokes it."""
+    if old is None or new is None or _incomplete(new) or (is_new and old.status != "done"):
+        return "not_compared", _incomplete(new) or _incomplete(old)
+    if any(old.data.get(name) != new.data.get(name) for name in (source.STATE, source.RANGE)):
+        return "not_compared", "gitleaks looked at something else or in another version"
+    if is_new:
+        return "new", ""
+    return "gone", "not there any more, whether it was revoked is not known"
+
+
 # These carry what they were measured with along, one by one.
 _BY_RULES = {
     scripts.LIBRARIES.id: _library,
     nuclei.NUCLEI.id: _template,
     ports.PORTS.id: _port,
+    source.DEPENDENCIES.id: _dependency,
+    source.SECRETS.id: _secret,
 }
 
 
@@ -366,7 +417,9 @@ def _own_reports(filed: Any, findings: Iterable[Mapping[str, Any]]) -> dict[str,
     return {name: report for name, report in reports.items() if report in own}
 
 
-def _is_origin(asset: Any) -> bool:
+def _is_asset(asset: Any) -> bool:
+    if source.is_source(asset):
+        return True
     if not isinstance(asset, str) or not _ORIGIN.fullmatch(asset) or not asset.isprintable():
         return False
     try:
@@ -399,7 +452,7 @@ def read_earlier(run_dir: Path, findings: list[dict[str, Any]]) -> dict[str, Any
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         logger.warning("%s is not readable: the re-test runs without the fixed checks", path)
         return None
-    good = [result for result in results if result is not None and _is_origin(result.asset)]
+    good = [result for result in results if result is not None and _is_asset(result.asset)]
     if mode not in _MODES or not good:
         return None
     return {

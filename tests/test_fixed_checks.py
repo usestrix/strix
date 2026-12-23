@@ -28,6 +28,7 @@ from strix.core.checks import (
 )
 from strix.core.checks.findings import LANGUAGES, TEMPLATES, build
 from strix.core.checks.probe import probe_sandbox_files
+from strix.core.checks.source_probe import SOURCE_PROBE_PATH
 from strix.core.nuclei_config import _MARK, configure_nuclei, nuclei_settings
 from strix.core.scope_policy import ScopePolicy
 from strix.report.cvss_rating import validate_rationale
@@ -340,6 +341,8 @@ class Session:
     hits: tuple[str, ...] = ()
     silent: tuple[str, ...] = ()
     libraries: Any = ()
+    # What the helper prints for source code, by kind.
+    source: Any = ()
     # What each run of nmap prints, the last one again for all that follow.
     nmap: tuple[str, ...] = (nmap_output({80: "open", 443: "open"}),)
 
@@ -357,6 +360,8 @@ class Session:
         argv = shlex.split(shlex.split(command)[-1])
         if argv[0] == "cat":
             return self._output(json.dumps(self.rules))
+        if SOURCE_PROBE_PATH in argv:
+            return self._output(json.dumps(dict(self.source)[argv[2]]))
         if "lookup" in argv:
             return self._output(LOOKUP)
         if "/usr/lib/nmap/nmap" in argv:

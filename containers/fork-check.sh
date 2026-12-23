@@ -63,7 +63,7 @@ grep -q -- "--no-verification --no-update" "$(command -v trufflehog)" || {
 # Rules of the fixed checks: complete, readable for the scan user, not writable by it.
 rules=/opt/amberowl-rules
 for path in "$rules/rules.json" "$rules/retire/jsrepository.json" "$rules/retire/LICENSE.md" \
-    "$rules/nuclei-templates/LICENSE.md" "$rules/nuclei-templates/http/exposures/configs/git-config.yaml"; do
+    "$rules/trivy/db.tar.gz" "$rules/nuclei-templates/LICENSE.md" "$rules/nuclei-templates/http/exposures/configs/git-config.yaml"; do
     [ -r "$path" ] || { echo "MISSING: $path" >&2; missing=1; }
     if [ -w "$path" ]; then echo "$path must not be writable" >&2; missing=1; fi
 done
