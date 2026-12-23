@@ -304,10 +304,13 @@ class LLMUsageLedger:
             return 0.0
         if self._agent_metadata.get(agent_id, {}).get("model") == model:
             return _configured_usage_cost(self._agent_usage[agent_id], prices)
-        if (observed := self._observed_agent_cost(agent_id)) is not None:
-            return observed
+        observed = self._observed_agent_cost(agent_id)
         estimated = self._agent_estimated_cost.get(agent_id, 0.0)
-        if estimated or not self._has_unattributed_observed_cost:
+        if not self._has_unattributed_observed_cost:
+            return estimated if observed is None else observed
+        # Some of this agent's charges may be in the unattributed total, so its own
+        # observed charges can be incomplete while its estimate covers every request.
+        if estimated:
             return estimated
         # LiteLLM cannot price this agent's model, so it gets its token share of
         # what the providers reported; a zero would let it run past the budget.
@@ -317,7 +320,8 @@ class LLMUsageLedger:
             if not self._is_subscription_agent(aid)
         }
         total = sum(tokens.values())
-        return self._unattributed_observed_cost * tokens[agent_id] / total if total else 0.0
+        share = self._unattributed_observed_cost * tokens[agent_id] / total if total else 0.0
+        return share + (observed or 0.0)
 
     def to_record(self) -> dict[str, Any]:
         record = serialize_usage(self._total_usage)
