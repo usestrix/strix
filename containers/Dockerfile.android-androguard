@@ -1,0 +1,38 @@
+# Experimental GitHub Androguard 5 image; the default sandbox is unchanged.
+ARG SANDBOX_IMAGE=strix-sandbox:android-baseline
+FROM ${SANDBOX_IMAGE} AS wheels
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends python3-dev pkg-config libssl-dev
+ENV CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup
+RUN curl -fsSL https://sh.rustup.rs -o /tmp/rustup.sh && \
+    sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.92.0
+ENV PATH="/opt/cargo/bin:${PATH}"
+WORKDIR /opt/build
+RUN git clone https://github.com/androguard/androguard.git && \
+    git -C androguard checkout 581f7a3251545a97f66ee92b674dd810ee380a00 && \
+    git clone https://github.com/androguard/apk-parser.git && \
+    git -C apk-parser checkout 95ec9b00b4e2e30d16ac98c09868e5d6b58d3fdb && \
+    git clone https://github.com/androguard/dex-parser.git && \
+    git -C dex-parser checkout 30bde726dd30a0d8c442ea7006666da2ef72b9bd && \
+    git clone https://github.com/androguard/dex-bytecode.git && \
+    git -C dex-bytecode checkout 7d40b753480131bff4d5c1786b5f698b630f2bac && \
+    git clone https://github.com/androguard/dex-decompiler.git && \
+    git -C dex-decompiler checkout f7fa4a4853d957ebc3c54355d128a3835ef5ae22
+# The Kali base uses Python 3.14; upstream PyO3 0.23 needs its documented ABI flag.
+ENV CARGO_BUILD_JOBS=4 PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1
+RUN /app/.venv/bin/pip wheel --no-deps --wheel-dir /wheels \
+    ./dex-parser ./apk-parser ./dex-bytecode/dex-bytecode-py \
+    ./dex-decompiler/dex-decompiler-py ./androguard && \
+    sha256sum /wheels/* > /wheels/SHA256SUMS
+
+FROM ${SANDBOX_IMAGE} AS android-androguard
+USER root
+COPY --from=wheels /wheels /opt/androguard-wheels
+RUN /app/.venv/bin/pip install --no-deps /opt/androguard-wheels/*.whl && \
+    /app/.venv/bin/pip install 'axml>=0.0.2' 'rich>=14.0.0' \
+    'asn1crypto>=1.5.1' 'cryptography>=45.0.7' 'python-magic>=0.4.27' && \
+    /app/.venv/bin/pip check && \
+    /app/.venv/bin/pip freeze > /opt/androguard-wheels/installed.txt
+USER pentester
+RUN bash -lc 'python3 -c "from androguard import Application; from androguard.core import bytecode, decompiler"; androguard --help >/dev/null; ! command -v jadx'
+WORKDIR /workspace
