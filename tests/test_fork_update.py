@@ -640,6 +640,30 @@ def test_checkout_update_asks_for_reinstall_when_dependencies_change(
     assert expected in console.export_text()
 
 
+@pytest.mark.parametrize(
+    ("added", "asks"),
+    [
+        ("dependencies = ['rich']\n", True),
+        ("[project.scripts]\nnew = 'strix:main'\n", True),
+        ("[tool.hatch.build]\nhooks = {}\n", True),
+        ("[project.optional-dependencies]\napp = ['PySide6']\n", False),
+        ("[tool.mypy]\nstrict = true\n", False),
+    ],
+)
+def test_only_what_is_installed_asks_for_a_reinstall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, added: str, *, asks: bool
+) -> None:
+    root = _checkout(tmp_path)
+    project = root / "pyproject.toml"
+    git = _Git()
+    before = project.read_text(encoding="utf-8")
+    git.on_pull = lambda: project.write_text(before + added, encoding="utf-8")
+    _with_git(monkeypatch, git)
+    console = _console()
+    assert fork_update.run_checkout_update(console, root) is True
+    assert ("reinstall with" in console.export_text()) is asks
+
+
 def test_paths_with_brackets_are_printed_as_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -20,7 +20,6 @@ conflict; this module reuses its environment and version helpers.
 
 from __future__ import annotations
 
-import hashlib
 import importlib.metadata
 import importlib.util
 import json
@@ -34,6 +33,7 @@ import sys
 import sysconfig
 import threading
 import time
+import tomllib
 from pathlib import Path
 from typing import cast
 
@@ -357,11 +357,22 @@ def notify_update(console: Console) -> None:
     console.print()
 
 
-def _digest(path: Path) -> str | None:
+def _installed_parts(root: Path) -> object:
+    """What an editable install took from ``pyproject.toml``.
+
+    Extras and settings of development tools change without a need to reinstall.
+    """
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
+        text = (root / "pyproject.toml").read_text(encoding="utf-8")
+    except (OSError, ValueError):
         return None
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return text
+    project = {**data.get("project", {})}
+    project.pop("optional-dependencies", None)
+    return project, data.get("build-system"), data.get("tool", {}).get("hatch")
 
 
 def _local_fork_version(root: Path) -> str | None:
@@ -429,7 +440,7 @@ def run_checkout_update(console: Console, root: Path, latest: str | None = None)
     if not _on_main_branch(console, root, command):
         return False
 
-    before = _digest(root / "pyproject.toml")
+    before = _installed_parts(root)
     console.print(f"[dim]Running[/] [#60a5fa]{command}[/]", soft_wrap=True)
     try:
         # No timeout: git may ask for credentials or take long on a slow link.
@@ -447,7 +458,7 @@ def run_checkout_update(console: Console, root: Path, latest: str | None = None)
             soft_wrap=True,
         )
         return False
-    if _digest(root / "pyproject.toml") != before:
+    if _installed_parts(root) != before:
         console.print(
             "[#eab308]Dependencies changed;[/] reinstall with "
             f"[#60a5fa]{escape(_reinstall_command(root))}[/]",

@@ -15,7 +15,7 @@ import sys
 import uuid
 import webbrowser
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from docker.errors import DockerException
 from rich.console import Console
@@ -193,19 +193,42 @@ def _docker_checks() -> list[Check]:
     except DockerConnectionError as exc:
         fix = "Start Docker. If it runs, check that your user may use it (docker info)."
         return [Check("Docker", ok=False, detail=f"no answer at {exc.endpoint.label}", fix=fix)]
-    checks = [Check("Docker", ok=True, detail="running")]
     image = str(load_settings().runtime.image)
+    checks = [Check("Docker", ok=True, detail="running")]
     try:
-        present = image_exists(client, image)
-        if not present:
-            checks.extend(_space_check(str(client.info().get("DockerRootDir", ""))))
+        info = client.info()
+        # WSL can have two, Docker Desktop and its own, each with its own images.
+        if system := info.get("OperatingSystem"):
+            checks = [Check("Docker", ok=True, detail=f"running ({system})")]
+        if image_exists(client, image):
+            found = Check("Sandbox image", ok=True, detail="downloaded")
+        elif _has_content(client, image):
+            detail = "downloaded, under another name"
+            fix = "The next scan adds the name amberowl uses now, without a new download."
+            found = Check("Sandbox image", ok=True, detail=detail, fix=fix)
+        else:
+            checks.extend(_space_check(str(info.get("DockerRootDir", ""))))
+            fix = "The first scan downloads it, which can take a few minutes."
+            found = Check(
+                "Sandbox image", ok=False, detail="not downloaded yet", fix=fix, required=False
+            )
     except (DockerException, OSError) as exc:
         return [*checks, Check("Sandbox image", ok=False, detail=str(exc))]
     finally:
         client.close()
-    detail = "downloaded" if present else "not downloaded yet"
-    fix = "" if present else "The first scan downloads it, which can take a few minutes."
-    return [*checks, Check("Sandbox image", ok=present, detail=detail, fix=fix, required=False)]
+    return [*checks, found]
+
+
+def _has_content(client: Any, image: str) -> bool:
+    """Whether Docker has the image pinned by its digest under any name.
+
+    Docker finds an image only by the name it was pulled with.
+    """
+    _, _, digest = image.partition("@")
+    if not digest:
+        return False
+    names = [name for found in client.api.images() for name in found.get("RepoDigests") or ()]
+    return any(name.endswith(f"@{digest}") for name in names)
 
 
 def _space_check(docker_folder: str) -> list[Check]:

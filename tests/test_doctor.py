@@ -188,7 +188,11 @@ def _ready(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(doctor, "has_browser", lambda: True)
     monkeypatch.setattr(doctor.shutil, "which", lambda program: f"/bin/{program}")
-    client: Any = SimpleNamespace(close=lambda: None)
+    client: Any = SimpleNamespace(
+        close=lambda: None,
+        info=lambda: {"OperatingSystem": "Docker Desktop", "DockerRootDir": "."},
+        api=SimpleNamespace(images=list),
+    )
     monkeypatch.setattr(doctor, "connect_docker", lambda: client)
     monkeypatch.setattr(doctor, "image_exists", lambda _client, _image: True)
 
@@ -199,7 +203,29 @@ def test_a_ready_computer_passes(capsys: pytest.CaptureFixture[str], tmp_path: P
     assert list(tmp_path.iterdir()) == []
     said = capsys.readouterr().out
     assert "Ready to scan" in said
+    assert "running (Docker Desktop)" in said
     assert "missing" not in said
+
+
+@pytest.mark.usefixtures("_ready")
+@pytest.mark.parametrize(
+    ("digest", "expected"), [("sha256:abc", "under another name"), ("sha256:old", "not downloaded")]
+)
+def test_an_image_under_its_former_name_counts_as_downloaded(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    digest: str,
+    expected: str,
+) -> None:
+    image = "registry.example/new-name:1.0@sha256:abc"
+    settings = SimpleNamespace(runtime=SimpleNamespace(image=image))
+    monkeypatch.setattr(doctor, "load_settings", lambda: settings)
+    monkeypatch.setattr(doctor, "image_exists", lambda _client, _image: False)
+    # Docker lists an image without any name with None.
+    stored = [{"RepoDigests": None}, {"RepoDigests": [f"registry.example/former-name@{digest}"]}]
+    doctor.connect_docker().api.images = lambda: stored
+    assert doctor.run_doctor([]) == 0
+    assert expected in capsys.readouterr().out
 
 
 @pytest.mark.usefixtures("_ready")
@@ -210,8 +236,6 @@ def test_optional_things_do_not_fail_the_check(
     monkeypatch.setattr(doctor, "former_install", lambda: "pipx uninstall strix-agent")
     monkeypatch.setattr(doctor, "image_exists", lambda _client, _image: False)
     monkeypatch.delenv("DOCKER_HOST", raising=False)
-    client: Any = SimpleNamespace(close=lambda: None, info=lambda: {"DockerRootDir": "."})
-    monkeypatch.setattr(doctor, "connect_docker", lambda: client)
     monkeypatch.setattr(doctor.shutil, "disk_usage", lambda _path: SimpleNamespace(free=3e9))
     assert doctor.run_doctor([]) == 0
     said = capsys.readouterr().out
