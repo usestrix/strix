@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 DEFAULT_IMAGE = "redroid/redroid:16.0.0-latest"
 
 
-def command(args: list[str], env: dict[str, str], timeout: int = 30) -> str:
+def run(args: list[str], env: dict[str, str], timeout: int = 30, detail_chars: int = 800) -> bytes:
     proc = subprocess.run(  # noqa: S603 -- argument list, no shell
         args,
         env=env,
@@ -26,9 +26,14 @@ def command(args: list[str], env: dict[str, str], timeout: int = 30) -> str:
         stdin=subprocess.DEVNULL,
     )
     if proc.returncode:
-        detail = (proc.stderr or proc.stdout).decode(errors="replace").strip()[-800:]
-        raise ValueError(f"{Path(args[0]).name} exited {proc.returncode}: {detail}")
-    return proc.stdout.decode(errors="replace").strip()
+        detail = (proc.stderr or proc.stdout).decode(errors="replace").strip()[-detail_chars:]
+        name = Path(args[0]).name
+        raise ValueError(f"{name} exited {proc.returncode}: {detail or 'no output'}")
+    return proc.stdout
+
+
+def command(args: list[str], env: dict[str, str], timeout: int = 30) -> str:
+    return run(args, env, timeout).decode(errors="replace").strip()
 
 
 def instance_serial(raw: str) -> str:

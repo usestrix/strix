@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import hashlib
 import json
 import signal
@@ -26,6 +27,17 @@ if TYPE_CHECKING:
 
 MAX_TRANSFER_BYTES = 512 * 1024 * 1024
 MAX_TEXT_CHARS = 32000
+TOOL_METHODS = (
+    "status",
+    "shell",
+    "install",
+    "screenshot",
+    "ui",
+    "logs",
+    "push",
+    "capture_start",
+    "capture_requests",
+)
 
 
 class DeviceTools:
@@ -51,6 +63,10 @@ class DeviceTools:
         return resolved
 
     def status(self) -> dict[str, Any]:
+        """Boot the dedicated device if needed; report SDK, ABI, fingerprint and available APKs.
+
+        Load the `android_dynamic` skill before testing an app on this device.
+        """
         info = dict(self.device.start())
         info["shared_files"] = [
             str(p.relative_to(self.shared_dir))
@@ -61,6 +77,10 @@ class DeviceTools:
         return info
 
     def shell(self, command: str, timeout: int = 30) -> str:
+        """Run an Android shell command, e.g. am start, input tap/text, pm clear, or getprop.
+
+        The command cannot run on the host. Keep testing within the supplied APK scope.
+        """
         if not command.strip() or "\0" in command or not 1 <= timeout <= 120:
             raise ValueError("Provide an Android shell command and timeout between 1 and 120s")
         output = self.device.adb("shell", command, timeout=timeout)
@@ -75,11 +95,13 @@ class DeviceTools:
         return f"Evidence: {path}\n{text}"
 
     def install(self, relative_apk: str) -> dict[str, str]:
+        """Install a target or built attacker APK from a path relative to the shared target dir.
+
+        Build attacker apps in the Linux sandbox, then copy the APK into that directory.
+        """
         source = self.shared_path(relative_apk)
         if source.suffix.lower() != ".apk" or not source.is_file():
             raise ValueError("Installation requires an APK inside shared-dir")
-        if source.stat().st_size > MAX_TRANSFER_BYTES:
-            raise ValueError("APK exceeds 512 MiB limit")
         self.device.start()
         # Snapshot before install so a concurrent sandbox write cannot change recorded evidence.
         with source.open("rb") as stream:
@@ -99,6 +121,7 @@ class DeviceTools:
         }
 
     def screenshot(self) -> Image:
+        """Return a screenshot of the Android device and retain the PNG as evidence."""
         data = self.device.adb("exec-out", "screencap", "-p")
         if not data.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValueError("Device did not return a PNG screenshot")
@@ -106,44 +129,49 @@ class DeviceTools:
         return Image(data=data, format="png")
 
     def ui(self) -> str:
+        """Read the current Android UI hierarchy to locate controls and text for interaction."""
         self.device.adb("shell", "uiautomator dump /data/local/tmp/strix-ui.xml", timeout=30)
         return self.save_text(
             "ui", self.device.adb("exec-out", "cat", "/data/local/tmp/strix-ui.xml")
         )
 
     def logs(self) -> str:
+        """Read the last 500 logcat lines; full output is retained as evidence."""
         return self.save_text("logcat", self.device.adb("logcat", "-d", "-t", "500"))
 
     def push(self, relative_file: str, device_path: str) -> str:
+        """Copy a file from the shared testing directory to an absolute path on Android."""
         source = self.shared_path(relative_file)
         if not source.is_file() or source.stat().st_size > MAX_TRANSFER_BYTES:
             raise ValueError("Source must be a file of at most 512 MiB inside shared-dir")
-        self.validate_device_path(device_path)
+        if not device_path.startswith("/") or any(ord(char) < 32 for char in device_path):
+            raise ValueError("Use an absolute Android filesystem path without control characters")
         return self.device.adb("push", str(source), device_path, timeout=120).decode(
             errors="replace"
         )
 
-    @staticmethod
-    def validate_device_path(path: str) -> None:
-        if not path.startswith("/") or any(ord(char) < 32 for char in path):
-            raise ValueError("Use an absolute Android filesystem path without control characters")
-
     def capture_start(self) -> dict[str, str]:
+        """Start a controlled local HTTP receiver; returns its device-accessible URL.
+
+        Use this to observe requests/headers without contacting third-party hosts.
+        """
         self.device.start()
-        if self.collector is not None:
-            # ADB restarts remove reverse mappings while the HTTP server stays alive.
-            port = f"tcp:{self.collector.server_port}"
-            self.device.adb("reverse", port, port)
-            return {"device_url": f"http://127.0.0.1:{self.collector.server_port}/"}
+        if self.collector is None:
+            self.collector = ThreadingHTTPServer(("127.0.0.1", 0), self._capture_handler())
+            self.collector_thread = threading.Thread(
+                target=self.collector.serve_forever, daemon=True
+            )
+            self.collector_thread.start()
+        # Repeated on every call: ADB restarts remove reverse mappings while the
+        # HTTP server stays alive.
+        port = self.collector.server_port
+        self.device.adb("reverse", f"tcp:{port}", f"tcp:{port}")
+        return {"device_url": f"http://127.0.0.1:{port}/"}
+
+    def _capture_handler(self) -> type[BaseHTTPRequestHandler]:
         tools = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                self.capture()
-
-            def do_POST(self) -> None:
-                self.capture()
-
             def capture(self) -> None:
                 self.connection.settimeout(5)
                 try:
@@ -170,21 +198,15 @@ class DeviceTools:
                 self.end_headers()
                 self.wfile.write(b"Strix controlled test endpoint\n")
 
+            do_GET = do_POST = capture  # noqa: N815
+
             def log_message(self, _format: str, *_args: object) -> None:
                 pass
 
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        try:
-            self.device.adb("reverse", f"tcp:{server.server_port}", f"tcp:{server.server_port}")
-        except BaseException:
-            server.server_close()
-            raise
-        self.collector = server
-        self.collector_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        self.collector_thread.start()
-        return {"device_url": f"http://127.0.0.1:{server.server_port}/"}
+        return Handler
 
     def capture_requests(self) -> list[dict[str, Any]]:
+        """Read the most recent 100 requests observed by the controlled HTTP receiver."""
         with self.request_lock:
             return list(self.requests)
 
@@ -202,17 +224,6 @@ class DeviceTools:
 
 def create_server(tools: DeviceTools) -> FastMCP:
     lock = asyncio.Lock()
-
-    async def execute(function: Callable[..., Any], *args: Any) -> Any:
-        # All agents share one device. Serialize actions, and finish a cancelled action
-        # before permitting cleanup to destroy the device underneath the worker thread.
-        async with lock:
-            task = asyncio.create_task(asyncio.to_thread(function, *args))
-            try:
-                return await asyncio.shield(task)
-            except asyncio.CancelledError:
-                await task
-                raise
 
     @asynccontextmanager
     async def lifespan(_server: FastMCP) -> AsyncIterator[None]:
@@ -233,63 +244,25 @@ def create_server(tools: DeviceTools) -> FastMCP:
         ),
     )
 
-    @server.tool()
-    async def android_status() -> dict[str, Any]:
-        """Boot the dedicated device if needed; report SDK, ABI, fingerprint and available APKs.
+    def register(name: str, function: Callable[..., Any]) -> None:
+        # The tool's schema and description come from the wrapped DeviceTools method.
+        @functools.wraps(function)
+        async def tool(*args: Any, **kwargs: Any) -> Any:
+            # All agents share one device. Serialize actions, and finish a cancelled action
+            # before permitting cleanup to destroy the device underneath the worker thread.
+            async with lock:
+                task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+                try:
+                    return await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    await task
+                    raise
 
-        Load the `android_dynamic` skill before testing an app on this device.
-        """
-        return await execute(tools.status)  # type: ignore[no-any-return]
+        tool.__name__ = f"android_{name}"
+        server.add_tool(tool)
 
-    @server.tool()
-    async def android_shell(command: str, timeout: int = 30) -> str:
-        """Run an Android shell command, e.g. am start, input tap/text, pm clear, or getprop.
-
-        The command cannot run on the host. Keep testing within the supplied APK scope.
-        """
-        return await execute(tools.shell, command, timeout)  # type: ignore[no-any-return]
-
-    @server.tool()
-    async def android_install(relative_apk: str) -> dict[str, str]:
-        """Install a target or built attacker APK from a path relative to the shared target dir.
-
-        Build attacker apps in the Linux sandbox, then copy the APK into that directory.
-        """
-        return await execute(tools.install, relative_apk)  # type: ignore[no-any-return]
-
-    @server.tool()
-    async def android_screenshot() -> Image:
-        """Return a screenshot of the Android device and retain the PNG as evidence."""
-        return await execute(tools.screenshot)  # type: ignore[no-any-return]
-
-    @server.tool()
-    async def android_ui() -> str:
-        """Read the current Android UI hierarchy to locate controls and text for interaction."""
-        return await execute(tools.ui)  # type: ignore[no-any-return]
-
-    @server.tool()
-    async def android_logs() -> str:
-        """Read the last 500 logcat lines; full output is retained as evidence."""
-        return await execute(tools.logs)  # type: ignore[no-any-return]
-
-    @server.tool()
-    async def android_push(relative_file: str, device_path: str) -> str:
-        """Copy a file from the shared testing directory to an absolute path on Android."""
-        return await execute(tools.push, relative_file, device_path)  # type: ignore[no-any-return]
-
-    @server.tool()
-    async def android_capture_start() -> dict[str, str]:
-        """Start a controlled local HTTP receiver; returns its device-accessible URL.
-
-        Use this to observe requests/headers without contacting third-party hosts.
-        """
-        return await execute(tools.capture_start)  # type: ignore[no-any-return]
-
-    @server.tool()
-    async def android_capture_requests() -> list[dict[str, Any]]:
-        """Read the most recent 100 requests observed by the controlled HTTP receiver."""
-        return await execute(tools.capture_requests)  # type: ignore[no-any-return]
-
+    for name in TOOL_METHODS:
+        register(name, getattr(tools, name))
     return server
 
 

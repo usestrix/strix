@@ -221,8 +221,8 @@ def test_adb_shell_is_serial_scoped_and_never_a_host_shell(
 @pytest.mark.parametrize(
     ("stdout", "stderr", "expected"),
     [
-        (b"partial output", b"", "ADB exited 1: partial output"),
-        (b"", b"", "ADB exited 1: no output"),
+        (b"partial output", b"", "adb exited 1: partial output"),
+        (b"", b"", "adb exited 1: no output"),
     ],
 )
 def test_adb_failure_includes_exit_code_and_available_output(

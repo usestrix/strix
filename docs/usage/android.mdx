@@ -90,6 +90,7 @@ tools point the agent at the `android_dynamic` skill; add
 Use a **directory** target for dynamic testing. The connector installs APKs from the
 shared directory, and a directly passed APK is only copied into the sandbox, where
 the connector cannot reach it.
+
 The configuration generator writes the standard JSON **list** of MCP connections,
 not an `mcpServers` object. It does not change the user's global MCP configuration.
 It runs from a Python installation/source checkout, not the frozen binary.

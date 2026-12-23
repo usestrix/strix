@@ -123,18 +123,7 @@ class AndroidDevice:
     def adb(self, *args: str, timeout: int = 30) -> bytes:
         self.start()
         # The model never chooses an ADB server or serial and cannot run host shell commands.
-        result = subprocess.run(  # noqa: S603
-            [self._adb, "-s", str(self.serial), *args],
-            env=self.env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-        )
-        if result.returncode:
-            detail = (result.stderr or result.stdout).decode(errors="replace").strip()[-4000:]
-            raise ValueError(f"ADB exited {result.returncode}: {detail or 'no output'}")
-        return result.stdout
+        return redroid.run([self._adb, "-s", str(self.serial), *args], self.env, timeout, 4000)
 
     def close(self) -> None:
         if not self._attempted or not self._stop:
