@@ -255,6 +255,9 @@ async def test_scans_follow_each_other_behind_one_link(tmp_path: Path, ending: s
                 defaults = (await _command(tab, "setup.defaults", {}))["result"]
                 assert (defaults["hard_scope"], defaults["max_budget_usd"]) == (True, 12.5)
                 assert defaults["scope_allow"] == []
+                # A new tab gets the whole state: this one may have skipped the message
+                # that the model works while it waited for the defaults.
+                tab = await _connect(http, url)
                 await _launch(tab)
             records = sorted(
                 (

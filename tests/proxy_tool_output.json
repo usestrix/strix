@@ -1,0 +1,253 @@
+[
+ {
+  "tool": "list_requests",
+  "arguments": {},
+  "listed": [
+   {
+    "first": 50,
+    "order": [
+     "desc",
+     "req",
+     "created_at"
+    ]
+   }
+  ],
+  "sent": [],
+  "output": "{\"success\": true, \"entries\": [{\"cursor\": \"c1\", \"request\": {\"id\": \"1\", \"host\": \"shop.test\", \"port\": 443, \"method\": \"GET\", \"path\": \"/api/orders/7\", \"query\": \"full=1\", \"is_tls\": true, \"created_at\": \"2026-01-02T03:04:05+00:00\"}, \"response\": {\"id\": \"r1\", \"status_code\": 200, \"length\": 69, \"created_at\": \"2026-01-02T03:04:05+00:00\", \"roundtrip_ms\": 12}}, {\"cursor\": \"c2\", \"request\": {\"id\": \"2\", \"host\": \"shop.test\", \"port\": 443, \"method\": \"GET\", \"path\": \"/api/orders/7\", \"query\": \"full=1\", \"is_tls\": true, \"created_at\": \"2026-01-02T03:04:05+00:00\"}, \"response\": null}], \"page_info\": {\"has_next_page\": true, \"has_previous_page\": false, \"start_cursor\": \"c1\", \"end_cursor\": \"c2\"}}"
+ },
+ {
+  "tool": "list_requests",
+  "arguments": {
+   "httpql_filter": "req.host.eq:\"shop.test\"",
+   "first": 2,
+   "after": "c0",
+   "sort_by": "status_code",
+   "sort_order": "asc",
+   "scope_id": "5"
+  },
+  "listed": [
+   {
+    "first": 2,
+    "filter": "req.host.eq:\"shop.test\"",
+    "after": "c0",
+    "scope": "5",
+    "order": [
+     "asc",
+     "resp",
+     "code"
+    ]
+   }
+  ],
+  "sent": [],
+  "output": "{\"success\": true, \"entries\": [{\"cursor\": \"c1\", \"request\": {\"id\": \"1\", \"host\": \"shop.test\", \"port\": 443, \"method\": \"GET\", \"path\": \"/api/orders/7\", \"query\": \"full=1\", \"is_tls\": true, \"created_at\": \"2026-01-02T03:04:05+00:00\"}, \"response\": {\"id\": \"r1\", \"status_code\": 200, \"length\": 69, \"created_at\": \"2026-01-02T03:04:05+00:00\", \"roundtrip_ms\": 12}}, {\"cursor\": \"c2\", \"request\": {\"id\": \"2\", \"host\": \"shop.test\", \"port\": 443, \"method\": \"GET\", \"path\": \"/api/orders/7\", \"query\": \"full=1\", \"is_tls\": true, \"created_at\": \"2026-01-02T03:04:05+00:00\"}, \"response\": null}], \"page_info\": {\"has_next_page\": true, \"has_previous_page\": false, \"start_cursor\": \"c1\", \"end_cursor\": \"c2\"}}"
+ },
+ {
+  "tool": "view_request",
+  "arguments": {
+   "request_id": "1"
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": true, \"content\": \"GET /api/orders/7?full=1 HTTP/1.1\\nHost: shop.test\\nCookie: s=1\\n\", \"page\": 1, \"page_size\": 50, \"total_lines\": 4, \"has_more\": false}"
+ },
+ {
+  "tool": "view_request",
+  "arguments": {
+   "request_id": "1",
+   "part": "response"
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": true, \"content\": \"HTTP/1.1 200 OK\\nContent-Type: text/plain\\nContent-Length: 5\\n\\nhello\", \"page\": 1, \"page_size\": 50, \"total_lines\": 5, \"has_more\": false}"
+ },
+ {
+  "tool": "view_request",
+  "arguments": {
+   "request_id": "1",
+   "part": "response",
+   "search_pattern": "hel+o"
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": true, \"hits\": [{\"match\": \"hello\", \"position\": 64, \"before\": \"-Type: text/plain\\r\\nContent-Length: 5\\r\\n\\r\\n\", \"after\": \"\"}], \"total_hits\": 1}"
+ },
+ {
+  "tool": "view_request",
+  "arguments": {
+   "request_id": "2",
+   "part": "response"
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": false, \"error\": \"No raw response for 2\"}"
+ },
+ {
+  "tool": "view_request",
+  "arguments": {
+   "request_id": "404"
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": false, \"error\": \"Request 404 not found\"}"
+ },
+ {
+  "tool": "repeat_request",
+  "arguments": {
+   "request_id": "1",
+   "modifications": {
+    "params": {
+     "full": "0"
+    }
+   }
+  },
+  "listed": [],
+  "sent": [
+   "GET /api/orders/7?full=0 HTTP/1.1\r\nHost: shop.test\r\nCookie: s=1\r\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36\r\n\r\n"
+  ],
+  "output": "{\"success\": true, \"status\": \"DONE\", \"session_id\": \"s1\", \"elapsed_ms\": 0, \"response\": {\"status_code\": 200, \"length\": 5, \"headers\": {\"Content-Type\": \"text/plain\", \"Content-Length\": \"5\"}, \"body\": \"hello\", \"body_truncated\": false}, \"request_id\": \"99\"}"
+ },
+ {
+  "tool": "repeat_request",
+  "arguments": {
+   "request_id": "404"
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": false, \"error\": \"Request 404 not found\"}"
+ },
+ {
+  "tool": "target_health",
+  "arguments": {},
+  "listed": [
+   {
+    "first": 200,
+    "order": [
+     "desc",
+     "req",
+     "created_at"
+    ]
+   }
+  ],
+  "sent": [],
+  "output": "{\"success\": true, \"responses_analyzed\": 2, \"hosts\": [{\"host\": \"shop.test\", \"state\": \"ok\", \"responses\": 1, \"recent_blocked\": \"0/1\", \"status_counts\": {\"200\": 1}, \"throttled_429\": 0, \"overload_5xx\": 0, \"forbidden_403_406\": 0, \"advice\": []}]}"
+ },
+ {
+  "tool": "target_health",
+  "arguments": {
+   "host": "shop.test",
+   "window": 20
+  },
+  "listed": [
+   {
+    "first": 20,
+    "filter": "req.host.eq:\"shop.test\"",
+    "order": [
+     "desc",
+     "req",
+     "created_at"
+    ]
+   }
+  ],
+  "sent": [],
+  "output": "{\"success\": true, \"responses_analyzed\": 2, \"hosts\": [{\"host\": \"shop.test\", \"state\": \"ok\", \"responses\": 1, \"recent_blocked\": \"0/1\", \"status_counts\": {\"200\": 1}, \"throttled_429\": 0, \"overload_5xx\": 0, \"forbidden_403_406\": 0, \"advice\": []}]}"
+ },
+ {
+  "tool": "list_sitemap",
+  "arguments": {},
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": true, \"entries\": [{\"id\": \"1\", \"kind\": \"DOMAIN\", \"label\": \"shop.test\", \"has_descendants\": true, \"metadata\": {\"is_tls\": true, \"port\": 443}, \"request\": {\"method\": \"GET\", \"path\": \"/api\", \"status_code\": 200}}], \"page\": 1, \"page_size\": 30, \"total_pages\": 1, \"total_count\": 1, \"has_more\": false}"
+ },
+ {
+  "tool": "list_sitemap",
+  "arguments": {
+   "parent_id": "1",
+   "depth": "ALL",
+   "page": 2
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": true, \"entries\": [{\"id\": \"32\", \"kind\": \"DOMAIN\", \"label\": \"shop.test\", \"has_descendants\": true, \"metadata\": {\"is_tls\": true, \"port\": 443}, \"request\": {\"method\": \"GET\", \"path\": \"/api\", \"status_code\": 200}}, {\"id\": \"33\", \"kind\": \"DOMAIN\", \"label\": \"shop.test\", \"has_descendants\": true, \"metadata\": {\"is_tls\": true, \"port\": 443}, \"request\": {\"method\": \"GET\", \"path\": \"/api\", \"status_code\": 200}}, {\"id\": \"34\", \"kind\": \"DOMAIN\", \"label\": \"shop.test\", \"has_descendants\": true, \"metadata\": {\"is_tls\": true, \"port\": 443}, \"request\": {\"method\": \"GET\", \"path\": \"/api\", \"status_code\": 200}}, {\"id\": \"35\", \"kind\": \"DOMAIN\", \"label\": \"shop.test\", \"has_descendants\": true, \"metadata\": {\"is_tls\": true, \"port\": 443}, \"request\": {\"method\": \"GET\", \"path\": \"/api\", \"status_code\": 200}}, {\"id\": \"36\", \"kind\": \"DOMAIN\", \"label\": \"shop.test\", \"has_descendants\": true, \"metadata\": {\"is_tls\": true, \"port\": 443}, \"request\": {\"method\": \"GET\", \"path\": \"/api\", \"status_code\": 200}}, {\"id\": \"37\", \"kind\": \"DOMAIN\", \"label\": \"shop.test\", \"has_descendants\": true, \"metadata\": {\"is_tls\": true, \"port\": 443}, \"request\": {\"method\": \"GET\", \"path\": \"/api\", \"status_code\": 200}}, {\"id\": \"38\", \"kind\": \"DOMAIN\", \"label\": \"shop.test\", \"has_descendants\": true, \"metadata\": {\"is_tls\": true, \"port\": 443}, \"request\": {\"method\": \"GET\", \"path\": \"/api\", \"status_code\": 200}}, {\"id\": \"39\", \"kind\": \"DOMAIN\", \"label\": \"shop.test\", \"has_descendants\": true, \"metadata\": {\"is_tls\": true, \"port\": 443}, \"request\": {\"method\": \"GET\", \"path\": \"/api\", \"status_code\": 200}}], \"page\": 2, \"page_size\": 30, \"total_pages\": 2, \"total_count\": 38, \"has_more\": false}"
+ },
+ {
+  "tool": "view_sitemap_entry",
+  "arguments": {
+   "entry_id": "1"
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": true, \"entry\": {\"id\": \"1\", \"kind\": \"DOMAIN\", \"label\": \"shop.test\", \"has_descendants\": true, \"metadata\": {\"is_tls\": true, \"port\": 443}, \"request\": {\"method\": \"GET\", \"path\": \"/api\", \"response\": {\"status_code\": 200, \"length\": 5, \"roundtrip_ms\": 3}}, \"related_requests\": {\"requests\": [{\"method\": \"GET\", \"path\": \"/api\", \"status_code\": 200}], \"total_count\": 1}}}"
+ },
+ {
+  "tool": "view_sitemap_entry",
+  "arguments": {
+   "entry_id": "404"
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": false, \"error\": \"Sitemap entry 404 not found\"}"
+ },
+ {
+  "tool": "scope_rules",
+  "arguments": {
+   "action": "list"
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": true, \"scopes\": [{\"id\": \"5\", \"name\": \"shop\", \"allowlist\": [\"*.shop.test\"], \"denylist\": [\"*.gif\"], \"indexed\": true}]}"
+ },
+ {
+  "tool": "scope_rules",
+  "arguments": {
+   "action": "get",
+   "scope_id": "5"
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": true, \"scope\": {\"id\": \"5\", \"name\": \"shop\", \"allowlist\": [\"*.shop.test\"], \"denylist\": [\"*.gif\"], \"indexed\": true}}"
+ },
+ {
+  "tool": "scope_rules",
+  "arguments": {
+   "action": "get",
+   "scope_id": "404"
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": true, \"scope\": null}"
+ },
+ {
+  "tool": "scope_rules",
+  "arguments": {
+   "action": "create",
+   "scope_name": "new",
+   "allowlist": [
+    "a.test"
+   ]
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": true, \"scope\": {\"id\": \"6\", \"name\": \"new\", \"allowlist\": [\"a.test\"], \"denylist\": [], \"indexed\": true}}"
+ },
+ {
+  "tool": "scope_rules",
+  "arguments": {
+   "action": "update",
+   "scope_id": "5",
+   "scope_name": "other"
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": true, \"scope\": {\"id\": \"5\", \"name\": \"other\", \"allowlist\": [], \"denylist\": [], \"indexed\": true}}"
+ },
+ {
+  "tool": "scope_rules",
+  "arguments": {
+   "action": "delete",
+   "scope_id": "5"
+  },
+  "listed": [],
+  "sent": [],
+  "output": "{\"success\": true, \"deleted\": \"5\", \"message\": \"Scope 5 deleted\"}"
+ }
+]

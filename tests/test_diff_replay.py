@@ -33,6 +33,7 @@ from strix.tools.diff_replay.engine import (
     swap_identity,
 )
 from strix.tools.proxy import caido_api
+from strix.tools.proxy.caido_backend import CaidoBackend
 from strix.tools.proxy.replay_transport import parse_response
 
 
@@ -380,14 +381,20 @@ async def test_caido_transport(monkeypatch: pytest.MonkeyPatch) -> None:
     captured = SimpleNamespace(
         request=SimpleNamespace(
             raw=b"GET /api/orders/12 HTTP/1.1\r\nHost: shop.test\r\nCookie: s=1\r\n\r\n",
+            id="12",
             host="shop.test",
+            port=443,
+            method="GET",
+            path="/api/orders/12",
+            query="",
             is_tls=True,
-        )
+            created_at=None,
+        ),
+        response=None,
     )
     sent: list[bytes] = []
 
-    async def get_request(_client: Any, request_id: str, *, part: str) -> Any:
-        del part
+    async def get_request(_client: Any, request_id: str) -> Any:
         return captured if request_id == "12" else None
 
     async def replay(_client: Any, *, raw: bytes, connection: Any) -> dict[str, Any]:
@@ -395,13 +402,16 @@ async def test_caido_transport(monkeypatch: pytest.MonkeyPatch) -> None:
         sent.append(raw)
         return {
             "status": "DONE",
+            "session_id": "s",
+            "elapsed_ms": 1,
+            "error": None,
             "request_id": "77",
             "response_raw": b'HTTP/1.1 200 OK\r\n\r\n{"id": 12}',
         }
 
     monkeypatch.setattr(caido_api, "get_request_with_client", get_request)
     monkeypatch.setattr(caido_api, "replay_send_raw", replay)
-    transport = dr_tools.CaidoTransport(cast("Any", object()))
+    transport = dr_tools.CaidoTransport(CaidoBackend(cast("Any", object())))
 
     request = await transport.fetch("12")
     assert request is not None

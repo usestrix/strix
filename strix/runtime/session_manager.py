@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Per-scan sandbox session lifecycle."""
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from strix.runtime.backends import backend_supports_bind_mounts, get_backend
 from strix.runtime.caido_bootstrap import bootstrap_caido, start_proxy_fallback
 from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.runtime.deferred_session import DeferredSandboxClient, DeferredSandboxSession
+from strix.tools.proxy.caido_backend import CaidoBackend
 
 
 if TYPE_CHECKING:
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
     from agents.sandbox.session import BaseSandboxSession
 
     from strix.runtime.status import StatusSink
+    from strix.tools.proxy.backend import ProxyBackend
 
 
 logger = logging.getLogger(__name__)
@@ -282,12 +285,13 @@ async def _resolve_extra_file_archive(
 
 async def _bootstrap_or_fall_back(
     session: Any, *, host_url: str, container_url: str, upstream: str | None
-) -> Any:
+) -> ProxyBackend:
     try:
-        return await bootstrap_caido(session, host_url=host_url, container_url=container_url)
+        client = await bootstrap_caido(session, host_url=host_url, container_url=container_url)
     except Exception:
         await _start_pass_through(session, upstream)
         raise
+    return CaidoBackend(client)
 
 
 async def _start_pass_through(session: Any, upstream: str | None) -> None:

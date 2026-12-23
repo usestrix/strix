@@ -1,11 +1,10 @@
 # Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
-"""Caido proxy host-side @function_tool wrappers around caido_api.py."""
+"""The agents' proxy tools: @function_tool wrappers around the scan's ``ProxyBackend``."""
 
 from __future__ import annotations
 
 import asyncio
 import dataclasses
-import functools
 import json
 import logging
 import re
@@ -15,7 +14,6 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from agents import RunContextWrapper, function_tool
 from agents.tool import default_tool_timeout_error_message
-from caido_sdk_client import BaseError
 
 from strix.core.action_approvals import check_action
 from strix.core.scope_policy import connection_refusal
@@ -24,17 +22,21 @@ from strix.core.traffic import block_codes, detect_waf, is_block_page, retry_aft
 from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.tools.nullish import clean_optional
 from strix.tools.proxy import caido_api
+from strix.tools.proxy.backend import ProxyError
+from strix.tools.proxy.caido_backend import raw_request
 
 
 logger = logging.getLogger(__name__)
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
-    from caido_sdk_client import Client
-    from caido_sdk_client.types import ConnectionInfoInput
-
+    from strix.tools.proxy.backend import (
+        Exchange,
+        HistoryRow,
+        ProxyBackend,
+        ReplayOutcome,
+        Target,
+    )
     from strix.tools.proxy.caido_api import (
         RequestPart,
         SitemapDepth,
@@ -52,11 +54,6 @@ else:
 
 ScopeAction = Literal["get", "list", "create", "update", "delete"]
 
-# All agents in a scan share one host-side Caido client whose GraphQL transport
-# is not concurrency-safe (parallel calls raise "Transport is already
-# connected"). Serialize every host-side proxy call through this lock.
-_CAIDO_CALL_LOCK = asyncio.Lock()
-
 
 def _secrets(value: str) -> set[str]:
     """The secrets in a credential header: each cookie value, the token after a scheme."""
@@ -70,9 +67,9 @@ _CHECKED_BODY_CHARS = 64 * 1024
 _CREDENTIAL_HEADER_RE = re.compile(r"authorization|cookie|token|api[-_]?key|secret|session", re.I)
 
 
-async def _ctx_client(ctx: RunContextWrapper) -> Client | None:
+async def _ctx_client(ctx: RunContextWrapper) -> ProxyBackend | None:
     inner: dict[str, Any] = ctx.context if isinstance(ctx.context, dict) else {}
-    client: Client | CaidoBootstrapHandle | None = inner.get("caido_client")
+    client: ProxyBackend | CaidoBootstrapHandle | None = inner.get("caido_client")
     if isinstance(client, CaidoBootstrapHandle):
         try:
             return await client.get()
@@ -80,21 +77,6 @@ async def _ctx_client(ctx: RunContextWrapper) -> Client | None:
             logger.warning("Caido bootstrap failed; proxy tools unavailable", exc_info=True)
             return None
     return client
-
-
-async def _call[T](client: Client, fn: Callable[[Client], Awaitable[T]]) -> T:
-    """Run ``fn`` against the shared client, serialized under ``_CAIDO_CALL_LOCK``."""
-    async with _CAIDO_CALL_LOCK:
-        return await fn(client)
-
-
-_REQUEST_EXISTS_QUERY = "query RequestExists($id: ID!) { request(id: $id) { id } }"
-_REQUEST_EXISTS_ATTEMPTS = 2
-
-
-async def _request_exists(client: Client, request_id: str) -> bool:
-    data = await client.graphql.query(_REQUEST_EXISTS_QUERY, {"id": request_id})
-    return bool(data) and data.get("request") is not None
 
 
 async def existing_request_ids(
@@ -109,25 +91,7 @@ async def existing_request_ids(
     if client is None:
         raise RuntimeError("Caido client is not available")
 
-    # Request IDs are not an HTTPQL field, so each one is resolved by id. Only
-    # the id is selected: pulling the raw request and response bodies just to
-    # learn whether a row exists is what made this time out on busy projects.
-    existing: set[str] = set()
-    for request_id in request_ids:
-        for attempt in range(1, _REQUEST_EXISTS_ATTEMPTS + 1):
-            try:
-                exists = await _call(
-                    client,
-                    functools.partial(_request_exists, request_id=request_id),
-                )
-            except Exception:
-                if attempt == _REQUEST_EXISTS_ATTEMPTS:
-                    raise
-                continue
-            if exists:
-                existing.add(request_id)
-            break
-    return existing
+    return await client.existing_ids(request_ids)
 
 
 def _to_tool_json(value: Any) -> Any:
@@ -162,7 +126,7 @@ def _no_client() -> str:
 
 def _err(name: str, exc: Exception) -> str:
     # Caido-side failures (timeouts, bad filters, ...) are returned to the model, not our bugs.
-    if isinstance(exc, BaseError):
+    if isinstance(exc, ProxyError):
         logger.warning("%s failed", name, exc_info=True)
     else:
         logger.exception("%s failed", name)
@@ -175,9 +139,38 @@ def _err(name: str, exc: Exception) -> str:
 
 # Public names for other tool packages that drive Caido (e.g. ``diff_replay``).
 ctx_client = _ctx_client
-call_caido = _call
 no_client_error = _no_client
 tool_error = _err
+
+
+def _history_entry(row: HistoryRow) -> dict[str, Any]:
+    response = row.response
+    shown: dict[str, Any] | None = None
+    if response is not None:
+        shown = {
+            "id": response.id,
+            "status_code": response.status_code,
+            "length": response.length,
+            "created_at": response.created_at.isoformat(),
+        }
+        # Only when measured, so the model does not read an empty field on every entry.
+        if response.roundtrip_ms is not None:
+            shown["roundtrip_ms"] = response.roundtrip_ms
+    request = row.request
+    return {
+        "cursor": row.cursor,
+        "request": {
+            "id": request.id,
+            "host": request.host,
+            "port": request.port,
+            "method": request.method,
+            "path": request.path,
+            "query": request.query,
+            "is_tls": request.is_tls,
+            "created_at": request.created_at.isoformat(),
+        },
+        "response": shown,
+    }
 
 
 @function_tool(timeout=120)
@@ -268,64 +261,23 @@ async def list_requests(
     scope_id = clean_optional(scope_id)
 
     try:
-        connection = await _call(
-            client,
-            lambda client: caido_api.list_requests_with_client(
-                client,
-                httpql_filter=httpql_filter,
-                first=first,
-                after=after,
-                sort_by=sort_by,
-                sort_order=sort_order,
-                scope_id=scope_id,
-            ),
+        page = await client.list_requests(
+            filter_=httpql_filter,
+            first=first,
+            after=after,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            scope_id=scope_id,
         )
-
-        entries = []
-        for edge in connection.edges:
-            req = edge.node.request
-            resp = edge.node.response
-            response_payload: dict[str, Any] | None = None
-            if resp is not None:
-                response_payload = {
-                    "id": resp.id,
-                    "status_code": resp.status_code,
-                    "length": resp.length,
-                    "created_at": resp.created_at.isoformat(),
-                }
-                # Caido populates ``roundtripTime`` for some traffic sources
-                # and leaves it as ``0`` for others (notably proxy captures
-                # of upstream env-routed traffic). Surface the value only
-                # when it's actually measured so the model doesn't waste
-                # tokens reading a zero field on every entry.
-                if resp.roundtrip_time:
-                    response_payload["roundtrip_ms"] = resp.roundtrip_time
-            entries.append(
-                {
-                    "cursor": edge.cursor,
-                    "request": {
-                        "id": req.id,
-                        "host": req.host,
-                        "port": req.port,
-                        "method": req.method,
-                        "path": req.path,
-                        "query": req.query,
-                        "is_tls": req.is_tls,
-                        "created_at": req.created_at.isoformat(),
-                    },
-                    "response": response_payload,
-                },
-            )
-
         return json.dumps(
             {
                 "success": True,
-                "entries": entries,
+                "entries": [_history_entry(row) for row in page.rows],
                 "page_info": {
-                    "has_next_page": connection.page_info.has_next_page,
-                    "has_previous_page": connection.page_info.has_previous_page,
-                    "start_cursor": connection.page_info.start_cursor,
-                    "end_cursor": connection.page_info.end_cursor,
+                    "has_next_page": page.has_next,
+                    "has_previous_page": page.has_previous,
+                    "start_cursor": page.start_cursor,
+                    "end_cursor": page.end_cursor,
                 },
             },
             ensure_ascii=False,
@@ -374,10 +326,7 @@ async def view_request(
         return _no_client()
 
     try:
-        result = await _call(
-            client,
-            lambda client: caido_api.get_request_with_client(client, request_id, part=part),
-        )
+        result = await client.get_exchange(request_id)
         if result is None:
             return json.dumps(
                 {"success": False, "error": f"Request {request_id} not found"},
@@ -385,11 +334,7 @@ async def view_request(
                 default=str,
             )
 
-        raw_bytes = (
-            result.request.raw
-            if part == "request"
-            else (result.response.raw if result.response is not None else None)
-        )
+        raw_bytes = result.request_raw if part == "request" else result.response_raw
         if raw_bytes is None:
             return json.dumps(
                 {
@@ -493,16 +438,16 @@ async def repeat_request(
     """
     mods = modifications or {}
 
-    async def _prepare(client: Client) -> tuple[ConnectionInfoInput, bytes, dict[str, Any]] | None:
-        result = await caido_api.get_request_with_client(client, request_id, part="request")
-        if result is None or result.request.raw is None:
+    def _prepare(result: Exchange | None) -> tuple[Target, bytes, dict[str, Any]] | None:
+        if result is None or result.request_raw is None:
             return None
+
         original = result.request
-        raw_str = result.request.raw.decode("utf-8", errors="replace")
+        raw_str = result.request_raw.decode("utf-8", errors="replace")
         components = caido_api.parse_raw_request(raw_str)
         full_url = caido_api.full_url_from_components(original, components, mods)
         modified = caido_api.apply_modifications(components, mods, full_url)
-        connection, raw = caido_api.build_raw_request(
+        target, raw = raw_request(
             method=modified["method"],
             url=modified["url"],
             headers=modified["headers"],
@@ -513,9 +458,7 @@ async def repeat_request(
         url, headers, body = get_vault().substitute_request(
             modified["url"], modified["headers"], modified["body"]
         )
-        _, real_raw = caido_api.build_raw_request(
-            method=modified["method"], url=url, headers=headers, body=body
-        )
+        _, real_raw = raw_request(method=modified["method"], url=url, headers=headers, body=body)
         sent_headers = caido_api.parse_raw_request(raw.decode("utf-8"))["headers"]
         body = modified["body"]
         arguments: dict[str, Any] = {
@@ -527,7 +470,7 @@ async def repeat_request(
         }
         # Header values stay out of the check, so it is told when the captured
         # request's own credentials would go to a host they were not captured from.
-        captured_host = str(original.host or "").lower()
+        captured_host = original.host.lower()
         # A captured secret counts wherever it reappears: another header, the URL or the body.
         sent = raw.decode("utf-8", errors="replace")
         carried = [
@@ -536,13 +479,13 @@ async def repeat_request(
             if _CREDENTIAL_HEADER_RE.search(name)
             and any(secret in sent for secret in _secrets(value))
         ]
-        if carried and captured_host and str(connection.host or "").lower() != captured_host:
+        if carried and captured_host and target.host.lower() != captured_host:
             arguments["captured_credentials_sent_to_another_host"] = {
                 "headers": carried,
                 "captured_from": captured_host,
-                "sent_to": str(connection.host or "").lower(),
+                "sent_to": target.host.lower(),
             }
-        return connection, real_raw, arguments
+        return target, real_raw, arguments
 
     try:
         started = asyncio.get_running_loop().time()
@@ -550,7 +493,7 @@ async def repeat_request(
             client = await _ctx_client(ctx)
             if client is None:
                 return _no_client()
-            prepared = await _call(client, _prepare)
+            prepared = _prepare(await client.get_exchange(request_id))
         remaining = max(0, 120 - (asyncio.get_running_loop().time() - started))
         if prepared is None:
             return json.dumps(
@@ -558,18 +501,15 @@ async def repeat_request(
                 ensure_ascii=False,
                 default=str,
             )
-        connection, raw, arguments = prepared
-        refused = connection_refusal(str(connection.host or ""), connection.port)
+        target, raw, arguments = prepared
+        refused = connection_refusal(target.host, target.port)
         if refused:
             return json.dumps({"success": False, "error": f"Not sent: {refused}"})
         blocked = await check_action(ctx, "repeat_request", arguments)
         if blocked is not None:
             return blocked
         async with asyncio.timeout(remaining):
-            replay = await _call(
-                client,
-                lambda client: caido_api.replay_send_raw(client, raw=raw, connection=connection),
-            )
+            replay = await client.replay(raw, target)
         return _format_replay_tool_result(replay)
     except TimeoutError:
         return default_tool_timeout_error_message(tool_name="repeat_request", timeout_seconds=120)
@@ -577,29 +517,24 @@ async def repeat_request(
         return _err("repeat_request", exc)
 
 
-def _format_replay_tool_result(replay: dict[str, Any]) -> str:
-    response = caido_api.parse_raw_response(replay.get("response_raw"))
+def _format_replay_tool_result(replay: ReplayOutcome) -> str:
     payload: dict[str, Any] = {
-        "success": replay["status"] == "DONE",
-        "status": replay["status"],
-        "session_id": replay["session_id"],
-        "elapsed_ms": replay["elapsed_ms"],
-        "response": response,
+        "success": replay.ok,
+        "status": "DONE" if replay.ok else "ERROR",
+        "session_id": replay.session_id,
+        "elapsed_ms": replay.elapsed_ms,
+        "response": caido_api.parse_raw_response(replay.response_raw),
     }
-    if replay.get("request_id"):
-        payload["request_id"] = replay["request_id"]
-    if replay.get("error"):
-        payload["error"] = replay["error"]
+    if replay.request_id:
+        payload["request_id"] = replay.request_id
+    if replay.error:
+        payload["error"] = replay.error
     return json.dumps(payload, ensure_ascii=False, default=str)
 
 
 _HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
 _STATE_ORDER = {"waf_blocking": 0, "rate_limited": 1, "degraded": 2, "blocking": 3}
 _WAF_SAMPLES_PER_HOST = 3
-
-
-async def _get_response(client: Client, *, request_id: str) -> Any:
-    return await caido_api.get_request_with_client(client, request_id, part="response")
 
 
 @function_tool(timeout=120)
@@ -639,26 +574,17 @@ async def target_health(
         )
     size = max(20, min(int(window), 1000))
     try:
-        connection = await _call(
-            client,
-            lambda client: caido_api.list_requests_with_client(
-                client,
-                httpql_filter=f'req.host.eq:"{host}"' if host else None,
-                first=size,
-                sort_by="timestamp",
-                sort_order="desc",
-            ),
+        page = await client.list_requests(
+            filter_=f'req.host.eq:"{host}"' if host else None, first=size
         )
-        entries: list[dict[str, Any]] = []
-        for edge in connection.edges:
-            response = edge.node.response
-            entries.append(
-                {
-                    "id": edge.node.request.id,
-                    "host": edge.node.request.host,
-                    "status_code": response.status_code if response is not None else None,
-                }
-            )
+        entries: list[dict[str, Any]] = [
+            {
+                "id": row.request.id,
+                "host": row.request.host,
+                "status_code": row.response.status_code if row.response is not None else None,
+            }
+            for row in page.rows
+        ]
         hosts = tally(entries)
         blocked = block_codes()
         for health in hosts.values():
@@ -668,11 +594,8 @@ async def target_health(
                 if entry["host"] == health.host and entry["status_code"] in blocked
             ][:_WAF_SAMPLES_PER_HOST]
             for request_id in samples:
-                result = await _call(
-                    client,
-                    functools.partial(_get_response, request_id=request_id),
-                )
-                raw_bytes = result.response.raw if result is not None and result.response else None
+                result = await client.get_exchange(request_id)
+                raw_bytes = result.response_raw if result is not None else None
                 if not raw_bytes:
                     continue
                 raw = raw_bytes.decode("utf-8", errors="replace")
@@ -734,15 +657,8 @@ async def list_sitemap(
     scope_id = clean_optional(scope_id)
     parent_id = clean_optional(parent_id)
     try:
-        payload = await _call(
-            client,
-            lambda client: caido_api.list_sitemap_with_client(
-                client,
-                scope_id=scope_id,
-                parent_id=parent_id,
-                depth=depth,
-                page=page,
-            ),
+        payload = await client.sitemap(
+            scope_id=scope_id, parent_id=parent_id, depth=depth, page=page
         )
         return json.dumps(payload, ensure_ascii=False, default=str)
     except Exception as exc:  # noqa: BLE001
@@ -768,10 +684,7 @@ async def view_sitemap_entry(
     if client is None:
         return _no_client()
     try:
-        payload = await _call(
-            client,
-            lambda client: caido_api.view_sitemap_entry_with_client(client, entry_id),
-        )
+        payload = await client.sitemap_entry(entry_id)
         return json.dumps(payload, ensure_ascii=False, default=str)
     except Exception as exc:  # noqa: BLE001
         return _err("view_sitemap_entry", exc)
@@ -829,7 +742,7 @@ async def scope_rules(
 
     try:
         if action == "list":
-            scopes = await _call(client, caido_api.scope_list)
+            scopes = await client.list_scopes()
             return json.dumps(
                 {"success": True, "scopes": [_to_tool_json(s) for s in scopes]},
                 ensure_ascii=False,
@@ -842,7 +755,7 @@ async def scope_rules(
                     ensure_ascii=False,
                     default=str,
                 )
-            scope = await _call(client, lambda client: caido_api.scope_get(client, scope_id))
+            scope = await client.get_scope(scope_id)
             return json.dumps(
                 {"success": True, "scope": _to_tool_json(scope)},
                 ensure_ascii=False,
@@ -855,12 +768,7 @@ async def scope_rules(
                     ensure_ascii=False,
                     default=str,
                 )
-            scope = await _call(
-                client,
-                lambda client: caido_api.scope_create(
-                    client, name=scope_name, allowlist=allowlist, denylist=denylist
-                ),
-            )
+            scope = await client.create_scope(scope_name, allowlist=allowlist, denylist=denylist)
             return json.dumps(
                 {"success": True, "scope": _to_tool_json(scope)},
                 ensure_ascii=False,
@@ -876,11 +784,8 @@ async def scope_rules(
                     ensure_ascii=False,
                     default=str,
                 )
-            scope = await _call(
-                client,
-                lambda client: caido_api.scope_update(
-                    client, scope_id, name=scope_name, allowlist=allowlist, denylist=denylist
-                ),
+            scope = await client.update_scope(
+                scope_id, scope_name, allowlist=allowlist, denylist=denylist
             )
             return json.dumps(
                 {"success": True, "scope": _to_tool_json(scope)},
@@ -893,7 +798,7 @@ async def scope_rules(
                 ensure_ascii=False,
                 default=str,
             )
-        await _call(client, lambda client: caido_api.scope_delete(client, scope_id))
+        await client.delete_scope(scope_id)
         return json.dumps(
             {
                 "success": True,

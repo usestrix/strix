@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Handle for a Caido bootstrap running concurrently with the scan start.
 
 The Caido sidecar login + project setup costs a couple of seconds of
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING
 
 
 if TYPE_CHECKING:
-    from caido_sdk_client import Client
+    from strix.tools.proxy.backend import ProxyBackend
 
 
 logger = logging.getLogger(__name__)
@@ -30,11 +31,11 @@ class CaidoBootstrapHandle:
     result instead of the failure killing the scan at bring-up.
     """
 
-    def __init__(self, task: asyncio.Task[Client]) -> None:
+    def __init__(self, task: asyncio.Task[ProxyBackend]) -> None:
         self._task = task
         task.add_done_callback(_log_failure)
 
-    async def get(self) -> Client:
+    async def get(self) -> ProxyBackend:
         """Wait for the bootstrap and return the client.
 
         Shielded so one caller's cancellation (e.g. a tool timeout) does not
@@ -42,7 +43,7 @@ class CaidoBootstrapHandle:
         """
         return await asyncio.shield(self._task)
 
-    def peek(self) -> Client | None:
+    def peek(self) -> ProxyBackend | None:
         """Return the client if the bootstrap already finished cleanly."""
         if self._task.done() and not self._task.cancelled() and self._task.exception() is None:
             return self._task.result()
@@ -61,7 +62,7 @@ class CaidoBootstrapHandle:
                 await client.aclose()
 
 
-def _log_failure(task: asyncio.Task[Client]) -> None:
+def _log_failure(task: asyncio.Task[ProxyBackend]) -> None:
     # Nothing else reports a failure when no proxy tool ever calls get(), and
     # Caido rejects all proxied sandbox traffic until the bootstrap succeeds.
     if not task.cancelled() and (exc := task.exception()) is not None:

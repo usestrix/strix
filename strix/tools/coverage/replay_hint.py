@@ -31,7 +31,8 @@ from strix.tools.proxy import tools as proxy_tools
 
 if TYPE_CHECKING:
     from agents import RunContextWrapper
-    from caido_sdk_client import Client
+
+    from strix.tools.proxy.backend import ProxyBackend
 
 
 logger = logging.getLogger(__name__)
@@ -59,14 +60,6 @@ _SESSION_COOKIE = re.compile(r"sess|sid\b|auth|token|jwt|login|user", re.I)
 _CSRF = re.compile(r"csrf|xsrf", re.I)
 _PER_LOGIN_CLAIMS = frozenset({"iat", "exp", "nbf", "jti", "auth_time", "sid", "nonce"})
 _ROWS = 50
-# Not the SDK's listing: that one only works with every response body included.
-_REQUESTS_QUERY = """
-query ReplayHintRequests($first: Int, $filter: HTTPQLInput) {
-  requests(first: $first, filter: $filter, order: {by: CREATED_AT, ordering: DESC}) {
-    edges { node { id host port isTls raw } }
-  }
-}
-"""
 _WAIT_SECONDS = 8.0
 
 _hinted: set[tuple[str, str]] = set()
@@ -237,25 +230,15 @@ async def _find(ctx: RunContextWrapper[Any], tool: str, target: _Surface) -> str
         return None
 
 
-async def _successful_gets(client: Client, condition: str) -> list[_Row]:
+async def _successful_gets(client: ProxyBackend, condition: str) -> list[_Row]:
     code = f'req.method.eq:"GET" AND resp.code.gte:200 AND resp.code.lt:300 AND {condition}'
-    data = await proxy_tools.call_caido(
-        client,
-        lambda connected: connected.graphql.query(
-            _REQUESTS_QUERY, variables={"first": _ROWS, "filter": {"code": code}}
-        ),
-    )
     rows: list[_Row] = []
-    for edge in data["requests"]["edges"]:
-        node: dict[str, Any] = edge["node"]
-        raw = base64.b64decode(node["raw"]).decode("utf-8", errors="replace")
-        parts = caido_api.parse_raw_request(raw)
-        host, port = str(node["host"]), int(node["port"])
-        url = f"{'https' if node['isTls'] else 'http'}://{host}:{port}{parts['url_path']}"
-        captured = CapturedRequest(
-            str(node["id"]), parts["method"], url, parts["headers"], parts["body"]
-        )
-        rows.append(_Row(host, port, captured))
+    for found in await client.list_raw_requests(code, first=_ROWS):
+        parts = caido_api.parse_raw_request(found.raw.decode("utf-8", errors="replace"))
+        scheme = "https" if found.is_tls else "http"
+        url = f"{scheme}://{found.host}:{found.port}{parts['url_path']}"
+        captured = CapturedRequest(found.id, parts["method"], url, parts["headers"], parts["body"])
+        rows.append(_Row(found.host, found.port, captured))
     return rows
 
 
@@ -263,7 +246,7 @@ def _tested_paths(results: list[dict[str, Any]]) -> set[str]:
     return {urlsplit(str(entry.get("url") or "")).path for entry in results}
 
 
-async def _authorization_hint(client: Client, rows: list[_Row]) -> str | None:
+async def _authorization_hint(client: ProxyBackend, rows: list[_Row]) -> str | None:
     # Refusing a visitor without a login says nothing about the next user.
     tested = _tested_paths(
         [

@@ -303,6 +303,7 @@ ignore = [
 # The generated Caido GraphQL schema is slow to import, so the SDK is imported
 # on first proxy call instead of at module scope (keeps it off the launch path).
 "strix/tools/proxy/caido_api.py" = ["PLC0415"]
+"strix/tools/proxy/caido_backend.py" = ["PLC0415"]
 "strix/runtime/caido_bootstrap.py" = ["PLC0415"]
 "strix/tools/agents_graph/tools.py" = ["TC002"]
 "strix/agents/factory.py" = ["TC002"]

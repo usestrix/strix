@@ -2,7 +2,7 @@
 """Tests for the shared Caido client lifecycle and proxy call serialization.
 
 Covers the caching + serialization guarantees of ``caido_api.call_with_client``
-(the sandbox-imported path) and ``proxy.tools._call`` (the host-side path). The
+(the sandbox-imported path) and ``CaidoBackend`` (the host-side path). The
 Caido GraphQL transport is not concurrency-safe, so both paths must run one
 call at a time against the shared client.
 """
@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -21,6 +22,9 @@ from caido_sdk_client.types import ConnectionInfoInput
 
 from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.tools.proxy import caido_api, tools
+from strix.tools.proxy.backend import ProxyError, ReplayOutcome
+from strix.tools.proxy.caido_backend import CaidoBackend
+from tests.proxy_fakes import FakeSdkClient
 
 
 if TYPE_CHECKING:
@@ -134,17 +138,29 @@ async def test_call_with_client_serializes_concurrent_calls(
 
 
 async def test_host_call_serializes_concurrent_calls() -> None:
-    client = _FakeClient("host")
+    client = FakeSdkClient()
     state = {"active": 0, "max": 0}
 
-    async def fn(_client: Any) -> str:
-        state["active"] += 1
-        state["max"] = max(state["max"], state["active"])
-        await asyncio.sleep(0.01)
-        state["active"] -= 1
-        return "ok"
+    def slow(call: Any) -> Any:
+        async def run(*args: Any, **kwargs: Any) -> Any:
+            state["active"] += 1
+            state["max"] = max(state["max"], state["active"])
+            await asyncio.sleep(0.01)
+            state["active"] -= 1
+            return await call(*args, **kwargs)
 
-    await asyncio.gather(*(tools._call(cast("Any", client), fn) for _ in range(6)))
+        return run
+
+    client.request.get = slow(client.request.get)
+    client.graphql.query = slow(client.graphql.query)
+    client.scope.list = slow(client.scope.list)
+    backend = CaidoBackend(cast("Any", client))
+    await asyncio.gather(
+        *(backend.get_exchange("1") for _ in range(3)),
+        backend.existing_ids(["1", "2"]),
+        backend.sitemap(),
+        backend.list_scopes(),
+    )
     assert state["max"] == 1
 
 
@@ -255,7 +271,7 @@ async def test_existing_request_ids_select_only_the_id() -> None:
     client.graphql = graphql
 
     existing = await tools.existing_request_ids(
-        cast("Any", _Ctx({"caido_client": client})),
+        cast("Any", _Ctx({"caido_client": CaidoBackend(cast("Any", client))})),
         ["1042", "1088"],
     )
 
@@ -278,7 +294,7 @@ async def test_existing_request_ids_retry_once_before_giving_up() -> None:
 
     with pytest.raises(TimeoutError):
         await tools.existing_request_ids(
-            cast("Any", _Ctx({"caido_client": client})),
+            cast("Any", _Ctx({"caido_client": CaidoBackend(cast("Any", client))})),
             ["1042", "1088"],
         )
 
@@ -290,9 +306,38 @@ async def test_existing_request_ids_retry_once_before_giving_up() -> None:
     ]
 
 
-def test_err_logs_caido_errors_as_warnings(caplog: pytest.LogCaptureFixture) -> None:
+async def test_a_caido_error_becomes_a_proxy_error_with_the_same_text() -> None:
+    client = FakeSdkClient()
+    client.error = OperationUserError("bad filter")
+
+    with pytest.raises(ProxyError) as caught:
+        await CaidoBackend(cast("Any", client)).list_requests(filter_="nonsense")
+
+    assert str(caught.value) == str(client.error)
+
+
+async def test_a_caido_error_without_text_still_names_itself() -> None:
+    client = FakeSdkClient()
+    client.error = OperationUserError("")
+
+    with pytest.raises(ProxyError, match="OperationUserError"):
+        await CaidoBackend(cast("Any", client)).list_requests()
+
+
+@pytest.mark.parametrize("error", [TimeoutError("slow"), RuntimeError("closed")])
+async def test_other_errors_come_through_as_they_are(error: Exception) -> None:
+    client = FakeSdkClient()
+    client.error = error
+
+    with pytest.raises(type(error)) as caught:
+        await CaidoBackend(cast("Any", client)).list_requests()
+
+    assert caught.value is error
+
+
+def test_err_logs_proxy_errors_as_warnings(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level("WARNING", logger="strix.tools.proxy.tools"):
-        tools._err("list_requests", OperationUserError(""))
+        tools._err("list_requests", ProxyError(""))
 
     [record] = caplog.records
     assert record.levelname == "WARNING"
@@ -440,7 +485,24 @@ async def test_a_replay_caido_refuses_to_start_is_an_error() -> None:
 
 
 def test_replay_tool_result_carries_the_request_id() -> None:
-    replay = {"status": "DONE", "session_id": "s", "elapsed_ms": 1, "response_raw": None}
+    replay = ReplayOutcome(
+        ok=True, request_id=None, error=None, elapsed_ms=1, response_raw=None, session_id="s"
+    )
     assert "request_id" not in json.loads(tools._format_replay_tool_result(replay))
-    with_id = json.loads(tools._format_replay_tool_result({**replay, "request_id": "42"}))
+    with_id = json.loads(tools._format_replay_tool_result(replace(replay, request_id="42")))
     assert with_id["request_id"] == "42"
+
+
+def test_a_failed_replay_says_why() -> None:
+    replay = ReplayOutcome(
+        ok=False, request_id=None, error="refused", elapsed_ms=1, response_raw=None
+    )
+
+    assert json.loads(tools._format_replay_tool_result(replay)) == {
+        "success": False,
+        "status": "ERROR",
+        "session_id": None,
+        "elapsed_ms": 1,
+        "response": None,
+        "error": "refused",
+    }

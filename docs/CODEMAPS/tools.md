@@ -10,7 +10,8 @@ Generated: 2026-12-17
 
 ```
 agents/factory.py  (imports each family's tools.py / tool.py)
-  -> proxy/tools.py        list_requests, view_request, repeat_request, ...  -> proxy/caido_api.py -> Caido (sandbox)
+  -> proxy/tools.py        list_requests, view_request, repeat_request, ...  -> proxy/backend.py (ProxyBackend)
+                                                                 -> proxy/caido_backend.py -> proxy/caido_api.py -> Caido (sandbox)
   -> reporting/tool.py     create_vulnerability_report, list_reports, ...
   -> agents_graph/tools.py create_agent, wait_for_agents, send_message_to_agent, ...
   -> coverage, notes, todo, thinking, wait_for_user, finish, load_skill
@@ -24,8 +25,10 @@ output_store.bound_and_store  bounds every long result before it returns
 
 | Module | Purpose | Tools (agent-facing names) |
 |--------|---------|------------------------------|
-| `proxy/tools.py` | Caido proxy history, replay, sitemap, scope | `list_requests`, `view_request`, `repeat_request`, `target_health`, `list_sitemap`, `view_sitemap_entry`, `scope_rules` |
-| `proxy/caido_api.py` | Caido GraphQL client | `get_client`, `call_with_client`, `list_requests_with_client`, `build_raw_request` |
+| `proxy/tools.py` | Agents' proxy tools (history, replay, sitemap, scope) on top of `ProxyBackend` | `list_requests`, `view_request`, `repeat_request`, `target_health`, `list_sitemap`, `view_sitemap_entry`, `scope_rules` |
+| `proxy/backend.py` | Interface the proxy tools use: the recorded traffic and replays of one scan, with no proxy imported | `ProxyBackend`, `ProxyError`, `HistoryPage`, `Exchange`, `ReplayOutcome` |
+| `proxy/caido_backend.py` | `ProxyBackend` implementation on Caido (the only one in use) | `CaidoBackend`, `raw_request` |
+| `proxy/caido_api.py` | Caido GraphQL client, used by `caido_backend.py` | `get_client`, `call_with_client`, `list_requests_with_client`, `build_raw_request` |
 | `proxy/replay_transport.py` | Replay transport; hard-scope and vault hooks | `request_refusal` and `get_vault().substitute_request` call sites |
 | `reporting/tool.py` | Files, updates and deletes findings; CVSS and CWE checks | `create_vulnerability_report`, `update_vulnerability_report`, `delete_vulnerability_report`, `create_dependency_report`, `list_reports`, `get_report` |
 | `reporting/evidence_links.py` | Ties verified evidence to request ids and the coverage ledger | `with_replay_exchanges`, `link_coverage` |

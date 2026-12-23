@@ -15,11 +15,11 @@ from strix.core.replay import CapturedRequest, SentResponse
 from strix.core.scope_policy import request_refusal
 from strix.core.secrets_vault import UnknownPlaceholderError, get_vault
 from strix.tools.proxy import caido_api
-from strix.tools.proxy import tools as proxy_tools
+from strix.tools.proxy.caido_backend import raw_request
 
 
 if TYPE_CHECKING:
-    from caido_sdk_client import Client
+    from strix.tools.proxy.backend import ProxyBackend
 
 
 _MAX_BODY_BYTES = 512 * 1024
@@ -79,22 +79,19 @@ def parse_response(raw: bytes | None) -> HttpResponse | None:
 class CaidoTransport:
     """Fetch captured requests from and replay through the scan's Caido proxy."""
 
-    def __init__(self, client: Client) -> None:
+    def __init__(self, client: ProxyBackend) -> None:
         self._client = client
 
     async def fetch(self, request_id: str) -> CapturedRequest | None:
-        async def _fetch(client: Client) -> CapturedRequest | None:
-            result = await caido_api.get_request_with_client(client, request_id, part="request")
-            if result is None or result.request.raw is None:
-                return None
-            raw = result.request.raw.decode("utf-8", errors="replace")
-            components = caido_api.parse_raw_request(raw)
-            url = caido_api.full_url_from_components(result.request, components, {})
-            return CapturedRequest(
-                request_id, components["method"], url, components["headers"], components["body"]
-            )
-
-        return await proxy_tools.call_caido(self._client, _fetch)
+        result = await self._client.get_exchange(request_id)
+        if result is None or result.request_raw is None:
+            return None
+        raw = result.request_raw.decode("utf-8", errors="replace")
+        components = caido_api.parse_raw_request(raw)
+        url = caido_api.full_url_from_components(result.request, components, {})
+        return CapturedRequest(
+            request_id, components["method"], url, components["headers"], components["body"]
+        )
 
     async def send(self, method: str, url: str, headers: dict[str, str], body: str) -> SentResponse:
         refused = request_refusal(url)
@@ -107,14 +104,10 @@ class CaidoTransport:
         refused = request_refusal(url)  # a placeholder in the URL may hide the host or port
         if refused:
             return SentResponse(None, None, "not sent: a secret in the URL points outside scope")
-        connection, raw = caido_api.build_raw_request(
-            method=method, url=url, headers=headers, body=body
-        )
+        target, raw = raw_request(method=method, url=url, headers=headers, body=body)
         async with asyncio.timeout(_REPLAY_TIMEOUT_SECONDS):
-            replay = await proxy_tools.call_caido(
-                self._client,
-                lambda client: caido_api.replay_send_raw(client, raw=raw, connection=connection),
-            )
-        response = parse_response(replay.get("response_raw"))
-        error = replay.get("error") or (None if response else f"status {replay.get('status')}")
-        return SentResponse(response, replay.get("request_id"), error)
+            replay = await self._client.replay(raw, target)
+        response = parse_response(replay.response_raw)
+        status = "DONE" if replay.ok else "ERROR"
+        error = replay.error or (None if response else f"status {status}")
+        return SentResponse(response, replay.request_id, error)

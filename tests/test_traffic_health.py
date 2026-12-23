@@ -22,8 +22,15 @@ from strix.core.traffic import (
     verdict,
 )
 from strix.interface.cli_args import parse_arguments
-from strix.tools.proxy import caido_api
 from strix.tools.proxy import tools as proxy_tools
+from strix.tools.proxy.backend import (
+    Exchange,
+    HistoryPage,
+    HistoryRow,
+    RequestInfo,
+    ResponseInfo,
+)
+from tests.proxy_fakes import WHEN
 
 
 if TYPE_CHECKING:
@@ -145,42 +152,41 @@ def test_cli_rate_limit_is_validated(monkeypatch: pytest.MonkeyPatch) -> None:
         parse_arguments()
 
 
-def _edge(request_id: str, host: str, code: int | None) -> Any:
-    response = None if code is None else SimpleNamespace(status_code=code)
-    request = SimpleNamespace(id=request_id, host=host)
-    return SimpleNamespace(node=SimpleNamespace(request=request, response=response))
+def _row(request_id: str, host: str, code: int | None) -> HistoryRow:
+    request = RequestInfo(request_id, host, 443, "GET", "/", "", True, WHEN)  # noqa: FBT003
+    response = None if code is None else ResponseInfo(request_id, code, 0, WHEN, None)
+    return HistoryRow(request_id, request, response)
 
 
 async def test_target_health_tool_reports_waf_and_retry_after(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    edges = [
-        _edge("1", "www.example.test", 403),
-        _edge("2", "www.example.test", 403),
-        _edge("3", "www.example.test", 200),
-        _edge("4", "api.example.test", 429),
-        _edge("5", "api.example.test", 429),
-        _edge("6", "api.example.test", 200),
-        _edge("7", "api.example.test", None),
+    rows = [
+        _row("1", "www.example.test", 403),
+        _row("2", "www.example.test", 403),
+        _row("3", "www.example.test", 200),
+        _row("4", "api.example.test", 429),
+        _row("5", "api.example.test", 429),
+        _row("6", "api.example.test", 200),
+        _row("7", "api.example.test", None),
     ]
     raws = {"1": _CLOUDFLARE_403, "2": _CLOUDFLARE_403, "4": _THROTTLED, "5": _THROTTLED}
     seen_filters: list[str | None] = []
     fetched: list[str] = []
 
-    async def _list(_client: Any, **kwargs: Any) -> Any:
-        seen_filters.append(kwargs.get("httpql_filter"))
-        return SimpleNamespace(edges=edges)
+    async def _list(*, filter_: str | None, first: int) -> HistoryPage:
+        assert first in {200, 20}
+        seen_filters.append(filter_)
+        return HistoryPage(rows, False, False, None, None)  # noqa: FBT003
 
-    async def _get(_client: Any, request_id: str, *, part: str = "request") -> Any:
+    async def _get(request_id: str) -> Exchange:
         fetched.append(request_id)
-        assert part == "response"
-        return SimpleNamespace(response=SimpleNamespace(raw=raws[request_id].encode()))
+        request = next(row.request for row in rows if row.request.id == request_id)
+        return Exchange(request, None, raws[request_id].encode())
 
     async def _client(_ctx: Any) -> Any:
-        return object()
+        return SimpleNamespace(list_requests=_list, get_exchange=_get)
 
-    monkeypatch.setattr(caido_api, "list_requests_with_client", _list)
-    monkeypatch.setattr(caido_api, "get_request_with_client", _get)
     monkeypatch.setattr(proxy_tools, "_ctx_client", _client)
 
     async def _invoke(args: dict[str, Any]) -> dict[str, Any]:

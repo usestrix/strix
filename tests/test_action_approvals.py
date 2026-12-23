@@ -7,7 +7,7 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, Mock, call, patch
 from uuid import UUID
 
@@ -37,6 +37,7 @@ from strix.interface.tui.backend.projection import sanitize_terminal_text
 from strix.tools.mcp.agent_tools import call_mcp
 from strix.tools.proxy import caido_api
 from strix.tools.proxy import tools as proxy_tools
+from strix.tools.proxy.caido_backend import CaidoBackend
 from strix.tools.proxy.tools import repeat_request
 from tests.test_runner_root_prompt import _patch_engine_scaffold
 
@@ -871,31 +872,45 @@ def _replay_context(
     monkeypatch: pytest.MonkeyPatch, guard: ActionApprovalGuard
 ) -> tuple[ToolContext[Any], list[bytes]]:
     sent: list[bytes] = []
+    backend = CaidoBackend(cast("Any", object()))
 
-    async def fetch(_client: Any, _request_id: str, *, part: str) -> Any:
-        assert part == "request"
-        assert proxy_tools._CAIDO_CALL_LOCK.locked()
+    async def fetch(_client: Any, _request_id: str) -> Any:
+        assert backend._lock.locked()
         return SimpleNamespace(
             request=SimpleNamespace(
                 raw=(
                     b"DELETE /users/123 HTTP/1.1\r\nHost: example.com\r\n"
                     b"Authorization: Bearer fixture-value\r\nCookie: session=fixture-cookie\r\n\r\n"
                 ),
+                id="123",
                 host="example.com",
+                port=443,
+                method="DELETE",
+                path="/users/123",
+                query="",
                 is_tls=True,
-            )
+                created_at=None,
+            ),
+            response=None,
         )
 
     async def send(_client: Any, *, raw: bytes, connection: Any) -> dict[str, Any]:
         assert connection.host == "example.com"
-        assert proxy_tools._CAIDO_CALL_LOCK.locked()
+        assert backend._lock.locked()
         sent.append(raw)
-        return {"status": "DONE", "session_id": "replay", "elapsed_ms": 1}
+        return {
+            "status": "DONE",
+            "session_id": "replay",
+            "elapsed_ms": 1,
+            "request_id": None,
+            "error": None,
+            "response_raw": None,
+        }
 
     monkeypatch.setattr(caido_api, "get_request_with_client", fetch)
     monkeypatch.setattr(caido_api, "replay_send_raw", send)
     ctx = _ctx(guard)
-    ctx.context["caido_client"] = object()
+    ctx.context["caido_client"] = backend
     return ctx, sent
 
 
@@ -993,7 +1008,7 @@ async def test_replay_judges_effective_delete_without_header_values(
     events: list[dict[str, Any]] = []
 
     def evaluate(state: dict[str, Any]) -> tuple[bool, str, str | None]:
-        assert not proxy_tools._CAIDO_CALL_LOCK.locked()
+        assert not ctx.context["caido_client"]._lock.locked()
         requests.append(state)
         return _verdict()
 
@@ -1109,7 +1124,7 @@ async def test_replay_approval_releases_lock_and_excludes_wait_from_timeout(
         request = (await _pending(guard))[0]
         await asyncio.sleep(0.04)
         assert not task.done()
-        assert not proxy_tools._CAIDO_CALL_LOCK.locked()
+        assert not ctx.context["caido_client"]._lock.locked()
         other = await asyncio.wait_for(
             proxy_tools.view_request.on_invoke_tool(
                 ctx,
@@ -1139,8 +1154,7 @@ async def test_replay_preparation_failure_does_not_judge_or_send(
         guard = ActionApprovalGuard(_settings())
         ctx, sent = _replay_context(monkeypatch, guard)
 
-        async def fetch(_client: Any, _request_id: str, *, part: str) -> None:
-            assert part == "request"
+        async def fetch(_client: Any, _request_id: str) -> None:
             if failure == "error":
                 raise ValueError("Cannot fetch request")
             if failure == "timeout":

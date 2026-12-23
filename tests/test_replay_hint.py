@@ -6,7 +6,7 @@ import asyncio
 import base64
 import json
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from agents.tool_context import ToolContext
@@ -18,6 +18,7 @@ from strix.tools.coverage.tools import (
     record_coverage,
     update_coverage,
 )
+from strix.tools.proxy.caido_backend import CaidoBackend
 
 
 if TYPE_CHECKING:
@@ -75,6 +76,10 @@ class _Requests:
         return {"requests": {"edges": rows}}
 
 
+def _backend(requests: _Requests) -> CaidoBackend:
+    return CaidoBackend(cast("Any", SimpleNamespace(graphql=requests)))
+
+
 @pytest.fixture(autouse=True)
 def _fresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     hydrate_coverage_from_disk(tmp_path)
@@ -101,7 +106,7 @@ async def _close(
     tools: tuple[str, ...] = ("diff_replay", "probe_anomalies"),
     agent_id: str = "agent-1",
 ) -> dict[str, Any]:
-    client = SimpleNamespace(graphql=requests) if requests is not None else None
+    client = _backend(requests) if requests is not None else None
     arguments = json.dumps(
         {"surface": surface, "risk_area": risk_area, "outcome": outcome, "evidence": "Tested."}
     )
@@ -403,7 +408,7 @@ async def test_moving_a_row_to_safe_hints_too() -> None:
         {"entry_id": opened["entry_id"], "outcome": "ruled_out", "evidence": "403 for others."}
     )
     ctx = ToolContext(
-        {"caido_client": SimpleNamespace(graphql=_Requests(ORDERS)), "agent_id": "agent-1"},
+        {"caido_client": _backend(_Requests(ORDERS)), "agent_id": "agent-1"},
         tool_name="update_coverage",
         tool_call_id="c2",
         tool_arguments=arguments,
