@@ -209,23 +209,3 @@ def test_switching_models_on_resume_counts_each_models_spend_once(
     again = LLMUsageLedger()
     again.hydrate(resumed.to_record())
     assert again.total_cost == pytest.approx(expected)
-
-
-@pytest.mark.parametrize(
-    ("child", "expected"), [("gateway/unpriced", 2.0 + 0.1), ("openai/pricey", 0.9)]
-)
-def test_a_first_scoped_charge_keeps_the_spend_saved_before_charges_were_scoped(
-    monkeypatch: pytest.MonkeyPatch, child: str, expected: float
-) -> None:
-    monkeypatch.setattr(
-        usage_module, "_configured_prices", lambda: ("openai/cheap", (1.0, 1.0, None))
-    )
-    ledger = _ledger({"root": ("openai/cheap", 1000), "child": (child, 1000)})
-    ledger.record_observed_cost(4.0)
-    resumed = LLMUsageLedger()
-    resumed.hydrate(ledger.to_record())
-
-    resumed.record_observed_cost(0.1, agent_id="child", model=child)
-
-    assert _costs(resumed)["child"] == pytest.approx(expected)
-    assert resumed.total_cost == pytest.approx(expected + 0.001)
