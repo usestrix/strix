@@ -1,0 +1,30 @@
+# Experimental APK-static-analysis images. Build both targets with the same
+# immutable SANDBOX_IMAGE (a published digest or a freshly built local image ID).
+# This does not change the default Dockerfile or Strix's default runtime image.
+ARG SANDBOX_IMAGE=ghcr.io/usestrix/strix-sandbox:1.4.2
+FROM ${SANDBOX_IMAGE} AS android-baseline
+
+FROM android-baseline AS android-jadx
+USER root
+ARG JADX_VERSION=1.5.7
+ARG JADX_SHA256=1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3
+RUN set -eux; \
+    # The base strips man directories; Java's update-alternatives needs man1. \
+    mkdir -p /usr/share/man/man1; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends default-jre-headless; \
+    curl -fsSL --retry 3 "https://github.com/skylot/jadx/releases/download/v${JADX_VERSION}/jadx-${JADX_VERSION}.zip" -o /tmp/jadx.zip; \
+    echo "${JADX_SHA256}  /tmp/jadx.zip" | sha256sum -c -; \
+    mkdir -p /opt/jadx; \
+    unzip -q /tmp/jadx.zip 'bin/jadx' 'lib/*' LICENSE NOTICE -d /opt/jadx; \
+    chmod -R a+rX /opt/jadx; \
+    chmod 0755 /opt/jadx/bin/jadx; \
+    ln -s /opt/jadx/bin/jadx /usr/local/bin/jadx; \
+    rm -f /tmp/jadx.zip; \
+    rm -rf /var/lib/apt/lists/*; \
+    test "$(jadx --version)" = "${JADX_VERSION}"
+
+# Verify access as the same non-root user and login shell used by terminal tools.
+USER pentester
+RUN bash -lc 'jadx --version' | grep -Fx "${JADX_VERSION}"
+WORKDIR /workspace
