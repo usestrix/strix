@@ -27,7 +27,7 @@ rm -rf -- "$d"
 exit $code
 """
 _PROTOCOLS = ("SSLv2", "SSLv3", "TLS1", "TLS1_1", "TLS1_2", "TLS1_3")
-_OLD = {"SSLv2": "SSL 2.0", "SSLv3": "SSL 3.0", "TLS1": "TLS 1.0", "TLS1_1": "TLS 1.1"}
+OLD = {"SSLv2": "SSL 2.0", "SSLv3": "SSL 3.0", "TLS1": "TLS 1.0", "TLS1_1": "TLS 1.1"}
 _CERTIFICATE = ("cert_trust", "cert_chain_of_trust", "cert_keySize", "cert_signatureAlgorithm")
 # Rated by testssl although nothing is proven, or a repetition of an old protocol.
 _THEORETICAL = frozenset(
@@ -107,9 +107,13 @@ def evaluate(asset: str, output: str, exit_code: int, *, local: bool) -> CheckRe
         result.status, result.reason = "partial", "testssl did not finish"
     for name in _PROTOCOLS:
         if name in found:
-            offered = found[name].get("finding", "").startswith("offered")
-            result.observations[name] = "offered" if offered else "not offered"
-    old = [label for name, label in _OLD.items() if result.observations.get(name) == "offered"]
+            seen = found[name].get("finding", "")
+            # Anything else means that testssl could not test it.
+            result.observations[name] = next(
+                (text for text in ("offered", "not offered") if seen.startswith(text)),
+                "not measured",
+            )
+    old = [label for name, label in OLD.items() if result.observations.get(name) == "offered"]
     if old:
         result.findings["old_tls"] = [f"{asset}: {label}" for label in old]
     _certificate(result, entries, local=local)
@@ -122,4 +126,7 @@ def evaluate(asset: str, output: str, exit_code: int, *, local: bool) -> CheckRe
             text = clean(entry.get("finding", ""))
             result.observations[clean(name, 60)] = text
             result.leads.append(f"{clean(name, 60)}: {text}")
+        elif entry.get("severity") == "WARN" and not name.startswith(("cert", *_PROTOCOLS)):
+            # testssl could not test it: nothing to follow up, but no proof of a fix either.
+            result.observations[clean(name, 60)] = clean(entry.get("finding", ""))
     return result

@@ -502,7 +502,8 @@ async def run_strix_scan(
             diff_scoped=bool(
                 isinstance(diff_scope_config, dict) and diff_scope_config.get("active")
             ),
-            fixed_checks=fixed_checks_wanted(scan_config),
+            # In a re-test they compare and leave no coverage rows.
+            fixed_checks=fixed_checks_wanted(scan_config) and not scan_config.get("retest"),
         )
     hydrate_threat_models_from_disk(state_dir)
     hydrate_attack_chains(state_dir)
@@ -676,6 +677,7 @@ async def run_strix_scan(
                 upstream_proxy=bool(proxy_upstream),
                 report_language=scan_config.get("report_language"),
                 record_coverage=coverage_tools,
+                earlier=(scan_config.get("retest") or {}).get("checks"),
             )
             checks.start()
             set_current_checks(checks)

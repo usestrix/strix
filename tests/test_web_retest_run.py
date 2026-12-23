@@ -45,6 +45,7 @@ async def test_the_page_shows_what_is_tested_again(page: _Start, tmp_path: Path)
     shown = (await _described(page))["result"]
     assert len(shown.pop("digest")) == 64
     assert shown == {
+        "has_checks": False,
         "name": "shop",
         "folder": str(tmp_path),
         "findings": [{"id": "vuln-0001", "title": "Stored XSS", "severity": "high"}],

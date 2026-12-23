@@ -99,8 +99,12 @@ def record_result(
     *,
     agent_id: str | None = None,
     agent_name: str | None = None,
+    only_first: bool = False,
 ) -> dict[str, Any]:
-    """Store one verdict; returns ``{"success": ...}`` with an error or the entry."""
+    """Store one verdict; returns ``{"success": ...}`` with an error or the entry.
+
+    With ``only_first`` a verdict that is already there stays.
+    """
     finding_id = finding_id.strip()
     status = status.strip().lower()
     evidence = evidence.strip()
@@ -121,6 +125,8 @@ def record_result(
                 "success": False,
                 "error": f"status must be one of: {', '.join(RETEST_STATUSES)}",
             }
+        if only_first and finding_id in _results:
+            return {"success": False, "error": f"'{finding_id}' already has a verdict."}
         if not evidence:
             return {"success": False, "error": "evidence is required: say how you know."}
         if status == "still_vulnerable" and not new_report_id.strip():

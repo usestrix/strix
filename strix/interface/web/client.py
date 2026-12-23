@@ -259,8 +259,10 @@ class WebClient(TuiBackendServer):
         await self._send_retest()
 
     async def _send_retest(self) -> None:
-        # At most 200 small results, so comparing them beats a counter in the tool.
-        current = (retest_source(self._tab.report_state), get_retest_results())
+        # Few and small results, so comparing them beats a counter in the tool.
+        state = self._tab.report_state
+        checks = state.retest_checks if state is not None else []
+        current = (retest_source(state), get_retest_results(), checks)
         if current != self._sent_retest:
             await self._send_collection_if_changed("retest")
             self._sent_retest = current

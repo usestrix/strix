@@ -181,7 +181,7 @@ For CI and scripts add `-n` (headless): exit code `2` means findings at the gate
 - **Root-Cause Merging** - the same flaw at several endpoints becomes one finding with all affected locations, not many reports
 - **CVSS 4.0 or 3.1** - findings are rated with CVSS 4.0 by default (`--cvss-version 3.1` to switch); the score is computed from the vector, and each metric carries the reason it was chosen. With CVSS 4.0, agents get the rating rules in 4.0 metric names
 - **Report Language** - `--report-language German` (or `de`, `fr`, `pt-BR`, ...) writes findings and the summary in that language
-- **Re-Tests** - `--retest` checks the findings of an earlier run and marks each `fixed`, `still_vulnerable`, `not_reproducible` or `inconclusive`
+- **Re-Tests** - `--retest` checks the findings of an earlier run and marks each `fixed`, `still_vulnerable`, `not_reproducible` or `inconclusive`. The fixed checks of that run are repeated without model costs and compared problem by problem
 
 ### Local Web GUI (Preview)
 
@@ -326,7 +326,7 @@ Every run directory under `amberowl_runs/<run-name>/` holds:
 | `compliance.json` | OWASP Top 10 / CWE Top 25 mapping |
 | `attack_chains.json` | Findings linked into end-to-end attacks |
 | `authz_matrix.json`, `anomalies.json`, `app_model.json` | Results of authorization testing, anomaly probing and business-logic invariants |
-| `retest.json` | Verdicts of a `--retest` run |
+| `retest.json` | Verdicts of a `--retest` run, and its fixed checks compared with the earlier run |
 | `checks.json` | Results of the fixed checks per origin, in the same order and form in every run |
 | `run.json` | Run metadata: status, cost, configuration |
 

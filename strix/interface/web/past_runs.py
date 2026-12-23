@@ -21,7 +21,7 @@ from strix.interface.web.client import EXPORT_COMMAND, TEMPLATES_COMMAND, TabCon
 from strix.interface.web.export import ReportExport
 from strix.interface.web.findings import with_details
 from strix.interface.web.leads import build_leads, without_secrets
-from strix.interface.web.retest import PLACE_FIELDS, RESULT_FIELDS
+from strix.interface.web.retest import PLACE_FIELDS, RESULT_FIELDS, check_rows
 from strix.interface.web.review import Review
 from strix.report.state import ReportState
 
@@ -108,7 +108,7 @@ class PastRun:
     def _stored_retest(self, run_dir: Path) -> list[dict[str, Any]]:
         """Without the place of each finding, which only the scan itself knew."""
         document = as_mapping(self._read(run_dir / RETEST_FILENAME)) or {}
-        return [
+        rows = [
             {
                 "id": str(row.get("id")),
                 **without_secrets(
@@ -117,6 +117,7 @@ class PastRun:
             }
             for row in _entries(document.get("findings"))
         ]
+        return [*rows, *check_rows(document)]
 
 
 def _stored_args(record: dict[str, Any]) -> argparse.Namespace:

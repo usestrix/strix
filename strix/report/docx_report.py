@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 from markdown_it import MarkdownIt
 
 from strix.core.report_language import report_language_code
-from strix.core.retest import as_list, as_mapping
+from strix.core.retest import CHECK_STATUS_LABELS, as_list, as_mapping, reported_checks
 from strix.fork_version import installed_version
 from strix.report.compliance import map_finding, owasp_label
 from strix.report.cvss4 import format_cvss4
@@ -369,6 +369,14 @@ def _retest_context(document: dict[str, Any] | None) -> dict[str, Any] | None:
                 "evidence": clean_text(item.get("evidence")),
             }
             for item in (as_mapping(raw) or {} for raw in as_list(document.get("findings")))
+        ],
+        "checks": [
+            {
+                "check": clean_text(item.get("check"), 200),
+                "item": clean_text(item.get("item"), 500),
+                "status": CHECK_STATUS_LABELS.get(str(item.get("status")), ""),
+            }
+            for item in reported_checks(document)
         ],
     }
 

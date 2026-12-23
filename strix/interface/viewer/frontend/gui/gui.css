@@ -211,6 +211,9 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
 .retest :is(h3, p) { margin: 0; overflow-wrap: anywhere; }
 .retest h3 { font-size: 15px; font-weight: 600; }
 .retest .evidence { white-space: pre-wrap; }
+.compared summary { cursor: pointer; margin: 0; color: var(--muted); }
+.compared ul { display: grid; gap: 6px; margin: 8px 0 4px; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.compared small { display: block; color: var(--muted); }
 .runs { width: min(620px, calc(100vw - 32px)); max-height: min(720px, calc(100dvh - 64px)); margin: auto; padding: 0; color: var(--text); }
 /* Also where narrow windows hide the panels that are not chosen. */
 .runs.panel[open] { display: flex; }

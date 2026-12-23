@@ -26,6 +26,8 @@ _STANDARD_FILES = (
     "/swagger.json",
     "/v3/api-docs",
 )
+# Noted when the start page answers with an error, which can be a firewall or a removed site.
+START_PAGE = "start page"
 _MAX_TEXT = 160
 _MARKUP = str.maketrans("<>[]`", "()()'")
 _COOKIE_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_|~-]{1,80}")
@@ -37,11 +39,16 @@ _CLOSED = frozenset({"ConnectionRefusedError", "TimeoutError"})
 
 @dataclass(frozen=True)
 class CheckSpec:
-    """A check that always runs; ``wstg`` is its number in the OWASP testing guide."""
+    """A check that always runs; ``wstg`` is its number in the OWASP testing guide.
+
+    Raise ``rules`` when the check judges the same answer differently than before: a
+    re-test then no longer takes the difference for a fix.
+    """
 
     id: str
     wstg: str
     name: str
+    rules: int = 1
 
 
 HEADERS = CheckSpec("AO-WEB-HEADERS", "WSTG-CONF-14", "security headers")
@@ -73,6 +80,7 @@ class CheckResult:
             "id": self.spec.id,
             "wstg": self.spec.wstg,
             "name": self.spec.name,
+            "rules": self.spec.rules,
             "asset": self.asset,
             "status": self.status,
             "reason": self.reason,
@@ -147,6 +155,8 @@ def _unusable(result: CheckResult, page: Mapping[str, Any]) -> bool:
         result.status = "not_applicable"
         result.reason = f"redirects to another origin: {_without_query(redirect_of(page))}"
     else:
+        if not 200 <= page["status"] < 300:
+            result.observations[START_PAGE] = f"answers {page['status']}"
         return False
     return True
 
@@ -179,7 +189,7 @@ def _headers(asset: str, page: Mapping[str, Any]) -> CheckResult:
     host = urlsplit(asset).hostname or ""
     if asset.startswith("https:") and not is_local(host):
         found["strict-transport-security"] = _header(page, "strict-transport-security")
-    result.observations = {
+    result.observations |= {
         # A nonce is new in every answer.
         name: re.sub(r"'nonce-[^']*'", "'nonce-*'", clean(value, 400)) if value else "missing"
         for name, value in found.items()
@@ -199,6 +209,8 @@ def _cookies(asset: str, page: Mapping[str, Any]) -> CheckResult:
         for key, value in headers
         if str(key).lower() == "set-cookie"
     ]
+    without: dict[str, set[str]] = {}
+    wanted = ["httponly", "samesite", *(["secure"] if asset.startswith("https:") else [])]
     for cookie in sets[:_MAX_COOKIES]:
         head, *attributes = cookie.split(";")
         # The name only: the value can be a session.
@@ -207,8 +219,10 @@ def _cookies(asset: str, page: Mapping[str, Any]) -> CheckResult:
             # Without a name the text is the value. Anything else is no name but a message.
             name = "(invalid name)"
         flags = {part.partition("=")[0].strip().lower() for part in attributes}
-        wanted = ["httponly", "samesite", *(["secure"] if asset.startswith("https:") else [])]
-        missing = [flag for flag in wanted if flag not in flags]
+        # A cookie can be set more than once. The unsafe time counts.
+        without.setdefault(name, set()).update(flag for flag in wanted if flag not in flags)
+    for name, flags in without.items():
+        missing = [flag for flag in wanted if flag in flags]
         result.observations[name] = f"without {', '.join(missing)}" if missing else "all set"
         if missing:
             result.leads.append(f"cookie {name} is set without {', '.join(missing)}")
@@ -279,11 +293,19 @@ def _files(asset: str, page: Mapping[str, Any], answers: list[Mapping[str, Any]]
     if failed:
         result.status = "failed" if len(failed) == len(answers) else "partial"
         result.reason = failed[0]
+    if _failure(page):
+        result.observations[START_PAGE] = "gives no answer"
+    elif page["status"] >= 400:
+        result.observations[START_PAGE] = f"answers {page['status']}"
     for path, answer in zip(_STANDARD_FILES, answers, strict=True):
         if _file_failure(answer):
             continue
         if answer["status"] in {401, 403}:
             result.observations[path] = f"refused ({answer['status']})"
+            continue
+        if answer["status"] not in {200, 404, 410}:
+            # A redirect or an error says nothing about the file.
+            result.observations[path] = f"answers {answer['status']}"
             continue
         body = str(answer["body"]) if answer["status"] == 200 else ""
         if what := _exposed(path, body):
@@ -308,7 +330,8 @@ def _plain_http(asset: str, answer: Mapping[str, Any] | None, reason: str) -> Ch
         return result
     if failure := _failure(answer):
         if failure in _CLOSED:
-            result.observations["http"] = "not reachable"
+            refused = failure == "ConnectionRefusedError"
+            result.observations["http"] = "not reachable" if refused else "no answer in time"
         else:
             result.status, result.reason = "failed", failure
         return result

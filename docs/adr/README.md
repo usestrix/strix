@@ -35,3 +35,4 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0027](0027-start-page-state-stays-in-qml.md) | The window keeps what is typed on its start page in QML | superseded by 0028 | 2026-12-23 |
 | [0028](0028-no-native-window-for-now.md) | No native window for now, the web GUI is the only graphical interface | accepted | 2026-12-23 |
 | [0029](0029-fixed-checks-run-without-a-model.md) | Standard checks run as code beside the agents | accepted | 2026-12-23 |
+| [0030](0030-a-re-test-compares-the-fixed-checks.md) | A re-test repeats the fixed checks and compares them problem by problem | accepted | 2026-12-23 |

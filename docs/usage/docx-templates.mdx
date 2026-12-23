@@ -107,6 +107,7 @@ with a monospace style for `poc_code`.
 | `compliance.unmapped`, `compliance.note` | Findings without a mapping, and the mapping note |
 | `attack_chains` | Chains of findings, strongest first (fields below) |
 | `retest.source`, `retest.summary`, `retest.findings` | Re-test verdicts: `[{id, title, severity, status, evidence}]` |
+| `retest.checks` | Fixed checks compared with the earlier run, empty without them: `[{check, item, status}]` |
 
 **Each attack chain** (`attack_chains`)
 

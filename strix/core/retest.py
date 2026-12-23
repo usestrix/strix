@@ -31,6 +31,14 @@ RETEST_STATUSES: tuple[str, ...] = (
     "inconclusive",
 )
 
+CHECK_STATUS_LABELS = {
+    "unchanged": "unchanged",
+    "new": "new",
+    "not_compared": "not compared",
+    "gone": "no longer present",
+    "fixed": "fixed",
+}
+
 _MAX_FINDINGS = 200
 _SUMMARY_FIELDS = ("id", "title", "severity", "endpoint", "method", "target", "cwe", "cve")
 _MAX_SUMMARY_CHARS = 300
@@ -43,6 +51,8 @@ class RetestSource:
     path: str
     findings: list[dict[str, Any]]
     targets: list[str] = field(default_factory=list[str])
+    # Results of the fixed checks, None when the earlier run had none.
+    checks: dict[str, Any] | None = None
 
 
 def as_mapping(value: object) -> dict[str, Any] | None:
@@ -131,7 +141,15 @@ def load_retest_source(raw_path: str | Path) -> RetestSource:
         raise ValueError(f"'{findings_path}' lists no findings; there is nothing to re-test")
     if len(findings) > _MAX_FINDINGS:
         raise ValueError(f"at most {_MAX_FINDINGS} findings can be re-tested in one run")
-    return RetestSource(path=str(path), findings=findings, targets=_prior_targets(run_dir))
+    # Imported here: the checks use tools that import this module.
+    from strix.core.checks.compare import read_earlier  # noqa: PLC0415
+
+    return RetestSource(
+        path=str(path),
+        findings=findings,
+        targets=_prior_targets(run_dir),
+        checks=read_earlier(run_dir, findings),
+    )
 
 
 def summarize_retest_findings(findings: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -151,7 +169,13 @@ def retest_scan_config(source: RetestSource | None) -> dict[str, Any] | None:
     """The secret-free ``scan_config["retest"]`` entry for a re-test run."""
     if source is None:
         return None
-    return {"source": source.path, "findings": summarize_retest_findings(source.findings)}
+    config: dict[str, Any] = {
+        "source": source.path,
+        "findings": summarize_retest_findings(source.findings),
+    }
+    if source.checks:
+        config["checks"] = source.checks
+    return config
 
 
 def retest_sandbox_files(source: RetestSource | None) -> list[dict[str, Any]]:
@@ -220,8 +244,13 @@ def _retest_findings(retest: Any) -> list[dict[str, Any]]:
     return [finding for finding in findings if finding is not None]
 
 
-def build_retest_document(retest: Any, results: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
-    """Assemble ``retest.json``: every earlier finding with its verdict."""
+def build_retest_document(
+    retest: Any, results: dict[str, dict[str, Any]], checks: list[dict[str, str]] | None = None
+) -> dict[str, Any] | None:
+    """Assemble ``retest.json``: every earlier finding with its verdict.
+
+    ``checks`` are the rows of :func:`strix.core.checks.compare.compare`.
+    """
     findings = _retest_findings(retest)
     if not findings:
         return None
@@ -244,7 +273,27 @@ def build_retest_document(retest: Any, results: dict[str, dict[str, Any]]) -> di
                     row[key] = result[key]
         rows.append(row)
     source = (as_mapping(retest) or {}).get("source", "")
-    return {"source": str(source), "summary": counts, "findings": rows}
+    document: dict[str, Any] = {"source": str(source), "summary": counts, "findings": rows}
+    if checks:
+        document["checks"] = {"summary": summarize_checks(checks), "items": checks}
+    return document
+
+
+def summarize_checks(rows: list[dict[str, str]]) -> dict[str, int]:
+    """How many rows of the fixed checks have each status."""
+    statuses = [row["status"] for row in rows]
+    return {status: statuses.count(status) for status in CHECK_STATUS_LABELS}
+
+
+def reported_checks(document: dict[str, Any]) -> list[dict[str, Any]]:
+    """The rows of the fixed checks that belong into a report.
+
+    Only what a check proves by itself. The rest is for an agent to confirm and becomes a
+    finding then. Rows without a comparison stay in ``retest.json`` and the web page.
+    """
+    checks = as_mapping(document.get("checks")) or {}
+    rows = (as_mapping(raw) or {} for raw in as_list(checks.get("items")))
+    return [row for row in rows if row.get("proven") and row.get("status") != "not_compared"]
 
 
 def render_retest_markdown(document: dict[str, Any] | None) -> str:
@@ -270,4 +319,16 @@ def render_retest_markdown(document: dict[str, Any] | None) -> str:
             f"| {row.get('id', '')} | {title} | {str(row.get('severity', '')).upper()} "
             f"| {row.get('status', '')} | {evidence} |"
         )
+    if checks := reported_checks(document):
+        lines += [
+            "",
+            "## Basic Checks Compared With the Earlier Scan",
+            "",
+            "| Check | Result | Status |",
+            "| --- | --- | --- |",
+        ]
+        for row in checks:
+            item = _single_line(row.get("item", "")).replace("|", "\\|")
+            status = CHECK_STATUS_LABELS.get(str(row.get("status")), "")
+            lines.append(f"| {_single_line(row.get('check', ''))} | {item} | {status} |")
     return "\n".join(lines) + "\n"

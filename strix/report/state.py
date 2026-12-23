@@ -245,6 +245,8 @@ class ReportState:
 
         self.scan_results: dict[str, Any] | None = None
         self.scan_config: dict[str, Any] | None = None
+        # The fixed checks of a re-test compared with the earlier scan, row by row.
+        self.retest_checks: list[dict[str, str]] = []
         # Imported here so importing this module never enters the agents SDK
         # package (which the warm-up thread may be initializing concurrently).
         from strix.report.usage import LLMUsageLedger
@@ -968,7 +970,7 @@ class ReportState:
             from strix.core.retest import build_retest_document
             from strix.tools.retest.tools import get_retest_results
 
-            return build_retest_document(retest, get_retest_results())
+            return build_retest_document(retest, get_retest_results(), self.retest_checks)
         except Exception as exc:  # noqa: BLE001 - logged by _note_artifact_error
             self._note_artifact_error("retest.json", exc)
             return None

@@ -43,10 +43,10 @@ interface/cli.py or tui/runtime.py
 | `action_approvals.py` | LLM and human gate on risky tool calls | `ActionApprovalGuard`, `LlmJudge`, `check_action`, `guard_function_tool`, `separate_tool_timeout` |
 | `strix/llm/sign_in.py` (outside `core/`) | Pauses a scan when the model's sign-in is lost, then waits for the sign-in before the same call is repeated; wraps tool time limits so they do not run during the wait | `sign_in_pause`, `wait_for_sign_in`, `current_epoch`, `deadline_stops_for_sign_in` |
 | `strix/llm/provider_errors.py` (outside `core/`) | Classifies provider errors; `classify_sign_in_loss` finds an expired AWS SSO or ChatGPT sign-in under LiteLLM's generic 500 | `classify_provider_failure`, `classify_sign_in_loss` |
-| `retest.py` | Re-runs the findings of an earlier run | `load_retest_source`, `retest_scan_config`, `build_retest_document` |
+| `retest.py` | Re-runs the findings of an earlier run | `load_retest_source`, `retest_scan_config`, `build_retest_document`, `reported_checks` |
 | `oast.py` | Out-of-band callback helper for the sandbox | `start`, `url`, `poll`, `status`, `stop`, `oast_sandbox_files` |
 | `race.py` | Places the race helper in the sandbox | `race_sandbox_files`, `RACE_HELPER_SANDBOX_PATH` |
-| `checks/` | Fixed checks beside the agents: `run.py` runs them and hands over results, `probe.py` is the client in the sandbox, `web.py` and `tls.py` judge the answers, `findings.py` holds the templates | `FixedChecks`, `fixed_checks_wanted`, `current_checks` |
+| `checks/` | Fixed checks beside the agents: `run.py` runs them and hands over results, `probe.py` is the client in the sandbox, `web.py` and `tls.py` judge the answers, `findings.py` holds the templates, `compare.py` compares with the earlier scan in a re-test | `FixedChecks`, `fixed_checks_wanted`, `current_checks` |
 | `nuclei_config.py` | Turns off nuclei's public callback servers in the sandbox | `configure_nuclei` |
 | `race_helper.py` | Standalone race helper run in the sandbox: HTTP/2 single packet or HTTP/1.1 last-byte sync | `race_h2`, `race_h1`, `main` |
 | `traffic.py` | Rate limit and WAF/block detection | `set_scan_rate_limit`, `scan_rate_limit`, `detect_waf`, `tally`, `verdict`, `traffic_policy` |

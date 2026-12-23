@@ -141,7 +141,8 @@ strix (--target <target> | --target-list <path>) [options]
   weaknesses, `deep` also ciphers and key exchange. They look at the start page without a
   login (and at `https://` of the same host when an `http://` target leads there), keep to `--hard-scope`, use at most half of `--rate-limit` (TLS then runs its short
   set only), and store their results in `checks.json`. `classic` leaves them out. A
-  `--retest` and a scan limited to code changes run without them. `--resume` keeps the
+  scan limited to code changes runs without them. A `--retest` repeats them when the
+  earlier scan ran them, and compares. `--resume` keeps the
   run's choice (`classic` for runs from before this option).
 </ParamField>
 
@@ -156,6 +157,14 @@ strix (--target <target> | --target-list <path>) [options]
   listed as `not_retested`. Findings that are still vulnerable are filed again,
   so a headless re-test exits `2` while any remain. `--resume` keeps the verdicts
   recorded so far.
+
+  If the earlier scan ran the fixed checks (see `--checks`), the same checks run again at
+  the same depth and every problem is compared: `unchanged`, `new`, `gone` (no longer
+  present, for example a cookie that is not set any more), `fixed`, or `not_compared`.
+  `fixed` needs a new check that ran to its end; a blocked or interrupted one, another
+  target or changed rules give `not_compared`. Findings that the checks filed themselves
+  get their verdict this way, without an agent. The full comparison is in `retest.json`
+  and `checks.json`; the report lists what the checks prove by themselves.
 </ParamField>
 
 <ParamField path="--resume" type="string">
@@ -408,17 +417,19 @@ strix gui --retest amberowl_runs/<run-name>
 
 Without `-t`, the earlier run's targets are used. The Re-test button in the Findings column shows how many earlier findings have a result. The view lists every finding of the earlier scan with its result:
 
-- **Still there**: an agent repeated the attack and it still works.
+- **Still there**: the problem was tested again and still exists.
 - **Unclear**: the re-test came to no result.
 - **Not testable as before**: the finding could not be tested as it was reported. This does not mean it is fixed.
 - **No result yet**: the finding has not been re-tested.
-- **Fixed**: an agent tried the reported attack and variants of it, and they failed.
+- **Fixed**: the problem was tested again and is gone.
 
-These are the agents' verdicts. Check the evidence before you close a finding.
+Findings that the fixed checks filed get their result from the repeated check, all others from the agents. Check the evidence before you close a finding.
 
 Each row shows the evidence. A count per result is shown above the list, and clicking one filters the list. If the severity has changed, the earlier and the current severity are both shown. For a finding that is still there, a link opens the finding of this scan that confirms it. That finding is marked Still there in the Findings list. If this scan has not reported it again yet, the row says so.
 
 Findings of this scan that no earlier finding is linked to are listed separately under "Also reported in this scan". A re-test does not search for new problems, so this is no full list of what is new.
+
+If the earlier scan ran the fixed checks, **Basic checks** below the list shows each of their problems as Unchanged, New, Not compared, No longer present or Fixed. For Not compared, the reason is given.
 
 The view itself uses no tokens. The re-test does, because agents try each attack again. The verdicts are also written to `retest.json` in the run folder and to the report.
 

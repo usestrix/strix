@@ -1,19 +1,53 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, MessageCircleQuestion } from "lucide-react";
-import { store, useStore, type Finding, type RetestRow } from "./store";
+import { store, useStore, type Finding, type CheckRow, type RetestRow } from "./store";
 
 /** What the middle column can show besides an agent or a finding. */
 export const RETEST = "retest";
 
 /** In the order the operator needs them. */
 const OUTCOMES: [RetestRow["status"], string, string, string][] = [
-  ["still_vulnerable", "Still there", "bad", "An agent repeated the attack and it still works."],
+  ["still_vulnerable", "Still there", "bad", "The problem was tested again and still exists."],
   ["inconclusive", "Unclear", "warn", "The re-test came to no result."],
   ["not_reproducible", "Not testable as before", "info-tone", "It could not be tested as reported, so this does not say it is fixed."],
   ["not_retested", "No result yet", "", ""],
-  ["fixed", "Fixed", "ok", "An agent tried the reported attack and variants of it, and they failed."],
+  ["fixed", "Fixed", "ok", "The problem was tested again and is gone."],
 ];
 const place = (status: string) => OUTCOMES.findIndex(([name]) => name === status);
+
+/** The basic checks run the same way in both scans, so each problem has one of these. */
+const COMPARED: [CheckRow["status"], string, string][] = [
+  ["new", "New", "bad"],
+  ["unchanged", "Unchanged", "bad"],
+  ["not_compared", "Not compared", "warn"],
+  ["gone", "No longer present", "info-tone"],
+  ["fixed", "Fixed", "ok"],
+];
+
+function BasicChecks({ rows }: { rows: CheckRow[] }) {
+  return (
+    <section className="lead-group">
+      <h3>Basic checks</h3>
+      <p className="hint">amberowl repeated the checks of the earlier scan itself. Fixed means that the new check ran to its end and no longer sees the problem.</p>
+      {COMPARED.map(([status, label, tone]) => {
+        const shown = rows.filter((row) => row.status === status);
+        return shown.length > 0 && (
+          <details key={status} className="compared" open={status !== "not_compared"}>
+            <summary><span className={`pill ${tone}`}>{label}</span> {shown.length}</summary>
+            <ul>
+              {shown.map(({ id, asset, check, item, reason, proven }) => (
+                <li key={id}>
+                  {item}
+                  <small>{[check, !item.includes(asset) && asset, reason, !proven && status !== "fixed" && status !== "gone" && "not filed by the check"].filter(Boolean).join(" · ")}</small>
+                </li>
+              ))}
+            </ul>
+          </details>
+        );
+      })}
+    </section>
+  );
+}
 
 /** The finding of this scan that confirms the row; an agent may name one for other results too. */
 const confirmedBy = (row: RetestRow) => (row.status === "still_vulnerable" ? row.new_report_id : "");
@@ -38,7 +72,7 @@ export function Retest({ onBack, onAsk, onFinding }: {
   onAsk: (text: string) => void;
   onFinding: (id: string) => void;
 }) {
-  const { retest, findings } = useStore();
+  const { retest, checks, findings } = useStore();
   const [only, setOnly] = useState<string | null>(null);
   const rows = [...retest.values()].sort((a, b) => place(a.status) - place(b.status));
   const shown = rows.filter(({ status }) => !only || status === only);
@@ -54,7 +88,7 @@ export function Retest({ onBack, onAsk, onFinding }: {
       <div className="rows">
         <div>
           <h2 className="detail-title">Re-test</h2>
-          <p className="hint">What became of the {rows.length} findings of the earlier scan, as the agents see it. Check the evidence before you close a finding.</p>
+          <p className="hint">What became of the {rows.length} findings of the earlier scan. Check the evidence before you close a finding.</p>
         </div>
         <div className="outcome">
           <div className="severity-bar" aria-hidden="true">
@@ -89,6 +123,7 @@ export function Retest({ onBack, onAsk, onFinding }: {
             );
           })}
         </ul>
+        {checks.size > 0 && !only && <BasicChecks rows={[...checks.values()]} />}
         {others.length > 0 && !only && (
           <section className="lead-group">
             <h3>Also reported in this scan</h3>

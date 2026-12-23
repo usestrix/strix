@@ -274,6 +274,7 @@ class Reports:
 
     def __init__(self) -> None:
         self.vulnerability_reports: list[dict[str, Any]] = []
+        self.retest_checks: list[dict[str, str]] = []
 
     def add_vulnerability_report(self, **fields: Any) -> str:
         report_id = f"vuln-{len(self.vulnerability_reports) + 1:04d}"

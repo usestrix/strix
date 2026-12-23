@@ -107,7 +107,7 @@ function Retest({ retest, onLeave }: { retest: RetestScan; onLeave?: () => void 
     <section className="panel step retest-note" aria-label="Re-test">
       <div className="step-body">
         <p><strong>Re-test of {retest.name}</strong></p>
-        <p className="hint">The agents get {retest.findings.length === 1 ? "this finding" : `these ${retest.findings.length} findings`} with the full report and check what is still there. Targets, scope and rate limit come from that scan and can be changed below.</p>
+        <p className="hint">The agents get {retest.findings.length === 1 ? "this finding" : `these ${retest.findings.length} findings`} with the full report and check what is still there. Targets, scope and rate limit come from that scan and can be changed below.{retest.has_checks && " The basic checks of that scan run again and are compared."}</p>
         <ul>{retest.findings.slice(0, SHOWN_FINDINGS).map(row)}</ul>
         {retest.findings.length > SHOWN_FINDINGS && <details><summary>{retest.findings.length - SHOWN_FINDINGS} more</summary><ul>{retest.findings.slice(SHOWN_FINDINGS).map(row)}</ul></details>}
         {again && <p className="hint">The earlier scan used {again}. Enter them again below if a finding needs them.</p>}

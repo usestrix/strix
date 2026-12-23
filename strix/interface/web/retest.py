@@ -15,24 +15,42 @@ if TYPE_CHECKING:
 PLACE_FIELDS = ("method", "endpoint", "target")
 RESULT_FIELDS = ("title", "severity", "status", "evidence", "new_report_id", "recorded_at")
 
+CHECK_FIELDS = ("asset", "check", "item", "status", "reason", "proven")
+
 
 def retest_source(state: ReportState | None) -> dict[str, Any] | None:
     """What this run re-tests, or None when it is no re-test."""
     return as_mapping((state.scan_config or {}).get("retest")) if state is not None else None
 
 
+def check_rows(document: dict[str, Any]) -> list[dict[str, Any]]:
+    """The fixed checks compared with the earlier run, as rows of the same list."""
+    checks = as_mapping(document.get("checks")) or {}
+    items = [row for raw in as_list(checks.get("items")) if (row := as_mapping(raw)) is not None]
+    return [
+        {
+            "id": f"check-{number}",
+            "kind": "check",
+            **without_secrets({name: str(row.get(name) or "") for name in CHECK_FIELDS}),
+        }
+        for number, row in enumerate(items, 1)
+    ]
+
+
 def retest_rows(state: ReportState | None) -> list[dict[str, Any]]:
     """The rows of ``retest.json`` so far, with the place of each earlier finding."""
     source = retest_source(state)
-    document = build_retest_document(source, get_retest_results())
-    if source is None or document is None:
+    if state is None or source is None:
+        return []
+    document = build_retest_document(source, get_retest_results(), state.retest_checks)
+    if document is None:
         return []
     earlier = {
         str(finding.get("id")): finding
         for finding in map(as_mapping, as_list(source.get("findings")))
         if finding is not None
     }
-    return [
+    rows = [
         {
             "id": row["id"],
             **without_secrets(
@@ -42,3 +60,4 @@ def retest_rows(state: ReportState | None) -> list[dict[str, Any]]:
         }
         for row in document["findings"]
     ]
+    return [*rows, *check_rows(document)]

@@ -127,6 +127,19 @@ export interface RetestRow {
   recorded_at: string;
 }
 
+/** One problem of the basic checks, compared with the earlier run. */
+export interface CheckRow {
+  id: string;
+  kind: "check";
+  asset: string;
+  check: string;
+  item: string;
+  status: "unchanged" | "new" | "not_compared" | "gone" | "fixed";
+  reason: string;
+  /** The template that proves it. Empty: an agent has to confirm it. */
+  proven: string;
+}
+
 export interface ReportRequest {
   format: "html" | "pdf" | "docx";
   include_notes: boolean;
@@ -325,6 +338,8 @@ export interface RetestScan {
   folder: string;
   findings: { id: string; title: string; severity?: string; method?: string; endpoint?: string; target?: string; cwe?: string; cve?: string }[];
   digest: string;
+  /** The earlier scan ran the basic checks, so they run again and are compared. */
+  has_checks: boolean;
   targets: string[];
   hard_scope: boolean;
   scope_allow: string[];
@@ -390,6 +405,7 @@ export const store = {
   leads: new Map<string, Lead>(),
   /** Empty unless this scan re-tests an earlier one. */
   retest: new Map<string, RetestRow>(),
+  checks: new Map<string, CheckRow>(),
   /** Approvals this tab has answered and the server has not confirmed yet. */
   answered: new Set<string>(),
   decideFrom: 0,
@@ -505,17 +521,24 @@ function applyItems(name: string, payload: { cursor: number; items?: { id: strin
     if (name === "agents") store.agents.set(item.id, item as Agent);
     else if (name === "reviews") store.reviews.set(item.id, item as Review);
     else if (name === "leads") store.leads.set(item.id, item as Lead);
+    else if (name === "retest" && "kind" in item) store.checks.set(item.id, item as CheckRow);
     else if (name === "retest") store.retest.set(item.id, item as RetestRow);
     else store.findings.set(item.id, toFinding(item));
   };
   const target: Map<string, unknown> =
     name === "agents" ? store.agents : name === "reviews" ? store.reviews : name === "leads" ? store.leads : name === "retest" ? store.retest : store.findings;
   if (payload.items) {
-    if (payload.cursor === 0) target.clear();
+    if (payload.cursor === 0) {
+      target.clear();
+      if (name === "retest") store.checks.clear();
+    }
     payload.items.forEach(put);
   }
   for (const { op, id, item } of payload.operations ?? []) {
-    if (op === "delete") target.delete(id!);
+    if (op === "delete") {
+      target.delete(id!);
+      if (name === "retest") store.checks.delete(id!);
+    }
     else put(item!);
   }
   if (name === "reviews") reviewsArrived();

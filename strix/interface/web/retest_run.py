@@ -71,6 +71,7 @@ def describe_retest(name: str) -> dict[str, Any]:
             for finding in summarize_retest_findings(source.findings)
         ],
         "digest": _digest(source),
+        "has_checks": source.checks is not None,
         "targets": texts(source.targets),
         "hard_scope": bool(record.get("hard_scope")),
         "scope_allow": texts(as_list(record.get("scope_allow"))),
