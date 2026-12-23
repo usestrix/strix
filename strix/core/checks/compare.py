@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from strix.core.checks import nuclei, scripts, tls, web
+from strix.core.checks import nuclei, ports, scripts, tls, web
 from strix.core.checks.findings import REPORTER, TEMPLATES
 
 
@@ -29,7 +29,8 @@ logger = logging.getLogger(__name__)
 CHECKS_FILENAME = "checks.json"
 FINISHED = frozenset({"done", "not_applicable"})
 SPECS = {
-    spec.id: spec for spec in (*web.WEB_CHECKS, *scripts.SCRIPT_CHECKS, nuclei.NUCLEI, tls.TLS)
+    spec.id: spec
+    for spec in (*web.WEB_CHECKS, *scripts.SCRIPT_CHECKS, nuclei.NUCLEI, ports.PORTS, tls.TLS)
 }
 # These note for every address or file whether the problem is there.
 _BY_NAME = {web.FILES.id, web.ERRORS.id, web.GRAPHQL.id, scripts.SOURCE_MAPS.id}
@@ -136,6 +137,11 @@ def items_of(result: CheckResult) -> list[Item]:
             items.append(Item(asset, check, name, text + fixed))
     elif check == nuclei.NUCLEI.id:
         items += [Item(asset, check, nuclei.name_in(lead), lead) for lead in result.leads]
+    elif check == ports.PORTS.id:
+        for port in map("{}/tcp".format, ports.open_ports(result)):
+            service = result.observations.get(port, "open")
+            text = f"port {port} is open" + (f" ({service})" if service != "open" else "")
+            items.append(Item(asset, check, port, text))
     elif check in {*_BY_NAME, tls.TLS.id}:
         # The text after the name varies between versions of the tool.
         items += [Item(asset, check, lead.partition(": ")[0], lead) for lead in result.leads]
@@ -230,8 +236,32 @@ def _template(
     return ("new" if is_new else "fixed"), ""
 
 
-# Libraries and templates carry the state of their rules with them, one by one.
-_BY_RULES = {scripts.LIBRARIES.id: _library, nuclei.NUCLEI.id: _template}
+def _port(
+    item: Item, old: CheckResult | None, new: CheckResult | None, *, is_new: bool
+) -> tuple[str, str]:
+    if old is None or new is None or _incomplete(new) or (is_new and old.status != "done"):
+        return "not_compared", _incomplete(new) or _incomplete(old)
+    if old.data.get(ports.ADDRESS) != new.data.get(ports.ADDRESS):
+        return "not_compared", "another address of the host answered"
+    if ports.WEBSITE in {old.data.get(item.key), new.data.get(item.key)}:
+        # Open both times. Only the targets of the scan changed.
+        return "unchanged", ""
+    if is_new:
+        known = ports.covers(old.data, new.data)
+        reason = "the earlier scan did not ask for the same ports"
+        return ("new", "") if known else ("not_compared", reason)
+    return {
+        None: ("not_compared", "it was not measured this time"),
+        ports.CLOSED: ("fixed", ""),
+    }.get(new.data.get(item.key), ("gone", "the port gives no answer any more"))
+
+
+# These carry what they were measured with along, one by one.
+_BY_RULES = {
+    scripts.LIBRARIES.id: _library,
+    nuclei.NUCLEI.id: _template,
+    ports.PORTS.id: _port,
+}
 
 
 def _depends_on_settings(item: Item) -> bool:

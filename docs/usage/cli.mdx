@@ -134,6 +134,17 @@ strix (--target <target> | --target-list <path>) [options]
   (3.1 for runs from before this option).
 </ParamField>
 
+<ParamField path="--all-ports" type="boolean">
+  Lets the fixed checks of a deep scan ask for all 65535 TCP ports of each target host
+  instead of the 1000 most common ones. It takes from a few minutes up to an hour and is
+  easy to notice, so use it only where you may scan every port. Needs `--scan-mode deep` and
+  the new checks. A `--rate-limit` that is too low for so many ports leaves it at the smaller
+  set, and the result says so. Without this option, `quick` asks for the 100 most common
+  ports, `standard` and `deep` for 1000. Ports are scanned only on the host of a web address
+  you gave: not on your own computer, not with an upstream proxy, and not for a target given
+  as a bare IP address. `--resume` keeps the option, a new scan does not.
+</ParamField>
+
 <ParamField path="--fresh-rules" type="boolean">
   Loads the newest rules for the fixed checks from GitHub before this scan: the latest
   release of the nuclei templates and the library rules of retire. Your computer loads them,
@@ -150,8 +161,8 @@ strix (--target <target> | --target-list <path>) [options]
   `new` (default) runs the fixed checks in every scan of a web target, beside the agents and
   without model costs: security headers, cookie attributes, CORS, exposed standard files,
   error pages with details, GraphQL introspection, JavaScript libraries with known flaws,
-  source maps, the redirect to HTTPS, TLS protocols and certificate, and a small fixed set
-  of nuclei templates. `standard` adds templates for critical and high CVEs that are known
+  source maps, the redirect to HTTPS, TLS protocols and certificate, the most
+  common TCP ports (see `--all-ports`), and a small fixed set of nuclei templates. `standard` adds templates for critical and high CVEs that are known
   to be exploited and known TLS weaknesses, `deep` more CVEs since 2021, ciphers and key
   exchange. The templates send `GET` and `HEAD` requests only and stop as soon as the target blocks;
   a hit goes to an agent and is never filed by itself. Scripts from other hosts are judged by
@@ -304,6 +315,7 @@ The start page is laid out as tiles. The model, the targets and scope are large 
 - **Secrets** (`--secret`): a name and a value for each, up to 50. A name has letters, digits, dots, dashes and underscores; a value may not start or end with a space, and the page warns about values under 6 characters.
 - **Code changes only** (`--scope-mode diff` and `--diff-base`): concentrates on the files changed against a base branch or commit. It needs a target that is a git repository.
 - **Rules** (`--fresh-rules`): shows the day of the built-in rules for the fixed checks and can load the newest for this scan. It gives a hint when the built-in ones are older than 45 days. Not shown with the **Old** checks.
+- **Ports** (`--all-ports`): lets the scan ask for all TCP ports of the target hosts instead of the 1000 most common ones. Shown only for a deep scan with the **New** checks.
 - **Skills** (`--skills`): up to 20 skills, loaded into the root agent before the scan starts. Without any, the agents choose the skills themselves.
 
 Options given on the command line fill in the page, for example `amberowl gui --hard-scope --max-budget 10`. Values given there fill the tiles. Files and secrets given on the command line are listed in their tiles and stay; the page adds to them. Accounts from `--auth-profile` are kept, and the test accounts typed on the page are added to them.

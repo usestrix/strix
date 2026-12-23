@@ -140,6 +140,7 @@ class ScanSession:
             "cvss_version": getattr(self.args, "cvss_version", None) or DEFAULT_CVSS_VERSION,
             "check_plan": getattr(self.args, "check_plan", None) or DEFAULT_CHECK_PLAN,
             "fresh_rules": bool(getattr(self.args, "fresh_rules", False)),
+            "all_ports": bool(getattr(self.args, "all_ports", False)),
             "scope_mode": self.args.scope_mode,
             "skills": list(getattr(self.args, "skills", None) or []),
             "diff_base": self.args.diff_base,

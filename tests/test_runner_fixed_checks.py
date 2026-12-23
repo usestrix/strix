@@ -89,6 +89,7 @@ async def test_a_scan_starts_and_ends_the_fixed_checks(
     class Checks:
         def __init__(self, *, urls: list[str], mode: str, **more: Any) -> None:
             assert more["fresh"] is fresh
+            assert more["all_ports"] is True
             events.append(f"{mode} {urls}")
 
         def start(self) -> None:
@@ -111,6 +112,7 @@ async def test_a_scan_starts_and_ends_the_fixed_checks(
             "scan_mode": "quick",
             "check_plan": plan,
             "fresh_rules": True,
+            "all_ports": True,
         },
         scan_id="scan-test",
         image="img",

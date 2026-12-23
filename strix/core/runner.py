@@ -690,6 +690,7 @@ async def run_strix_scan(
                 record_coverage=coverage_tools,
                 earlier=(scan_config.get("retest") or {}).get("checks"),
                 fresh=fresh_rules,
+                all_ports=bool(scan_config.get("all_ports")),
             )
             checks.start()
             set_current_checks(checks)

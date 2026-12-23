@@ -266,6 +266,7 @@ export interface GivenOptions {
   cvss_version: string;
   check_plan: string;
   fresh_rules: boolean;
+  all_ports: boolean;
   /** The day of the rules in the sandbox image, like 2026-12-23. */
   rules_date: string;
   /** The first one is the default. */
@@ -285,6 +286,7 @@ export interface SentOptions {
   cvss_version: string;
   check_plan: string;
   fresh_rules: boolean;
+  all_ports: boolean;
   files: string[];
   secrets: { name: string; value: string }[];
   scope_mode: GivenOptions["scope_mode"];

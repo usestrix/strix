@@ -98,6 +98,7 @@ LAUNCH_FIELDS = frozenset(
         "cvss_version",
         "check_plan",
         "fresh_rules",
+        "all_ports",
         "files",
         "secrets",
         "scope_mode",

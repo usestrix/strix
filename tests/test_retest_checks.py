@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from strix.core.checks import fixed_checks_wanted, web
+from strix.core.checks import fixed_checks_wanted, ports, web
 from strix.core.checks.compare import compare, read_earlier
 from strix.core.checks.findings import REPORTER
 from strix.core.checks.tls import TLS
@@ -60,7 +60,8 @@ BAD_TLS = {"TLS1": "offered", "cert_expirationStatus": "expired"}
 
 
 @pytest.fixture(autouse=True)
-def _ledger() -> Iterator[None]:
+def _ledger(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setattr(ports, "is_this_computer", lambda _host: False)
     configure_retest_ledger(None, [])
     yield
     configure_retest_ledger(None, [])

@@ -20,6 +20,7 @@ from strix.core.checks import (
     FixedChecks,
     fixed_checks_wanted,
     nuclei,
+    ports,
     scripts,
     set_current_checks,
     tls,
@@ -50,7 +51,9 @@ SAFE = [
 
 
 @pytest.fixture(autouse=True)
-def _clean() -> Iterator[None]:
+def _clean(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    # No test asks the real resolver.
+    monkeypatch.setattr(ports, "is_this_computer", lambda host: host == "localhost")
     coverage._coverage_storage.clear()
     finish._CHECKS_REMINDED.clear()
     set_current_checks(None)
@@ -300,7 +303,7 @@ class Reports:
 
 
 ALL_CHECKS = {spec.id for spec in (*web.WEB_CHECKS, *scripts.SCRIPT_CHECKS)}
-ALL_CHECKS |= {nuclei.NUCLEI.id, tls.TLS.id}
+ALL_CHECKS |= {nuclei.NUCLEI.id, tls.TLS.id, ports.PORTS.id}
 RULES = {"date": "2026-12-23", "nuclei_templates": nuclei.version(), "retire": "abc"}
 
 
@@ -308,6 +311,21 @@ def nuclei_line(name: str, *, hit: bool = False, error: str = "", **changed: Any
     info = {"name": "A flaw", "severity": "high"}
     entry = {"template-id": name, "info": info, "matcher-status": hit, "error": error}
     return json.dumps({**entry, "matched-at": f"{SITE}/found?token=topsecret", **changed})
+
+
+LOOKUP = "192.0.2.7       STREAM shop.example.com\n--\n192.168.65.254  STREAM\n"
+
+
+def nmap_output(
+    states: dict[int, str], *, others: str = "closed", size: int = 100, address: str = "192.0.2.7"
+) -> str:
+    named = ", ".join(f"{port}/{state}/tcp//http//demo 1.0/" for port, state in states.items())
+    return (
+        f"# Nmap 7.99 scan initiated\n# Ports scanned: TCP({size};1-{size}) UDP(0;)\n"
+        f"Host: {address} (shop)\tStatus: Up\n"
+        f"Host: {address} (shop)\tPorts: {named}\tIgnored State: {others} (9)\n"
+        "# Nmap done at today -- 1 IP address (1 host up) scanned in 1.02 seconds\n"
+    )
 
 
 class Session:
@@ -322,12 +340,14 @@ class Session:
     hits: tuple[str, ...] = ()
     silent: tuple[str, ...] = ()
     libraries: Any = ()
+    # What each run of nmap prints, the last one again for all that follow.
+    nmap: tuple[str, ...] = (nmap_output({80: "open", 443: "open"}),)
 
     def __init__(self, probe: Callable[[], str], scan: str = "", *, hang: bool = False) -> None:
         self.probe, self.scan, self.hang, self.calls = probe, scan, hang, list[str]()
         self.more = {}
 
-    async def exec(self, *argv: str, **_: Any) -> Any:
+    async def exec(self, *argv: str, **_: Any) -> Any:  # noqa: PLR0911 - one per program
         command = argv[-1]
         self.calls.append(command)
         if "testssl" in command:
@@ -337,6 +357,12 @@ class Session:
         argv = shlex.split(shlex.split(command)[-1])
         if argv[0] == "cat":
             return self._output(json.dumps(self.rules))
+        if "lookup" in argv:
+            return self._output(LOOKUP)
+        if "/usr/lib/nmap/nmap" in argv:
+            [output, *later] = self.nmap
+            self.nmap = tuple(later) or (output,)
+            return self._output(output)
         if "nuclei" in argv:
             paths = argv[argv.index("-t") + 1].split(",")
             known = {entry["path"]: name for name, entry in nuclei.templates_for("deep").items()}
@@ -420,7 +446,7 @@ async def test_a_stopped_check_has_no_result_and_runs_again(tmp_path: Path) -> N
     second = checks_for(tmp_path, again, Reports())
     second.start()
     assert await second.settle(5)
-    assert len(again.calls) == 1
+    assert ["testssl" in call for call in again.calls] == [True, False, False, False]
     stored = json.loads((tmp_path / "checks.json").read_text())["checks"]
     assert {e["id"]: e["status"] for e in stored}["AO-TLS"] == "done"
 
@@ -436,7 +462,8 @@ async def test_the_https_side_of_a_plain_target_is_checked_too(tmp_path: Path) -
     assert await checks.settle(5)
     stored = json.loads((tmp_path / "checks.json").read_text())["checks"]
     done = {e["id"] for e in stored if e["asset"] == SITE and e["status"] == "done"}
-    assert done == ALL_CHECKS
+    # One port scan per host, noted at the target the user gave.
+    assert done == ALL_CHECKS - {ports.PORTS.id}
     again = Session(lambda: "")
     second = checks_for(tmp_path, again, Reports(), urls=["http://shop.example.com/"])
     second.start()
@@ -685,7 +712,7 @@ async def test_a_sandbox_without_nuclei_does_not_stop_the_scan(
 @pytest.mark.parametrize(
     ("stored", "flags", "expected"),
     [
-        ({"check_plan": "new", "fresh_rules": True}, [], "new"),
+        ({"check_plan": "new", "fresh_rules": True, "all_ports": True}, [], "new"),
         ({"check_plan": "classic"}, [], "classic"),
         # A scan from before the checks goes on without them.
         ({}, [], "classic"),
@@ -707,3 +734,4 @@ def test_a_resumed_scan_keeps_its_choice(
     args = cli_main.parse_arguments()
     assert args.check_plan == expected
     assert args.fresh_rules is bool(stored.get("fresh_rules"))
+    assert args.all_ports is bool(stored.get("all_ports"))

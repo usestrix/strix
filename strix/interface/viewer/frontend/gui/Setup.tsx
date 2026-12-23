@@ -303,7 +303,7 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
       folder: retest?.folder ?? folder,
       retest: retest?.name ?? "",
       retest_digest: retest?.digest ?? "",
-      ...optionsAsSent(options, defaults.options),
+      ...optionsAsSent(options, defaults.options, mode),
       connection: verified,
       name: name.trim(),
       targets: wanted,
@@ -472,7 +472,7 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
         </Step>
         </div>
         <fieldset className="bare" disabled={launching}>
-          <Options check={check} draft={options} given={defaults.options} onChange={setOptions} />
+          <Options mode={mode} check={check} draft={options} given={defaults.options} onChange={setOptions} />
         </fieldset>
         </>}
       </div>

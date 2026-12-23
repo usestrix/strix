@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from strix.core.agent_processes import reap_agent_processes, tag_command
-from strix.core.checks import nuclei, scripts, tls, web
+from strix.core.checks import nuclei, ports, scripts, tls, web
 from strix.core.checks.compare import (
     CHECKS_FILENAME,
     FINISHED,
@@ -144,6 +144,7 @@ class FixedChecks:
         record_coverage: bool = True,
         earlier: dict[str, Any] | None = None,
         fresh: FreshRules | None = None,
+        all_ports: bool = False,
     ) -> None:
         self._session = session
         self._urls = [_without_login(url) for url in urls]
@@ -156,6 +157,7 @@ class FixedChecks:
         # Half of the limit: the agents work at the same time.
         self._pause = max(_PAUSE, 2 / rate_limit) if rate_limit else _PAUSE
         self._gentle = rate_limit is not None
+        self._half_rate = rate_limit / 2 if rate_limit else None
         self._upstream_proxy = upstream_proxy
         self._language = report_language_code(report_language)
         self._record_coverage = record_coverage
@@ -165,6 +167,8 @@ class FixedChecks:
         self._rules_read = False
         # Rules loaded for this scan. None: those of the image, the normal case.
         self._fresh = fresh
+        # Only with the consent of the user, so never taken over from an earlier scan.
+        self._all_ports = all_ports
         self._results: dict[tuple[str, str], dict[str, Any]] = {}
         self._filed: dict[str, dict[str, Any]] = {}
         self._task: asyncio.Task[None] | None = None
@@ -259,6 +263,14 @@ class FixedChecks:
                 await self._flush()
             for url in self._urls:
                 await self._guarded(self._tls(url), url, (tls.TLS,))
+            # Last: a target that blocks a port scan must not spoil the other checks.
+            for asset, (host, own) in self._hosts().items():
+                if self._is_open(asset, (ports.PORTS,)):
+                    if not self._earlier:
+                        self._file(final=False)
+                        self._save()
+                        await self._flush()
+                    await self._guarded(self._ports(asset, host, own), asset, (ports.PORTS,))
             self._close("not run")
         except Exception:
             # Secondary to the scan: the agents go on without them.
@@ -282,10 +294,12 @@ class FixedChecks:
 
     def _close(self, reason: str) -> None:
         """Give every check without a result one that says so, then file and save."""
+        hosts = self._hosts()
         for url in self._urls:
             asset = _place(url)[0]
             secure = [tls.TLS] if asset.startswith("https:") else []
-            specs = [*_FIRST_CHECKS, nuclei.NUCLEI, *secure]
+            scan = [ports.PORTS] if asset in hosts else []
+            specs = [*_FIRST_CHECKS, nuclei.NUCLEI, *secure, *scan]
             for spec in specs:
                 if (asset, spec.id) not in self._results:
                     self._note(web.CheckResult(spec, asset, status="failed", reason=reason))
@@ -415,8 +429,7 @@ class FixedChecks:
         if reason:
             self._note_all(asset, (nuclei.NUCLEI,), "skipped", reason)
             return
-        stored = [stored_result(entry) for entry in (self._earlier or {}).get("checks", [])]
-        before = [r for r in stored if r and (r.asset, r.spec) == (asset, nuclei.NUCLEI)]
+        before = [result for result in self._before(nuclei.NUCLEI) if result.asset == asset]
         result = await nuclei.run(
             asset,
             self._mode,
@@ -455,6 +468,49 @@ class FixedChecks:
         argv, seconds = tls.command_for(host, port, self._mode, gentle=self._gentle)
         output, code = await self._exec(argv, seconds)
         self._note(tls.evaluate(asset, output, code, local=web.is_local(host)))
+
+    def _hosts(self) -> dict[str, tuple[str, set[int]]]:
+        """One origin per host with the ports of all its origins, as in the earlier scan."""
+        places = [_place(url) for url in self._urls]
+        before = {result.asset for result in self._before(ports.PORTS)}
+        # Stable, so the first one given comes first.
+        places.sort(key=lambda place: place[0] not in before)
+        origins: dict[str, str] = {}
+        for asset, host, _port in places:
+            origins.setdefault(host, asset)
+        return {
+            asset: (host, {port for _asset, name, port in places if name == host})
+            for host, asset in origins.items()
+        }
+
+    def _before(self, spec: CheckSpec) -> list[CheckResult]:
+        stored = [stored_result(entry) for entry in (self._earlier or {}).get("checks", [])]
+        return [result for result in stored if result and result.spec == spec]
+
+    async def _ports(self, asset: str, host: str, own: set[int]) -> None:
+        reason = ""
+        if self._refused(host, min(own)):
+            reason = "outside the scope"
+        elif self._upstream_proxy:
+            # nmap would connect from this computer's own address.
+            reason = "an upstream proxy is set"
+        elif await asyncio.to_thread(ports.is_this_computer, host):
+            reason = ports.THIS_COMPUTER
+        if reason:
+            self._note_all(asset, (ports.PORTS,), "skipped", reason)
+            return
+        before = [result for result in self._before(ports.PORTS) if result.asset == asset]
+        result = await ports.run(
+            asset,
+            host,
+            own,
+            self._mode,
+            execute=self._exec,
+            rate=self._half_rate,
+            all_ports=self._all_ports,
+            earlier=before[0] if before else None,
+        )
+        self._note(result)
 
     def _note_all(self, asset: str, specs: Iterable[CheckSpec], status: str, reason: str) -> None:
         for spec in specs:
@@ -510,7 +566,11 @@ class FixedChecks:
         ]
         ids = ", ".join(self._filed[name]["report_id"] for name in filed)
         parts = [f"Filed as {ids}, do not file it again."] if filed else []
-        if entry["status"] in {"failed", "partial"}:
+        if entry["id"] == ports.PORTS.id and entry["status"] in {"failed", "partial"}:
+            # An agent would scan again, faster than allowed and at a target that blocks it.
+            outcome = "not_applicable"
+            parts.append(f"No usable result ({entry['reason']}). Do not repeat the port scan.")
+        elif entry["status"] in {"failed", "partial"}:
             outcome = "needs_follow_up"
             parts.append(f"Did not run completely ({entry['reason']}): check it by hand.")
         elif open_points:

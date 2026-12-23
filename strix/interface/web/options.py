@@ -41,6 +41,7 @@ _NAMES = (
     "cvss_version",
     "check_plan",
     "fresh_rules",
+    "all_ports",
     "skills",
     "scope_mode",
     "diff_base",
@@ -59,6 +60,7 @@ def defaults(args: argparse.Namespace) -> dict[str, Any]:
         "cvss_versions": list(CVSS_VERSIONS),
         "check_plan": getattr(args, "check_plan", None) or DEFAULT_CHECK_PLAN,
         "fresh_rules": bool(getattr(args, "fresh_rules", False)),
+        "all_ports": bool(getattr(args, "all_ports", False)),
         "rules_date": rules_date(),
         "scope_mode": getattr(args, "scope_mode", "auto"),
         "diff_base": getattr(args, "diff_base", None) or "",
@@ -122,10 +124,11 @@ def _checks(payload: dict[str, Any]) -> dict[str, Any]:
         options["check_plan"] = _text(payload, "check_plan")
         if options["check_plan"] not in CHECK_PLANS:
             raise ValueError(f"check_plan must be one of: {', '.join(CHECK_PLANS)}")
-    if "fresh_rules" in payload:
-        if not isinstance(payload["fresh_rules"], bool):
-            raise TypeError("fresh_rules must be true or false")
-        options["fresh_rules"] = payload["fresh_rules"]
+    for name in ("fresh_rules", "all_ports"):
+        if name in payload:
+            if not isinstance(payload[name], bool):
+                raise TypeError(f"{name} must be true or false")
+            options[name] = payload[name]
     return options
 
 

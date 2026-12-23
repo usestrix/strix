@@ -314,10 +314,18 @@ Examples:
         dest="check_plan",
         choices=CHECK_PLANS,
         help="'new' runs the fixed checks (security headers, cookies, CORS, TLS, exposed "
-        "files, JavaScript libraries, a fixed set of nuclei templates) beside the agents "
-        "in every scan of a web target, without model costs. 'classic' leaves them out, "
+        "files, JavaScript libraries, open ports, a fixed set of nuclei templates) beside the "
+        "agents in every scan of a web target, without model costs. 'classic' leaves them out, "
         "as before. "
         f"Default: {DEFAULT_CHECK_PLAN}.",
+    )
+
+    parser.add_argument(
+        "--all-ports",
+        action="store_true",
+        help="Let the fixed checks of a deep scan ask for all 65535 TCP ports of each target "
+        "host instead of the 1000 most common ones. Takes longer and is easier to notice, so "
+        "use it only where you may scan every port.",
     )
 
     parser.add_argument(
@@ -520,6 +528,9 @@ Examples:
 
     if args.update:
         sys.exit(0 if self_update() else 1)
+
+    if args.all_ports and (args.scan_mode != "deep" or args.check_plan == "classic"):
+        parser.error("--all-ports needs --scan-mode deep and the fixed checks (--checks new)")
 
     if args.fail_on and not args.non_interactive and terminal_attached():
         # Without a terminal main() switches to headless anyway, so the
@@ -828,6 +839,8 @@ def load_resume_state(args: argparse.Namespace) -> None:
         args.check_plan = saved_plan if saved_plan in CHECK_PLANS else "classic"
     if state.get("fresh_rules") is True:
         args.fresh_rules = True
+    if state.get("all_ports") is True:
+        args.all_ports = True
     # Keep rating with the run's CVSS version: its findings already carry it. Runs
     # from before the choice existed rated with 3.1.
     if getattr(args, "cvss_version", None) is None:
