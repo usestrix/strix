@@ -63,7 +63,7 @@ jobs:
           # Several arguments, so no quotes.
           # shellcheck disable=SC2086
           sudo apt-get -y -qq --no-install-recommends ${packages} xvfb
-      - run: uv run --frozen --extra app pytest -q tests/test_app_window.py tests/test_app_link.py tests/test_app_process.py
+      - run: uv run --frozen --extra app pytest -q tests/test_app_window.py tests/test_app_start.py tests/test_app_link.py tests/test_app_process.py
       - name: The window loads on X11
         run: QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software xvfb-run -a uv run --frozen --extra app python -m strix.app --check
 

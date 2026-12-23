@@ -9,6 +9,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -150,9 +151,10 @@ class _Desk:
         QTest.qWait(20)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def application() -> Any:
-    return window_module._application()
+    # One for each process: the start page has its tests in another file.
+    return QCoreApplication.instance() or window_module._application()
 
 
 @pytest.fixture
@@ -406,6 +408,21 @@ def test_a_missing_browser_is_shown(desk: _Desk, monkeypatch: pytest.MonkeyPatch
     desk.bridge.openInBrowser()
     desk.until(lambda: desk.bridge.browserMissing)
     assert opened == ["http://127.0.0.1:1/#token=token"]
+
+
+def test_an_answer_comes_back_from_the_other_thread(desk: _Desk) -> None:
+    bridge = desk.bridge
+    answers: list[tuple[int, str, str]] = []
+    bridge.answered.connect(lambda *answer: answers.append(answer))
+    thread = threading.Thread(target=bridge._loop.run_forever)
+    thread.start()
+    try:
+        number = bridge.request("setup.check", "{}")
+        desk.until(lambda: answers)
+    finally:
+        bridge._loop.call_soon_threadsafe(bridge._loop.stop)
+        thread.join()
+    assert answers == [(number, "Not connected to the scan", "null")]
 
 
 def test_a_window_that_no_longer_hears_of_the_scan_ends(

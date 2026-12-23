@@ -119,7 +119,7 @@ One agent action, from decision to result:
 | Add an agent tool | `strix/tools/<family>/tools.py`, wiring in `strix/agents/factory.py` |
 | Change agent guidance | `strix/agents/prompts/system_prompt.jinja` or a skill in `strix/skills/` |
 | Change scope rules | `strix/core/scope_policy.py` (tools), `strix/runtime/scope_warden.py` (network) |
-| Change the native window | Qt Quick: `strix/app/qml/`, `strix/app/window.py`; its link to the scan: `strix/app/link.py`; start from the CLI: `strix/interface/app_window.py`. Change web page and window together |
+| Change the native window | Qt Quick: `strix/app/qml/` (start page: `StartPage.qml`), `strix/app/window.py`; its link to the scan: `strix/app/link.py`; start from the CLI: `strix/interface/app_window.py`. Change web page and window together |
 | Change a text that the page and the window both show | `strix/app/texts.json`, then `npm run build` in `strix/interface/viewer/frontend` (the page is built from it; `tests/test_app_parity.py` notices when it was forgotten) |
 | Add a command the page sends | `COMMANDS` in `strix/interface/web/client.py`; add it to the page and to the window, or to `NOT_YET_IN_APP` in `tests/test_app_parity.py` |
 | Change secret handling | `strix/core/secrets_vault.py`, `strix/core/found_secrets.py` |

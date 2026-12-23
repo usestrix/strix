@@ -141,8 +141,11 @@ def snapshot(link: Link) -> dict[str, Any]:
             "setup": bool(state.get("setup")),
             "signIn": bool(state.get("sign_in")),
             "connected": link.connection == "open",
+            # Untouched: the start of a scan compares it.
+            "folder": str(state.get("working_dir") or ""),
             "more": state.get("pending_approval_count", 0) - len(waiting),
         },
+        "setup": state.get("setup") or {},
         "cards": [
             card(item, link.answered, first=place == 0) for place, item in enumerate(waiting)
         ],

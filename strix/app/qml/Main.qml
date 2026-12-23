@@ -36,6 +36,22 @@ ApplicationWindow {
         yes: window.view.setup ? "Quit" : "Stop and quit"
         onAgreed: window.app.quit()
     }
+    // The keyboard can move on to a field that is out of view.
+    function reveal() {
+        const item = activeFocusItem;
+        if (!item || !view.setup) return;
+        let above = item.parent;
+        while (above && above !== page.contentItem) above = above.parent;
+        if (!above) return;
+        const tall = item.height > page.height - 40;
+        const part = tall && item.cursorRectangle ? item.cursorRectangle : Qt.rect(0, 0, item.width, item.height);
+        if (tall && !item.cursorRectangle) return;
+        const top = item.mapToItem(page.contentItem, 0, part.y).y;
+        if (top < page.contentY + 20) page.contentY = Math.max(0, top - 20);
+        else if (top + part.height > page.contentY + page.height - 20) page.contentY = Math.min(page.contentHeight - page.height, top + part.height + 20 - page.height);
+    }
+    onActiveFocusItemChanged: reveal()
+    Connections { target: window.activeFocusItem; ignoreUnknownSignals: true; function onCursorRectangleChanged() { Qt.callLater(window.reveal); } }
     HoverHandler { onPointChanged: owl.pointer = point.scenePosition }
 
     component Facts: Row {
@@ -79,6 +95,7 @@ ApplicationWindow {
     // Scrolls over the full width, so the scroll bar is at the edge of the window.
     Flickable {
         id: page
+        clip: true
         anchors { fill: parent; rightMargin: window.ownFrame ? 5 : 0 } // The edge to pull at.
         contentWidth: width
         contentHeight: column.implicitHeight + 34
@@ -129,12 +146,12 @@ ApplicationWindow {
             }
 
             Rectangle {
-                visible: !!(window.view.setup || window.view.signIn)
+                visible: !!window.view.signIn
                 Layout.fillWidth: true
                 implicitHeight: elsewhere.implicitHeight + 32
                 radius: 12
                 color: Theme.card
-                border.color: window.view.signIn ? Theme.amber : Theme.line
+                border.color: Theme.amber
                 ColumnLayout {
                     id: elsewhere
                     x: 16
@@ -143,18 +160,23 @@ ApplicationWindow {
                     spacing: 12
                     RowLayout {
                         spacing: 10
-                        Icon { visible: !!window.view.signIn; name: "key-round"; tone: Theme.amber; size: 18 }
-                        PlainText { text: window.view.signIn ? "Your sign-in to the model is missing or has expired. The scan is paused." : "Set up your scan"; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                        Icon { name: "key-round"; tone: Theme.amber; size: 18 }
+                        PlainText { text: "Your sign-in to the model is missing or has expired. The scan is paused."; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
                     }
                     PlainText {
-                        text: window.view.signIn ? "Sign in on the page in the browser. Every paused agent then continues with the step it was on." : "The start page is not part of this window yet. Set up the scan in the browser: once it starts, this window follows it and asks you for approvals."
+                        text: "Sign in on the page in the browser. Every paused agent then continues with the step it was on."
                         color: Theme.faint
                         font.pixelSize: 13
                         wrapMode: Text.Wrap
                         Layout.fillWidth: true
                     }
-                    AmberButton { primary: true; text: window.view.signIn ? "Sign in in the browser" : "Open the start page"; sign: "globe"; onClicked: window.app.openInBrowser() }
+                    AmberButton { primary: true; text: "Sign in in the browser"; sign: "globe"; onClicked: window.app.openInBrowser() }
                 }
+            }
+
+            Repeater {
+                model: window.view.setup ? 1 : 0
+                StartPage { objectName: "startPage"; app: window.app; mono: window.mono; viewport: page; Layout.fillWidth: true }
             }
 
             GridLayout {

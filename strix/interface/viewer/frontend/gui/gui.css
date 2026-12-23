@@ -298,6 +298,12 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
 .step fieldset:disabled { opacity: 0.6; }
 .step label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
 .step :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { width: 100%; min-width: 0; font-size: 15px; color: var(--text); }
+.prefixed { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 15px; }
+.prefixed > span { padding-left: 12px; color: var(--faint); white-space: nowrap; }
+.step .prefixed > input { flex: 1; border: 0; background: none; }
+.prefixed > span + input { padding-left: 1px; }
+.prefixed:focus-within { outline: 2px solid var(--amber); outline-offset: 2px; }
+.prefixed > input:focus-visible { outline: none; }
 .step form.rows { gap: 20px; }
 .step textarea { resize: vertical; field-sizing: content; max-height: 50vh; }
 .step textarea.brief { min-height: 6.5em; }

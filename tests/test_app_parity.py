@@ -22,21 +22,11 @@ WEB = Path(web_server.__file__).parents[1] / "viewer" / "frontend" / "gui"
 NOT_YET_IN_APP = {
     "agent.send_message",
     "agent.stop",
-    "folder.list",
-    "folder.open",
     "report.export",
     "review.save",
     "run.close",
     "runs.list",
-    "setup.cancel",
-    "setup.check",
-    "setup.connect",
-    "setup.defaults",
-    "setup.launch",
-    "setup.list_models",
     "setup.retest_scan",
-    "setup.sign_in",
-    "setup.sign_out",
     "setup.stored_scan",
     "signin.cancel",
     "signin.resume",
@@ -44,6 +34,18 @@ NOT_YET_IN_APP = {
 }
 # The end of its process already says so, also when the connection is gone.
 NOT_NEEDED_IN_APP = {"app.quit"}
+LAUNCH_FIELDS_NOT_YET_IN_APP = {
+    "cvss_version",
+    "diff_base",
+    "files",
+    "rate_limit",
+    "report_language",
+    "retest",
+    "retest_digest",
+    "scope_mode",
+    "secrets",
+    "skills",
+}
 COLLECTIONS_NOT_YET_IN_APP = {"events", "leads", "retest", "reviews"}
 
 
@@ -131,6 +133,14 @@ def test_every_text_of_the_card_is_shown_in_both() -> None:
         assert re.search(rf"app\.texts\.{name}\b", qml) or f'TEXTS["card"]["{name}"]' in python, (
             name
         )
+
+
+def test_every_text_of_the_start_page_is_shown_in_both() -> None:
+    page = "\n".join(_page().values())
+    qml = "\n".join(text for name, text in _window().items() if name.endswith(".qml"))
+    for name in TEXTS["start"]:
+        assert re.search(rf"texts\.start\.{name}\b", page), name
+        assert re.search(rf"\btexts\.{name}\b", qml), name
 
 
 def test_every_card_ends_with_the_question_for_the_reason() -> None:

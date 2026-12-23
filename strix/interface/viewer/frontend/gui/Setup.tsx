@@ -4,10 +4,12 @@ import { Accounts, accountsAsked, asSent, type Draft } from "./Accounts";
 import { SignInCode } from "./SignIn";
 import { draftOf, Options, optionsAsked, optionsAsSent } from "./Options";
 import { cancelStep, checkStart, connectModel, forgetPlan, launch, listModels, planned, retestScan, setupDefaults, signIn, signOut, store, storedScan, useStore, type Defaults, type RetestScan, type SetupState, type StartCheck, type StartQuestion, type StoredScan } from "./store";
-import { texts } from "./texts";
+import { fill, texts } from "./texts";
 import { Folder } from "./Folder";
 
-const provider = (model: string) => (model.includes("/") ? model.trim().split("/")[0] : "");
+// A name without a provider stands for itself: its key must not reach a named one.
+const provider = (model: string) => model.trim().split("/")[0];
+const prefixOf = (model: string) => texts.providers.find(({ prefix }) => model.startsWith(prefix))?.prefix ?? "";
 const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 
 type Phase = SetupState["phase"];
@@ -25,21 +27,21 @@ function Seconds() {
 function Exchange({ test, running }: { test: NonNullable<SetupState["test"]>; running: boolean }) {
   return (
     <dl className="exchange">
-      <dt>Asked</dt>
+      <dt>{texts.start.asked}</dt>
       <dd>{test.question} <small>{test.model}</small></dd>
-      <dt>Answer</dt>
-      <dd>{running ? <Seconds /> : test.answer === undefined ? "None" : <>{test.answer || "No text"} <small>after {test.seconds} s</small></>}</dd>
+      <dt>{texts.start.answer}</dt>
+      <dd>{running ? <Seconds /> : test.answer === undefined ? texts.start.no_answer : <>{test.answer || texts.start.no_text} <small>{fill(texts.start.after, { seconds: test.seconds ?? 0 })}</small></>}</dd>
     </dl>
   );
 }
 
 function Offered({ aws_region, models, model, onChoose }: NonNullable<SetupState["offered"]> & { model: string; onChoose: (id: string) => void }) {
-  const groups = [["Can use tools", true], ["Tool use not confirmed", false]] as const;
+  const groups = [[texts.start.with_tools, true], [texts.start.without_tools, false]] as const;
   return (
     <>
-      <label>Models in {aws_region}
+      <label>{fill(texts.start.models_in, { region: aws_region })}
         <select value={models.some(({ id }) => id === model) ? model : ""} onChange={(event) => onChoose(event.target.value)}>
-          <option value="" disabled>{models.length ? `Choose one of ${models.length}` : "None found"}</option>
+          <option value="" disabled>{models.length ? fill(texts.start.choose_model, { count: models.length }) : texts.start.no_models}</option>
           {groups.map(([title, tools]) => {
             const group = models.filter((item) => item.tools === tools);
             return group.length > 0 && (
@@ -50,7 +52,7 @@ function Offered({ aws_region, models, model, onChoose }: NonNullable<SetupState
           })}
         </select>
       </label>
-      <p className="hint">A scan needs a model that can use tools. IDs that start with a region, like eu., stay in that part of the world; global. can run anywhere. The test shows whether your account may use the model.</p>
+      <p className="hint">{texts.start.models_hint}</p>
     </>
   );
 }
@@ -59,7 +61,7 @@ function Step({ number, title, done, children }: { number: number; title: string
   return (
     <section className="panel step" aria-labelledby={`step-${number}`}>
       <header>
-        <span className="step-mark" data-done={done}>{done ? <Check role="img" aria-label="Done" /> : number}</span>
+        <span className="step-mark" data-done={done}>{done ? <Check role="img" aria-label={texts.start.done} /> : number}</span>
         <h2 id={`step-${number}`}>{title}</h2>
       </header>
       <div className="step-body">{children}</div>
@@ -77,7 +79,7 @@ function Stored({ stored, onLeave }: { stored: StoredScan; onLeave?: () => void 
     ["Files", stored.files],
     ["Test accounts from", stored.accounts],
     ["Secrets from", stored.secrets],
-    ["Scope", stored.hard_scope ? ["Enforced", ...stored.scope_allow.map((host) => `Also test ${host}`), ...stored.scope_passage.map((host) => `Reach but never attack ${host}`)] : ["Not enforced"]],
+    ["Scope", stored.hard_scope ? ["Enforced", ...stored.scope_allow.map((host) => `Also test ${host}`), ...stored.scope_passage.map((host) => `${texts.start.passage} ${host}`)] : ["Not enforced"]],
     ["Rate limit", stored.rate_limit ? [`${stored.rate_limit} requests per second`] : []],
     ["Depth", [stored.scan_mode]],
     ["Brief", [stored.brief]],
@@ -142,7 +144,27 @@ function useStartCheck(question: StartQuestion, verified: string) {
 
 function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState; defaults: Defaults; stored: StoredScan | null; retest: RetestScan | null; onLeave: () => void }) {
   const folder = useStore().state?.working_dir ?? "";
-  const [model, setModel] = useState(defaults.model);
+  // The provider is chosen with a button and stays in front of the field. Empty for any other.
+  const [prefix, setPrefix] = useState(() => prefixOf(defaults.model));
+  const [rest, setRest] = useState(() => defaults.model.slice(prefixOf(defaults.model).length));
+  const model = rest.trim() ? prefix + rest.trim() : "";
+  const named = model || prefix;
+  const setModel = (name: string) => {
+    setPrefix(prefixOf(name));
+    setRest(name.slice(prefixOf(name).length));
+  };
+  const choose = (wanted: string) => {
+    // The provider of the whole name that is already there: only its place changes.
+    if (!prefix && wanted && model.startsWith(wanted)) setModel(model);
+    else if (wanted !== prefix) {
+      // Neither may reach another provider.
+      setPrefix(wanted);
+      setRest("");
+      setKey("");
+      setBase("");
+    }
+    document.getElementById("model")?.focus();
+  };
   const [key, setKey] = useState("");
   const [base, setBase] = useState(defaults.api_base);
   const [profile, setProfile] = useState(defaults.aws_profile);
@@ -170,13 +192,13 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
   const starting = useRef(false);
   const briefField = useRef<HTMLTextAreaElement>(null);
 
-  const bedrock = model.trim().startsWith("bedrock/");
+  const bedrock = named.startsWith("bedrock/");
   const { verified, phase } = setup;
   const idle = phase === "idle";
   const connecting = phase === "connecting";
   const listing = phase === "listing";
   const signingIn = phase === "signing_in";
-  const chatgpt = model.trim().startsWith("chatgpt/");
+  const chatgpt = named.startsWith("chatgpt/");
   const service = chatgpt ? "chatgpt" : bedrock && defaults.aws_profiles.some(({ name, sso }) => sso && name === profile.trim()) ? "aws" : "";
   const typedKey = chatgpt ? "" : key;
   const serviceName = chatgpt ? "ChatGPT" : "AWS";
@@ -184,7 +206,7 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
   const signingOut = phase === "signing_out";
   const inChatgpt = setup.chatgpt_signed_in ?? defaults.chatgpt_signed_in;
   /** Signing out ends what was tested, or else what the fields name. */
-  const current = verified ?? { model: model.trim(), aws_profile: profile.trim() };
+  const current = verified ?? { model: named, aws_profile: profile.trim() };
   const leaving = current.model.startsWith("chatgpt/") ? (inChatgpt ? "chatgpt" : "")
     : current.model.startsWith("bedrock/") && defaults.aws_profiles.some(({ name, sso }) => sso && name === current.aws_profile) ? "aws"
     : verified || setup.has_key ? "key" : "";
@@ -234,10 +256,10 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
     return action.catch((reason: Error) => setProblem(reason.message));
   };
   const keyIsForAnother = (step: Phase) => {
-    if (typedKey && keyFor.current && keyFor.current !== provider(model)) {
+    if (typedKey && keyFor.current && keyFor.current !== provider(named)) {
       setKey("");
       setProblemAt(step);
-      setProblem(`The key was typed for ${keyFor.current}. Enter the one for ${provider(model) || "this model"}.`);
+      setProblem(fill(texts.start.key_for_other, { other: keyFor.current, wanted: provider(model) || texts.start.this_model }));
       return true;
     }
     return false;
@@ -249,14 +271,14 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
   };
   const list = () => {
     if (!idle || keyIsForAnother("listing")) return;
-    void attempt("listing", listModels({ ...connection, api_key: typedKey }));
+    void attempt("listing", listModels({ ...connection, model: named, api_key: typedKey }));
   };
   const leave = () => {
     if (!idle || !leaving) return;
     const question = {
-      aws: "Sign out of AWS? This also ends the sign-in of the aws command line and of other scans that use it.",
-      chatgpt: "Sign out of ChatGPT? Other scans on this computer that use this sign-in stop working.",
-      key: "Forget the model, its key and its address? They are also removed from your settings file.",
+      aws: texts.start.ask_sign_out_aws,
+      chatgpt: texts.start.ask_sign_out_chatgpt,
+      key: texts.start.ask_forget,
     }[leaving];
     if (!confirm(question)) return;
     setKey("");
@@ -320,81 +342,80 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
         <Folder locked={!idle || !!stored || !!retest} />
         {retest && <Retest retest={retest} onLeave={launching ? undefined : leaveRetest} />}
         <div className="large">
-        <Step number={1} title="Model" done={ready}>
+        <Step number={1} title={texts.start.model_step} done={ready}>
           {verified && (
             <div className="tested" data-current={ready}>
               <Check aria-hidden="true" />
               <p>
-                <span>{ready ? "Tested, used for the scan" : "Last tested model"}</span>
+                <span>{ready ? texts.start.tested : texts.start.last_tested}</span>
                 <strong>{verified.model}</strong>
-                {[verified.aws_profile && `AWS profile ${verified.aws_profile}`, verified.aws_region, verified.api_base].filter(Boolean).join(" · ")}
+                {[verified.aws_profile && fill(texts.start.profile_named, { name: verified.aws_profile }), verified.aws_region, verified.api_base].filter(Boolean).join(" · ")}
               </p>
-              {!ready && <button type="button" disabled={!idle} onClick={useTested}>Use this one</button>}
+              {!ready && <button type="button" disabled={!idle} onClick={useTested}>{texts.start.use_tested}</button>}
             </div>
           )}
-          {verified && !ready && <p className="hint">The fields below differ from it. Test them to switch.</p>}
+          {verified && !ready && <p className="hint">{texts.start.differs}</p>}
           <form onSubmit={test}>
             <fieldset disabled={launching}>
               <div className="actions">
-                {texts.providers.map(({ name, prefix }) => (
-                  <button key={name} type="button" className="chip" aria-pressed={model.startsWith(prefix)} onClick={() => {
-                    if (!model.startsWith(prefix)) {
-                      // Neither may reach another provider.
-                      setModel(prefix);
-                      setKey("");
-                      setBase("");
-                    }
-                    document.getElementById("model")?.focus();
-                  }}>{name}</button>
+                {[...texts.providers, { name: texts.start.other_provider, prefix: "" }].map(({ name, prefix: wanted }) => (
+                  <button key={name} type="button" className="chip" aria-pressed={wanted === prefix} onClick={() => choose(wanted)}>{name}</button>
                 ))}
               </div>
-              <label>Model
-                <input id="model" value={model} onChange={(event) => setModel(event.target.value)} placeholder="provider/model" autoComplete="off" spellCheck={false} />
+              <label>{texts.start.model}
+                <span className="prefixed">
+                  {prefix && <span aria-hidden="true">{prefix}</span>}
+                  <input id="model" value={rest} aria-label={prefix ? fill(texts.start.model_after, { prefix }) : undefined} onChange={({ target: { value }, nativeEvent }) => {
+                    // A whole name that is pasted already brings it along.
+                    const pasted = (nativeEvent as InputEvent).inputType === "insertFromPaste";
+                    setRest(pasted && prefix && value.trim().startsWith(prefix) ? value.trim().slice(prefix.length) : value);
+                  }} placeholder={prefix ? "" : texts.start.model_example} autoComplete="off" spellCheck={false} />
+                </span>
               </label>
-              <p className="hint">{texts.providers.find(({ prefix }) => model.startsWith(prefix))?.hint ?? "Any LiteLLM model name"}</p>
+              <p className="hint">{texts.providers.find((provider) => provider.prefix === prefix)?.hint ?? texts.start.any_model}</p>
               {bedrock && (
                 <div className="pair">
-                  <label>AWS profile
-                    <input value={profile} onChange={(event) => setProfile(event.target.value)} list="aws-profiles" placeholder="From the shell" autoComplete="off" spellCheck={false} />
+                  <label>{texts.start.aws_profile}
+                    <input value={profile} onChange={(event) => setProfile(event.target.value)} list="aws-profiles" placeholder={texts.start.from_shell} autoComplete="off" spellCheck={false} />
                     <datalist id="aws-profiles">
                       {defaults.aws_profiles.map(({ name, region: home }) => <option key={name} value={name}>{home}</option>)}
                     </datalist>
                   </label>
-                  <label>AWS region
-                    <input value={region} onChange={(event) => setRegion(event.target.value)} placeholder={defaults.aws_profiles.find(({ name }) => name === profile)?.region || "eu-central-1"} autoComplete="off" spellCheck={false} />
+                  <label>{texts.start.aws_region}
+                    <input value={region} onChange={(event) => setRegion(event.target.value)} placeholder={defaults.aws_profiles.find(({ name }) => name === profile)?.region || texts.start.region_example} autoComplete="off" spellCheck={false} />
                   </label>
                 </div>
               )}
               {choices && <Offered {...choices} model={connection.model} onChoose={setModel} />}
               {!chatgpt && <div className="pair">
-                <label>API key
-                  <input type="password" value={key} onChange={(event) => { keyFor.current = provider(model); setKey(event.target.value); }} placeholder={setup.has_key ? "Keep the current key" : bedrock ? "Not needed with a profile" : "Only sent to this provider"} autoComplete="off" />
+                <label>{texts.start.key}
+                  <input type="password" value={key} onChange={(event) => { keyFor.current = provider(named); setKey(event.target.value); }} placeholder={setup.has_key ? texts.start.keep_key : bedrock ? texts.start.key_not_needed : texts.start.key_private} autoComplete="off" />
                 </label>
-                <label>API address (optional)
-                  <input value={base} onChange={(event) => setBase(event.target.value)} placeholder="Provider default" autoComplete="off" spellCheck={false} />
+                <label>{texts.start.address}
+                  <input value={base} onChange={(event) => setBase(event.target.value)} placeholder={texts.start.address_default} autoComplete="off" spellCheck={false} />
                 </label>
               </div>}
-              <p className="hint">Model, key and address are saved in your settings file when the scan starts, like values from the shell.{bedrock && " The AWS profile is not saved."}</p>
+              <p className="hint">{texts.start.saved}{bedrock && ` ${texts.start.aws_not_saved}`}</p>
             </fieldset>
             <div className="actions">
               {/* Stays in place while a test runs, so the keyboard focus does. */}
-              <button ref={testButton} type="submit" className={ready ? "" : "primary"} aria-disabled={!idle} disabled={!model.trim()}>{ready ? "Test again" : "Test the model"}</button>
+              <button ref={testButton} type="submit" className={ready ? "" : "primary"} aria-disabled={!idle} disabled={!model.trim()}>{ready ? texts.start.test_again : texts.start.test}</button>
               {service && (
                 <button type="button" aria-disabled={!idle} onClick={() => idle && void attempt("signing_in", signIn(service, profile.trim()))}>
-                  {chatgpt && inChatgpt ? "Sign in again" : `Sign in to ${serviceName}`}
+                  {chatgpt && inChatgpt ? texts.start.sign_in_again : fill(texts.start.sign_in_to, { service: serviceName })}
                 </button>
               )}
-              {service === "aws" && <button type="button" aria-disabled={!idle} onClick={() => idle && void attempt("signing_in", signIn(service, profile.trim(), true))}>Use a code instead</button>}
-              {bedrock && !base.trim() && <button type="button" aria-disabled={!idle} onClick={list}>List available models</button>}
-              {leaving && <button type="button" aria-disabled={!idle} onClick={leave}>{{ aws: "Sign out of AWS", chatgpt: "Sign out of ChatGPT", key: "Forget this model" }[leaving]}</button>}
+              {service === "aws" && <button type="button" aria-disabled={!idle} onClick={() => idle && void attempt("signing_in", signIn(service, profile.trim(), true))}>{texts.start.use_code}</button>}
+              {bedrock && !base.trim() && <button type="button" aria-disabled={!idle} onClick={list}>{texts.start.list_models}</button>}
+              {leaving && <button type="button" aria-disabled={!idle} onClick={leave}>{{ aws: texts.start.sign_out_aws, chatgpt: texts.start.sign_out_chatgpt, key: texts.start.forget }[leaving]}</button>}
               {(connecting || listing || signingIn) && (
                 <button type="button" onClick={() => {
                   testButton.current?.focus();
                   void attempt("connecting", cancelStep());
-                }}>Cancel</button>
+                }}>{texts.start.cancel}</button>
               )}
               <span className={`status ${connecting || listing || signingOut ? "" : "running"}`} role="status">
-                {connecting ? <><LoaderCircle className="spin" aria-hidden="true" /> Asking the model…</> : listing ? <><LoaderCircle className="spin" aria-hidden="true" /> Asking AWS…</> : signingIn ? <><LoaderCircle className="spin" aria-hidden="true" /> Waiting for the sign-in…</> : signingOut ? <><LoaderCircle className="spin" aria-hidden="true" /> Signing out…</> : service && setup.signed_in === service ? "Signed in. Now test the model." : setup.signed_out ? setup.signed_out : ready && "The model answers."}
+                {connecting ? <><LoaderCircle className="spin" aria-hidden="true" /> {texts.start.asking_model}</> : listing ? <><LoaderCircle className="spin" aria-hidden="true" /> {texts.start.asking_aws}</> : signingIn ? <><LoaderCircle className="spin" aria-hidden="true" /> {texts.start.waiting_sign_in}</> : signingOut ? <><LoaderCircle className="spin" aria-hidden="true" /> {texts.start.signing_out}</> : service && setup.signed_in === service ? texts.start.signed_in : setup.signed_out ? setup.signed_out : ready && texts.start.model_answers}
               </span>
             </div>
             {setup.sign_in && <SignInCode place={setup.sign_in} aws={service === "aws"} />}
@@ -407,23 +428,23 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
             <Stored stored={stored} onLeave={launching ? undefined : onLeave} />
           </Step>
         ) : (
-        <Step number={2} title="Targets and scope" done={wanted.length > 0}>
+        <Step number={2} title={texts.start.targets_step} done={wanted.length > 0}>
           <fieldset disabled={launching}>
-            <label>Targets, one per line
-              <textarea id="targets" rows={3} value={targets} onChange={(event) => setTargets(event.target.value)} placeholder={"https://staging.example.com\nhttps://github.com/acme/shop\n/path/to/code"} spellCheck={false} />
+            <label>{texts.start.targets}
+              <textarea id="targets" rows={3} value={targets} onChange={(event) => setTargets(event.target.value)} placeholder={texts.start.targets_example.join("\n")} spellCheck={false} />
             </label>
-            <p className="hint">Only test what you are allowed to test.</p>
+            <p className="hint">{texts.start.only_allowed}</p>
             <label className="check">
               <input type="checkbox" checked={hardScope} onChange={(event) => setHardScope(event.target.checked)} />
-              <span>Enforce the scope <small>Requests to any other host are blocked.</small></span>
+              <span>{texts.start.hard_scope} <small>{texts.start.hard_scope_hint}</small></span>
             </label>
             {hardScope && (
               <div className="pair">
-                <label>Also test these hosts
-                  <textarea rows={2} value={allow} onChange={(event) => setAllow(event.target.value)} placeholder="api.example.com" spellCheck={false} />
+                <label>{texts.start.allow}
+                  <textarea rows={2} value={allow} onChange={(event) => setAllow(event.target.value)} placeholder={texts.start.allow_example} spellCheck={false} />
                 </label>
-                <label>Reach but never attack
-                  <textarea rows={2} value={passage} onChange={(event) => setPassage(event.target.value)} placeholder="login.example.com" spellCheck={false} />
+                <label>{texts.start.passage}
+                  <textarea rows={2} value={passage} onChange={(event) => setPassage(event.target.value)} placeholder={texts.start.passage_example} spellCheck={false} />
                 </label>
               </div>
             )}
@@ -458,10 +479,10 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
       <aside className="panel step launch" aria-label="Start">
         <div className="step-body">
           <fieldset disabled={launching}>
-            {!stored && <><label>Name of the scan (optional)
-              <input value={name} maxLength={100} onChange={(event) => setName(event.target.value)} placeholder="Named after the target" autoComplete="off" spellCheck={false} />
+            {!stored && <><label>{texts.start.name}
+              <input value={name} maxLength={100} onChange={(event) => setName(event.target.value)} placeholder={texts.start.name_example} autoComplete="off" spellCheck={false} />
             </label>
-            <div className="modes" role="radiogroup" aria-label="Depth">
+            <div className="modes" role="radiogroup" aria-label={texts.start.depth}>
               {texts.depths.map(({ name, hint: help }) => (
                 <label key={name} className="mode">
                   <input type="radio" name="mode" value={name} checked={mode === name} onChange={() => setMode(name)} />
@@ -469,15 +490,15 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
                 </label>
               ))}
             </div></>}
-            <label>Budget in US dollars
-              <input inputMode="decimal" value={budget} onChange={(event) => setBudget(event.target.value)} placeholder="No limit" aria-invalid={check?.budget_ok === false} autoComplete="off" />
+            <label>{texts.start.budget}
+              <input inputMode="decimal" value={budget} onChange={(event) => setBudget(event.target.value)} placeholder={texts.start.no_limit} aria-invalid={check?.budget_ok === false} autoComplete="off" />
             </label>
             {stored && stored.spent > 0 && <p className="hint">This scan has already cost ${stored.spent.toFixed(2)}. That counts towards the budget.</p>}
           </fieldset>
           <button type="button" className="primary start" aria-disabled={!idle} disabled={!check || missing.length > 0} onClick={start}>
-            {launching ? <><LoaderCircle className="spin" aria-hidden="true" /> Preparing the scan…</> : <><Play aria-hidden="true" /> {stored ? "Continue the scan" : retest ? "Start the re-test" : "Start the scan"}</>}
+            {launching ? <><LoaderCircle className="spin" aria-hidden="true" /> {texts.start.preparing}</> : <><Play aria-hidden="true" /> {stored ? "Continue the scan" : retest ? "Start the re-test" : texts.start.start}</>}
           </button>
-          {idle && missing.length > 0 && <p className="hint">Still to do: {missing.join(", ")}.</p>}
+          {idle && missing.length > 0 && <p className="hint">{fill(texts.start.still_to_do, { steps: missing.join(", ") })}</p>}
           {last?.problem && <p className="error" role="alert">{last.problem}</p>}
           {failure("launching")}
         </div>

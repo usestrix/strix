@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { FolderOpen, X } from "lucide-react";
 import { listRuns, openRun, useStore, wantedRun, type RunSummary } from "./store";
+import { texts } from "./texts";
 
 /** A stored scan that says it is running was cut off, or another amberowl runs it. */
 export const runStatus = (status: string) => (status === "running" ? "not finished" : status.replaceAll("_", " "));
@@ -57,7 +58,7 @@ export function Runs() {
           )}
           {error && <p className="error" role="alert">{error}</p>}
           <ul>
-            {!found && !error && <li className="empty">Reading the folder…</li>}
+            {!found && !error && <li className="empty">{texts.start.reading_folder}</li>}
             {found && shown.length === 0 && <li className="empty">{found.runs.length ? "No scan matches." : "There are no scans in this folder yet."}</li>}
             {shown.map((run) => (
               <li key={run.name}>

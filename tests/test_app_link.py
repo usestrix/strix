@@ -262,14 +262,18 @@ def _qml() -> dict[str, str]:
 def test_no_text_of_the_target_is_read_as_markup() -> None:
     for name, source in _qml().items():
         if name != "PlainText.qml":
-            assert not re.search(r"\b(Text|Label|TextEdit|TextArea|TextInput) \{", source), name
+            elements = "Text|Label|TextEdit|TextInput|ComboBox|CheckBox|RadioButton|ItemDelegate"
+            elements += "" if name == "AmberArea.qml" else "|TextArea"
+            assert not re.search(rf"\b({elements}) \{{", source), name
     assert "textFormat: Text.PlainText" in _qml()["PlainText.qml"]
+    assert "textFormat: TextEdit.PlainText" in _qml()["AmberArea.qml"]
 
 
 def test_qml_cannot_open_or_load_anything() -> None:
     for name, source in _qml().items():
         assert not re.search(
-            r"https?:|openUrl|XMLHttpRequest|Loader|createQmlObject|WebEngine|eval\(", source
+            r"https?:|openUrl|XMLHttpRequest|Loader|createQmlObject|WebEngine|eval\(|console\.",
+            source,
         ), name
         for address in re.findall(r"source: .*?\"(.*?)\"", source):
             assert address == "image://icons/", name

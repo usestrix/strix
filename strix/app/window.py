@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import threading
@@ -76,6 +77,9 @@ class Bridge(QObject):
     viewChanged = Signal()  # noqa: N815
     cardChanged = Signal()  # noqa: N815
     queueChanged = Signal()  # noqa: N815
+    setupChanged = Signal()  # noqa: N815
+    # Number of the request, what went wrong, and the result as JSON.
+    answered = Signal(int, str, str)
     tick = Signal()
     _arrived = Signal(object)
     _failed = Signal(str, str)
@@ -90,6 +94,8 @@ class Bridge(QObject):
         self._link = Link(port, token, self._on_change)
         self._redraw_planned = False
         self._view: dict[str, Any] = snapshot(self._link)["view"]
+        self._setup: dict[str, Any] = {}
+        self._requests = 0
         self._cards: list[dict[str, Any]] = []
         self._deadlines: dict[str, Any] = {}
         self._chosen = ""
@@ -133,6 +139,10 @@ class Bridge(QObject):
     @Slot(object)
     def _show(self, arrived: dict[str, Any]) -> None:
         self._deadlines = arrived["deadlines"]
+        # Once the scan runs there is none, and the start page goes with what it had.
+        if arrived["setup"] and arrived["setup"] != self._setup:
+            self._setup = arrived["setup"]
+            self.setupChanged.emit()
         if arrived["view"] != self._view:
             self._view = arrived["view"]
             self.viewChanged.emit()
@@ -164,6 +174,33 @@ class Bridge(QObject):
     @Property("QVariantMap", constant=True)
     def texts(self) -> dict[str, str]:
         return dict(TEXTS["card"])
+
+    @Property("QVariantMap", constant=True)
+    def startTexts(self) -> dict[str, Any]:  # noqa: N802
+        return {name: TEXTS[name] for name in ("start", "providers", "depths")}
+
+    @Property("QVariantMap", notify=setupChanged)
+    def setup(self) -> dict[str, Any]:
+        return self._setup
+
+    @Slot(str, str, result=int)
+    def request(self, command: str, payload: str) -> int:
+        """Send a command. ``answered`` brings the answer, with the number returned here."""
+        if not command.startswith(("setup.", "folder.")):
+            raise ValueError("Not a command of the start page")
+        self._requests += 1
+        number = self._requests
+
+        async def run() -> None:
+            try:
+                result = await self._link.send(command, json.loads(payload))
+            except Exception as exc:  # noqa: BLE001 - the operator has to see any reason
+                self.answered.emit(number, str(exc) or "Something went wrong", "null")
+            else:
+                self.answered.emit(number, "", json.dumps(result))
+
+        asyncio.run_coroutine_threadsafe(run(), self._loop)
+        return number
 
     @Property("QVariantMap", notify=viewChanged)
     def view(self) -> dict[str, Any]:

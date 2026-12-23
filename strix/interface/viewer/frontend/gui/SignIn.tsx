@@ -1,14 +1,15 @@
 import { useRef, useState } from "react";
 import { KeyRound, LoaderCircle } from "lucide-react";
 import { cancelSignIn, resumeAfterSignIn, signInAgain, type LostSignIn, type SignInPlace } from "./store";
+import { texts } from "./texts";
 
 export function SignInCode({ place, aws = false }: { place: SignInPlace; aws?: boolean }) {
   return (
     <div className="sign-in">
-      {place.code && <p>Check that the browser shows this code: <strong>{place.code}</strong></p>}
-      <p className="hint">If no browser window opened, copy this address into one{place.code ? "" : " on this computer"}:</p>
+      {place.code && <p>{texts.start.check_code} <strong>{place.code}</strong></p>}
+      <p className="hint">{place.code ? texts.start.copy_address : texts.start.copy_address_here}</p>
       <code>{place.url}</code>
-      {aws && !place.code && <p className="hint">Is your browser on another computer? Cancel, then choose "Use a code instead".</p>}
+      {aws && !place.code && <p className="hint">{texts.start.other_computer}</p>}
     </div>
   );
 }
@@ -37,10 +38,10 @@ export function SignInAgain({ lost }: { lost: LostSignIn }) {
       <div className="actions">
         {/* Stays in place while signing in, so the keyboard focus does. */}
         <button ref={signInButton} type="button" className="primary" aria-disabled={lost.signing_in} onClick={() => lost.signing_in || run(signInAgain())}>
-          {lost.signing_in ? <><LoaderCircle className="spin" aria-hidden="true" /> Waiting for the sign-in…</> : "Sign in again"}
+          {lost.signing_in ? <><LoaderCircle className="spin" aria-hidden="true" /> {texts.start.waiting_sign_in}</> : texts.start.sign_in_again}
         </button>
-        {aws && <button type="button" aria-disabled={lost.signing_in} onClick={() => lost.signing_in || run(signInAgain(true))}>Use a code instead</button>}
-        {lost.signing_in && <button type="button" onClick={() => { signInButton.current?.focus(); run(cancelSignIn()); }}>Cancel</button>}
+        {aws && <button type="button" aria-disabled={lost.signing_in} onClick={() => lost.signing_in || run(signInAgain(true))}>{texts.start.use_code}</button>}
+        {lost.signing_in && <button type="button" onClick={() => { signInButton.current?.focus(); run(cancelSignIn()); }}>{texts.start.cancel}</button>}
         <button type="button" onClick={() => run(resumeAfterSignIn())}>I signed in elsewhere, continue</button>
       </div>
     </section>
