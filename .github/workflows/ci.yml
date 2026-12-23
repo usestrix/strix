@@ -27,16 +27,20 @@ jobs:
       - run: uv run --frozen ruff check .
       - run: uv run --frozen ruff format --check .
       - run: uv run --frozen mypy strix/
+      # Only what is clean so far, the rest of the package is not.
+      - run: uv run --frozen pyright strix/interface/web strix/interface/doctor.py strix/interface/fork_update.py
       - run: uv run --frozen bandit -r strix/ -c pyproject.toml
 
-  pytest:
-    name: pytest (${{ matrix.python-version }})
+  # The suite takes ten minutes in one go, so four jobs share it for each version.
+  tests:
+    name: tests (${{ matrix.python-version }}, ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         python-version: ['3.12', '3.14']
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -44,7 +48,25 @@ jobs:
       - uses: ./.github/actions/setup-python-env
         with:
           python-version: ${{ matrix.python-version }}
-      - run: uv run --frozen pytest -q
+      - run: uv run --frozen pytest -q --shard "$SHARD/4"
+        env:
+          SHARD: ${{ matrix.shard }}
+
+  # The checks that main requires. Each one passes only if every part above did.
+  pytest:
+    name: pytest (${{ matrix.python-version }})
+    needs: tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        python-version: ['3.12', '3.14']
+    steps:
+      - name: Every part of the suite passed
+        env:
+          RESULT: ${{ needs.tests.result }}
+        run: test "$RESULT" = success
 
   tui:
     runs-on: ubuntu-latest
