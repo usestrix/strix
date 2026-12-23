@@ -172,9 +172,12 @@ jobs:
           /tmp/strix-smoke/bin/strix --help >/dev/null
       - name: Vertex AI and Bedrock dependencies install with the wheel
         run: /tmp/strix-smoke/bin/python -c "import google.auth.transport.requests, boto3"
+      - name: The wheel has what the sandbox image is built from
+        working-directory: /tmp
+        run: /tmp/strix-smoke/bin/python -c "from strix.runtime.sandbox_image import build_files; print(*build_files(), sep='\n')"
 
-  # The default sandbox image is pinned by digest. Fails when the tag was
-  # moved to another image, or when the pin was typed wrong.
+  # The sandbox image is built from the upstream image, pinned by digest. Fails when
+  # that tag was moved to another image, or when the pin was typed wrong.
   sandbox-pin:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -182,13 +185,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           persist-credentials: false
-      - name: Pinned sandbox digest matches the registry
+      - name: Pinned base image matches the registry
         shell: bash
         run: |
           set -euo pipefail
-          ref="$(grep -A3 'image: str = Field' strix/config/settings.py | tr -d ' "\n' | grep -oE 'ghcr.io/[^)@,]+@sha256:[0-9a-f]{64}')"
+          ref="$(sed -n 's/^ARG BASE_IMAGE=//p' containers/Dockerfile.fork)"
           if [[ ! "${ref}" =~ ^ghcr\.io/[^@]+@sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::no digest-pinned default image found in strix/config/settings.py"
+            echo "::error::no digest-pinned BASE_IMAGE found in containers/Dockerfile.fork"
             exit 1
           fi
           name="${ref%@*}"

@@ -15,7 +15,7 @@ import sys
 import uuid
 import webbrowser
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from docker.errors import DockerException
 from rich.console import Console
@@ -27,6 +27,7 @@ from strix.interface.fork_update import former_install
 from strix.interface.update_check import restart_env
 from strix.interface.utils import image_exists
 from strix.runtime.docker_connection import DockerConnectionError, connect_docker
+from strix.runtime.sandbox_image import DEFAULT_IMAGE, find_former_image
 
 
 # The sandbox image unpacked, with room for what a scan writes into it.
@@ -201,34 +202,25 @@ def _docker_checks() -> list[Check]:
         if system := info.get("OperatingSystem"):
             checks = [Check("Docker", ok=True, detail=f"running ({system})")]
         if image_exists(client, image):
-            found = Check("Sandbox image", ok=True, detail="downloaded")
-        elif _has_content(client, image):
-            detail = "downloaded, under another name"
+            found = Check("Sandbox image", ok=True, detail="ready")
+        elif find_former_image(client, image):
+            detail = "ready, under its former name"
             fix = "The next scan adds the name amberowl uses now, without a new download."
             found = Check("Sandbox image", ok=True, detail=detail, fix=fix)
         else:
             checks.extend(_space_check(str(info.get("DockerRootDir", ""))))
-            fix = "The first scan downloads it, which can take a few minutes."
-            found = Check(
-                "Sandbox image", ok=False, detail="not downloaded yet", fix=fix, required=False
-            )
+            if image == DEFAULT_IMAGE:
+                detail = "not built yet"
+                fix = "The first scan builds it. That downloads several GB and can take a while."
+            else:
+                detail = "not downloaded yet"
+                fix = "The first scan downloads it, which can take a few minutes."
+            found = Check("Sandbox image", ok=False, detail=detail, fix=fix, required=False)
     except (DockerException, OSError) as exc:
         return [*checks, Check("Sandbox image", ok=False, detail=str(exc))]
     finally:
         client.close()
     return [*checks, found]
-
-
-def _has_content(client: Any, image: str) -> bool:
-    """Whether Docker has the image pinned by its digest under any name.
-
-    Docker finds an image only by the name it was pulled with.
-    """
-    _, _, digest = image.partition("@")
-    if not digest:
-        return False
-    names = [name for found in client.api.images() for name in found.get("RepoDigests") or ()]
-    return any(name.endswith(f"@{digest}") for name in names)
 
 
 def _space_check(docker_folder: str) -> list[Check]:

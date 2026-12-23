@@ -12,7 +12,7 @@ For a guided walk through the fork's code, open `.tours/feature-explainer-fork-f
 |-------|-----------|---------|
 | Language | Python | >= 3.12 (CI: 3.12 and 3.14) |
 | Agent runtime | OpenAI Agents SDK with LiteLLM | `openai-agents` 0.19.x, LiteLLM pinned in `pyproject.toml` |
-| Sandbox | Docker, Kali-based image with Caido proxy | `ghcr.io/jakobkretz/amberowl-sandbox:1.4.2-fork.3`, pinned by digest |
+| Sandbox | Docker, Kali-based image with Caido proxy | `amberowl-sandbox:1.4.2-fork.3`, built on your computer from the upstream image pinned by digest ([ADR-0031](adr/0031-sandbox-image-built-on-the-users-computer.md)) |
 | Prompts | Jinja templates + Markdown skills | `strix/agents/prompts/`, `strix/skills/` |
 | TUI / viewer | Go (Bubble Tea) / React | `strix/interface/tui`, `strix/interface/viewer` |
 | Tooling | uv, ruff, mypy, pyright, bandit, pytest | `make check-all`, `uv run pytest` |

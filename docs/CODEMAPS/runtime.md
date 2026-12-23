@@ -35,6 +35,7 @@ Warden container: containers/scope-warden.sh (nftables + dnsmasq)
 | `backends.py` | Registry of sandbox backends (Docker is the only one wired) | `get_backend`, `register_backend`, `supported_backends`, `backend_supports_bind_mounts`, `_docker_backend` |
 | `docker_client.py` | Docker-specific sandbox session and create-time options | `StrixDockerSandboxClient`, `StrixDockerSandboxSession`, `_apply_hard_scope`, `_start_scope_warden`, `_apply_sandbox_devices`, `_apply_run_labels` |
 | `docker_connection.py` | Finds the Docker endpoint and connects | `connect_docker`, `resolve_docker_endpoint`, `DockerEndpoint`, `DockerConnectionError` |
+| `sandbox_image.py` | Builds the default sandbox image on this computer from `containers/Dockerfile.fork` ([ADR-0031](../adr/0031-sandbox-image-built-on-the-users-computer.md)) | `DEFAULT_IMAGE`, `find_former_image`, `build_files`, `build_sandbox_image`, `SandboxImageError` |
 | `scope_warden.py` | Builds and runs the network warden for hard scope | `WardenPlan`, `build_plan`, `render_nft`, `render_dnsmasq`, `prepare_sandbox`, `start_warden`, `lock_sandbox`, `stop_warden`, `blocked_connections`, `active_blocked`, `exact_hosts`, `oast_domains` |
 | `caido_bootstrap.py` | Logs in to Caido and starts the proxy | `bootstrap_caido`, `start_proxy_fallback`, `_login_as_guest` |
 | `caido_handle.py` | Background handle for the Caido bootstrap task | `CaidoBootstrapHandle` |
@@ -65,7 +66,7 @@ Warden container: containers/scope-warden.sh (nftables + dnsmasq)
 ## Fork Features Here
 
 - **Hard scope, network side:** `scope_warden.py`, `_apply_hard_scope`, `_start_scope_warden`, `containers/scope-warden.sh`, `containers/strix-scope-gate.sh` (`--hard-scope`, `--scope-allow`, `--scope-passage`). The tools side is in [core.md](core.md).
-- **Sandbox image:** `containers/Dockerfile.fork`, `containers/fork-check.sh` (`STRIX_IMAGE`).
+- **Sandbox image:** built on the user's computer by `build_sandbox_image` (`strix/runtime/sandbox_image.py`) from `containers/Dockerfile.fork`; `containers/fork-check.sh` checks it. `STRIX_IMAGE` names another image.
 - **Sandbox GPU and devices:** `_apply_sandbox_gpu` (`STRIX_SANDBOX_GPU`), `_apply_sandbox_devices` (`STRIX_DOCKER_SANDBOX_DEVICES`), `_apply_sandbox_network` (`STRIX_DOCKER_SANDBOX_NETWORK`).
 - **Resource limits and log caps:** `_apply_resource_limits` (`STRIX_SANDBOX_MEM_LIMIT`, `STRIX_SANDBOX_CPUS`, `STRIX_SANDBOX_PIDS_LIMIT`, `STRIX_SANDBOX_SHM_SIZE`), `_apply_log_limits` (`STRIX_SANDBOX_LOG_MAX_SIZE`, `STRIX_SANDBOX_LOG_MAX_FILE`).
 - **Run labels:** `_apply_run_labels` (`STRIX_RUN_ID`, `STRIX_RUN_TYPE`).

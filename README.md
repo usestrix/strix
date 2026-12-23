@@ -92,7 +92,7 @@ export LLM_API_KEY="your-api-key"
 export EXA_API_KEY="your-exa-key"     # optional: lets agents look up CVEs and docs (or PERPLEXITY_API_KEY)
 ```
 
-The first scan pulls the fork sandbox image `ghcr.io/jakobkretz/amberowl-sandbox` automatically. Up to 1.45.1 it was named `strix-sandbox`; the content is the same, so Docker does not download it again.
+The first scan builds the fork sandbox image `amberowl-sandbox:1.4.2-fork.3` on your computer. Docker downloads the upstream image `ghcr.io/usestrix/strix-sandbox` and adds the fork's tools. That is several GB and can take a while; it needs BuildKit (`docker buildx`), which current Docker has. An image you downloaded with an earlier version is kept: the next scan only gives it the new name. Versions up to 1.49.0 can no longer download their image, so update amberowl first.
 
 > [!WARNING]
 > The upstream section below describes upstream's installer and upgrade commands (`curl -sSL https://strix.ai/install | bash`, `strix --update` for its binary, `pipx upgrade strix-agent`). They install **upstream** Strix, without the changes of this fork; for this fork use [Updating the fork](#updating-the-fork) below.
@@ -308,7 +308,7 @@ Every setting named here and the main user-facing environment variables are list
 
 ### Sandbox Image and Password Cracking
 
-The sandbox image is `ghcr.io/jakobkretz/amberowl-sandbox` (`STRIX_IMAGE` overrides it): the upstream image plus SecLists, rockyou, exiftool, john (jumbo), hashcat and testssl.sh, with every tool that upstream pulls unpinned locked to a checked version. amberowl pulls it by digest, not by tag, so the image cannot be swapped under a published tag; CI checks that the tag still points to the pinned digest, and images built from now on carry a build provenance attestation (`gh attestation verify oci://ghcr.io/jakobkretz/amberowl-sandbox:<tag> --owner jakobkretz`). The image shows up in `docker images` under its tag, so old versions are easy to spot and remove; scans still use the digest. hashcat runs on the CPU; to give it an NVIDIA GPU, install the NVIDIA Container Toolkit and set:
+The sandbox image is `amberowl-sandbox:<version>`, built on your computer by the first scan from `containers/Dockerfile.fork` (`STRIX_IMAGE` overrides it). It is the upstream image `ghcr.io/usestrix/strix-sandbox`, pinned by digest in that Dockerfile, plus SecLists, rockyou, exiftool, john (jumbo), hashcat and testssl.sh, with every tool that upstream pulls unpinned locked to a checked version. amberowl does not publish this image, because it contains the Caido CLI, which may not be passed on without permission ([ADR-0031](docs/adr/0031-sandbox-image-built-on-the-users-computer.md)). Kali packages come from the current archive, so two local builds are not bit-identical. CI checks that the upstream tag still points to the pinned digest. The image shows up in `docker images` under its name and tag, so old versions are easy to spot and remove. hashcat runs on the CPU; to give it an NVIDIA GPU, install the NVIDIA Container Toolkit and set:
 
 ```bash
 export STRIX_SANDBOX_GPU=nvidia   # falls back to the CPU with a warning when no toolkit is found

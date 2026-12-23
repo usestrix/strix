@@ -371,8 +371,8 @@ Action approvals check shell commands, patches, MCP calls, and request replays b
 
 ## Docker Configuration
 
-<ParamField path="STRIX_IMAGE" default="ghcr.io/jakobkretz/amberowl-sandbox:1.4.2-fork.3@sha256:92df0c832768f44aec07a727911252521a8a341507f877283df7ee1d453f65c6" type="string">
-  Docker image to use for the sandbox container. The fork image is the upstream `ghcr.io/usestrix/strix-sandbox:1.4.2` plus SecLists, rockyou, exiftool, John the Ripper (jumbo), hashcat and testssl.sh, with trufflehog pinned to a verified release that never verifies found secrets online (`containers/Dockerfile.fork`). The default is pinned by digest, so a moved tag cannot swap the image; set your own value to use another image, and pin it the same way (`image:tag@sha256:…`) if you want the same protection. An `image:tag@sha256:…` value gets its tag locally after the pull.
+<ParamField path="STRIX_IMAGE" default="amberowl-sandbox:1.4.2-fork.3" type="string">
+  Docker image to use for the sandbox container. The default is built on your computer by the first scan: Docker downloads the upstream `ghcr.io/usestrix/strix-sandbox:1.4.2` (pinned by digest in `containers/Dockerfile.fork`) and adds SecLists, rockyou, exiftool, John the Ripper (jumbo), hashcat and testssl.sh, with trufflehog pinned to a verified release that never verifies found secrets online. The build needs BuildKit (`docker buildx`) and takes a while. A local image with this name is used as it is. Set your own value to use another image; a value in the form `image:tag@sha256:…` is pulled by digest and gets its tag locally after the pull.
 </ParamField>
 
 <ParamField path="STRIX_SANDBOX_GPU" type="string">

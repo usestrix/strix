@@ -1,12 +1,9 @@
 name: Fork sandbox image
 
-# Builds containers/Dockerfile.fork natively on amd64 and arm64 and publishes
-# ghcr.io/<owner>/amberowl-sandbox:<IMAGE_TAG> from main only, with a build
-# provenance attestation. No third-party actions: plain docker CLI plus
-# GitHub's own attest action. Never pushes git tags.
-# A published IMAGE_TAG is never overwritten: change the image, bump the tag.
-# New image = two PRs: bump IMAGE_TAG here (publishes on merge), then pin the
-# published digest in strix/config/settings.py and scripts/install.sh.
+# Builds containers/Dockerfile.fork on amd64 and arm64 and runs fork-check.sh.
+# Never publishes the image: it contains Caido, which may not be passed on
+# without permission (ADR-0031). amberowl builds it on the user's computer.
+# After a change to the image, raise its tag in strix/config/settings.py.
 
 on:
   pull_request:
@@ -16,19 +13,10 @@ on:
       - containers/scope-warden.sh
       - containers/strix-scope-gate.sh
       - .github/workflows/sandbox-fork.yml
-      # Copied into the image. A change reaches sandbox scripts only with a new IMAGE_TAG.
+      # Copied into the image. A change reaches sandbox scripts only with a new image tag.
       - strix/core/scope_policy.py
       - strix/core/secrets_vault.py
       - strix/tools/proxy/caido_api.py
-  push:
-    branches:
-      - main
-    paths:
-      - containers/Dockerfile.fork
-      - containers/fork-check.sh
-      - containers/scope-warden.sh
-      - containers/strix-scope-gate.sh
-      - .github/workflows/sandbox-fork.yml
   workflow_dispatch:
 
 permissions:
@@ -38,14 +26,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  # RuntimeSettings.image pins this tag's digest once it is published.
-  IMAGE_TAG: 1.4.2-fork.3
-
 jobs:
-  # Pull requests: build and run fork-check.sh with a read-only token.
   check:
-    if: github.event_name == 'pull_request'
     name: check (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -67,126 +49,3 @@ jobs:
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Build
         run: docker build -f containers/Dockerfile.fork -t strix-sandbox-fork:check .
-
-  # main: refuse to overwrite a published tag before anything is built.
-  guard:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      copied: ${{ steps.former.outputs.copied }}
-    steps:
-      - name: Tag must be new
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OWNER: ${{ github.repository_owner }}
-          ACTOR: ${{ github.actor }}
-        run: |
-          image="ghcr.io/${OWNER,,}/amberowl-sandbox:${IMAGE_TAG}"
-          echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
-          if docker buildx imagetools inspect "${image}" >/dev/null 2>&1; then
-            echo "::error::${image} is already published; bump IMAGE_TAG here and in strix/config/settings.py"
-            exit 1
-          fi
-      # The package was named strix-sandbox up to 1.4.2-fork.3. That image moves over as it is:
-      # with the same digest, nobody downloads it again and its attestation stays valid.
-      - name: Copy the image from the former name
-        id: former
-        env:
-          OWNER: ${{ github.repository_owner }}
-        run: |
-          former="ghcr.io/${OWNER,,}/strix-sandbox:${IMAGE_TAG}"
-          image="ghcr.io/${OWNER,,}/amberowl-sandbox:${IMAGE_TAG}"
-          if ! want="$(docker buildx imagetools inspect "${former}" --format '{{json .Manifest}}' | jq -er .digest)"; then
-            exit 0
-          fi
-          docker buildx imagetools create -t "${image}" "${former}"
-          got="$(docker buildx imagetools inspect "${image}" --format '{{json .Manifest}}' | jq -r .digest)"
-          if [ "${got}" != "${want}" ]; then
-            echo "::error::${image} has ${got}, not ${want}"
-            exit 1
-          fi
-          echo "${image}@${got}"
-          echo "copied=true" >> "${GITHUB_OUTPUT}"
-      - name: Log out
-        if: always()
-        run: docker logout ghcr.io
-
-  publish:
-    needs: guard
-    if: needs.guard.outputs.copied != 'true'
-    name: publish (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-        with:
-          persist-credentials: false
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-      - name: Build
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: docker build -f containers/Dockerfile.fork -t "strix-sandbox-fork:${ARCH}" .
-      - name: Push architecture image
-        env:
-          ARCH: ${{ matrix.arch }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OWNER: ${{ github.repository_owner }}
-          ACTOR: ${{ github.actor }}
-        run: |
-          image="ghcr.io/${OWNER,,}/amberowl-sandbox:${IMAGE_TAG}-${ARCH}"
-          echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
-          docker tag "strix-sandbox-fork:${ARCH}" "${image}"
-          docker push "${image}"
-          docker logout ghcr.io
-
-  manifest:
-    needs: publish
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      packages: write
-      id-token: write
-      attestations: write
-    steps:
-      - name: Publish multi-arch tag
-        id: manifest
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OWNER: ${{ github.repository_owner }}
-          ACTOR: ${{ github.actor }}
-          COMMIT: ${{ github.sha }}
-        run: |
-          image="ghcr.io/${OWNER,,}/amberowl-sandbox:${IMAGE_TAG}"
-          echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
-          docker buildx imagetools create -t "${image}" -t "ghcr.io/${OWNER,,}/amberowl-sandbox:sha-${COMMIT}" \
-            "${image}-amd64" "${image}-arm64"
-          digest="$(docker buildx imagetools inspect "${image}" --format '{{json .Manifest}}' | jq -r .digest)"
-          echo "Pin this in strix/config/settings.py: ${image}@${digest}"
-          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
-          echo "name=${image%:*}" >> "${GITHUB_OUTPUT}"
-      # The registry login from the step above stays for the attestation push.
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
-        with:
-          subject-name: ${{ steps.manifest.outputs.name }}
-          subject-digest: ${{ steps.manifest.outputs.digest }}
-          push-to-registry: true
-      - name: Log out
-        if: always()
-        run: docker logout ghcr.io

@@ -210,15 +210,9 @@ class ContextSettings(BaseSettings):
 class RuntimeSettings(BaseSettings):
     model_config = _BASE_CONFIG
 
-    # Pinned by digest: a tag can be moved to another image, a digest cannot.
-    # CI (job sandbox-pin) checks that the tag still points to this digest.
-    image: str = Field(
-        default=(
-            "ghcr.io/jakobkretz/amberowl-sandbox:1.4.2-fork.3"
-            "@sha256:92df0c832768f44aec07a727911252521a8a341507f877283df7ee1d453f65c6"
-        ),
-        alias="STRIX_IMAGE",
-    )
+    # Built on this computer from containers/Dockerfile.fork, see strix/runtime/sandbox_image.py.
+    # A change to the image needs a new tag here: an image that has this name is not built again.
+    image: str = Field(default="amberowl-sandbox:1.4.2-fork.3", alias="STRIX_IMAGE")
     backend: str = Field(default="docker", alias="STRIX_RUNTIME_BACKEND")
     # Max screenshot/image tool outputs kept live per agent context (0 = none).
     max_context_images: int = Field(default=3, ge=0, alias="STRIX_MAX_CONTEXT_IMAGES")

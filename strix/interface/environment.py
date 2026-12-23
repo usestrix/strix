@@ -18,6 +18,12 @@ from strix.interface.utils import (
     image_exists,
     process_pull_line,
 )
+from strix.runtime.sandbox_image import (
+    DEFAULT_IMAGE,
+    SandboxImageError,
+    build_sandbox_image,
+    find_former_image,
+)
 from strix.telemetry import report_error
 
 
@@ -222,7 +228,42 @@ def _tag_pinned_image(client: Any, image: str) -> None:
         logger.warning("Could not tag the sandbox image as %s", name, exc_info=True)
 
 
+def _exit_without_image(console: Console, title: str, message: str, detail: str) -> None:
+    error_text = Text()
+    error_text.append(title, style="bold red")
+    error_text.append("\n\n", style="white")
+    error_text.append(f"{message}\n", style="white")
+    error_text.append(detail, style="dim red")
+    panel = Panel(
+        error_text, title=PANEL_TITLE, title_align="left", border_style="red", padding=(1, 2)
+    )
+    console.print()
+    console.print(panel, "\n")
+    sys.exit(1)
+
+
+def _provide_default_image(console: Console, client: Any) -> None:
+    """Name the image downloaded by an earlier version, or build it here."""
+    former = find_former_image(client, DEFAULT_IMAGE)
+    if former is not None:
+        repository, _, tag = DEFAULT_IMAGE.rpartition(":")
+        client.images.get(former).tag(repository, tag=tag)
+        logger.info("Using %s as %s", former, DEFAULT_IMAGE)
+        return
+    console.print()
+    console.print(f"[dim]Building image[/] {DEFAULT_IMAGE}")
+    console.print(
+        "[dim yellow]This only happens on first run. It downloads several GB "
+        "and can take a while...[/]"
+    )
+    console.print()
+    build_sandbox_image(DEFAULT_IMAGE)
+    if not image_exists(client, DEFAULT_IMAGE):
+        raise SandboxImageError("docker build finished, but Docker does not list the image")
+
+
 def pull_docker_image() -> None:
+    """Make the sandbox image available: build the default one, download any other."""
     from docker.errors import DockerException
 
     console = Console()
@@ -233,6 +274,17 @@ def pull_docker_image() -> None:
     if image_exists(client, image):
         logger.debug("Docker image already present locally: %s", image)
         _tag_pinned_image(client, image)
+        return
+
+    if image == DEFAULT_IMAGE:
+        try:
+            _provide_default_image(console, client)
+        except (SandboxImageError, DockerException, OSError) as e:
+            logger.debug("Failed to build docker image %s", image, exc_info=True)
+            report_error("image_build_failed", e)
+            _exit_without_image(
+                console, "FAILED TO BUILD IMAGE", f"Could not build: {image}", str(e)
+            )
         return
 
     logger.info("Pulling docker image: %s", image)
@@ -251,23 +303,10 @@ def pull_docker_image() -> None:
 
         except DockerException as e:
             logger.debug("Failed to pull docker image %s", image, exc_info=True)
-            console.print()
-            error_text = Text()
-            error_text.append("FAILED TO PULL IMAGE", style="bold red")
-            error_text.append("\n\n", style="white")
-            error_text.append(f"Could not download: {image}\n", style="white")
-            error_text.append(str(e), style="dim red")
-
-            panel = Panel(
-                error_text,
-                title=PANEL_TITLE,
-                title_align="left",
-                border_style="red",
-                padding=(1, 2),
-            )
-            console.print(panel, "\n")
             report_error("image_pull_failed", e)
-            sys.exit(1)
+            _exit_without_image(
+                console, "FAILED TO PULL IMAGE", f"Could not download: {image}", str(e)
+            )
 
     _tag_pinned_image(client, image)
     logger.info("Docker image %s ready", image)

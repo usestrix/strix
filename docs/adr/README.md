@@ -15,7 +15,7 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0007](0007-target-facts-are-evidence-backed-and-pulled.md) | Target facts are evidence-backed and read only on request | accepted | 2026-12-17 |
 | [0008](0008-provided-accounts-protected-by-prompt-rule.md) | Provided test accounts are protected by a prompt rule | accepted | 2026-12-18 |
 | [0009](0009-measure-changes-with-an-interleaved-bench.md) | Measure scan changes with an interleaved A/B bench | accepted | 2026-12-14 |
-| [0010](0010-sandbox-image-pinned-by-digest.md) | The default sandbox image is pinned by digest | accepted | 2026-12-21 |
+| [0010](0010-sandbox-image-pinned-by-digest.md) | The default sandbox image is pinned by digest | superseded by 0031 | 2026-12-21 |
 | [0011](0011-fork-releases-tagged-fork-v.md) | Fork versions are published as `fork-v` releases | accepted | 2026-12-21 |
 | [0012](0012-fork-named-amberowl.md) | The fork is named amberowl, internal names stay Strix | accepted | 2026-12-21 |
 | [0013](0013-local-web-gui-shares-the-tui-session.md) | The local web GUI shares the TUI's scan session | accepted | 2026-12-22 |
@@ -36,3 +36,4 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0028](0028-no-native-window-for-now.md) | No native window for now, the web GUI is the only graphical interface | accepted | 2026-12-23 |
 | [0029](0029-fixed-checks-run-without-a-model.md) | Standard checks run as code beside the agents | accepted | 2026-12-23 |
 | [0030](0030-a-re-test-compares-the-fixed-checks.md) | A re-test repeats the fixed checks and compares them problem by problem | accepted | 2026-12-23 |
+| [0031](0031-sandbox-image-built-on-the-users-computer.md) | The default sandbox image is built on the user's computer | accepted | 2026-12-23 |

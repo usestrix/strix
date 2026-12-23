@@ -177,26 +177,8 @@ esac
     return result.stdout, docker_log.read_text(encoding="utf-8").splitlines()
 
 
-@pytest.mark.parametrize("already_pulled", [True, False])
-@pytest.mark.parametrize("tag_works", [True, False])
-def test_installer_tags_the_pinned_sandbox_image(
-    tmp_path: Path, already_pulled: bool, tag_works: bool
-) -> None:
-    stdout, calls = _run_with_logged_docker(
-        tmp_path,
-        f"""  "image inspect "*@sha256:*) exit {0 if already_pulled else 1} ;;
-  "image inspect "*) exit 1 ;;
-  "tag "*) exit {0 if tag_works else 1} ;;""",
-    )
+def test_installer_loads_no_sandbox_image(tmp_path: Path) -> None:
+    stdout, calls = _run_with_logged_docker(tmp_path, '  "image inspect "*) exit 1 ;;')
 
-    pinned, name = next(call for call in calls if call.startswith("tag ")).split()[1:]
-    assert pinned.startswith(f"{name}@sha256:")
-    assert any(call.startswith("pull ") for call in calls) is not already_pulled
-    assert ("Could not tag the image" in stdout) is not tag_works
-
-
-def test_installer_leaves_a_tag_in_use_alone(tmp_path: Path) -> None:
-    _, calls = _run_with_logged_docker(tmp_path, '  "image inspect "*@sha256:*) exit 1 ;;')
-
-    assert any(call.startswith("pull ") for call in calls)
-    assert not any(call.startswith("tag ") for call in calls)
+    assert calls == ["info"]
+    assert "The first scan prepares the sandbox image" in stdout

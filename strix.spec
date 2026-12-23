@@ -44,6 +44,13 @@ for asset in web_static.rglob('*'):
         rel_path = asset.relative_to(project_root)
         datas.append((str(asset), str(rel_path.parent)))
 
+# Build context of the sandbox image (strix/runtime/sandbox_image.py).
+for asset in (project_root / 'containers').rglob('*'):
+    if asset.is_file():
+        datas.append((str(asset), str(Path('strix') / asset.relative_to(project_root).parent)))
+for module in ('tools/proxy/caido_api.py', 'core/scope_policy.py', 'core/secrets_vault.py'):
+    datas.append((str(strix_root / module), str(Path('strix', module).parent)))
+
 datas += collect_data_files('tiktoken')
 datas += collect_data_files('tiktoken_ext')
 

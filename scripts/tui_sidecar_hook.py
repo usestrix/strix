@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Hatchling build hook that compiles and bundles the Go TUI sidecar."""
 
 from __future__ import annotations
@@ -51,6 +52,8 @@ class CustomBuildHook(BuildHookInterface):  # type: ignore[type-arg]
         )
 
         build_data["force_include"][str(output)] = f"strix/bin/{executable}"
+        # The sandbox image is built on the user's computer (strix/runtime/sandbox_image.py).
+        build_data["force_include"][str(root / "containers")] = "strix/containers"
         build_data["pure_python"] = False
         platform_tag = os.environ.get("STRIX_WHEEL_PLATFORM_TAG")
         if not platform_tag:

@@ -5,7 +5,6 @@ set -euo pipefail
 
 APP=strix
 REPO="usestrix/strix"
-STRIX_IMAGE="ghcr.io/jakobkretz/amberowl-sandbox:1.4.2-fork.3@sha256:92df0c832768f44aec07a727911252521a8a341507f877283df7ee1d453f65c6"
 
 MUTED='\033[0;2m'
 RED='\033[0;31m'
@@ -175,15 +174,6 @@ download_and_install() {
     echo -e "${GREEN}✓ Strix installed to $INSTALL_DIR${NC}"
 }
 
-# Docker drops the tag when it pulls by digest and lists the image as <none>.
-# Scans use the digest, so this only makes `docker images` readable.
-tag_sandbox_image() {
-    local name="${STRIX_IMAGE%@*}"
-    docker image inspect "$name" >/dev/null 2>&1 ||
-        docker tag "$STRIX_IMAGE" "$name" >/dev/null 2>&1 ||
-        echo -e "${MUTED}Could not tag the image as ${NC}$name"
-}
-
 check_docker() {
     echo ""
     if ! command -v docker >/dev/null 2>&1; then
@@ -196,25 +186,13 @@ check_docker() {
 
     if ! docker info >/dev/null 2>&1; then
         echo -e "${YELLOW}⚠ Docker daemon not running${NC}"
-        echo -e "${MUTED}Please start Docker and run: ${NC}docker pull $STRIX_IMAGE"
+        echo -e "${MUTED}Please start Docker before the first scan.${NC}"
         echo ""
         return 1
     fi
 
-    echo -e "${MUTED}Checking for sandbox image...${NC}"
-    if docker image inspect "$STRIX_IMAGE" >/dev/null 2>&1; then
-        tag_sandbox_image
-        echo -e "${GREEN}✓ Sandbox image already available${NC}"
-    else
-        echo -e "${MUTED}Pulling sandbox image (this may take a few minutes)...${NC}"
-        if docker pull "$STRIX_IMAGE"; then
-            tag_sandbox_image
-            echo -e "${GREEN}✓ Sandbox image pulled successfully${NC}"
-        else
-            echo -e "${YELLOW}⚠ Failed to pull sandbox image${NC}"
-            echo -e "${MUTED}You can pull it manually later: ${NC}docker pull $STRIX_IMAGE"
-        fi
-    fi
+    echo -e "${GREEN}✓ Docker is running${NC}"
+    echo -e "${MUTED}The first scan prepares the sandbox image, which can take a while.${NC}"
     return 0
 }
 

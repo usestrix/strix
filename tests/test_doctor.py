@@ -209,21 +209,24 @@ def test_a_ready_computer_passes(capsys: pytest.CaptureFixture[str], tmp_path: P
 
 @pytest.mark.usefixtures("_ready")
 @pytest.mark.parametrize(
-    ("digest", "expected"), [("sha256:abc", "under another name"), ("sha256:old", "not downloaded")]
+    ("image", "former", "expected"),
+    [
+        (doctor.DEFAULT_IMAGE, "registry.example/former:1", "under its former name"),
+        (doctor.DEFAULT_IMAGE, None, "not built yet"),
+        ("registry.example/own:1", None, "not downloaded yet"),
+    ],
 )
-def test_an_image_under_its_former_name_counts_as_downloaded(
+def test_a_missing_image_says_where_it_will_come_from(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    digest: str,
+    image: str,
+    former: str | None,
     expected: str,
 ) -> None:
-    image = "registry.example/new-name:1.0@sha256:abc"
     settings = SimpleNamespace(runtime=SimpleNamespace(image=image))
     monkeypatch.setattr(doctor, "load_settings", lambda: settings)
     monkeypatch.setattr(doctor, "image_exists", lambda _client, _image: False)
-    # Docker lists an image without any name with None.
-    stored = [{"RepoDigests": None}, {"RepoDigests": [f"registry.example/former-name@{digest}"]}]
-    doctor.connect_docker().api.images = lambda: stored
+    monkeypatch.setattr(doctor, "find_former_image", lambda _client, _image: former)
     assert doctor.run_doctor([]) == 0
     assert expected in capsys.readouterr().out
 
@@ -235,11 +238,12 @@ def test_optional_things_do_not_fail_the_check(
     monkeypatch.setattr(doctor, "has_browser", lambda: False)
     monkeypatch.setattr(doctor, "former_install", lambda: "pipx uninstall strix-agent")
     monkeypatch.setattr(doctor, "image_exists", lambda _client, _image: False)
+    monkeypatch.setattr(doctor, "find_former_image", lambda _client, _image: None)
     monkeypatch.delenv("DOCKER_HOST", raising=False)
     monkeypatch.setattr(doctor.shutil, "disk_usage", lambda _path: SimpleNamespace(free=3e9))
     assert doctor.run_doctor([]) == 0
     said = capsys.readouterr().out
-    assert "not downloaded yet" in said
+    assert "not built yet" in said
     assert "The web GUI needs one" in said
     assert "pipx uninstall strix-agent" in said
     assert "3 GB free" in said

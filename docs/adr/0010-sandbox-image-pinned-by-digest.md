@@ -1,8 +1,10 @@
 # ADR-0010: The default sandbox image is pinned by digest
 
 **Date**: 2026-12-21
-**Status**: accepted
+**Status**: superseded by [ADR-0031](0031-sandbox-image-built-on-the-users-computer.md)
 **Deciders**: fork maintainer
+
+> Superseded by ADR-0031: amberowl no longer publishes the image, so there is no published digest to pin. The text below is kept as it was.
 
 ## Context
 

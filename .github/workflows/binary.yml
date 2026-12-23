@@ -53,6 +53,7 @@ jobs:
         run: |
           uv run --frozen pyi-archive_viewer -l -r dist/strix > archive.txt
           grep -E "strix/bin/strix-tui" archive.txt >/dev/null
+          grep -F "strix/containers/Dockerfile.fork" archive.txt >/dev/null
           for page in index.html app.js app.css; do
             grep -F "strix/interface/web/static/$page" archive.txt >/dev/null
           done
