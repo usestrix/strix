@@ -518,10 +518,13 @@ def test_a_resumed_scan_keeps_charging_an_unpriced_effort_model(
     resumed.hydrate(ledger.to_record())
     assert resumed.total_cost == ledger.total_cost
 
-    ledger.record_observed_cost(4.0)
-    resumed.record_observed_cost(4.0)
+    for current in (ledger, resumed):
+        # The additional charge belongs to calls made after the resume boundary.
+        current.record(agent_id="root", usage=_USAGE, model=MAIN)
+        current.record(agent_id="child", usage=_USAGE, model=_UNPRICED)
+        current.record_observed_cost(4.0)
 
-    assert resumed.total_cost == ledger.total_cost == pytest.approx(3.002)
+    assert resumed.total_cost == ledger.total_cost == pytest.approx(3.004)
 
 
 # --- preflight -------------------------------------------------------------------

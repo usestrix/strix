@@ -71,6 +71,10 @@ class LLMUsageLedger:
         self._unattributed_observed_cost = 0.0
         self._has_unattributed_observed_cost = False
         self._hydrated_estimated_cost = 0.0
+        # Legacy records know the reported total, but not each request's charge.
+        # Keep those accounting periods immutable: a new charge must not replace
+        # old spend or assign it to an agent that did not exist at the time.
+        self._history: list[LLMUsageLedger] = []
         # Keyed by upstream provider name, e.g. "Z.AI" or "DeepInfra".
         self._providers: dict[str, ProviderUsage] = {}
         # Each agent's last prompt size, which its next call should find cached.
@@ -202,7 +206,7 @@ class LLMUsageLedger:
             return 0.0
         model, prices = _configured_prices()
         _, total = self._resolve_costs(model, prices)
-        return total
+        return _round_cost(total + sum(period.total_cost for period in self._history))
 
     def _is_subscription_agent(self, agent_id: str) -> bool:
         return bool(codex.subscription_model(self._agent_metadata.get(agent_id, {}).get("model")))
@@ -320,6 +324,24 @@ class LLMUsageLedger:
         return self._unattributed_observed_cost * tokens[agent_id] / total if total else 0.0
 
     def to_record(self) -> dict[str, Any]:
+        current = self._current_record()
+        if not self._history:
+            return current
+        history = [period._current_record() for period in self._history]
+        combined: dict[str, Any] = {}
+        for record in [*history, current]:
+            combined = _combine_usage_records(combined, record)
+        if self.zero_cost:
+            combined["cost"] = 0.0
+            for agent in combined["agents"]:
+                agent["cost"] = 0.0
+        # Flat periods, not nested resumes. Each contains only its own usage,
+        # models and charges; the outer record remains the cumulative UI view.
+        combined["usage_history"] = history
+        combined["current_usage"] = current
+        return combined
+
+    def _current_record(self) -> dict[str, Any]:
         record = serialize_usage(self._total_usage)
         model, prices = _configured_prices()
         agent_costs, total_cost = self._resolve_costs(model, prices)
@@ -387,6 +409,28 @@ class LLMUsageLedger:
         }
 
     def hydrate(self, raw_usage: Any) -> None:
+        self._history.clear()
+        if isinstance(raw_usage, dict):
+            raw_usage = cast("dict[str, Any]", raw_usage)
+            history: list[Any] | None = raw_usage.get("usage_history")
+            current: dict[str, Any] | None = raw_usage.get("current_usage")
+            if isinstance(history, list) and isinstance(current, dict):
+                for raw_period in history:
+                    if isinstance(raw_period, dict):
+                        period = LLMUsageLedger()
+                        period._hydrate_current(raw_period)
+                        self._history.append(period)
+                raw_usage = current
+        self._hydrate_current(raw_usage)
+        if self._has_unattributed_observed_cost:
+            # Capture eligibility at the resume boundary, before either a new
+            # agent or a callback can alter the usage used for the old allocation.
+            period = LLMUsageLedger()
+            period._hydrate_current(raw_usage)
+            self._history.append(period)
+            self._hydrate_current({})
+
+    def _hydrate_current(self, raw_usage: Any) -> None:
         self._total_usage = Usage()
         self._agent_usage.clear()
         self._agent_metadata.clear()
@@ -483,6 +527,38 @@ class LLMUsageLedger:
         if isinstance(model, str) and model:
             metadata["model"] = model
         self._agent_metadata[agent_id] = metadata
+
+
+def _sum_usage_records(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    usage = deserialize_usage(before)
+    usage.add(deserialize_usage(after))
+    record = serialize_usage(usage)
+    for field in ("cost", "estimated_cost", "observed_cost"):
+        record[field] = (
+            _round_cost(_float_or_zero(before.get(field)) + _float_or_zero(after.get(field)))
+            if before.get(field) is not None or after.get(field) is not None
+            else None
+        )
+    return record
+
+
+def _combine_usage_records(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """Cumulative reporting only; allocation still happens within each period."""
+    record = _sum_usage_records(before, after)
+    agents: dict[str, dict[str, Any]] = {}
+    for agent in [*before.get("agents", []), *after.get("agents", [])]:
+        aid = agent["agent_id"]
+        previous = agents.get(aid, {})
+        agents[aid] = {**previous, **agent, **_sum_usage_records(previous, agent)}
+    record["agents"] = [agents[aid] for aid in sorted(agents)]
+    providers: dict[str, dict[str, Any]] = {}
+    for period in (before, after):
+        for name, tally in period.get("providers", {}).items():
+            total = providers.setdefault(name, {})
+            for field, value in tally.items():
+                total[field] = total.get(field, 0) + value
+    record["providers"] = providers
+    return record
 
 
 def _resolve_total_tokens(usage: Usage) -> int:

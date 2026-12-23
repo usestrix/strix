@@ -73,6 +73,12 @@ Configure Strix using environment variables or a config file.
   reports and `--max-budget`. Costs are reconciled per agent/model route, so a
   LiteLLM route's reported charges do not replace another route's native OpenAI
   estimates. This accounting is preserved when a scan resumes.
+
+  Older runs may have only a scan-wide reported charge. On resume, its existing
+  allocation is kept with the saved agents and usage. Subsequent requests are
+  accounted for separately, so new charges cannot erase that historical spend
+  or assign it to newly created sub-agents. The original per-request charges
+  cannot be recovered from those older records.
 </ParamField>
 
 <ParamField path="LLM_API_KEY" type="string">
