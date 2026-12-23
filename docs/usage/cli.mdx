@@ -242,6 +242,8 @@ strix gui [-t <target>] [--port PORT] [--no-open] [options]
 
 Runs a scan and shows it in a local web page: scan state, target, model, cost, agents, findings, approvals, your own notes, report download, stop and quit. Every option above works here except `--non-interactive`. With a target or `--resume`, the scan starts at once. Without one, the page opens a start page first. The page needs a graphical web browser. If this computer has none, the command offers to install one (Linux with apt, dnf, pacman or zypper) and shows the exact command first. In a shell without a display, such as SSH, it prints the `ssh -L` command that brings the page to the browser of your own computer. Until a browser is there it works as with `--no-open`: the page is not opened, and an AWS sign-in shows a code to enter instead.
 
+The native window (`amberowl app`, 1.44 to 1.46) was removed in 1.47.0; `amberowl gui` replaces it. The first start after an update removes its Qt packages (pipx and uv installs).
+
 ### Start page
 
 The start page asks for:
@@ -408,41 +410,13 @@ Findings of this scan that no earlier finding is linked to are listed separately
 
 The view itself uses no tokens. The re-test does, because agents try each attack again. The verdicts are also written to `retest.json` in the run folder and to the report.
 
-## Native window (preview)
-
-```bash
-amberowl app [-t <target>] [--port PORT] [options]
-```
-
-Runs a scan and shows it in a window of its own, made with Qt Quick, instead of the browser. It takes the same options as `amberowl gui`, except `--no-open`, and needs the `app` extra. The first version of the window follows the scan, shows and answers approvals, counts agents and findings, and says when a sign-in is needed. The start page is in the window too: the folder of the scans, the model with its test, sign-in and sign-out, targets, scope, name, depth, budget and the start button. Test accounts, the brief and the option tiles are still in the browser, and so are chat, the finding details, earlier scans, Continue and Re-test. Options from the command line are used for those too. One button in the window opens the browser page. Closing the window stops the scan and quits; while a scan runs, amberowl asks first. If the window crashes, the scan goes on and the terminal prints the link to the browser.
-
-Install it with:
-
-```bash
-pipx install --force "amberowl[app] @ git+https://github.com/jakobkretz/amberowl.git"
-```
-
-In a checkout, use the folder instead:
-
-```bash
-pipx install --force --editable ".[app]"
-```
-
-One of these commands is enough: it installs amberowl and the window. The same command without `[app]` removes the window again.
-
-`amberowl --update` keeps the window. In a checkout, changes to the window arrive with the update and need only a restart. When the packages behind it change, the update prints the command to reinstall, with `[app]`; run it once.
-
-On Linux, the package manager may need to install libraries first; `amberowl doctor` tests the window and names them. The window needs macOS 14 or later, Windows, or Linux (also WSL) with glibc 2.34 (x86_64) or 2.39 (arm64). It is tested on macOS, on Ubuntu and Fedora (X11 and Wayland). On WSL it draws its own title bar. It is not part of the standalone binary.
-
-Environment variable: `QT_QUICK_BACKEND=software` makes the window draw in software. It is set by default on WSL; see [Configuration](/advanced/configuration#app-window).
-
 ## Doctor
 
 ```bash
 strix doctor
 ```
 
-Checks what a scan needs from this computer: Docker running, the sandbox image (with the free disk space if it is not downloaded yet), a folder to write runs to, a graphical web browser (for links) and git. It prints how to fix what is missing. It exits `1` only when a scan cannot run (Docker or the run folder is missing); the other lines are notes. The app window of `amberowl app` is checked as an optional part: if it is not installed, doctor shows the install command; if the window cannot open, it names the missing system libraries.
+Checks what a scan needs from this computer: Docker running, the sandbox image (with the free disk space if it is not downloaded yet), a folder to write runs to, a graphical web browser (for links) and git. It prints how to fix what is missing. It exits `1` only when a scan cannot run (Docker or the run folder is missing); the other lines are notes.
 
 After the rename to `amberowl` in 1.39.1, a pipx install of the old `strix-agent` package can still be there unused. Doctor then adds a note with the command that removes it (`pipx uninstall strix-agent`, plus your `--suffix`, if you used one). Removing it does not change the `strix` or `amberowl` commands.
 

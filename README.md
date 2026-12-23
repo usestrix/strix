@@ -54,7 +54,7 @@ amberowl runs a team of AI agents that probe your application like a human pente
 | Testing depth | `diff_replay`, `probe_anomalies`, invariants, attempt memory, target facts, race helper, attack chains, account-safe multi-role scans | [Deeper testing](#deeper-testing) |
 | Engagement brief | Your instructions reach every agent verbatim, sub-agents included | [Instructions guide](docs/usage/instructions.mdx), [ADR-0006](docs/adr/0006-engagement-brief-verbatim-in-every-agent.md) |
 | Reporting | Machine-checked evidence, CVSS 4.0 with reasons, compliance mapping, root-cause merging, re-tests, report language, HTML/PDF/Word export | [Reporting](#reporting), [ADR-0005](docs/adr/0005-machine-checked-evidence-never-blocks-a-report.md) |
-| Interface | Local web GUI (preview) with a start page for model, targets, scope and brief, and a live view of the scan: activity, chat with agents, findings, approvals, stop and quit; and a native window (`amberowl app`, preview) with the start page for model, folder, targets, scope and name, and the live view of the scan with its approvals | [Local web GUI](#local-web-gui-preview), [Native window](#native-window-preview), [ADR-0013](docs/adr/0013-local-web-gui-shares-the-tui-session.md), [ADR-0025](docs/adr/0025-native-window-with-qt-quick.md) |
+| Interface | Local web GUI (preview) with a start page for model, targets, scope and brief, and a live view of the scan: activity, chat with agents, findings, approvals, stop and quit | [Local web GUI](#local-web-gui-preview), [ADR-0013](docs/adr/0013-local-web-gui-shares-the-tui-session.md) |
 | Sandbox | Image built on the upstream image plus wordlists, cracking and metadata tools, with pinned versions | [Sandbox image](#sandbox-image-and-password-cracking), [ADR-0001](docs/adr/0001-fork-sandbox-image-extends-upstream.md) |
 | Bench tooling | A seeded test app, a scorer, an A/B runner and switchable tools (`STRIX_DISABLED_TOOLS`) | [Benchmark](#-benchmark) |
 | Names and servers | amberowl name in the terminal, help, reports and viewer; no Strix Cloud, no usage data, no e-mail or feedback in the viewer | [Names and servers](#names-and-servers), [ADR-0020](docs/adr/0020-no-strix-name-and-no-strix-servers.md) |
@@ -71,11 +71,9 @@ The terminal, `--help`, the reports (PDF, HTML, and the SARIF tool name) and the
 ```bash
 git clone https://github.com/jakobkretz/amberowl.git
 cd amberowl
-pipx install --editable ".[app]" # the `amberowl` command with the window of `amberowl app`
-amberowl --version               # prints "amberowl <fork version> (upstream <upstream version>)"
+pipx install --editable .   # the `amberowl` command
+amberowl --version          # prints "amberowl <fork version> (upstream <upstream version>)"
 ```
-
-Without the window, the download is smaller: `pipx install --editable .` installs everything else, also the web GUI (`amberowl gui`). To switch between the two later, run the other command with `--force`.
 
 pipx and pip install only the Python packages. Docker, a graphical browser (to open links), xdg-utils on Linux and git come from the system; `amberowl doctor` checks them and the sandbox image, and prints how to fix what is missing. If the web GUI finds no browser on Linux, it offers to install one.
 
@@ -101,7 +99,7 @@ The first scan pulls the fork sandbox image `ghcr.io/jakobkretz/amberowl-sandbox
 
 ### Updating the fork
 
-amberowl tells you when a newer version is on `main` (it checks at most once a day; `STRIX_NO_UPDATE_CHECK=1` turns that off). At an interactive terminal, answer `y` at the prompt; `amberowl --update` works from any shell. In a checkout on `main` either one runs `git pull --ff-only`, which only moves forward and stops if the history has diverged or local changes are in the way; on another branch it only tells you what to run. If `pyproject.toml` changed, it prints the reinstall command (`pipx install --editable "<checkout>" --force`). An install made with pipx, `uv tool` or pip is reinstalled from this repository with the same tool, keeping a pipx `--suffix` you chose (on Windows it prints the command to run after closing strix). Standalone binaries are not replaced by this fork. The examples in `--help` use the name you started strix with.
+amberowl tells you when a newer version is on `main` (it checks at most once a day; `STRIX_NO_UPDATE_CHECK=1` turns that off). At an interactive terminal, answer `y` at the prompt; `amberowl --update` works from any shell. In a checkout on `main` either one runs `git pull --ff-only`, which only moves forward and stops if the history has diverged or local changes are in the way; on another branch it only tells you what to run. If `pyproject.toml` changed, it prints the reinstall command (`pipx install --editable "<checkout>" --force`). An install made with pipx, `uv tool` or pip is reinstalled from this repository with the same tool, keeping a pipx `--suffix` you chose (on Windows it prints the command to run after closing strix). Standalone binaries are not replaced by this fork. The native window (`amberowl app`, 1.44 to 1.46) was removed in 1.47.0; `amberowl gui` replaces it, and the first start after the update removes its Qt packages (pipx and uv installs). The examples in `--help` use the name you started strix with.
 
 Every fork version also has a release on the [releases page](https://github.com/jakobkretz/amberowl/releases), tagged `fork-v<version>` (for example `fork-v1.18.0`). To stay on one version instead of following `main`, install its tag: `pipx install "git+https://github.com/jakobkretz/amberowl.git@fork-v1.18.0"`. `amberowl --update` keeps tracking `main`.
 
@@ -211,21 +209,6 @@ amberowl gui --hard-scope --max-budget 10        # start page, with scope and bu
 ```
 
 See the [CLI reference](docs/usage/cli.mdx#web-gui-preview) and [ADR-0013](docs/adr/0013-local-web-gui-shares-the-tui-session.md).
-
-### Native Window (Preview)
-
-- **Window** - `amberowl app -t TARGET` shows the scan in a window of its own, made with Qt Quick. Without a target it opens the start page (folder of the scans, model with test, sign-in and sign-out, targets, scope, name, depth, budget and start). Then it follows the scan, shows and answers approvals, counts agents and findings, and says when a sign-in is needed. Test accounts, the brief, the option tiles, chat, finding details, earlier scans, Continue and Re-test are still in the browser, and one button in the window opens the browser page
-- **Install** - the window is an optional extra: `pipx install --force "amberowl[app] @ git+https://github.com/jakobkretz/amberowl.git"`, or `pipx install --force --editable ".[app]"` in a checkout. This one command installs amberowl and the window; the same command without `[app]` removes the window again
-- **Update** - `amberowl --update` keeps the window. In a checkout, changes to the window arrive with the update and need only a restart. When the packages behind it change, the update says so and prints the command to reinstall, with `[app]`
-- **Closing** - closing the window stops the scan and quits; while a scan runs, amberowl asks first. If the window crashes, the scan goes on and the terminal shows the link to the browser
-- **Systems** - macOS 14 or later, Windows, or Linux (also WSL) with glibc 2.34 (x86_64) or 2.39 (arm64). Tested on macOS, on Ubuntu and Fedora, on X11 and Wayland. Linux may need system libraries; `amberowl doctor` tests the window and names them. On WSL it draws its own title bar. The window is not part of the standalone binary
-
-```bash
-amberowl app -t https://staging.shop.example.com --instruction-file ./brief.md
-amberowl app -t ./my-app --port 8765             # fixed port
-```
-
-See the [CLI reference](docs/usage/cli.mdx#native-window-preview) and [ADR-0025](docs/adr/0025-native-window-with-qt-quick.md).
 
 ### Agents and Prompts
 

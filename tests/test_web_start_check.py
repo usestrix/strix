@@ -1,4 +1,4 @@
-"""What the start page and the window say is still to do."""
+"""What the start page says is still to do."""
 
 from __future__ import annotations
 

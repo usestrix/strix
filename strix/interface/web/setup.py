@@ -79,7 +79,7 @@ SETUP_COMMANDS = frozenset(
         "folder.open",
     }
 )
-# A new field here belongs into the page and the window, which a test compares with it.
+# A new field here belongs into the page, which a test compares with it.
 LAUNCH_FIELDS = frozenset(
     {
         "connection",

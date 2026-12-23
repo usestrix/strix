@@ -8,11 +8,10 @@ import asyncio
 import contextlib
 import logging
 import os
-import secrets
 import socket
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from rich.console import Console
 from rich.panel import Panel
@@ -38,6 +37,7 @@ from strix.interface.environment import (
 from strix.interface.fork_update import (
     notify_update,
     prompt_update_if_available,
+    remove_app_window,
     start_background_check,
 )
 from strix.interface.interactive import (
@@ -61,17 +61,12 @@ from strix.telemetry import posthog, report_error, scarf, set_scan_phase
 from strix.telemetry.logging import setup_console_logging
 
 
-if TYPE_CHECKING:
-    from strix.interface.app_window import AppWindow
-
-
 logger = logging.getLogger(__name__)
 
 _ROOT_SUBCOMMAND_HELP = """
 Additional commands:
   {command} auth ...           Manage model-subscription sign-in
   {command} gui [-t TARGET]    Set up, run and follow a scan in a local web GUI (preview)
-  {command} app [-t TARGET]    The same in a window of its own (preview, installed separately)
   {command} doctor             Check Docker, browser and what else a scan needs
   {command} view [RUN]         View a completed or running scan
   {command} report [RUN]       Export a run's report as HTML or PDF
@@ -419,23 +414,6 @@ def _can_open_browser(listener: socket.socket) -> bool:
     return prepare_browser(listener.getsockname()[1], may_ask=terminal_attached())
 
 
-def _open_app(listener: socket.socket) -> "AppWindow":
-    from strix.interface.app_window import AppWindow
-
-    window = AppWindow(listener.getsockname()[1], secrets.token_urlsafe(32))
-    window.open()
-    return window
-
-
-def _require_app() -> None:
-    from strix.interface.app_window import app_problem, explain_problem
-
-    problem, fix = app_problem()
-    if problem:
-        _print_cli_error(explain_problem(problem, fix))
-        sys.exit(1)
-
-
 def _pick_run_to_resume(args: argparse.Namespace) -> None:
     """A bare --resume: let the user pick a run, then load it like --resume <name>."""
     from strix.interface.resume_picker import PickerUnavailableError, pick_run
@@ -553,13 +531,6 @@ def main() -> None:
 
         gui = parse_gui_options(sys.argv[2:])
 
-    # `strix app` is the same scan in a native window.
-    if len(sys.argv) > 1 and sys.argv[1] == "app":
-        from strix.interface.web.cli import parse_gui_options
-
-        gui = parse_gui_options(sys.argv[2:], window=True)
-        _require_app()
-
     # A closed scan is followed by a process of its own, which starts here.
     worker = None
     if gui is not None and "--worker" in sys.argv[2:3]:
@@ -567,6 +538,13 @@ def main() -> None:
 
         worker = Worker()
         gui.scan_argv.remove("--worker")
+
+    if sys.argv[1:2] == ["app"]:
+        _print_cli_error(f"The app window was removed. The same is in the browser: {command()} gui")
+        sys.exit(2)
+
+    if worker is None:
+        remove_app_window()
 
     start_import_warmup()
 
@@ -614,7 +592,6 @@ def main() -> None:
 
     exit_reason = "user_exit"
     following = None
-    window = None
     try:
         if args.non_interactive:
             from strix.interface.cli import run_cli
@@ -626,8 +603,6 @@ def main() -> None:
         elif gui is not None and gui_listener is not None:
             from strix.interface.web.runtime import run_web_gui
 
-            if gui.window:
-                window = _open_app(gui_listener)
             following = asyncio.run(
                 run_web_gui(
                     args,
@@ -635,7 +610,6 @@ def main() -> None:
                     open_browser=open_browser,
                     worker=worker,
                     environment=environment,
-                    window=window,
                 )
             )
             if following is not None and following.failed:
@@ -659,8 +633,6 @@ def main() -> None:
         report_error("unhandled_exception", exc)
         raise
     finally:
-        if window is not None and following is None:
-            window.close()
         report_state = get_global_report_state()
         if report_state:
             status = {"interrupted": "interrupted", "error": "failed"}.get(
@@ -692,12 +664,7 @@ def main() -> None:
         release_runs()
         if worker is not None:
             worker.finish(following)
-        try:
-            code = serve_next_scans(following, window)
-        finally:
-            if window is not None:
-                window.close()
-        sys.exit(code)
+        sys.exit(serve_next_scans(following))
 
     if args.non_interactive:
         report_state = get_global_report_state()

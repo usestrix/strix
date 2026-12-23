@@ -21,8 +21,7 @@ def test_provider_packages_are_regular_dependencies(package: str) -> None:
     project = _pyproject()["project"]
     assert isinstance(project, dict)
     assert any(req.startswith(package) for req in project["dependencies"])
-    extras = project.get("optional-dependencies", {})
-    assert set(extras) <= {"app"}
+    assert "optional-dependencies" not in project
 
 
 @pytest.mark.parametrize(

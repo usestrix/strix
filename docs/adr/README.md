@@ -30,6 +30,7 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0022](0022-one-process-per-scan-by-file-lock.md) | One process per scan through an operating system file lock | accepted | 2026-12-22 |
 | [0023](0023-installed-package-named-amberowl.md) | The installed package is named amberowl (supersedes the package-name part of ADR-0012) | accepted | 2026-12-22 |
 | [0024](0024-start-page-changes-the-working-folder.md) | The start page changes the working folder of the idle process instead of restarting it | accepted | 2026-12-22 |
-| [0025](0025-native-window-with-qt-quick.md) | The app is a native window with Qt Quick, in a process of its own | accepted | 2026-12-23 |
-| [0026](0026-page-and-app-share-texts-and-checks.md) | Page and app share texts and checks, a test finds what one of them lacks | accepted | 2026-12-23 |
-| [0027](0027-start-page-state-stays-in-qml.md) | The window keeps what is typed on its start page in QML | accepted | 2026-12-23 |
+| [0025](0025-native-window-with-qt-quick.md) | The app is a native window with Qt Quick, in a process of its own | superseded by 0028 | 2026-12-23 |
+| [0026](0026-page-and-app-share-texts-and-checks.md) | Page and app share texts and checks, a test finds what one of them lacks | accepted, app part superseded by 0028 | 2026-12-23 |
+| [0027](0027-start-page-state-stays-in-qml.md) | The window keeps what is typed on its start page in QML | superseded by 0028 | 2026-12-23 |
+| [0028](0028-no-native-window-for-now.md) | No native window for now, the web GUI is the only graphical interface | accepted | 2026-12-23 |

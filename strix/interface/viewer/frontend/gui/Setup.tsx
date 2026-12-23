@@ -117,7 +117,7 @@ function Retest({ retest, onLeave }: { retest: RetestScan; onLeave?: () => void 
   );
 }
 
-/** The server says what is still missing, so that the page and the native app agree. */
+/** The server says what is still missing. */
 function useStartCheck(question: StartQuestion, verified: string) {
   const { connection } = useStore();
   const [last, setLast] = useState<{ check?: StartCheck; verified: string; problem: string }>();

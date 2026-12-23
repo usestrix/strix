@@ -105,27 +105,14 @@ async def test_there_is_nothing_to_close_on_the_start_page(page: _Start) -> None
 
 # Everything is real but Docker and the scan. Closing is only possible once a scan runs,
 # so this starts one without the start page.
-_PROGRAM = '''
+_PROGRAM = """
 import asyncio, importlib, os, sys
 from pathlib import Path
 from types import SimpleNamespace
-from strix.interface import app_window
 from strix.interface.tui import runtime as session
 from strix.interface.web import next_scan, runtime, setup
 
 program = importlib.import_module("strix.interface.main")
-
-# Stands in for the window: a file is the operator who closes it.
-WINDOW = """
-import json, pathlib, sys, time
-folder = pathlib.Path(sys.argv[1])
-start = json.loads(sys.stdin.readline())
-link = f"http://127.0.0.1:{start['port']}/#token={start['token']}"
-(folder / "link").write_text(link)
-print("ready", flush=True)
-while not (folder / f"close {start['token']}").exists():
-    time.sleep(0.05)
-"""
 
 async def scan(**_kwargs):
     # As the engine does for an OpenAI-compatible address.
@@ -147,12 +134,9 @@ program.prompt_update_if_available = lambda _console: False
 program.start_background_check = lambda: None
 program.notify_update = lambda _console: None
 next_scan._command = lambda: [sys.executable, __file__, "gui", "--worker"]
-program._require_app = lambda: None
-program._can_open_browser = lambda _listener: "app" in sys.argv
-app_window.window_command = lambda: [sys.executable, "-c", WINDOW, os.getcwd()]
 print("process", os.getpid(), file=sys.stderr, flush=True)
 program.main()
-'''
+"""
 
 
 # What the engine wrote into the environment of one scan is not there in the next.
@@ -167,9 +151,7 @@ program.main()
 
 
 class _Program:
-    def __init__(self, folder: Path, *, in_window: bool) -> None:
-        self._in_window = in_window
-        start = ["app"] if in_window else ["gui", "--no-open"]
+    def __init__(self, folder: Path) -> None:
         script = folder / "program.py"
         script.write_text(textwrap.dedent(_PROGRAM).replace("program.main()", _MAIN))
         self.log = folder / "log"
@@ -180,7 +162,7 @@ class _Program:
         }
         with self.log.open("wb") as log:
             self.process = subprocess.Popen(  # noqa: S603
-                [sys.executable, str(script), *start, "--rate-limit", "7"],
+                [sys.executable, str(script), "gui", "--no-open", "--rate-limit", "7"],
                 cwd=folder,
                 env={
                     **environment,
@@ -193,15 +175,6 @@ class _Program:
                 stderr=log,
                 start_new_session=True,
             )
-
-    async def link(self) -> str:
-        if not self._in_window:
-            return "http://127.0.0.1" + await self.line("http://127.0.0.1")
-        await self.line("Keep this terminal open. Close the window")
-        async with asyncio.timeout(10):
-            while not (link := self.log.parent / "link").exists():
-                await asyncio.sleep(0.05)
-        return link.read_text()
 
     async def line(self, start: str, count: int = 1) -> str:
         """The rest of the ``count``-th line that starts like this."""
@@ -256,12 +229,13 @@ async def _launch(tab: aiohttp.ClientWebSocketResponse, **connection: str) -> No
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="signals and process groups of POSIX")
-@pytest.mark.parametrize("ending", ["quit", "ctrl-c", "killed", "window"])
+@pytest.mark.parametrize("ending", ["quit", "ctrl-c", "killed"])
 async def test_scans_follow_each_other_behind_one_link(tmp_path: Path, ending: str) -> None:
-    program = _Program(tmp_path, in_window=ending == "window")
+    program = _Program(tmp_path)
     try:
         first = int(await program.line("process "))
-        url = await program.link()
+        url = await program.line("http://127.0.0.1", 1)
+        url = f"http://127.0.0.1{url}"
         async with aiohttp.ClientSession() as http:
             tab = await _connect(http, url)
             chosen = {"path": str(tmp_path), "new_folder": "customer"}
@@ -305,9 +279,6 @@ async def test_scans_follow_each_other_behind_one_link(tmp_path: Path, ending: s
                 assert (await _command(tab, "app.quit", {}))["ok"]
             elif ending == "ctrl-c":
                 os.killpg(first, signal.SIGINT)
-            elif ending == "window":
-                # The one from the first scan, which knows the page of every scan.
-                (tmp_path / f"close {url.partition('=')[2]}").touch()
             else:
                 program.process.kill()
             await asyncio.to_thread(program.process.wait, 20)
@@ -317,7 +288,6 @@ async def test_scans_follow_each_other_behind_one_link(tmp_path: Path, ending: s
         log = program.log.read_text()
         assert "Traceback" not in log
         assert SECRET not in log
-        assert (url.partition("#token=")[2] in log) == (ending != "window")
         with socket.socket() as probe:
             assert probe.connect_ex(("127.0.0.1", int(url.split(":")[2].split("/")[0]))) != 0
     finally:

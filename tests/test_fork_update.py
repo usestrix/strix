@@ -39,7 +39,6 @@ def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for key in ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "BUILDKITE", "CIRCLECI"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(fork_update, "is_binary_install", lambda: False)
-    monkeypatch.setattr(fork_update, "_has_app", lambda: False)
     # A pipx venv without a suffix, unless a test says otherwise.
     venv = tmp_path / "venvs" / "amberowl"
     venv.mkdir(parents=True)
@@ -302,28 +301,6 @@ def _pipx_venv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> Pa
     return venv
 
 
-@pytest.mark.parametrize("method", ["pipx", "uv", "pip"])
-@pytest.mark.parametrize("checkout", [True, False])
-def test_an_update_keeps_the_app_window(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, checkout: bool
-) -> None:
-    monkeypatch.setattr(fork_update, "get_install_method", lambda: method)
-    monkeypatch.setattr(fork_update, "checkout_root", lambda: tmp_path if checkout else None)
-
-    def argv() -> list[str]:
-        if checkout:
-            return shlex.split(fork_update._reinstall_command(tmp_path))
-        return fork_update._package_upgrade_argv()
-
-    without = argv()
-    adding = shlex.split(fork_update.app_install_command())
-    monkeypatch.setattr(fork_update, "_has_app", lambda: True)
-    source = f"{tmp_path}[app]" if checkout else f"amberowl[app] @ {FORK_SOURCE}"
-    assert argv() == adding
-    assert source in adding
-    assert len(adding) == len(without)
-
-
 @pytest.mark.parametrize("suffix", ["-dev", "_mine", "2", ""])
 def test_pipx_suffix_is_read_from_the_metadata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
@@ -368,6 +345,123 @@ def test_pipx_reinstall_keeps_the_users_suffix(
     assert fork_update._reinstall_command(root) == shlex.join(
         ["pipx", "install", "--editable", str(root), "--suffix=-mine", "--force"]
     )
+
+
+class _Package:
+    def __init__(self, name: str, *requires: str) -> None:
+        self.metadata = {"Name": name}
+        self.requires = list(requires)
+
+
+def _former_app(
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    *others: _Package,
+    code: int = 0,
+    has_pip: bool = True,
+    has_uv: bool = True,
+) -> list[list[str]]:
+    """An environment that still has Qt. Returns the commands that were run."""
+    ran: list[list[str]] = []
+
+    def run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, code)
+
+    # After a git pull without a reinstall, amberowl's own entry still names Qt.
+    own = _Package("amberowl", "PySide6-Essentials>=6.8; extra == 'app'")
+    qt = _Package("PySide6_Essentials", "shiboken6==6.12.1")
+    monkeypatch.setattr(fork_update, "get_install_method", lambda: method)
+    monkeypatch.setattr(
+        "importlib.util.find_spec", lambda name: object() if name != "pip" or has_pip else None
+    )
+    monkeypatch.setattr(
+        "shutil.which", lambda name: None if name == "uv" and not has_uv else f"/bin/{name}"
+    )
+    monkeypatch.setattr(
+        "importlib.metadata.distributions", lambda **_: [own, qt, _Package("shiboken6"), *others]
+    )
+    monkeypatch.setattr(subprocess, "run", run)
+    return ran
+
+
+@pytest.mark.parametrize(
+    ("method", "has_pip", "has_uv", "start"),
+    [
+        ("pipx", True, True, [sys.executable, "-I", "-m", "pip", "uninstall"]),
+        ("pipx", False, True, ["/bin/uv", "pip", "uninstall", "--no-config", "--python"]),
+        ("pipx", False, False, ["/bin/pipx", "runpip", "amberowl", "uninstall"]),
+        ("uv", False, True, ["/bin/uv", "pip", "uninstall", "--no-config", "--python"]),
+    ],
+)
+def test_the_packages_of_the_former_app_are_removed(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    method: str,
+    has_pip: bool,
+    has_uv: bool,
+    start: list[str],
+) -> None:
+    ran = _former_app(monkeypatch, method, has_pip=has_pip, has_uv=has_uv)
+    fork_update.remove_app_window()
+    (argv,) = ran
+    assert argv[: len(start)] == start
+    assert argv[-2:] == ["pyside6-essentials", "shiboken6"]
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert "Removing the packages of the former app window" in said.err
+
+
+@pytest.mark.parametrize("method", ["pip", "binary"])
+def test_an_environment_not_made_for_amberowl_is_left_alone(
+    monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    ran = _former_app(monkeypatch, method)
+    fork_update.remove_app_window()
+    assert ran == []
+
+
+def test_packages_that_something_else_needs_stay(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran = _former_app(monkeypatch, "pipx", _Package("other-tool", "PySide6_Essentials>=6"))
+    fork_update.remove_app_window()
+    assert ran == []
+
+
+def test_without_the_former_app_nothing_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran = _former_app(monkeypatch, "pipx")
+    monkeypatch.setattr("importlib.metadata.distributions", lambda **_: [_Package("amberowl")])
+    fork_update.remove_app_window()
+    assert ran == []
+
+
+def test_a_failed_removal_names_the_command_and_is_not_tried_again(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ran = _former_app(monkeypatch, "uv", code=1, has_pip=False)
+    fork_update.remove_app_window()
+    fork_update.remove_app_window()
+    assert len(ran) == 1
+    assert capsys.readouterr().err.count("uv pip uninstall --no-config --python") == 1
+
+
+def test_a_program_in_the_working_directory_is_never_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran = _former_app(monkeypatch, "pipx", has_pip=False)
+    monkeypatch.chdir(tmp_path)
+    for folder in (Path.cwd(), Path()):
+        monkeypatch.setattr("shutil.which", lambda name, folder=folder: str(folder / name))
+        fork_update.remove_app_window()
+    assert ran == []
+
+
+def test_tidying_up_never_keeps_amberowl_from_starting(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(path: list[str]) -> Any:
+        raise RuntimeError(path)
+
+    _former_app(monkeypatch, "pipx")
+    monkeypatch.setattr("importlib.metadata.distributions", broken)
+    fork_update.remove_app_window()
 
 
 def test_upgrade_command_for_a_binary(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -814,7 +908,6 @@ def test_only_allowed_imports_from_the_upstream_update_module() -> None:
     allowed: dict[str, set[str] | None] = {
         "strix/interface/main.py": {"is_binary_install", "restart_after_update"},
         "strix/interface/doctor.py": {"restart_env"},
-        "strix/interface/app_window.py": {"is_binary_install"},
         "strix/interface/fork_update.py": None,  # may import helpers
     }
     module = "strix.interface.update_check"

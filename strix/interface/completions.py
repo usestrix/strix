@@ -8,7 +8,7 @@ from strix.interface.branding import command
 from strix.interface.terminal_text import sanitize_terminal_text
 
 
-_ROOT_COMMANDS = ("auth", "gui", "app", "doctor", "view", "report", "completions", "completion")
+_ROOT_COMMANDS = ("auth", "gui", "doctor", "view", "report", "completions", "completion")
 
 
 def run_completions(argv: list[str]) -> int:

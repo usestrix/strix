@@ -21,6 +21,7 @@ conflict; this module reuses its environment and version helpers.
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import logging
@@ -30,6 +31,7 @@ import shlex
 import shutil
 import subprocess  # nosec B404
 import sys
+import sysconfig
 import threading
 import time
 from pathlib import Path
@@ -64,6 +66,8 @@ _CACHE_PATH = Path.home() / ".strix" / "fork-update-check.json"
 _MAIN_BRANCH = "main"
 _SUFFIX_RE = re.compile(r"^[\w.-]*$")
 _GIT_INFO_TIMEOUT_SECONDS = 10
+_UNINSTALL_TIMEOUT_SECONDS = 120
+_APP_PACKAGES = ("pyside6-essentials", "shiboken6")
 
 _cache_lock = threading.Lock()
 
@@ -217,34 +221,101 @@ def _pipx_install(*args: str) -> list[str]:
     return ["pipx", "install", *args, *([f"--suffix={suffix}"] if suffix else []), "--force"]
 
 
-def _has_app() -> bool:
-    """Whether the window of ``amberowl app`` is installed too. A reinstall has to keep it."""
-    return importlib.util.find_spec("PySide6") is not None
-
-
 def _as_typed(argv: list[str]) -> str:
     """A command for the shell of this computer. cmd.exe does not know single quotes."""
     return subprocess.list2cmdline(argv) if sys.platform == "win32" else shlex.join(argv)
 
 
-def _source(*, with_app: bool) -> str:
-    source = f"git+{FORK_GIT_URL}"
-    return f"{PACKAGE}[app] @ {source}" if with_app else source
+def _plain_name(requirement: str) -> str:
+    return re.sub(r"[-_.]+", "-", requirement).lower()
 
 
-def app_install_command() -> str:
-    """How to add the window to this installation, or to install amberowl with it."""
-    root = None if is_binary_install() else checkout_root()
-    if root is not None:
-        return _reinstall_command(root, with_app=True)
-    if is_binary_install():
-        return _as_typed(["pipx", "install", _source(with_app=True)])
-    return _as_typed(_package_upgrade_argv(with_app=True))
+def _app_window_is_left() -> bool:
+    """Whether Qt is installed in this environment and nothing but amberowl asked for it."""
+    packages = {
+        _plain_name(package.metadata["Name"] or ""): package.requires or []
+        for package in importlib.metadata.distributions(path=[sysconfig.get_path("purelib")])
+    }
+    return _APP_PACKAGES[0] in packages and not any(
+        _plain_name(needed).startswith(("pyside6", "shiboken6"))
+        for name, requires in packages.items()
+        if name not in {PACKAGE, FORMER_PACKAGE, *_APP_PACKAGES}
+        for needed in requires
+    )
 
 
-def _package_upgrade_argv(*, with_app: bool | None = None) -> list[str]:
+def _program(name: str) -> str | None:
+    """The full path of a program, never one from the working directory.
+
+    That can be the code under test, and Windows looks there first.
+    """
+    found = shutil.which(name)
+    if found is None or not Path(found).is_absolute() or Path(found).parent == Path.cwd():
+        return None
+    return found
+
+
+def _uninstall_argv(method: str) -> list[str] | None:
+    if importlib.util.find_spec("pip") is not None:
+        return [sys.executable, "-I", "-m", "pip", "uninstall", "--yes", *_APP_PACKAGES]
+    # An environment that uv made has no pip. pipx can use uv too, and may bring its own.
+    if uv := _program("uv"):
+        return [
+            *(uv, "pip", "uninstall", "--no-config", "--python", sys.executable),
+            *_APP_PACKAGES,
+        ]
+    if method == "pipx" and (pipx := _program("pipx")):
+        return [pipx, "runpip", Path(sys.prefix).name, "uninstall", "--yes", *_APP_PACKAGES]
+    return None
+
+
+def _remove_app_window() -> None:
+    method = get_install_method()
+    if method not in ("pipx", "uv") or not _app_window_is_left():
+        return
+    if _read_cache().get("app_window_kept") == sys.prefix:
+        return
+    argv = _uninstall_argv(method)
+    if argv is None:
+        return
+    # Not stdout, which can be read by another program.
+    console = Console(stderr=True, soft_wrap=True, highlight=False)
+    console.print("[dim]Removing the packages of the former app window...[/]")
+    try:
+        done = subprocess.run(  # noqa: S603  # nosec B603
+            argv,
+            capture_output=True,
+            check=False,
+            cwd=Path.home(),
+            timeout=_UNINSTALL_TIMEOUT_SECONDS,
+        )
+        removed = done.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        removed = False
+    if not removed:
+        # Tried once: they only take space, and the next start should not wait again.
+        _write_cache(app_window_kept=sys.prefix)
+        console.print(
+            "[dim]That did not work. They only take space; to remove them, run:[/] "
+            f"[#60a5fa]{escape(_as_typed(argv))}[/]"
+        )
+
+
+def remove_app_window() -> None:
+    """Remove what the window of ``amberowl app`` (1.44 to 1.46) needed.
+
+    pipx installs an update over the old packages and leaves these behind. Only for an
+    environment made for amberowl: in any other one they can belong to something else.
+    """
+    try:
+        _remove_app_window()
+    except Exception:  # noqa: BLE001 - tidying up must never keep a scan from starting
+        logger.debug("could not remove the packages of the app window", exc_info=True)
+
+
+def _package_upgrade_argv() -> list[str]:
     """Reinstall this fork from its repository with the tool that installed it."""
-    source = _source(with_app=_has_app() if with_app is None else with_app)
+    source = f"git+{FORK_GIT_URL}"
     method = get_install_method()
     if method == "pipx":
         return _pipx_install(source)
@@ -264,14 +335,13 @@ def get_upgrade_command() -> str:
     return _as_typed(_package_upgrade_argv())
 
 
-def _reinstall_command(root: Path, *, with_app: bool | None = None) -> str:
+def _reinstall_command(root: Path) -> str:
     method = get_install_method()
-    folder = f"{root}[app]" if (_has_app() if with_app is None else with_app) else str(root)
     if method == "pipx":
-        return _as_typed(_pipx_install("--editable", folder))
+        return _as_typed(_pipx_install("--editable", str(root)))
     if method == "uv":
-        return _as_typed(["uv", "tool", "install", "--editable", folder, "--force"])
-    return _as_typed([sys.executable, "-m", "pip", "install", "--editable", folder])
+        return _as_typed(["uv", "tool", "install", "--editable", str(root), "--force"])
+    return _as_typed([sys.executable, "-m", "pip", "install", "--editable", str(root)])
 
 
 def notify_update(console: Console) -> None:

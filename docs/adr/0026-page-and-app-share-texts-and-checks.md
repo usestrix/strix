@@ -1,7 +1,7 @@
 # ADR-0026: Page and app share texts and checks, a test finds what one of them lacks
 
 **Date**: 2026-12-23
-**Status**: accepted
+**Status**: accepted for the page and the server; the part about the app is superseded by [ADR-0028](0028-no-native-window-for-now.md)
 **Deciders**: maintainer of the fork
 
 ## Context

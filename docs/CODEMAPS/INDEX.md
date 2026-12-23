@@ -41,7 +41,6 @@ Details: [agents.md](agents.md) for the factory wrappers, [runtime.md](runtime.m
 | Action approval | `STRIX_ACTION_APPROVALS` | [core.md](core.md) |
 | CVSS 4.0, OWASP/CWE mapping, dedupe, attack chains | `--cvss-version`, default | [report.md](report.md) |
 | Report formats and language | `strix report --format`, `--report-language` | [report.md](report.md), [interface.md](interface.md) |
-| Native window (preview, optional `app` extra) | `amberowl app` | [interface.md](interface.md), [../adr/0025-native-window-with-qt-quick.md](../adr/0025-native-window-with-qt-quick.md) |
 | Names and no server connection | `amberowl --version`, no usage data | [interface.md](interface.md), [../adr/0020-no-strix-name-and-no-strix-servers.md](../adr/0020-no-strix-name-and-no-strix-servers.md) |
 | Web search without target data | `STRIX_WEB_SEARCH_ALLOW_TARGET` | [tools.md](tools.md) |
 | Fork sandbox image and resource limits | `STRIX_SANDBOX_*`, `STRIX_IMAGE` | [runtime.md](runtime.md) |

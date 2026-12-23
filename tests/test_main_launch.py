@@ -339,43 +339,6 @@ def test_gui_opens_the_page_only_if_there_is_a_browser(
     assert opened == [has_browser]
 
 
-def test_app_opens_the_window_and_takes_it_away_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[Any] = []
-
-    class Window:
-        failed = quit = False
-
-        def __init__(self, port: int, token: str) -> None:
-            seen.append((port > 0, len(token) > 30))
-
-        def open(self) -> None:
-            seen.append("open")
-
-        def close(self) -> None:
-            seen.append("close")
-
-    opened = _stub_gui(monkeypatch)
-    monkeypatch.setattr("strix.interface.app_window.AppWindow", Window)
-    monkeypatch.setattr("strix.interface.app_window.app_problem", lambda: ("", ""))
-    _launch(monkeypatch, needs_setup=True, argv=("app",))
-    assert seen == [(True, True), "open", "close"]
-    assert opened == [True]
-
-
-def test_app_without_a_window_starts_nothing(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    opened = _stub_gui(monkeypatch)
-    monkeypatch.setattr(
-        "strix.interface.app_window.app_problem", lambda: ("not installed", "Install it")
-    )
-    with pytest.raises(SystemExit) as ended:
-        _launch(monkeypatch, needs_setup=True, argv=("app",))
-    assert ended.value.code == 1
-    assert opened == []
-    assert "not installed" in "".join(capsys.readouterr())
-
-
 def test_gui_prepares_the_run_and_needs_no_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     opened = _stub_gui(monkeypatch)
     parsed: list[tuple[Any, ...]] = []
@@ -475,3 +438,13 @@ def test_scan_flags_after_gui_reach_the_scan_parser(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(sys, "argv", ["strix", "gui", "--broken"])
     args = cli_args.parse_arguments(["-t", "https://example.com", "--scan-mode", "quick"])
     assert (args.target, args.scan_mode) == (["https://example.com"], "quick")
+
+
+def test_the_former_app_command_points_to_the_browser(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.argv", ["amberowl", "app"])
+    with pytest.raises(SystemExit) as ended:
+        cli_main.main()
+    assert ended.value.code == 2
+    assert "gui" in "".join(capsys.readouterr())

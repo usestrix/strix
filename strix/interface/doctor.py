@@ -22,7 +22,6 @@ from rich.console import Console
 from rich.prompt import Confirm
 
 from strix.config import load_settings
-from strix.interface.app_window import app_problem, loading_problem, window_repair
 from strix.interface.branding import command
 from strix.interface.fork_update import former_install
 from strix.interface.update_check import restart_env
@@ -122,15 +121,6 @@ def browser_check() -> Check:
     elif command := _install_command():
         fix += f" Install it with: {shlex.join(command)}"
     return Check("Web browser", ok=False, detail="none found", fix=fix, required=False)
-
-
-def _app_check() -> Check:
-    problem, fix = app_problem()
-    if not problem and (reason := loading_problem()):
-        problem, fix = f"installed, but it does not open: {reason}", window_repair()
-    if problem:
-        return Check("App window", ok=False, detail=problem, fix=f"Optional. {fix}", required=False)
-    return Check("App window", ok=True, detail=f"opens with {command()} app", required=False)
 
 
 def _login_name() -> str:
@@ -270,7 +260,7 @@ def run_doctor(argv: list[str]) -> int:
         asked = argv[0] in ("-h", "--help", "help")
         console.print(f"Usage: {command()} doctor\n\nCheck what a scan needs from this computer.")
         return 0 if asked else 2
-    checks = [*_docker_checks(), _folder_check(), browser_check(), _app_check(), _git_check()]
+    checks = [*_docker_checks(), _folder_check(), browser_check(), _git_check()]
     checks += _former_install_check()
     for check in checks:
         mark, style = ("missing", "red") if check.required else ("note", "yellow")

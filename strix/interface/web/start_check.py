@@ -1,4 +1,4 @@
-"""What is still to do before a scan can start, for the page and the window alike.
+"""What is still to do before a scan can start, for the start page.
 
 It only guides the person who fills in the form; the launch checks everything again. Values
 of passwords and secrets are not sent for this, only whether there is one.

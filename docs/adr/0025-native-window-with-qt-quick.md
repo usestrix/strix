@@ -1,7 +1,7 @@
 # ADR-0025: The app is a native window with Qt Quick, in a process of its own
 
 **Date**: 2026-12-23
-**Status**: accepted
+**Status**: superseded by [ADR-0028](0028-no-native-window-for-now.md)
 **Deciders**: fork maintainer
 
 ## Context

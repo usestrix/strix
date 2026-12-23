@@ -369,16 +369,6 @@ Action approvals check shell commands, patches, MCP calls, and request replays b
   Custom API base URL for the approval judge model. Without it, the judge uses `LLM_API_BASE` if that is set, even with its own key.
 </ParamField>
 
-## App Window
-
-<ParamField path="QT_QUICK_BACKEND" type="string">
-  Qt's drawing backend for the window of `amberowl app`. Set to `software` to draw in software instead of with the graphics driver. amberowl sets it to `software` by default on WSL, where the driver is not there on every computer. A value you set yourself is kept. Only needed when the window does not show or draws wrongly.
-</ParamField>
-
-<ParamField path="AMBEROWL_WINDOW_FRAME" type="string">
-  Who draws the title bar of `amberowl app`. With `own`, the window draws one itself, with buttons to minimize, maximize and close; drag it to move the window, and pull an edge to change the size. With `system`, the desktop or Qt draws it. amberowl sets it to `own` by default on WSL and leaves it to the system elsewhere. A value you set yourself is kept.
-</ParamField>
-
 ## Docker Configuration
 
 <ParamField path="STRIX_IMAGE" default="ghcr.io/jakobkretz/amberowl-sandbox:1.4.2-fork.3@sha256:92df0c832768f44aec07a727911252521a8a341507f877283df7ee1d453f65c6" type="string">

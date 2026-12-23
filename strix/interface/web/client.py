@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 SHOWN_COLLECTIONS = ("agents", "vulnerabilities")
 COLLECTIONS = (*SHOWN_COLLECTIONS, "reviews", "leads", "retest", "events")
 EXPORT_COMMAND = "report.export"
-# Everything the page and the window may ask for. A test compares both with it.
+# Everything the page may ask for. A test compares the page with it.
 COMMANDS = (
     SETUP_COMMANDS
     | SIGN_IN_COMMANDS

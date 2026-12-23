@@ -1,7 +1,7 @@
 # ADR-0027: The window keeps what is typed on its start page in QML
 
 **Date**: 2026-12-23
-**Status**: accepted
+**Status**: superseded by [ADR-0028](0028-no-native-window-for-now.md)
 **Deciders**: fork maintainer
 
 ## Context
