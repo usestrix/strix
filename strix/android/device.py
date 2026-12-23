@@ -61,6 +61,7 @@ class AndroidDevice:
                 self._reaper = subprocess.Popen(  # noqa: S603 -- fixed module and owned state
                     [
                         sys.executable,
+                        "-P",
                         "-m",
                         "strix.android.reaper",
                         str(read_fd),

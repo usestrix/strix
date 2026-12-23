@@ -27,6 +27,7 @@ def write_config(config: DeviceConfig, shared_dir: Path, output: Path) -> Path:
         transport="stdio",
         command=sys.executable,
         args=[
+            "-P",  # keep a scanned repository's own strix package off sys.path
             "-m",
             "strix.android.mcp",
             "--config",

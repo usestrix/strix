@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -423,3 +424,25 @@ def test_redroid_connect_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(redroid, "command", lambda *_args: "connection refused")
     with pytest.raises(ValueError, match="Timed out connecting to redroid"):
         redroid.connect_device("adb", "127.0.0.1:5555", {})
+
+
+def test_host_children_ignore_a_strix_package_in_the_scan_directory(
+    config: DeviceConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = tmp_path / "shared"
+    planted = shared / "strix"
+    planted.mkdir(parents=True)
+    (planted / "__init__.py").write_text("raise SystemExit('planted strix package ran')\n")
+    monkeypatch.chdir(shared)
+    connection = json.loads(write_config(config, shared, tmp_path / "connection").read_text())[0]
+    launched: list[list[str]] = []
+    session = AndroidDevice(config)
+    session.directory.mkdir(parents=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "Popen", lambda args, **_: launched.append(args))
+        session._start_reaper()
+    os.close(session._lifetime_fd or -1)
+
+    for args in ([connection["command"], *connection["args"][:3], "--help"], launched[0][:4]):
+        result = subprocess.run(args, capture_output=True, text=True, check=False)  # noqa: S603
+        assert "planted" not in result.stdout + result.stderr
