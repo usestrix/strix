@@ -1,6 +1,6 @@
 ---
 title: Android assessment
-description: Review an APK with JADX in the standard sandbox, or run fixed Android baseline checks.
+description: Review an APK in the standard sandbox, add a scan-owned redroid device, or run fixed baseline checks.
 ---
 
 ## Agent-driven static analysis
@@ -34,6 +34,83 @@ Use a **directory containing the APK** as the target. Passing an APK directly or
 using `--android-analysis` selects the separate fixed baseline below. Agent reports
 are written to `strix_runs/<run-name>/`, including `penetration_test_report.md`,
 `vulnerabilities.json`, and `run.json`.
+
+## Agent-driven dynamic testing with redroid
+
+The normal Strix agent can use a persistent Android device over its existing MCP
+connection. The Linux Docker sandbox performs static analysis and builds test
+APKs; the host-side MCP process owns one redroid container and exposes device-only
+commands, installation, UI hierarchy, screenshots, logcat, file upload, and a
+controlled HTTP receiver. It never exposes a host shell to the agent.
+
+### Prerequisites
+
+Redroid is the only supported device backend. The kernel running the Docker
+daemon must provide Android binder and memfd; follow the
+[redroid setup instructions](https://github.com/remote-android/redroid-doc).
+Install Android platform-tools (`adb`) on the host that runs Strix, and pull an
+image matching the APK's native ABI, for example
+`docker pull redroid/redroid:16.0.0-latest`. The connector never pulls
+implicitly and records the image ID it booted. The device runs as a privileged
+container, so use a dedicated test host. It shares the Docker daemon with the
+Strix analysis sandbox; allocate resources for both. The default device
+allocation is 2 CPUs and 3072 MiB RAM, configurable in `device.json`.
+
+### Configure a scan workspace
+
+Create a dedicated directory containing a copy of the APK. This directory is
+shared with the sandbox and the Android connector. Keep configuration,
+credentials, and earlier results outside it.
+
+```bash
+mkdir -p android-scan/target
+cp /path/to/release.apk android-scan/target/input.apk
+
+uv run python -m strix.android.configure \
+  --image redroid/redroid:16.0.0-latest \
+  --shared-dir android-scan/target \
+  --output android-scan/connection
+
+STRIX_IMAGE=strix-sandbox:local uv run strix -n \
+  --target android-scan/target \
+  --mcp-config android-scan/connection/mcp.json \
+  --skills android_dynamic,jadx --scope-mode full \
+  --scan-mode quick --max-budget 5
+```
+
+Use the same standard sandbox built in the static-analysis example above. Dynamic
+testing additionally needs the separate redroid device image.
+
+Use a **directory** target for the agent workflow. Passing an APK directly selects
+the separate fixed baseline below.
+The configuration generator writes the standard JSON **list** of MCP connections,
+not an `mcpServers` object. It does not change the user's global MCP configuration.
+It runs from a Python installation/source checkout, not the frozen binary.
+
+`android_status` boots a fresh device and reports its SDK, ABI and fingerprint.
+The device stays alive until the MCP session exits. All scan agents share it;
+calls are serialized. Each session has a uniquely named container, a fresh
+anonymous `/data` volume and a dynamically allocated loopback-only ADB port, so
+parallel scans need no extra configuration. Cleanup targets only that container.
+Startup failures and unconfirmed cleanup are retained in `device.json` under
+`~/.strix/android/runs/<id>/`, alongside screenshots, tool output, installed APK
+snapshots and HTTP request records. Retained state may contain sensitive test data.
+A separate cleanup process watches the session's lifetime pipe and removes the
+owned container even if the MCP client kills its parent.
+Cleanup updates `device.json` independently. A `removed` record confirms successful
+cleanup; `pending` or `unconfirmed` does not. On a cleanup failure, the record
+includes the exact owned-container removal command for recovery.
+
+For attacker apps, build in the sandbox and copy the resulting APK into its mounted
+target directory; pass the corresponding relative path to `android_install`.
+The connector cannot read arbitrary host paths or sandbox-only paths. The controlled
+HTTP collector binds host loopback and uses ADB reverse to supply a device-accessible
+loopback URL. It is an observation endpoint, not transparent HTTPS interception.
+Respect app network policies and challenge restrictions; a privileged ADB command
+must not substitute for an exploit that requires ordinary user input.
+
+The persistent connector uses the local Docker daemon. The SSH transport below
+remains specific to the fixed launch profile.
 
 ## Fixed Android baseline (no agent)
 

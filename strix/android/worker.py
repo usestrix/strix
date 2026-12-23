@@ -40,7 +40,12 @@ def initial_result() -> dict[str, Any]:
 
 def command(args: list[str], env: dict[str, str], timeout: int = 30) -> str:
     proc = subprocess.run(  # noqa: S603 -- fixed profile, no shell
-        args, env=env, capture_output=True, timeout=timeout, check=False, stdin=subprocess.DEVNULL
+        args,
+        env=env,
+        capture_output=True,
+        timeout=timeout,
+        check=False,
+        stdin=subprocess.DEVNULL,
     )
     if proc.returncode:
         detail = (proc.stderr or proc.stdout).decode(errors="replace").strip()[-800:]
@@ -121,14 +126,12 @@ def start_device(
     return serial
 
 
-def device_checks(
-    adb: list[str], env: dict[str, str], apk: Path, package: str, result: dict[str, Any]
-) -> None:
+def wait_for_boot(adb: list[str], env: dict[str, str]) -> dict[str, Any]:
+    """Wait for Android services, not just an ADB transport, and record the image."""
+
     def call(*args: str, timeout: int = 30) -> str:
         return command([*adb, *args], env, timeout)
 
-    checks = result["checks"]
-    checks["boot"] = "failed"
     call("wait-for-device", timeout=90)
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
@@ -139,8 +142,22 @@ def device_checks(
         time.sleep(1)
     else:
         raise ValueError("Timed out waiting for Android package manager")
-    result["fingerprint"] = call("shell", "getprop", "ro.build.fingerprint")
-    result["abis"] = call("shell", "getprop", "ro.product.cpu.abilist").split(",")
+    return {
+        "fingerprint": call("shell", "getprop", "ro.build.fingerprint"),
+        "abis": call("shell", "getprop", "ro.product.cpu.abilist").split(","),
+        "sdk": call("shell", "getprop", "ro.build.version.sdk"),
+    }
+
+
+def device_checks(
+    adb: list[str], env: dict[str, str], apk: Path, package: str, result: dict[str, Any]
+) -> None:
+    def call(*args: str, timeout: int = 30) -> str:
+        return command([*adb, *args], env, timeout)
+
+    checks = result["checks"]
+    checks["boot"] = "failed"
+    result.update(wait_for_boot(adb, env))
     checks["boot"] = "passed"
     checks["install"] = "failed"
     if f"package:{package}" in call("shell", "pm", "list", "packages", package).splitlines():
