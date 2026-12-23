@@ -137,12 +137,16 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
 .agent[aria-current="true"], .finding[aria-current="true"] { background: var(--raised); border-color: var(--amber); }
 .agent-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .agent-status { flex: none; font-size: 12px; color: var(--faint); }
-.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
-.dot.running { background: var(--green); }
-.dot.asks { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
-.dot.failed, .dot.crashed { background: var(--red); }
+.dot { --dot: var(--faint); flex: none; width: 10px; height: 10px; border: 2px solid var(--dot); border-radius: 50%; background: var(--dot); }
+.dot.running { --dot: #6fe04f; box-shadow: 0 0 8px var(--dot); }
+.dot.waiting { --dot: #5caeff; }
+.dot.budget_paused { --dot: #ff9838; }
+.dot.asks { --dot: var(--amber); box-shadow: 0 0 10px var(--dot); }
+.dot.failed, .dot.crashed { --dot: #ff5f52; }
+/* Done is a ring: green like a running agent, but still. */
+.dot.completed { --dot: #6fe04f; background: none; }
 @media (prefers-reduced-motion: no-preference) { .dot.running, .dot.asks { animation: pulse 1.8s ease-in-out infinite; } }
-@keyframes pulse { 50% { opacity: 0.45; } }
+@keyframes pulse { 50% { opacity: 0.65; } }
 
 .severity-bar { display: flex; gap: 3px; margin: 12px 16px 4px; }
 .severity-bar span { height: 6px; border-radius: 3px; background: currentColor; transition: flex-grow 300ms; }
