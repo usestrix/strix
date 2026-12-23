@@ -285,6 +285,10 @@ class Reports:
     def __init__(self) -> None:
         self.vulnerability_reports: list[dict[str, Any]] = []
         self.retest_checks: list[dict[str, str]] = []
+        self.check_rules: tuple[dict[str, str], str] = ({}, "")
+
+    def record_check_rules(self, rules: dict[str, str], problem: str = "") -> None:
+        self.check_rules = (rules, problem)
 
     def add_vulnerability_report(self, **fields: Any) -> str:
         report_id = f"vuln-{len(self.vulnerability_reports) + 1:04d}"
@@ -681,7 +685,7 @@ async def test_a_sandbox_without_nuclei_does_not_stop_the_scan(
 @pytest.mark.parametrize(
     ("stored", "flags", "expected"),
     [
-        ({"check_plan": "new"}, [], "new"),
+        ({"check_plan": "new", "fresh_rules": True}, [], "new"),
         ({"check_plan": "classic"}, [], "classic"),
         # A scan from before the checks goes on without them.
         ({}, [], "classic"),
@@ -700,4 +704,6 @@ def test_a_resumed_scan_keeps_its_choice(
     monkeypatch.chdir(tmp_path)
     _resumable_run(tmp_path, stored)
     monkeypatch.setattr(sys, "argv", ["amberowl", "--resume", "pentest_abcd", *flags])
-    assert cli_main.parse_arguments().check_plan == expected
+    args = cli_main.parse_arguments()
+    assert args.check_plan == expected
+    assert args.fresh_rules is bool(stored.get("fresh_rules"))

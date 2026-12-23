@@ -14,6 +14,7 @@ from strix.config.settings import ActionApprovalSettings
 from strix.core import runner
 from strix.core.agents import AgentCoordinator
 from strix.core.checks import current_checks
+from strix.core.checks.fresh_rules import FreshRules
 from strix.runtime import session_manager
 
 
@@ -52,7 +53,16 @@ async def test_a_scan_starts_and_ends_the_fixed_checks(
     monkeypatch.setattr(todo_tools, "hydrate_todos_from_disk", lambda _state_dir: None)
     monkeypatch.setattr(notes_tools, "hydrate_notes_from_disk", lambda _state_dir: None)
 
-    async def _create_or_reuse(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+    uploaded: list[dict[str, Any]] = []
+    fresh = FreshRules({}, {}, b"archive")
+
+    async def _fetch() -> FreshRules:
+        return fresh
+
+    monkeypatch.setattr(runner, "fetch_fresh_rules", _fetch)
+
+    async def _create_or_reuse(*_args: Any, **kwargs: Any) -> dict[str, Any]:
+        uploaded.extend(kwargs["extra_files"])
         return {"client": object(), "session": object(), "caido_client": None}
 
     async def _cleanup(*_args: Any, **_kwargs: Any) -> None:
@@ -77,7 +87,8 @@ async def test_a_scan_starts_and_ends_the_fixed_checks(
     events: list[str] = []
 
     class Checks:
-        def __init__(self, *, urls: list[str], mode: str, **_: Any) -> None:
+        def __init__(self, *, urls: list[str], mode: str, **more: Any) -> None:
+            assert more["fresh"] is fresh
             events.append(f"{mode} {urls}")
 
         def start(self) -> None:
@@ -95,12 +106,18 @@ async def test_a_scan_starts_and_ends_the_fixed_checks(
     monkeypatch.setattr(runner, "FixedChecks", Checks)
     target = {"type": "web_application", "details": {"target_url": "https://a.example"}}
     await runner.run_strix_scan(
-        scan_config={"targets": [target], "scan_mode": "quick", "check_plan": plan},
+        scan_config={
+            "targets": [target],
+            "scan_mode": "quick",
+            "check_plan": plan,
+            "fresh_rules": True,
+        },
         scan_id="scan-test",
         image="img",
         coordinator=AgentCoordinator(),
     )
     [(task, during)] = seen
+    assert (fresh.sandbox_files()[0] in uploaded) is (plan == "new")
     if plan == "new":
         assert events == ["quick ['https://a.example']", "start", "stop"]
         assert task == "task\n\nFIRST RESULTS"

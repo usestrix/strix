@@ -134,6 +134,18 @@ strix (--target <target> | --target-list <path>) [options]
   (3.1 for runs from before this option).
 </ParamField>
 
+<ParamField path="--fresh-rules" type="boolean">
+  Loads the newest rules for the fixed checks from GitHub before this scan: the latest
+  release of the nuclei templates and the library rules of retire. Your computer loads them,
+  not the sandbox, and nothing about the scan is sent. Only templates that are approved by
+  name are taken, each after the same filter as the built-in ones, so new templates come
+  with an update of amberowl. Without this option a scan uses the rules of the sandbox
+  image. Leave it out for scans you want to compare, because newer rules can change a result
+  without a change of the target. If loading fails, the scan uses the rules of the image and
+  says so. `run.json` and the HTML report name the day of the rules. `--resume` keeps the
+  option.
+</ParamField>
+
 <ParamField path="--checks" type="string">
   `new` (default) runs the fixed checks in every scan of a web target, beside the agents and
   without model costs: security headers, cookie attributes, CORS, exposed standard files,
@@ -291,6 +303,7 @@ The start page is laid out as tiles. The model, the targets and scope are large 
 - **Files** (`--workspace-file`): one per line, as `PATH` or `PATH:DEST`, copied into the workspace. Up to 50.
 - **Secrets** (`--secret`): a name and a value for each, up to 50. A name has letters, digits, dots, dashes and underscores; a value may not start or end with a space, and the page warns about values under 6 characters.
 - **Code changes only** (`--scope-mode diff` and `--diff-base`): concentrates on the files changed against a base branch or commit. It needs a target that is a git repository.
+- **Rules** (`--fresh-rules`): shows the day of the built-in rules for the fixed checks and can load the newest for this scan. It gives a hint when the built-in ones are older than 45 days. Not shown with the **Old** checks.
 - **Skills** (`--skills`): up to 20 skills, loaded into the root agent before the scan starts. Without any, the agents choose the skills themselves.
 
 Options given on the command line fill in the page, for example `amberowl gui --hard-scope --max-budget 10`. Values given there fill the tiles. Files and secrets given on the command line are listed in their tiles and stay; the page adds to them. Accounts from `--auth-profile` are kept, and the test accounts typed on the page are added to them.

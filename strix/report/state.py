@@ -322,6 +322,8 @@ class ReportState:
             self.run_record.update(data)
             # Re-derived on every save; an old run's failures do not carry over.
             self.run_record.pop("artifact_errors", None)
+            if isinstance(rules := self.run_record.get("check_rules"), dict):
+                rules.pop("note", None)
             if isinstance(data.get("start_time"), str):
                 self.start_time = data["start_time"]
             if isinstance(data.get("end_time"), str):
@@ -852,6 +854,16 @@ class ReportState:
         if self.run_record.get("scope") == scope:
             return
         self.run_record["scope"] = scope
+        self.save_run_data()
+
+    def record_check_rules(self, rules: dict[str, str], problem: str = "") -> None:
+        """Note the rules of the fixed checks, and why they are not the newest if asked for."""
+        self.run_record["check_rules"] = dict(rules)
+        if problem:
+            self.run_record["check_rules"]["note"] = (
+                f"The newest rules could not be loaded ({problem}). The fixed checks use "
+                f"those of the sandbox image, from {rules.get('date') or 'an unknown date'}."
+            )
         self.save_run_data()
 
     def record_mcp_connection_status(self, status: list[dict[str, Any]]) -> None:

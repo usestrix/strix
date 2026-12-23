@@ -1,6 +1,6 @@
 """Write the lists of nuclei templates the fixed checks run, one per scan mode.
 
-Usage: python scripts/nuclei_lists.py <folder with nuclei-templates> <version>
+Usage: python scripts/nuclei_lists.py <folder with nuclei-templates> <version> <day>
 
 The folder is the state the sandbox image ships (see containers/Dockerfile.fork). Every
 template passes strix/core/checks/template_filter.py; read the difference before merging.
@@ -92,7 +92,7 @@ def _mode(template: dict[str, object], path: str) -> str:
 
 
 def main() -> None:
-    folder, version = Path(sys.argv[1]), sys.argv[2]
+    folder, version, date = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
     lists: dict[str, dict[str, object]] = {"quick": {}, "standard": {}, "deep": {}}
     left_out: collections.Counter[str] = collections.Counter()
     for file in sorted((folder / "http").rglob("*.yaml")):
@@ -110,7 +110,7 @@ def main() -> None:
                 "sha256": hashlib.sha256(data).hexdigest(),
                 "requests": rules.request_count(template),
             }
-    document = {"version": version, **lists}
+    document = {"version": version, "date": date, **lists}
     TARGET.write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8", newline="\n")
     for mode, entries in lists.items():
         requests = sum(int(entry["requests"]) for entry in entries.values())  # type: ignore[index]

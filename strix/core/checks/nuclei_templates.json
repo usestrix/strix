@@ -1,5 +1,6 @@
 {
  "version": "10.5.4",
+ "date": "2026-12-23",
  "quick": {
   "aws-credentials": {
    "path": "http/exposures/configs/aws-credentials.yaml",

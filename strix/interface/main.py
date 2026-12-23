@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
@@ -279,6 +280,9 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
     console.print()
     if report_state and report_state.artifact_errors:
         _print_artifact_errors(console, report_state.artifact_errors)
+    if report_state and (note := report_state.run_record.get("check_rules", {}).get("note")):
+        console.print(f"[bold #eab308]Note:[/] {escape(note)}", highlight=False)
+        console.print()
     console.print(f"[#60a5fa]{PROJECT_URL}[/]")
     console.print()
     if not args.non_interactive:

@@ -97,6 +97,7 @@ LAUNCH_FIELDS = frozenset(
         "report_language",
         "cvss_version",
         "check_plan",
+        "fresh_rules",
         "files",
         "secrets",
         "scope_mode",

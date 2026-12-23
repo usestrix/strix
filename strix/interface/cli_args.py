@@ -321,6 +321,15 @@ Examples:
     )
 
     parser.add_argument(
+        "--fresh-rules",
+        action="store_true",
+        help="Load the newest rules for the fixed checks (nuclei templates, JavaScript "
+        "libraries) from GitHub before this scan, instead of using those of the sandbox "
+        "image. Only templates approved by name are taken. Leave it out for scans you want "
+        "to compare. Without a connection the rules of the image are used.",
+    )
+
+    parser.add_argument(
         "--retest",
         metavar="RUN",
         help="Re-test the findings of an earlier run instead of starting a new assessment. "
@@ -817,6 +826,8 @@ def load_resume_state(args: argparse.Namespace) -> None:
     if getattr(args, "check_plan", None) is None:
         saved_plan = state.get("check_plan")
         args.check_plan = saved_plan if saved_plan in CHECK_PLANS else "classic"
+    if state.get("fresh_rules") is True:
+        args.fresh_rules = True
     # Keep rating with the run's CVSS version: its findings already carry it. Runs
     # from before the choice existed rated with 3.1.
     if getattr(args, "cvss_version", None) is None:

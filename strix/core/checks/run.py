@@ -28,6 +28,7 @@ from strix.core.checks.compare import (
     stored_result,
 )
 from strix.core.checks.findings import LANGUAGES, REPORTER, TEMPLATES, file_finding
+from strix.core.checks.fresh_rules import ARCHIVE_SANDBOX_PATH, SANDBOX_FOLDER, FreshRules
 from strix.core.checks.probe import PROBE_SANDBOX_PATH
 from strix.core.report_language import report_language_code
 from strix.core.retest import summarize_checks
@@ -62,7 +63,7 @@ _CAIDO = ["127.0.0.1", 48080]
 _PAUSE = 0.1
 _PROBE_SECONDS = 150
 _MATCH_SECONDS = 60
-_RULES_PATH = "/opt/amberowl-rules/rules.json"
+_RULES_FOLDER = "/opt/amberowl-rules"
 _FIRST_CHECKS = (*web.WEB_CHECKS, *scripts.SCRIPT_CHECKS)
 _REAP_SECONDS = 10.0
 _MAX_OPEN_POINTS = 20
@@ -142,6 +143,7 @@ class FixedChecks:
         report_language: str | None = None,
         record_coverage: bool = True,
         earlier: dict[str, Any] | None = None,
+        fresh: FreshRules | None = None,
     ) -> None:
         self._session = session
         self._urls = [_without_login(url) for url in urls]
@@ -161,6 +163,8 @@ class FixedChecks:
         # The state of the rules that come with the sandbox image, {} for one without.
         self._rule_sets: dict[str, str] = {}
         self._rules_read = False
+        # Rules loaded for this scan. None: those of the image, the normal case.
+        self._fresh = fresh
         self._results: dict[tuple[str, str], dict[str, Any]] = {}
         self._filed: dict[str, dict[str, Any]] = {}
         self._task: asyncio.Task[None] | None = None
@@ -350,12 +354,33 @@ class FixedChecks:
         """The state of the rule set ``name`` in the sandbox, "" if it has none."""
         if not self._rules_read:
             self._rules_read = True
-            output, _code = await self._exec(["cat", _RULES_PATH], 30)
-            try:
-                self._rule_sets = rule_sets(json.loads(output))
-            except ValueError:
-                self._rule_sets = {}
+            problem = ""
+            if self._fresh and not await self._unpack(self._fresh):
+                problem = self._fresh.problem or "they did not reach the sandbox"
+                self._fresh = None
+            if self._fresh:
+                self._rule_sets = self._fresh.rule_sets
+            else:
+                output, _code = await self._exec(["cat", f"{_RULES_FOLDER}/rules.json"], 30)
+                try:
+                    self._rule_sets = rule_sets(json.loads(output))
+                except ValueError:
+                    self._rule_sets = {}
+            if self._report_state is not None:
+                self._report_state.record_check_rules(self._rule_sets, problem)
         return self._rule_sets.get(name, "")
+
+    async def _unpack(self, fresh: FreshRules) -> bool:
+        script = (
+            'echo "$3  $1" | sha256sum -c - && rm -rf "$2" && mkdir -p "$2" '
+            '&& tar -xf "$1" -C "$2" --no-same-owner'
+        )
+        digest = hashlib.sha256(fresh.archive).hexdigest()
+        argv = ["sh", "-c", script, "sh", ARCHIVE_SANDBOX_PATH, SANDBOX_FOLDER, digest]
+        return bool(fresh.archive) and (await self._exec(argv, 60))[1] == 0
+
+    def _rules_folder(self) -> str:
+        return SANDBOX_FOLDER if self._fresh else _RULES_FOLDER
 
     async def _scripts(self, asset: str, page: dict[str, Any]) -> None:
         found, own = scripts.Scripts([], []), list[str]()
@@ -368,7 +393,8 @@ class FixedChecks:
             return
         rules = await self._rules("retire")
         if rules and scripts.matched_scripts(own, answers, found.others):
-            command = scripts.match_command(own, answers, found.others)
+            library_rules = f"{self._rules_folder()}/retire/jsrepository.json"
+            command = scripts.match_command(own, answers, found.others, library_rules)
             output, _code = await self._exec(command, _MATCH_SECONDS)
         self._note(scripts.evaluate_libraries(asset, page, found, answers, output, rules))
         maps = scripts.map_requests(own, answers)
@@ -384,7 +410,7 @@ class FixedChecks:
         reason = ""
         if self._refused(host, port):
             reason = "outside the scope"
-        elif await self._rules("nuclei_templates") != nuclei.version():
+        elif await self._rules("nuclei_templates") != nuclei.version() and not self._fresh:
             reason = "the sandbox image does not have the templates of this version"
         if reason:
             self._note_all(asset, (nuclei.NUCLEI,), "skipped", reason)
@@ -398,6 +424,8 @@ class FixedChecks:
             fetch=self._fetch,
             pause=self._pause,
             proxy=self._upstream_proxy,
+            folder=f"{self._rules_folder()}/nuclei-templates",
+            newer=self._fresh.templates if self._fresh else None,
             earlier=before[0] if before else None,
         )
         self._note(result)

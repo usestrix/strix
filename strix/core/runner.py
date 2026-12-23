@@ -43,6 +43,7 @@ from strix.core.action_approvals import (
 )
 from strix.core.agents import AgentCoordinator, BudgetPolicy
 from strix.core.checks import FixedChecks, fixed_checks_wanted, set_current_checks
+from strix.core.checks.fresh_rules import fetch_fresh_rules
 from strix.core.execution import (
     respawn_subagents,
     run_agent_loop,
@@ -86,6 +87,7 @@ if TYPE_CHECKING:
     from agents.result import RunResultBase
     from agents.tool import Tool
 
+    from strix.core.checks.fresh_rules import FreshRules
     from strix.runtime.status import StatusSink
     from strix.tools.mcp import (
         McpConnectionRequest,
@@ -243,6 +245,7 @@ def _compose_root_instructions_override(
 
 def _with_builtin_helpers(
     extra_files: list[dict[str, Any]] | Awaitable[list[dict[str, Any]] | None] | None,
+    fresh_rules: FreshRules | None = None,
 ) -> list[dict[str, Any]] | Awaitable[list[dict[str, Any]] | None]:
     """Add the helpers every scan gets (OAST, race, fixed checks) to ``extra_files``."""
     from strix.core.checks.probe import probe_sandbox_files
@@ -250,6 +253,8 @@ def _with_builtin_helpers(
     from strix.core.race import race_sandbox_files
 
     helpers = [*oast_sandbox_files(), *race_sandbox_files(), *probe_sandbox_files()]
+    if fresh_rules is not None:
+        helpers += fresh_rules.sandbox_files()
     if not inspect.isawaitable(extra_files):
         return [*(extra_files or []), *helpers]
 
@@ -578,13 +583,19 @@ async def run_strix_scan(
     if scope is not None and report_state is not None:
         report_state.record_scope(scope.to_config())
 
+    fresh_rules = None
+    wanted = scan_config.get("fresh_rules") and fixed_checks_wanted(scan_config)
+    if wanted and web_targets(scan_config.get("targets") or []):
+        report("Loading the newest rules for the fixed checks")
+        fresh_rules = await fetch_fresh_rules()
+
     logger.info("Bringing up sandbox session for scan %s", scan_id)
     set_scan_phase("sandbox_init")
     bundle = await session_manager.create_or_reuse(
         scan_id,
         image=image,
         local_sources=local_sources or [],
-        extra_files=_with_builtin_helpers(extra_files),
+        extra_files=_with_builtin_helpers(extra_files, fresh_rules),
         status_sink=status_sink,
         proxy=proxy,
         proxy_upstream=proxy_upstream,
@@ -678,6 +689,7 @@ async def run_strix_scan(
                 report_language=scan_config.get("report_language"),
                 record_coverage=coverage_tools,
                 earlier=(scan_config.get("retest") or {}).get("checks"),
+                fresh=fresh_rules,
             )
             checks.start()
             set_current_checks(checks)

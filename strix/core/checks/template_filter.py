@@ -57,6 +57,12 @@ _CALLBACK = re.compile(r"interactsh|interact\.sh|\boast\.|burpcollaborator|webho
 _ELSEWHERE = re.compile(r"(https?|ftp|ldap|rmi)://(?!0|127\.|localhost|\{\{)", re.I)
 # One request after the other. Other flows can hold code.
 _FLOW = re.compile(r"\s*http\(\d\)(\s*&&\s*http\(\d\))*\s*")
+# What a template may calculate. Anything else could hide what it sends.
+_FUNCTIONS = {
+    *("base64", "concat", "date_time", "generate_jwt", "hex_decode", "hmac", "md5"),
+    *("rand_base", "rand_int", "rand_text_alpha", "rand_text_alphanumeric", "randbase"),
+    *("repeat", "to_lower", "to_number", "to_unix_time", "unix_time", "unixtime", "url_encode"),
+}
 _ADDRESS = re.compile(r"\{\{(BaseURL|RootURL)\}\}(?=[/?]|$)")
 _REQUEST_LINE = re.compile(r"(GET|HEAD) /\S* HTTP/1\.1\s*")
 _WRITES = re.compile(
@@ -102,6 +108,8 @@ def _block_reason(block: dict[str, Any]) -> str:
         return f"field {min(unknown)}"
     if str(block.get("method", "GET")) not in {"GET", "HEAD"}:
         return "method"
+    if block.get("raw") and block.get("headers"):
+        return "headers beside a raw request"
     for raw in block.get("raw") or []:
         if reason := _raw_reason(str(raw)):
             return reason
@@ -110,12 +118,27 @@ def _block_reason(block: dict[str, Any]) -> str:
     return ""
 
 
+def unknown_functions(sent: str) -> set[str]:
+    parts = re.findall(r"\{\{(.*?)\}\}", sent, re.S)
+    return {name for part in parts for name in re.findall(r"(\w+)\s*\(", part)} - _FUNCTIONS
+
+
 def tags_of(template: dict[str, Any]) -> set[str]:
     return {tag.strip().lower() for tag in str(template["info"].get("tags", "")).split(",")}
 
 
+class _Loader(yaml.SafeLoader):  # type: ignore[misc]
+    """Without references: a few nested ones grow to gigabytes."""
+
+    def compose_node(self, parent: yaml.Node | None, index: int) -> yaml.Node | None:
+        if self.check_event(yaml.AliasEvent):
+            raise yaml.YAMLError("a reference")
+        node: yaml.Node | None = super().compose_node(parent, index)
+        return node
+
+
 def parse(text: str) -> dict[str, Any]:
-    template = yaml.safe_load(text)
+    template = yaml.load(text, _Loader)  # noqa: S506  # nosec B506 - based on SafeLoader
     if not isinstance(template, dict):
         raise TypeError("not a template")
     return template
@@ -144,6 +167,8 @@ def reason_against(text: str) -> str:  # noqa: PLR0911
     # The references may name such a server, the part that runs may not.
     if _CALLBACK.search(text.partition("\nhttp:")[2]) or _CALLBACK.search(sent):
         return "callback server"
+    if unknown_functions(sent):
+        return "function"
     if _ELSEWHERE.search(sent):
         return "another host"
     if _WRITES.search(sent):

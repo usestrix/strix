@@ -27,7 +27,6 @@ MAX_SCRIPTS = 30
 _MAX_ADDRESS = 1000
 _MAX_BYTES = 5_000_000
 _FOLDER = "/tmp/amberowl-checks"  # noqa: S108  # nosec B108 - inside the sandbox
-_LIBRARY_RULES = "/opt/amberowl-rules/retire/jsrepository.json"
 _MAP_FIELD = re.compile(r'"(?:mappings|sources|sourcesContent|sections)"\s*:')
 # A build writes a new one into the file name each time.
 _HASH = re.compile(r"[.\-_](?=[\w-]*\d)[A-Za-z0-9_-]{6,}(?=\.)")
@@ -139,16 +138,19 @@ def _is_read(answer: Mapping[str, Any]) -> bool:
 
 
 def match_command(
-    own: list[str], answers: Sequence[Mapping[str, Any]], others: list[str]
+    own: list[str], answers: Sequence[Mapping[str, Any]], others: list[str], rules: str
 ) -> list[str]:
-    """The command that names the libraries of the saved scripts and removes the files."""
+    """The command that names the libraries of the saved scripts and removes the files.
+
+    ``rules`` is the file with the library rules in the sandbox.
+    """
     scripts = [
         {"url": url, "file": f"{_FOLDER}/{number}.js"}
         for number, (url, answer) in enumerate(zip(own, answers, strict=False))
         if _is_read(answer)
     ]
     scripts += [{"url": url} for url in others[:MAX_SCRIPTS]]
-    job = json.dumps({"rules": _LIBRARY_RULES, "scripts": scripts})
+    job = json.dumps({"rules": rules, "scripts": scripts})
     return ["sh", "-c", f'node -e "$1" "$2"; rm -rf {_FOLDER}', "sh", _NODE, job]
 
 

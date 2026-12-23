@@ -24,7 +24,7 @@ export function wordingFor(approval: Approval): Wording {
 /** Rows the interface adds itself: approval results and agent errors. */
 export const noticeOf = (event: ScanEvent): string | null => {
   const source = (event.data.metadata as { source?: string } | undefined)?.source;
-  return source === "action_approval" || source === "agent_error" ? source : null;
+  return source === "action_approval" || source === "agent_error" || source === "notice" ? source : null;
 };
 const isNotice = (event: ScanEvent) => noticeOf(event) !== null;
 

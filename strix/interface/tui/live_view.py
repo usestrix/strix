@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """TUI-owned projection of SDK session history and stream events."""
 
 from __future__ import annotations
@@ -194,6 +195,13 @@ class TuiLiveView:
                 "content": (f"An error occurred: {error}\nI'm now waiting for new instructions."),
                 "metadata": {"source": "agent_error"},
             },
+        )
+
+    def record_notice(self, agent_id: str, text: str) -> None:
+        self._append_event(
+            agent_id,
+            "chat",
+            {"role": "assistant", "content": text, "metadata": {"source": "notice"}},
         )
 
     def record_user_message(self, agent_id: str, content: str) -> None:

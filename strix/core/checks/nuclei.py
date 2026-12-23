@@ -24,7 +24,6 @@ if TYPE_CHECKING:
 
 NUCLEI = web.CheckSpec("AO-NUCLEI", "WSTG-CONF-01", "known flaws and exposures")
 HIT, NO_HIT, UNKNOWN = "hit", "no", "?"
-_FOLDER = "/opt/amberowl-rules/nuclei-templates"
 _MODES = ("quick", "standard", "deep")
 _BATCH = 50
 # For all batches together. What did not run by then counts as not run.
@@ -50,11 +49,16 @@ def version() -> str:
     return str(_lists()["version"])
 
 
+def rules_date() -> str:
+    """The day of the rules in the sandbox image, like ``2026-12-23``."""
+    return str(_lists()["date"])
+
+
 def _command(url: str, paths: list[str], pause: float, *, proxy: bool) -> list[str]:
     rate, seconds = (int(1 / pause), 1) if pause <= 1 else (1, math.ceil(pause))
     options = "-ms -jsonl -or -ot -silent -duc -ni -dr -dut -nh -no-stdin -retries 0 -bs 1 -c 2"
     return [
-        *("nuclei", "-u", url, "-t", ",".join(f"{_FOLDER}/{path}" for path in paths)),
+        *("nuclei", "-u", url, "-t", ",".join(paths)),
         *options.split(),
         *("-rl", str(rate), "-rld", f"{seconds}s"),
         *(("-proxy", "http://127.0.0.1:48080") if proxy else ()),
@@ -127,10 +131,19 @@ async def run(
     fetch: Callable[[list[dict[str, Any]]], Awaitable[list[dict[str, Any]]]],
     pause: float,
     proxy: bool,
+    folder: str,
+    newer: Mapping[str, dict[str, Any]] | None = None,
     earlier: web.CheckResult | None = None,
 ) -> web.CheckResult:
-    """Run the templates of ``mode`` in small parts and stop as soon as the target blocks."""
+    """Run the templates of ``mode`` in small parts and stop as soon as the target blocks.
+
+    They are in ``folder`` of the sandbox. ``newer`` describes those of a newer release.
+    """
     wanted = templates_for(mode)
+    left_out = 0
+    if newer is not None:
+        left_out = sum(1 for name in wanted if name not in newer)
+        wanted = {name: newer[name] for name in wanted if name in newer}
     names = list(wanted)
     seen: dict[str, tuple[str, str, str]] = {}
     end = time.monotonic() + _BUDGET[mode]
@@ -148,7 +161,7 @@ async def run(
             break
         part = names[start : start + _BATCH]
         requests = sum(int(wanted[name]["requests"]) for name in part)
-        paths = [str(wanted[name]["path"]) for name in part]
+        paths = [f"{folder}/{wanted[name]['path']}" for name in part]
         command = _command(f"{asset}/", paths, pause, proxy=proxy)
         # Stopped inside the sandbox: what was reported until then still counts.
         seconds = 60 + math.ceil(requests * max(pause, 0.1) * 2)
@@ -163,7 +176,13 @@ async def run(
         seen |= {name: state for name, state in found.items() if state[0] == HIT or not reason}
     if earlier is not None and not reason:
         await _look_again(asset, earlier, seen, fetch)
-    return _result(asset, wanted, seen, reason)
+    result = _result(asset, wanted, seen, reason)
+    if left_out:
+        result.observations["left out"] = f"{left_out}, not in the newest release or changed"
+        if result.status == "done":
+            result.status = "partial"
+            result.reason = f"{left_out} templates are missing in the newest rules"
+    return result
 
 
 async def _start_page(

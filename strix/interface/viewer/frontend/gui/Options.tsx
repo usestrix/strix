@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Eye, FileText, Gauge, GitCompare, Languages, Plus, Scale, Sparkles, Trash2 } from "lucide-react";
+import { ChevronDown, Eye, FileText, Gauge, GitCompare, Languages, ListChecks, Plus, Scale, Sparkles, Trash2 } from "lucide-react";
 import type { GivenOptions, SentOptions, StartCheck } from "./store";
 import { texts } from "./texts";
 
@@ -11,6 +11,7 @@ export interface Draft {
   language: string;
   cvss: string;
   checks: string;
+  freshRules: boolean;
   files: string;
   secrets: Secret[];
   changesOnly: boolean;
@@ -22,11 +23,17 @@ const lines = (text: string) => text.split("\n").map((line) => line.trim()).filt
 const count = (number: number, one: string, many: string) => (number === 1 ? `1 ${one}` : `${number} ${many}`);
 const short = (skill: string) => skill.slice(skill.indexOf("/") + 1).replaceAll("_", " ");
 
+/** Title, icon, value, whether it differs from a plain scan, problem, editor. */
+type Tile = [string, typeof Gauge, string, boolean, boolean, ReactNode];
+const OLD_RULES = 45;
+const rulesAge = (day: string) => Math.floor((Date.now() - Date.parse(day)) / 86_400_000);
+
 export const draftOf = (given: GivenOptions): Draft => ({
   rate: given.rate_limit?.toString() ?? "",
   language: given.report_language,
   cvss: given.cvss_version,
   checks: given.check_plan,
+  freshRules: given.fresh_rules,
   files: "",
   secrets: [],
   changesOnly: given.scope_mode === "diff",
@@ -46,6 +53,7 @@ export const optionsAsSent = (draft: Draft, given: GivenOptions): SentOptions =>
   report_language: draft.language.trim(),
   cvss_version: draft.cvss,
   check_plan: draft.checks,
+  fresh_rules: draft.checks === "new" && draft.freshRules,
   files: lines(draft.files),
   secrets: draft.secrets.map(({ name, value }) => ({ name: name.trim(), value })),
   scope_mode: draft.changesOnly ? "diff" : given.scope_mode === "diff" ? "full" : given.scope_mode,
@@ -184,8 +192,7 @@ export function Options({ draft, given, check, onChange }: { draft: Draft; given
   const rateWrong = check?.rate_ok === false;
   const problems = check?.secrets.length === draft.secrets.length ? check.secrets : [];
 
-  /** Title, icon, value, whether it differs from a plain scan, problem, editor. */
-  const tiles: [string, typeof Gauge, string, boolean, boolean, ReactNode][] = [
+  const tiles: Tile[] = [
     ["Rate limit", Gauge, draft.rate.trim() ? `${draft.rate.trim()} per second` : "No limit", !!draft.rate.trim(), rateWrong, (
       <div className="step-body">
         <label>Requests per second
@@ -239,6 +246,15 @@ export function Options({ draft, given, check, onChange }: { draft: Draft; given
         )}
       </div>
     )],
+    ...(draft.checks === "new" ? [["Rules", ListChecks, draft.freshRules ? "Newest" : `From ${given.rules_date}`, draft.freshRules, false, (
+      <div className="step-body">
+        <label className="check">
+          <input type="checkbox" checked={draft.freshRules} onChange={(event) => set({ freshRules: event.target.checked })} />
+          <span>Load the newest rules for this scan <small>From GitHub, for the fixed checks. Leave it off for scans you want to compare.</small></span>
+        </label>
+        {rulesAge(given.rules_date) > OLD_RULES && <p className="hint">The built-in rules are {rulesAge(given.rules_date)} days old. An update of amberowl may bring newer ones.</p>}
+      </div>
+    )] satisfies Tile] : []),
     ["Skills", Sparkles, draft.skills.length ? draft.skills.length > 2 ? `${draft.skills.length} skills` : draft.skills.map(short).join(", ") : "Chosen by the agents", draft.skills.length > 0, false, <Skills draft={draft} given={given} set={set} />],
   ];
   return (

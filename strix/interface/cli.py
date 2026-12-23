@@ -111,6 +111,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         "report_language": getattr(args, "report_language", None),
         "cvss_version": getattr(args, "cvss_version", None) or DEFAULT_CVSS_VERSION,
         "check_plan": getattr(args, "check_plan", None) or DEFAULT_CHECK_PLAN,
+        "fresh_rules": bool(getattr(args, "fresh_rules", False)),
         "scope_mode": getattr(args, "scope_mode", "auto"),
         "skills": list(getattr(args, "skills", None) or []),
         "diff_base": getattr(args, "diff_base", None),

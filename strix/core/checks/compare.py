@@ -193,11 +193,14 @@ def _library_without(item: Item, old: CheckResult, new: CheckResult) -> tuple[st
     if reason := _incomplete(new):
         return "not_compared", reason
     versions = new.observations.get(item.key.partition(" ")[0], "")
-    if not versions:
+    same_rules = old.data.get(scripts.RULES_KEY) == new.data.get(scripts.RULES_KEY)
+    if not versions and same_rules:
         return "gone", "the library is not recognized on the start page any more"
     bound = old.data[item.key]
-    has_fix = bound != "-" and all(scripts.at_least(v, bound) for v in versions.split(", "))
-    if has_fix or old.data.get(scripts.RULES_KEY) == new.data.get(scripts.RULES_KEY):
+    has_fix = (
+        versions and bound != "-" and all(scripts.at_least(v, bound) for v in versions.split(", "))
+    )
+    if has_fix or same_rules:
         return "fixed", ""
     return "not_compared", "the library rules changed"
 

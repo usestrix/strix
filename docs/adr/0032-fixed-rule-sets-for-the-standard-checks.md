@@ -18,6 +18,8 @@ The rules are pinned by version and checksum in `containers/Dockerfile.fork` and
 - **No silent gaps.** nuclei reports every template, also without a hit. The start page is requested before and after each part of the list; if it answers differently, the part does not count and the check stops.
 - **Comparison.** A re-test compares template by template. `fixed` needs the same checksum, a result without an error, and a clear answer at the address of the earlier hit. A library flaw is `fixed` when the library reached the version with the fix, whatever the state of the rules.
 
+- **An option for newer rules.** `--fresh-rules` loads the newest release for one scan. The host loads it, not the sandbox. The list still decides by name, and the new text of a template has to pass the filter again. Such scans are not meant for comparison.
+
 ## Alternatives Considered
 
 ### Alternative 1: Load the newest rules at the start of every scan

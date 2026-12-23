@@ -217,6 +217,8 @@ def test_what_a_new_version_of_a_library_means() -> None:
     assert set(statuses(old, libraries([[], []])).values()) == {"gone"}
     unread = libraries([[]], {"error": "timed out"})
     assert set(statuses(old, unread).values()) == {"not_compared"}
+    unknown_now = libraries([[], []], rules="new")
+    assert set(statuses(old, unknown_now).values()) == {"not_compared"}
     # The same library with other rules says nothing about the target.
     other_rules = libraries([[], [{**JQUERY, "vulnerabilities": []}]], rules="new")
     assert set(statuses(old, other_rules).values()) == {"not_compared"}
@@ -488,6 +490,8 @@ http:
         lambda t: t + "    payloads:\n      p: [a, b]\n",
         lambda t: t + "code:\n  - engine: [sh]\n",
         lambda t: t.replace("http:", "headless:"),
+        lambda t: t.replace("/a", "/a?x={{base64_decode('O2lk')}}"),
+        lambda t: t.replace("tags: exposure", "tags: &x exposure\n  other: *x"),
         lambda _: "{",
         lambda _: "- a",
     ],
@@ -495,3 +499,11 @@ http:
 def test_the_filter_refuses_what_does_more_than_read(change: Callable[[str], str]) -> None:
     assert template_filter.reason_against(TEMPLATE) == ""
     assert template_filter.reason_against(change(TEMPLATE)) != ""
+
+
+def test_a_raw_request_brings_its_own_headers() -> None:
+    raw = r'raw: ["GET /a HTTP/1.1\nHost: {{Hostname}}\n\n"]'
+    text = TEMPLATE.replace('path:\n      - "{{BaseURL}}/a"', raw)
+    assert template_filter.reason_against(text) == ""
+    more = text.replace(raw, f"{raw}\n    headers: {{Host: other.example}}")
+    assert template_filter.reason_against(more) == "headers beside a raw request"

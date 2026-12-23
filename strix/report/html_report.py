@@ -113,6 +113,7 @@ def render_html_report(run_dir: Path, notes: Mapping[str, str] | None = None) ->
     md = _markdown()
     esc = html.escape
     run_name = str(record.get("run_name") or run_dir.name)
+    rules_day = (as_mapping(record.get("check_rules")) or {}).get("date")
     counts = dict.fromkeys(_SEVERITIES, 0)
     for vuln in vulns:
         counts[_severity(vuln.get("severity"))] += 1
@@ -133,6 +134,7 @@ def render_html_report(run_dir: Path, notes: Mapping[str, str] | None = None) ->
                 f"status {record.get('status') or 'unknown'}",
                 f"started {record.get('start_time') or 'unknown'}",
                 f"generated {datetime.now(UTC).strftime('%Y-%m-%d %H:%M UTC')}",
+                *([f"rules of the fixed checks from {rules_day}"] if rules_day else []),
             )
         )
         + "</p>",

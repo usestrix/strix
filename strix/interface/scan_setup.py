@@ -402,6 +402,7 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "cvss_version": getattr(args, "cvss_version", None) or DEFAULT_CVSS_VERSION,
         # Persisted so --resume runs the same checks.
         "check_plan": getattr(args, "check_plan", None) or DEFAULT_CHECK_PLAN,
+        "fresh_rules": bool(getattr(args, "fresh_rules", False)),
         # Persisted so --resume can remount the workspace: it is not a target,
         # so it cannot be rebuilt from targets_info.
         "workspace_mount": getattr(args, "workspace_mount", None),

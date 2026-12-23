@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 from __future__ import annotations
 
 import argparse
@@ -41,6 +42,19 @@ def args() -> argparse.Namespace:
         user_explicit_instruction=None,
         run_name="test-run",
     )
+
+
+def test_missing_newest_rules_are_told_once() -> None:
+    runtime = GoTuiRuntime(args())
+    record: dict[str, object] = {}
+    runtime.report_state = SimpleNamespace(run_record=record)  # type: ignore[assignment]
+    assert not runtime._note_rules("root")
+    record["check_rules"] = {"date": "2026-12-23", "note": "Not loaded."}
+    assert not runtime._note_rules(None)
+    assert runtime._note_rules("root")
+    assert not runtime._note_rules("root")
+    [event] = runtime.live_view.events
+    assert event["data"]["content"] == "Not loaded."
 
 
 @pytest.mark.parametrize(

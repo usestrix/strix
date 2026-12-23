@@ -102,6 +102,7 @@ class ScanSession:
         self.scan_error: BaseException | None = None
         self._last_sync_fingerprint = ""
         self._error_noted_agents: set[str] = set()
+        self._rules_noted = False
         self._output_syncs: set[asyncio.Task[None]] = set()
         self.model_verified = False
         # Options of a stored scan that goes on instead of a new one.
@@ -138,6 +139,7 @@ class ScanSession:
             "report_language": getattr(self.args, "report_language", None),
             "cvss_version": getattr(self.args, "cvss_version", None) or DEFAULT_CVSS_VERSION,
             "check_plan": getattr(self.args, "check_plan", None) or DEFAULT_CHECK_PLAN,
+            "fresh_rules": bool(getattr(self.args, "fresh_rules", False)),
             "scope_mode": self.args.scope_mode,
             "skills": list(getattr(self.args, "skills", None) or []),
             "diff_base": self.args.diff_base,
@@ -381,6 +383,16 @@ class ScanSession:
             )
         return {**errors, **{a: message for a, s in statuses.items() if s == "budget_paused"}}
 
+    def _note_rules(self, root_id: str | None) -> bool:
+        """Say once that the newest rules were asked for but could not be loaded."""
+        record = self.report_state.run_record if self.report_state is not None else {}
+        note = record.get("check_rules", {}).get("note")
+        if root_id is None or not note or self._rules_noted:
+            return False
+        self._rules_noted = True
+        self.live_view.record_notice(root_id, note)
+        return True
+
     async def _sync_agent_state(self) -> bool:
         parent_of, statuses, names, errors = await self.coordinator.graph_snapshot()
         errors = self._with_provider_pause(statuses, errors)
@@ -417,6 +429,7 @@ class ScanSession:
 
         roots = [agent_id for agent_id, parent_id in parent_of.items() if parent_id is None]
         root_id = roots[0] if roots else None
+        changed = self._note_rules(root_id) or changed
         root_status = statuses.get(root_id) if root_id is not None else None
         report_status = (
             self.report_state.run_record.get("status") if self.report_state is not None else None

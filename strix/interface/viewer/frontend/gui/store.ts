@@ -265,6 +265,9 @@ export interface GivenOptions {
   report_language: string;
   cvss_version: string;
   check_plan: string;
+  fresh_rules: boolean;
+  /** The day of the rules in the sandbox image, like 2026-12-23. */
+  rules_date: string;
   /** The first one is the default. */
   cvss_versions: string[];
   scope_mode: "auto" | "diff" | "full";
@@ -281,6 +284,7 @@ export interface SentOptions {
   report_language: string;
   cvss_version: string;
   check_plan: string;
+  fresh_rules: boolean;
   files: string[];
   secrets: { name: string; value: string }[];
   scope_mode: GivenOptions["scope_mode"];

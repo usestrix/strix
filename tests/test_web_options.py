@@ -62,6 +62,7 @@ async def test_every_option_reaches_the_scan(page: _Start, tmp_path: Path) -> No
         report_language="de",
         cvss_version="3.1",
         check_plan="classic",
+        fresh_rules=True,
         skills=["vulnerabilities/idor"],
         files=["words.txt:lists/words.txt"],
         secrets=TYPED,
@@ -81,6 +82,7 @@ async def test_every_option_reaches_the_scan(page: _Start, tmp_path: Path) -> No
             "workspace_path": "/workspace/lists/words.txt",
         }
     ]
+    assert record["fresh_rules"] is page.runtime.scan_config["fresh_rules"] is True
     assert record["check_plan"] == page.runtime.scan_config["check_plan"] == "classic"
     [file] = _saved()
     assert record["secret_specs"] == [f"deploy_key=file:{file}"]
@@ -171,6 +173,7 @@ async def test_changes_only_reaches_the_scan(
         {"report_language": "<script>"},
         {"cvss_version": "2"},
         {"check_plan": "both"},
+        {"fresh_rules": "yes"},
         {"skills": ["no_such_skill"]},
         {"skills": "idor"},
         {"files": ["/no/such/file"]},
