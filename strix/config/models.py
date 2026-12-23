@@ -632,7 +632,7 @@ class StrixProvider(MultiProvider):
 
             kwargs["openai_client"] = AsyncOpenAI(
                 api_key=api_key or "not-needed",
-                base_url=base_url or "https://api.openai.com/v1",
+                base_url=base_url or os.getenv("OPENAI_BASE_URL"),
                 http_client=shared_http_client(),
             )
         super().__init__(
