@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Run-scoped threat models — mirrored to ``{state_dir}/threat_models.json``.
 
 A threat model is the scan's shared answer to who the attacker is, where the

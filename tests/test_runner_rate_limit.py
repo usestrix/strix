@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Tests for graceful handling of persistent RateLimitError in run_strix_scan."""
 
 from __future__ import annotations

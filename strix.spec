@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 
 import sys
 from pathlib import Path

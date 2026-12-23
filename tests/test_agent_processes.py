@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Tests for tying sandbox processes to the agent that started them."""
 
 from __future__ import annotations

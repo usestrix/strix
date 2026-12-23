@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """The startup model check has its own short timeout; scan requests keep LLM_TIMEOUT."""
 
 from __future__ import annotations

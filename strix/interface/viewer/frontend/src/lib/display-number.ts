@@ -1,3 +1,4 @@
+// Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 // Slim, dependency-free extract of strix-app's display-number helper. The full
 // version queries Supabase to compute org-wide finding numbers; the local viewer
 // only ever needs the pure formatter, so the supabase-backed functions are

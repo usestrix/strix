@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Tests for the shared Caido client lifecycle and proxy call serialization.
 
 Covers the caching + serialization guarantees of ``caido_api.call_with_client``

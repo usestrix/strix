@@ -23,5 +23,6 @@ Modifications in this fork include:
 - an update notice and `amberowl --update` that follow this fork instead of
   upstream releases.
 
-Changed files are recorded in the git history of the repository above
-(git log --stat upstream/main..main).
+Changed source files say so in a comment at the top; documents, skills, JSON
+files and served pages are covered by this notice. All changes are recorded
+in the git history of the repository above (git log --stat upstream/main..main).

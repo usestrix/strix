@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Scan bootstrap shared by the CLI entry point and the TUI setup flow.
 
 Target resolution, run preparation, model preflight, and start-of-run

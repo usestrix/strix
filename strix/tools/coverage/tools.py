@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Per-run coverage ledger — mirrored to {state_dir}/coverage.json.
 
 Findings answer "what did we find". Coverage answers "what did we look at,

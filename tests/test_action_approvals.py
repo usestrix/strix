@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Action approval judging, independent waits, and tool execution boundaries."""
 
 from __future__ import annotations

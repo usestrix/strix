@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Launch, authenticate, and supervise the Go TUI sidecar process."""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 name: CI
 
 on:
@@ -22,6 +23,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 0  # the history shows which upstream files the fork changed
+      - name: Changed upstream files carry the licence notice
+        run: |
+          git fetch --quiet --no-tags https://github.com/usestrix/strix.git main:refs/remotes/upstream/main
+          python3 scripts/file_notices.py --check
       - uses: ./.github/actions/setup-python-env
       - run: uv lock --check
       - run: uv run --frozen ruff check .

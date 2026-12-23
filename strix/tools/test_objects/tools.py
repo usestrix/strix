@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Per-run registry of objects the test owns — mirrored to {state_dir}/test_objects.json
 and, for people, to test_objects.csv beside the report.
 

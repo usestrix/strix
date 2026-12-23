@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Wire-safe projections of runtime state for the TUI backend."""
 
 from __future__ import annotations

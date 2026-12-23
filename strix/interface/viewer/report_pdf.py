@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Build the PDF report of a run, and encrypt it on request.
 
 It has a cover page, a severity overview and the details of every finding. It is

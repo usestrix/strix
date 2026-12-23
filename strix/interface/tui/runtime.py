@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Launch and supervise the Bubble Tea TUI."""
 
 from __future__ import annotations

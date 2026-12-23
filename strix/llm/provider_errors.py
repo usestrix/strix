@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Tell an exhausted LLM provider account apart from every other model failure.
 
 A provider that has run out of quota, credits or billing headroom rejects every

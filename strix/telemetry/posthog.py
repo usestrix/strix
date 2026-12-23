@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 from typing import TYPE_CHECKING, Any
 
 from strix.skills import get_loaded_skill_names

@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Build the JSON payloads the viewer SPA consumes from a run directory."""
 
 from __future__ import annotations

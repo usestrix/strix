@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """StrixDockerSandboxClient.delete() best-effort teardown.
 
 delete() kills the sandbox container before delegating to the SDK's delete().

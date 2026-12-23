@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Shared Caido proxy helpers and sandbox-importable ``caido_api`` module."""
 
 from __future__ import annotations

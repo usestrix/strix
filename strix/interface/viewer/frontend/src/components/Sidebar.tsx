@@ -1,3 +1,4 @@
+// Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 import React, { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Bot, Download, History } from "lucide-react";
 import { cn } from "@/lib/utils";

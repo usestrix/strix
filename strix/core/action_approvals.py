@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Per-agent action checks and human approvals, independent of any interface.
 
 The check guards against an agent that is careless, not one that is working

@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Tests for web_search/web_get_contents provider selection and the Exa backend."""
 
 from __future__ import annotations

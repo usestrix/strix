@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """``coverage.json`` — the negative space of a scan, with provenance.
 
 A findings list answers "what is wrong". It cannot answer "what did you

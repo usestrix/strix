@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Tests for parent/child coordination once a non-interactive child has finished.
 
 A non-interactive agent's loop returns after its terminal state, so nothing will

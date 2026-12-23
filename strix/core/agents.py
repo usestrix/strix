@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """SDK-native state for Strix's addressable agent graph."""
 
 from __future__ import annotations

@@ -363,7 +363,7 @@ Strix is licensed under the [Apache License 2.0](LICENSE), Copyright 2025 OmniSe
 
 - the full license text is in [LICENSE](LICENSE), unchanged;
 - [NOTICE](NOTICE) states that this is a modified version and summarises what was changed;
-- the table [What this fork changes](#what-this-fork-changes) lists the changed areas, and `git log --stat upstream/main..main` shows every changed file;
+- the table [What this fork changes](#what-this-fork-changes) lists the changed areas, and `git log --stat upstream/main..main` shows every changed file; changed source files also say so in a comment at the top;
 - all copyright and attribution notices of the original remain in place;
 - the Strix name and logos are used only to describe where this fork comes from.
 
