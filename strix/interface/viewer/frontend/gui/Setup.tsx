@@ -503,6 +503,7 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
           {failure("launching")}
         </div>
       </aside>
+      <footer className="copyright">© 2026 Jakob Kretz (amberowl). Based on Strix, © 2025 OmniSecure Inc. Licensed under Apache 2.0.</footer>
     </main>
   );
 }

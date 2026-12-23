@@ -359,7 +359,7 @@ Start with the [fork onboarding guide](docs/FORK_ONBOARDING.md), then the [modul
 
 ## License and Modifications
 
-Strix is licensed under the [Apache License 2.0](LICENSE), Copyright 2025 OmniSecure Inc. amberowl is distributed under the same license. As the license asks of modified versions:
+Strix is licensed under the [Apache License 2.0](LICENSE), Copyright 2025 OmniSecure Inc. The modifications in amberowl are Copyright 2026 Jakob Kretz and distributed under the same license. As the license asks of modified versions:
 
 - the full license text is in [LICENSE](LICENSE), unchanged;
 - [NOTICE](NOTICE) states that this is a modified version and summarises what was changed;

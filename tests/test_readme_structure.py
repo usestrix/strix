@@ -56,6 +56,14 @@ def test_notice_names_the_original_and_its_copyright() -> None:
     assert "modified version of Strix" in notice
 
 
+def test_every_place_names_both_copyright_holders() -> None:
+    page = "strix/interface/viewer/frontend/gui/Setup.tsx"
+    for place in ("NOTICE", "README.md", page):
+        text = (ROOT / place).read_text(encoding="utf-8")
+        assert re.search(r"(Copyright|©) 2026 Jakob Kretz", text), place
+        assert re.search(r"(Copyright|©) 2025 OmniSecure Inc\.", text), place
+
+
 def test_fork_part_links_resolve() -> None:
     fork_part = _readme().split(UPSTREAM_HEADING)[0]
     targets = re.findall(r'(?:\]\(|src="|srcset=")([^)"#\s]+)', fork_part)
