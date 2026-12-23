@@ -144,6 +144,30 @@ the runner never binds elsewhere, so run it where Docker can reach the host's
 loopback (Docker Desktop does).
 
 
+## proxy_bench (in this repo)
+
+`proxy_bench` checks the recording proxy: how exact, fast and robust it is,
+compared with a direct connection and with mitmproxy without the recorder.
+
+```bash
+python -m benchmarks.proxy_bench            # table; --json prints the raw numbers
+```
+
+- Needs Docker and the local sandbox image (the default one amberowl uses, or
+  `--image`). It runs in one container with `--network none`, so the target
+  and the proxies are in there too. No model is asked and nothing leaves the
+  machine. It takes about a minute.
+- It reports, per proxy: how many of 19 odd requests reach the target
+  unchanged, the new and reused connections per second, the 99th percentile of
+  the request time, and the failed requests. It then lists what each proxy
+  changes. For the recorder it counts the requests missing from the history.
+- It measures HTTPS and plain HTTP. HTTP/2 and WebSocket are checked, not timed.
+- Robustness checks, each yes or NO, among them: an endless stream arrives at once, a
+  100 MB download arrives whole and stays under 60 MB of memory, a compressed
+  bomb is cut, and the history survives a crash. The script exits with 1 if
+  one of them fails.
+- Run it before and after a change to the proxy and compare the two tables.
+
 ## Full Details
 
 For the complete benchmark results, evaluation scripts, and run data, see the [usestrix/benchmarks](https://github.com/usestrix/benchmarks) repository.

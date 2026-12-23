@@ -17,7 +17,7 @@ import os
 import re
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from fnmatch import translate
@@ -38,6 +38,7 @@ from strix.tools.proxy.history_filter import compile_filter, register_functions
 
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
     from strix.tools.proxy.caido_api import SortBy, SortOrder
@@ -51,6 +52,7 @@ CREATE TABLE IF NOT EXISTS exchanges (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at REAL NOT NULL,
     source TEXT NOT NULL,
+    protocol TEXT NOT NULL,
     host TEXT NOT NULL,
     port INTEGER NOT NULL,
     is_tls INTEGER NOT NULL,
@@ -102,7 +104,10 @@ class Answer:
 
 @dataclass(frozen=True)
 class Recording:
-    """A finished exchange. Without ``answer``, ``error`` says why none came."""
+    """A finished exchange. Without ``answer``, ``error`` says why none came.
+
+    A WebSocket message is an entry too, with either ``raw`` or ``answer``.
+    """
 
     created_at: float
     source: Literal["proxy", "replay"]
@@ -115,6 +120,7 @@ class Recording:
     raw: bytes
     answer: Answer | None = None
     error: str | None = None
+    protocol: Literal["http1", "http2", "websocket"] = "http1"
 
 
 class HistoryStore:
@@ -160,6 +166,19 @@ class HistoryStore:
     def close(self) -> None:
         self._db.close()
 
+    @contextmanager
+    def together(self) -> Generator[None]:
+        """Store everything recorded inside as one, which is much faster."""
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self._db.execute("COMMIT")
+        except BaseException:
+            # Left open, it would lock out the other processes. SQLite may have ended it.
+            if self._db.in_transaction:
+                self._db.execute("ROLLBACK")
+            raise
+
     def record(self, entry: Recording) -> str:
         """Store ``entry`` and return its id."""
         answer = entry.answer
@@ -169,12 +188,13 @@ class HistoryStore:
             _time(answer.received_at)
         with closing(
             self._db.execute(
-                "INSERT INTO exchanges (created_at, source, host, port, is_tls, method, path, "
-                "query, ext, error, status, answered_at, roundtrip_ms, response_length, "
-                "request_raw, response_raw) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO exchanges (created_at, source, protocol, host, port, is_tls, method, "
+                "path, query, ext, error, status, answered_at, roundtrip_ms, response_length, "
+                "request_raw, response_raw) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     entry.created_at,
                     entry.source,
+                    entry.protocol,
                     _text(entry.host).strip("[]"),
                     entry.port,
                     entry.is_tls,

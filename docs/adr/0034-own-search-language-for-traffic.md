@@ -25,10 +25,16 @@ host=shop.test status>=400 -ext=js (path:admin OR request:"api key")
 - A space between terms means AND. `OR`, `-` and `NOT` work as usual, and parentheses group terms.
 - A bare word with no field searches the request and the response.
 - Quotes hold values with spaces, parentheses or quotes. Inside quotes, `\"` is a quote and `\\` is a backslash.
-- The fields are: `id`, `host`, `port`, `scheme` (http or https), `method`, `path`, `query`, `ext`, `source` (proxy or replay), `time`, `request`, `status`, `size`, `duration`, `response`.
+- The fields are: `id`, `host`, `port`, `scheme` (http or https), `method`, `path`, `query`, `ext`, `source` (proxy or replay), `protocol` (http1, http2 or websocket), `time`, `request`, `status`, `size`, `duration`, `response`.
 - Each field allows only some operators. For example, `status` allows `=`, `:`, `!=`, `>`, `>=`, `<`, `<=`, and `request` allows `:` and `~`.
+- On numbers, `:` means `=`.
+- `field:*` is true when the field has a value at all.
+- Upper and lower case are ignored for `:` on every field, and for `=` on `host`, `method` and `ext`. `=` on `path` and `query`, and `~`, are case-sensitive.
+- Times: `time>=-1h` counts back from now. The units are s, m, h, d and w. An absolute time is ISO 8601, such as `2026-01-31T14:00:00Z`. Without a zone it is taken as UTC. All terms of one filter use the same moment. `=` and `!=` compare the whole day when only a date is given, else the whole second. They do not work with times counted back from now.
+- `describe_fields()` gives, for each field, its type, its operators and its meaning, in a form a program can read. The descriptions of the tools can be built from it.
 - Limits: 4000 characters, 200 terms, 10 of them for whole requests and responses, 30 levels of parentheses.
-- An error tells the agent what is wrong and how to write the term.
+- An error tells the agent what is wrong and how to write the term. It also has a `code`: `syntax`, `limit`, `unknown_field`, `invalid_operator` or `invalid_value`.
+- For an unknown field or a wrong operator the error has a `suggestion`, a filter that compiles, such as `status=200` for `staus=200`. It is empty when no such filter is found, and for the other errors.
 - Every value goes to SQLite as a bound parameter. The agent never writes SQL.
 - The traffic is kept in one SQLite file. It uses WAL mode, several proxy processes may write to it, and it waits up to 10 seconds for a lock.
 - The file is created with rights 0600. It stays in the sandbox.

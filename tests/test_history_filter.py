@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from strix.tools.proxy.history_filter import FilterError, compile_filter
+from strix.tools.proxy.history_filter import FilterError, compile_filter, describe_fields
 from strix.tools.proxy.history_store import Answer, HistoryStore, Recording
 
 
@@ -170,3 +170,89 @@ def test_the_largest_filter_still_runs(store: HistoryStore) -> None:
     largest = "(" * 29 + " OR ".join(["path:x"] * 200) + ")" * 29
 
     assert store.list_requests(filter_=largest).rows == []
+
+
+def _found(store: HistoryStore, filter_: str) -> list[str]:
+    rows = store.list_requests(filter_=filter_, sort_by="timestamp", sort_order="asc").rows
+    return [row.request.id for row in rows]
+
+
+@pytest.mark.parametrize(
+    ("filter_", "found"),
+    [
+        ("protocol=http1 status:*", ["1", "2", "3", "4"]),
+        ("protocol=websocket", []),
+        ("response:*", ["1", "2", "3", "4"]),
+        ("-response:*", ["5"]),
+        ("status:*", ["1", "2", "3", "4"]),
+        ("query:*", ["1"]),
+        ('request:"*"', []),  # in quotes it is an asterisk
+        ("time=2026-01-01T00:02:00Z", ["2"]),
+        ("time!=2026-01-01T00:02:00Z", ["1", "3", "4", "5"]),
+        ("time=2026-01-01", ["1", "2", "3", "4", "5"]),
+        ("time=2025-12-31", []),
+    ],
+)
+def test_existence_and_equal_times(store: HistoryStore, filter_: str, found: list[str]) -> None:
+    assert _found(store, filter_) == found
+
+
+def test_times_can_count_back_from_now(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("time.time", lambda: _START + 5 * 60)
+
+    assert _found(store, "time>=-2m") == ["3", "4", "5"]
+    assert _found(store, "time<-120s") == ["1", "2"]
+    assert _found(store, "time>=-1h time<=-3m") == ["1", "2"]
+    assert len(_found(store, "time>=-999999w")) == 5
+
+
+@pytest.mark.parametrize(
+    ("filter_", "code", "suggestion"),
+    [
+        ("request>=400", "invalid_operator", "request:400"),
+        ('request="api key"', "invalid_operator", 'request:"api key"'),
+        (r'request="a \\ \" b"', "invalid_operator", r'request:"a \\ \" b"'),
+        ("time:2026-01-01", "invalid_operator", "time=2026-01-01"),
+        ("time:-1h", "invalid_operator", "time>=-1h"),
+        ("time=-1h", "invalid_value", "time>=-1h"),
+        ("request!=admin", "invalid_operator", "-request:admin"),
+        ("hots:*", "unknown_field", "host:*"),
+        ("status~4..", "invalid_operator", ""),
+        ("stauts=200", "unknown_field", "status=200"),
+        ("elephant=200", "unknown_field", ""),
+        ("status=many", "invalid_value", ""),
+        ("time>=-1y", "invalid_value", ""),
+        ("path~(", "syntax", ""),
+        ('path~"("', "invalid_value", ""),
+        ("a " * 201, "limit", ""),
+    ],
+)
+def test_an_error_names_its_kind_and_a_filter_that_works(
+    filter_: str, code: str, suggestion: str
+) -> None:
+    with pytest.raises(FilterError) as caught:
+        compile_filter(filter_)
+
+    assert (caught.value.code, caught.value.suggestion) == (code, suggestion)
+    assert suggestion in str(caught.value)
+    compile_filter(suggestion)
+
+
+def test_the_description_of_the_fields_is_true() -> None:
+    values = {"text": "x", "number": "1", "time": "2026-01-01"}
+    values |= {"scheme": "https", "source": "replay", "protocol": "http2"}
+    fields = describe_fields()
+
+    for name, field in fields.items():
+        value = {"scheme": "https", "source": "replay", "protocol": "http2"}.get(name) or values[
+            str(field["type"])
+        ]
+        assert field["description"]
+        for operator in (":", "=", "!=", "~", ">", ">=", "<", "<="):
+            if operator in field["operators"]:  # type: ignore[operator]
+                compile_filter(f"{name}{operator}{value}")
+            else:
+                with pytest.raises(FilterError, match="works with"):
+                    compile_filter(f"{name}{operator}{value}")

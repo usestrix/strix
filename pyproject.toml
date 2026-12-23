@@ -153,6 +153,10 @@ module = [
     "lxml.*",
     "yaml.*",
     "pygments.*",
+    # Only in the sandbox.
+    "mitmproxy.*",
+    "brotli",
+    "zstandard",
 ]
 ignore_missing_imports = true
 disable_error_code = ["import-untyped"]
@@ -249,6 +253,7 @@ ignore = [
 # Hatchling loads the build hook by path, not as an importable package.
 "scripts/tui_sidecar_hook.py" = ["INP001"]
 "scripts/nuclei_lists.py" = ["INP001", "T201"]
+"benchmarks/proxy_bench.py" = ["S603", "S607", "T201"]
 # Standalone CLI copied into the sandbox: it reports on stdout.
 "strix/core/race_helper.py" = ["T201"]
 "tests/test_race_helper.py" = ["N802"]
@@ -305,6 +310,8 @@ ignore = [
 # on first proxy call instead of at module scope (keeps it off the launch path).
 "strix/tools/proxy/caido_api.py" = ["PLC0415"]
 "strix/tools/proxy/caido_backend.py" = ["PLC0415"]
+# brotli and zstandard come with mitmproxy, which only the sandbox has.
+"strix/tools/proxy/recorder.py" = ["PLC0415"]
 "strix/runtime/caido_bootstrap.py" = ["PLC0415"]
 "strix/tools/agents_graph/tools.py" = ["TC002"]
 "strix/agents/factory.py" = ["TC002"]

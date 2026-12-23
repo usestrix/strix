@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -271,3 +272,19 @@ def test_several_processes_write_while_one_reads(tmp_path: Path) -> None:
             assert (
                 len(store.list_requests(filter_=f"host=writer{number}.test", first=999).rows) == 200
             )
+
+
+def test_a_failed_batch_leaves_the_file_free_for_others(tmp_path: Path) -> None:
+    path = tmp_path / "history.db"
+    with HistoryStore(path) as store, HistoryStore(path) as other:
+        store._db.execute("PRAGMA foreign_keys = ON")
+        store._db.execute(
+            "CREATE TABLE late (id REFERENCES scopes (id) DEFERRABLE INITIALLY DEFERRED)"
+        )
+        with pytest.raises(sqlite3.IntegrityError), store.together():
+            store.record(_entry())
+            store._db.execute("INSERT INTO late VALUES (9)")  # fails at the COMMIT
+
+        with other.together():
+            other.record(_entry())
+        assert len(store.list_raw_requests("", first=10)) == 1

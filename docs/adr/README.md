@@ -41,3 +41,4 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0033](0033-replace-caido-with-mitmproxy.md) | Caido is replaced by mitmproxy, in steps | accepted | 2026-12-23 |
 | [0034](0034-own-search-language-for-traffic.md) | Traffic is searched with amberowl's own filter language | accepted | 2026-12-23 |
 | [0035](0035-a-port-scan-as-a-fixed-check.md) | The fixed checks scan the ports of the hosts the user named | accepted | 2026-12-23 |
+| [0036](0036-mitmproxy-records-the-traffic.md) | mitmproxy records the traffic | accepted | 2026-12-23 |
