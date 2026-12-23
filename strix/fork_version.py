@@ -14,7 +14,7 @@ from __future__ import annotations
 from importlib.metadata import PackageNotFoundError, version
 
 
-FORK_VERSION = "1.48.4"
+FORK_VERSION = "1.48.6"
 
 
 # The package was named like upstream's before 1.39.1.

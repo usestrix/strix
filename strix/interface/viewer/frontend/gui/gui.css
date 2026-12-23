@@ -130,7 +130,10 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
 .agents > ul, .findings > ul { flex: 1; overflow: auto; padding: 8px; }
 .agents ul ul { margin-left: 13px; padding-left: 7px; border-left: 1px solid var(--line); }
 .agent, .finding { width: 100%; border-color: transparent; padding: 7px 9px; text-align: left; }
-.agent:hover, .finding:hover { background: var(--raised); }
+.agents li + li, .agents ul ul, .findings > ul > li + li { margin-top: 4px; }
+/* Only the chosen entry has a frame: two next to each other look like one. */
+.agent:hover:not([aria-current="true"]), .finding:hover:not([aria-current="true"]) { background: var(--raised); border-color: transparent !important; }
+:is(.agent, .finding):focus-visible { outline-color: var(--text); outline-offset: -2px; }
 .agent[aria-current="true"], .finding[aria-current="true"] { background: var(--raised); border-color: var(--amber); }
 .agent-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .agent-status { flex: none; font-size: 12px; color: var(--faint); }
@@ -143,12 +146,12 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
 
 .severity-bar { display: flex; gap: 3px; margin: 12px 16px 4px; }
 .severity-bar span { height: 6px; border-radius: 3px; background: currentColor; transition: flex-grow 300ms; }
-.critical, .high { --severity: var(--red); }
-.medium { --severity: var(--orange); }
-.low { --severity: var(--amber); }
-.info { --severity: var(--blue); }
+.critical { --severity: #ff5a4f; }
+.high { --severity: #ff8f3f; }
+.medium { --severity: #ffd23f; }
+.low { --severity: #5caeff; }
+.info { --severity: var(--faint); }
 .severity-bar span, .finding-meta b { color: var(--severity); }
-.severity-bar .critical { color: #e24b4a; }
 .finding { flex-direction: column; align-items: stretch; gap: 2px; }
 .finding-title { overflow-wrap: anywhere; }
 .finding-meta { font-size: 13px; color: var(--faint); overflow-wrap: anywhere; }
