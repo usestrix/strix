@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Eye, FileText, Gauge, GitCompare, Languages, Plus, Scale, Sparkles, Trash2 } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Eye, FileText, Gauge, GitCompare, Languages, Plus, Scale, Sparkles, Trash2 } from "lucide-react";
 import type { GivenOptions, SentOptions } from "./store";
 
 type Secret = { key: number; name: string; value: string };
@@ -126,8 +126,66 @@ function Skills({ draft, given, set }: { draft: Draft; given: GivenOptions; set:
   );
 }
 
-export function Options({ draft, given, onChange }: { draft: Draft; given: GivenOptions; onChange: (draft: Draft) => void }) {
+/** One tile at a time grows to the full width in the row it is in, and the others close up below it. */
+function useTiles() {
+  const grid = useRef<HTMLDivElement>(null);
+  const before = useRef<Map<Element, DOMRect> | null>(null);
+  const pressed = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState("");
+  const [index, setIndex] = useState(0);
+  const [columns, setColumns] = useState(1);
+
+  useEffect(() => {
+    const tiles = grid.current;
+    if (!tiles) return;
+    const watcher = new ResizeObserver(() => setColumns(getComputedStyle(tiles).gridTemplateColumns.split(" ").length));
+    watcher.observe(tiles);
+    return () => watcher.disconnect();
+  }, []);
+
+  // Lets the tiles glide to their new places, so that the eye can follow the one that was chosen.
+  useLayoutEffect(() => {
+    const places = before.current;
+    before.current = null;
+    if (!places) return;
+    // A tile that changes its place in the document loses the focus.
+    if (pressed.current && document.activeElement !== pressed.current) pressed.current.focus({ preventScroll: true });
+    // A tall tile above may have closed.
+    grid.current?.querySelector('[data-open="true"]')?.scrollIntoView({ block: "nearest" });
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const timing = { duration: 220, easing: "ease-out" };
+    // Otherwise a second click would measure the tiles on their way.
+    for (const tile of places.keys()) tile.getAnimations().forEach((running) => running.cancel());
+    for (const [tile, old] of places) {
+      const now = tile.getBoundingClientRect();
+      if (tile.getAttribute("data-open") === "true") {
+        const [right, bottom, left] = [now.right - old.right, now.height - old.height, old.left - now.left].map((gap) => `${Math.max(0, gap)}px`);
+        tile.animate([{ clipPath: `inset(0 ${right} ${bottom} ${left} round 12px)` }, { clipPath: "inset(0 round 12px)" }], timing);
+        continue;
+      }
+      const [x, y] = [old.left - now.left, old.top - now.top];
+      if (x || y) tile.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], timing);
+    }
+  }, [open]);
+
+  const toggle = (title: string, place: number, button: HTMLButtonElement) => {
+    pressed.current = button;
+    const tiles = [...(grid.current?.children ?? [])];
+    before.current = new Map(tiles.map((tile) => [tile, tile.getBoundingClientRect()]));
+    setIndex(place);
+    setOpen(title === open ? "" : title);
+  };
+  /** The open tile comes first in its row, also for the keyboard. */
+  const arrange = <T extends { title: string },>(tiles: T[]): T[] => {
+    const shown = tiles.filter(({ title }) => title !== open);
+    shown.splice(index - (index % columns), 0, ...tiles.filter(({ title }) => title === open));
+    return shown;
+  };
+  return { grid, open, arrange, toggle };
+}
+
+export function Options({ draft, given, onChange }: { draft: Draft; given: GivenOptions; onChange: (draft: Draft) => void }) {
+  const { grid, open, arrange, toggle } = useTiles();
   const set = (change: Partial<Draft>) => onChange({ ...draft, ...change });
   const files = lines(draft.files).length + given.given_files.length;
   const secrets = draft.secrets.length + given.given_secrets.length;
@@ -190,19 +248,21 @@ export function Options({ draft, given, onChange }: { draft: Draft; given: Given
     )],
     ["Skills", Sparkles, draft.skills.length ? draft.skills.length > 2 ? `${draft.skills.length} skills` : draft.skills.map(short).join(", ") : "Chosen by the agents", draft.skills.length > 0, false, <Skills draft={draft} given={given} set={set} />],
   ];
-  const shown = tiles.find(([title]) => title === open);
   return (
     <section className="options" aria-label="More options">
-      <div className="tiles">
-        {tiles.map(([title, Icon, value, changed, problem]) => (
-          <button key={title} type="button" className="tile" data-changed={changed} data-problem={problem} aria-expanded={title === open} aria-controls={title === open ? "option" : undefined} onClick={() => setOpen(title === open ? "" : title)}>
-            <Icon aria-hidden="true" />
-            <span>{title}</span>
-            <strong>{problem ? "Needs a correction" : value}</strong>
-          </button>
+      <div className="tiles" ref={grid}>
+        {arrange(tiles.map(([title, Icon, value, changed, problem, editor], place) => ({ title, Icon, value, changed, problem, editor, place }))).map(({ title, Icon, value, changed, problem, editor, place }) => (
+          <div key={title} className="tile" data-changed={changed} data-problem={problem} data-open={title === open}>
+            <button type="button" aria-expanded={title === open} aria-controls={title === open ? "option" : undefined} onClick={(event) => toggle(title, place, event.currentTarget)}>
+              <Icon aria-hidden="true" />
+              <span>{title}</span>
+              <ChevronDown aria-hidden="true" />
+              <strong>{problem ? "Needs a correction" : value}</strong>
+            </button>
+            {title === open && <div id="option" className="step" role="group" aria-label={title}>{editor}</div>}
+          </div>
         ))}
       </div>
-      {shown && <div id="option" className="panel step" role="group" aria-label={shown[0]} key={shown[0]}>{shown[5]}</div>}
     </section>
   );
 }

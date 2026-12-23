@@ -322,14 +322,23 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
 .bare { margin: 0; padding: 0; border: 0; min-width: 0; }
 .bare:disabled { opacity: 0.6; }
 .options { display: grid; gap: 12px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 12px; }
-.tile { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; gap: 4px 8px; padding: 12px 14px; background: var(--card); border-radius: 12px; text-align: left; }
-.tile svg { width: 16px; height: 16px; margin-top: 2px; color: var(--faint); }
-.tile span { font-size: 13px; color: var(--muted); }
-.tile strong { grid-column: 1 / -1; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.tile[data-changed="true"] svg { color: var(--amber); }
-.tile[aria-expanded="true"] { border-color: var(--amber); background: var(--raised); }
-.tile[data-problem="true"] strong { color: var(--red); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
+.tile { min-width: 0; scroll-margin: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); transition: border-color 120ms, background-color 120ms; }
+.tile:has(> button:not(:disabled)):hover, .tile[data-open="true"] { border-color: var(--amber); }
+.tile > button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: start; gap: 4px 6px; width: 100%; height: 100%; padding: 12px 14px; border: 0; border-radius: 11px; text-align: left; }
+.tile > button:active:not(:disabled) { transform: none; }
+.tile > button svg { width: 16px; height: 16px; margin-top: 2px; color: var(--faint); }
+.tile > button svg:last-of-type { transition: transform 200ms; }
+.tile > button span { font-size: 13px; color: var(--muted); }
+.tile > button strong { grid-column: 1 / -1; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.tile[data-changed="true"] > button svg:first-of-type { color: var(--amber); }
+.tile[data-problem="true"] > button strong { color: var(--red); }
+.tile[data-open="true"] { grid-column: 1 / -1; background: var(--raised); }
+.tile[data-open="true"] > button { height: auto; }
+.tile[data-open="true"] > button svg:last-of-type { transform: rotate(180deg); }
+.tile > .step { border-top: 1px solid var(--line); animation: rise 220ms ease-out; }
+.tile > .step > .step-body > label:not(.check) { max-width: 520px; }
+.tile .mode:has(:checked) { background: var(--card); }
 .secret { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 12px; }
 .secret > p { grid-column: 1 / -1; }
 .skills { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 10px 16px; max-height: 340px; overflow: auto; }
@@ -372,7 +381,7 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
   .setup { grid-template-columns: minmax(0, 1fr); }
   .launch { position: static; }
   .pair, .two { grid-template-columns: minmax(0, 1fr); }
-  .tiles { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .tiles { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); }
 }
 .retest-note ul { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 4px 20px; overflow-wrap: anywhere; }
 .retest-note li small { color: var(--muted); }
