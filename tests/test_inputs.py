@@ -534,6 +534,8 @@ def test_reasoning_effort_sent_as_configured_and_none_omitted() -> None:
     [
         ("openrouter/vendor/brand-new", True),  # no catalog entry, LiteLLM route
         ("brand-new", False),  # no catalog entry, served by the SDK's own client
+        ("ollama/brand-new", False),  # Ollama refuses it for models that cannot think
+        ("litellm/ollama_chat/brand-new", False),
         ("openrouter/openai/gpt-4o", False),  # catalog entry without reasoning
     ],
 )

@@ -1215,7 +1215,12 @@ def model_supports_reasoning(model_name: str) -> bool:
     """
     entry = _catalog_entry(model_name)
     if entry is None:
-        return routes_through_litellm(model_name)
+        # Ollama refuses a request with an effort for a model that cannot think, and
+        # LiteLLM does not drop it.
+        return routes_through_litellm(model_name) and _credentials_route(model_name) not in (
+            "ollama",
+            "ollama_chat",
+        )
     return bool(entry.get("supports_reasoning"))
 
 
