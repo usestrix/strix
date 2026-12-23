@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -195,3 +196,145 @@ def test_overlapping_networks_are_collapsed_for_nft() -> None:
     assert "elements = { 10.0.0.0/16 }" in rules
     assert "elements = { 2001:db8::/32 }" in rules
     assert "10.1.0.7/32 . 22, 10.1.0.0/24 . 8443" in rules
+
+
+# --- the warden container ------------------------------------------------------
+
+
+class _Container:
+    """Answers ``exec_run`` by the first word of the command, and notes every command."""
+
+    def __init__(self, answers: dict[str, tuple[int, str]], status: str = "running") -> None:
+        self.id = "c1"
+        self.status = status
+        self.removed = False
+        self.ran: list[list[str]] = []
+        self._answers = answers
+
+    def exec_run(self, command: list[str], **_: Any) -> Any:
+        self.ran.append(command)
+        code, output = self._answers.get(command[0], (0, ""))
+        return SimpleNamespace(exit_code=code, output=output.encode())
+
+    def reload(self) -> None:
+        pass
+
+    def logs(self, **_: Any) -> bytes:
+        return b"nft: syntax error"
+
+    def remove(self, *, force: bool) -> None:
+        assert force
+        self.removed = True
+
+
+class _Docker:
+    def __init__(self, warden: _Container) -> None:
+        self.started: dict[str, Any] = {}
+        self._warden = warden
+        self.containers = SimpleNamespace(run=self._run)
+
+    def _run(self, image: str, **kwargs: Any) -> _Container:
+        self.started = {"image": image, **kwargs}
+        return self._warden
+
+
+@pytest.fixture(autouse=True)
+def _no_active_warden(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scope_warden, "_ACTIVE", [])
+
+
+def test_the_warden_only_joins_the_network_of_its_sandbox(policy: ScopePolicy) -> None:
+    warden = _Container({"test": (0, "")})
+    engine = _Docker(warden)
+
+    assert scope_warden.start_warden(engine, _Container({}), _plan(policy), "image") is warden
+
+    assert engine.started["network_mode"] == "container:c1"
+    assert engine.started["cap_add"] == ["NET_ADMIN"]
+    more = {"privileged", "pid_mode", "mounts", "volumes", "devices", "security_opt", "ports"}
+    assert not more & engine.started.keys()
+    assert not warden.removed
+
+
+def test_a_warden_that_ends_stops_the_scan_with_its_reason(policy: ScopePolicy) -> None:
+    warden = _Container({}, status="exited")
+    with pytest.raises(RuntimeError, match="nft: syntax error"):
+        scope_warden.start_warden(_Docker(warden), _Container({}), _plan(policy), "image")
+    assert warden.removed
+    assert scope_warden._ACTIVE == []
+
+
+def test_a_warden_that_never_gets_ready_stops_the_scan(
+    policy: ScopePolicy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scope_warden, "_READY_TIMEOUT_SECONDS", 0.3)
+    warden = _Container({"test": (1, "")})
+    with pytest.raises(RuntimeError, match="did not get ready"):
+        scope_warden.start_warden(_Docker(warden), _Container({}), _plan(policy), "image")
+    assert warden.removed
+
+
+def test_a_sandbox_that_cannot_be_locked_stops_the_scan() -> None:
+    with pytest.raises(RuntimeError, match="read-only file system"):
+        scope_warden.lock_sandbox(_Container({"sh": (1, "read-only file system")}))
+
+
+def test_the_sandbox_is_released_only_after_the_warden_is_ready(policy: ScopePolicy) -> None:
+    order: list[str] = []
+    warden = _Container({"test": (0, "")})
+    sandbox = _Container(
+        {
+            "cat": (0, "nameserver 192.168.65.7\n"),
+            "getent": (0, "203.0.113.10 STREAM shop.example.com\n"),
+        }
+    )
+    engine = _Docker(warden)
+    run, execute, ran = engine._run, sandbox.exec_run, sandbox.ran
+
+    def started(image: str, **kwargs: Any) -> _Container:
+        order.append("warden")
+        return run(image, **kwargs)
+
+    def noted(command: list[str], **kwargs: Any) -> Any:
+        if scope_warden.SANDBOX_READY_MARKER in command[-1]:
+            order.append("released")
+        return execute(command, **kwargs)
+
+    sandbox.exec_run = noted  # type: ignore[method-assign]
+    engine.containers = SimpleNamespace(run=started, get=lambda _id: sandbox)
+
+    docker_client._start_scope_warden(engine, "c1", "image")
+
+    assert order == ["warden", "released"]
+    # Names are asked at the warden, or its rules never learn the addresses.
+    (released,) = [c[-1] for c in ran if scope_warden.SANDBOX_READY_MARKER in c[-1]]
+    assert "nameserver 127.0.0.1" in released
+    rules = base64.b64decode(engine.started["environment"]["STRIX_NFT_RULES"]).decode()
+    assert "203.0.113.10/32" in rules
+    # Only exact names are looked up: a wildcard has no address of its own.
+    assert [c[2] for c in sandbox.ran if c[0] == "getent"] == scope_warden.exact_hosts(policy)
+
+
+def test_refused_connections_are_listed_with_the_name_that_was_asked_for() -> None:
+    elements = [{"concat": ["198.51.100.9", 443]}, {"concat": ["203.0.113.99", 22]}]
+    answer = {"nftables": [{"metainfo": {}}, {"set": {"elem": elements}}]}
+    warden = _Container({"tail": (0, "reply evil.example is 198.51.100.9\n")})
+    execute = warden.exec_run
+
+    def listed(command: list[str], **kwargs: Any) -> Any:
+        if command[-1] == "blocked4":
+            return SimpleNamespace(exit_code=0, output=json.dumps(answer).encode())
+        if command[-1] == "blocked6":
+            return SimpleNamespace(exit_code=1, output=b"no such set")
+        return execute(command, **kwargs)
+
+    warden.exec_run = listed  # type: ignore[method-assign]
+    gone = _Container({})
+    gone.exec_run = None  # type: ignore[assignment, method-assign]
+    scope_warden._ACTIVE.extend([gone, warden])
+
+    # A warden that is gone must not hide what the other one refused.
+    assert scope_warden.active_blocked() == [
+        {"ip": "203.0.113.99", "port": 22, "hosts": []},
+        {"ip": "198.51.100.9", "port": 443, "hosts": ["evil.example"]},
+    ]

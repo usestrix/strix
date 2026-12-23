@@ -90,3 +90,18 @@ async def test_delete_noop_without_container_id() -> None:
 
     client.docker_client.containers.get.assert_not_called()
     super_delete.assert_awaited_once()
+
+
+async def test_delete_removes_the_warden_of_this_sandbox() -> None:
+    client = _client_with_kill_error(docker_errors.NotFound("gone"))
+    warden = MagicMock()
+    docker_client = cast("MagicMock", client.docker_client)
+    docker_client.containers.list.return_value = [warden]
+
+    with patch.object(DockerSandboxClient, "delete", new=AsyncMock()):
+        await client.delete(_session())
+
+    docker_client.containers.list.assert_called_once_with(
+        all=True, filters={"label": "strix.scope-warden-for=abc123"}
+    )
+    warden.remove.assert_called_once_with(force=True)
