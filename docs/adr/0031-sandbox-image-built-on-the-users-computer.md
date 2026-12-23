@@ -10,7 +10,7 @@ amberowl published its default sandbox image (ADR-0010) as `ghcr.io/jakobkretz/a
 
 ## Decision
 
-amberowl publishes no sandbox image. The default image `amberowl-sandbox:<version>` is built on the user's computer by the first scan, from `containers/Dockerfile.fork` (`strix/runtime/sandbox_image.py`). Docker loads the upstream image `ghcr.io/usestrix/strix-sandbox`, pinned by digest in the Dockerfile, from its publisher and adds the fork's tools. A local image that already has the name is used as it is; an image downloaded under a former name is given the new name, without a build. `STRIX_IMAGE` still names any other image, which is downloaded as before.
+amberowl publishes no sandbox image. The default image `amberowl-sandbox:<version>` is built on the user's computer by the first scan, from `containers/Dockerfile.fork` (`strix/runtime/sandbox_image.py`). Docker loads the upstream image `ghcr.io/usestrix/strix-sandbox`, pinned by digest in the Dockerfile, from its publisher and adds the fork's tools. A local image that already has the name is used as it is. `STRIX_IMAGE` still names any other image, which is downloaded as before.
 
 ## Alternatives Considered
 

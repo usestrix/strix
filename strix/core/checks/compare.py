@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from strix.core.checks import tls, web
+from strix.core.checks import nuclei, scripts, tls, web
 from strix.core.checks.findings import REPORTER, TEMPLATES
 
 
@@ -28,7 +28,12 @@ logger = logging.getLogger(__name__)
 
 CHECKS_FILENAME = "checks.json"
 FINISHED = frozenset({"done", "not_applicable"})
-SPECS = {spec.id: spec for spec in (*web.WEB_CHECKS, tls.TLS)}
+SPECS = {
+    spec.id: spec for spec in (*web.WEB_CHECKS, *scripts.SCRIPT_CHECKS, nuclei.NUCLEI, tls.TLS)
+}
+# These note for every address or file whether the problem is there.
+_BY_NAME = {web.FILES.id, web.ERRORS.id, web.GRAPHQL.id, scripts.SOURCE_MAPS.id}
+_ABSENT = ("not found", "refused", "no details")
 _MODES = ("quick", "standard", "deep")
 _MAX_FILE = 5_000_000
 _MAX_RESULTS = 1000
@@ -64,6 +69,10 @@ def stored_result(entry: Any) -> CheckResult | None:
             },
             leads=[web.clean(lead, 400) for lead in entry["leads"]],
             findings=findings,
+            data={
+                web.clean(name): web.clean(value, 400)
+                for name, value in (entry.get("data") or {}).items()
+            },
         )
         # Every fact names the origin or its HTTP side first.
         starts = (result.asset, "http://" + result.asset.partition("://")[2])
@@ -84,6 +93,10 @@ class Item:
     text: str
     # The template that proves it, or "" when an agent has to confirm it.
     proven: str = ""
+
+
+def _advisories(result: CheckResult) -> dict[str, str]:
+    return {name: bound for name, bound in result.data.items() if name != scripts.RULES_KEY}
 
 
 def items_of(result: CheckResult) -> list[Item]:
@@ -115,7 +128,15 @@ def items_of(result: CheckResult) -> list[Item]:
             if seen == "allowed with credentials":
                 text = f"{origin} is allowed with credentials"
                 items.append(Item(asset, check, f"{origin} credentials", text))
-    elif check in {web.FILES.id, tls.TLS.id}:
+    elif check == scripts.LIBRARIES.id:
+        for name, bound in _advisories(result).items():
+            library, _, advisory = name.partition(" ")
+            text = f"{library} {result.observations.get(library, '')}: {advisory}"
+            fixed = f", fixed in {bound}" if bound != "-" else ""
+            items.append(Item(asset, check, name, text + fixed))
+    elif check == nuclei.NUCLEI.id:
+        items += [Item(asset, check, nuclei.name_in(lead), lead) for lead in result.leads]
+    elif check in {*_BY_NAME, tls.TLS.id}:
         # The text after the name varies between versions of the tool.
         items += [Item(asset, check, lead.partition(": ")[0], lead) for lead in result.leads]
     return items
@@ -161,10 +182,53 @@ def _seen_without(item: Item, now: CheckResult) -> tuple[str, str]:
             return "not_compared", "every origin is allowed now, without credentials"
         measured = origin in seen
     else:
-        measured = seen.get(item.key, "").startswith(("not found", "refused"))
+        measured = seen.get(item.key, "").startswith(_ABSENT)
     if measured:
         return "fixed", ""
     return ("gone", gone) if gone else ("not_compared", "it was not measured this time")
+
+
+def _library_without(item: Item, old: CheckResult, new: CheckResult) -> tuple[str, str]:
+    """A flaw is fixed by a version that has the fix, whatever the state of the rules."""
+    if reason := _incomplete(new):
+        return "not_compared", reason
+    versions = new.observations.get(item.key.partition(" ")[0], "")
+    if not versions:
+        return "gone", "the library is not recognized on the start page any more"
+    bound = old.data[item.key]
+    has_fix = bound != "-" and all(scripts.at_least(v, bound) for v in versions.split(", "))
+    if has_fix or old.data.get(scripts.RULES_KEY) == new.data.get(scripts.RULES_KEY):
+        return "fixed", ""
+    return "not_compared", "the library rules changed"
+
+
+def _library(
+    item: Item, old: CheckResult | None, new: CheckResult | None, *, is_new: bool
+) -> tuple[str, str]:
+    if old is None or new is None or (is_new and old.status != "done"):
+        return "not_compared", _incomplete(old) or _incomplete(new)
+    if not is_new:
+        return _library_without(item, old, new)
+    library = item.key.partition(" ")[0]
+    same = old.observations.get(library) == new.observations.get(library)
+    if same and old.data.get(scripts.RULES_KEY) != new.data.get(scripts.RULES_KEY):
+        return "not_compared", "the library rules changed"
+    return "new", ""
+
+
+def _template(
+    item: Item, old: CheckResult | None, new: CheckResult | None, *, is_new: bool
+) -> tuple[str, str]:
+    (before, mark), (now, mark_now) = (nuclei.state_of(r, item.key) for r in (old, new))
+    if nuclei.UNKNOWN in {before, now}:
+        return "not_compared", "the template gave no result in one of the scans"
+    if mark != mark_now:
+        return "not_compared", "the template changed"
+    return ("new" if is_new else "fixed"), ""
+
+
+# Libraries and templates carry the state of their rules with them, one by one.
+_BY_RULES = {scripts.LIBRARIES.id: _library, nuclei.NUCLEI.id: _template}
 
 
 def _depends_on_settings(item: Item) -> bool:
@@ -212,6 +276,8 @@ def compare(
             item = after.get(key) or before[key]
             if key in before and key in after:
                 status, reason = "unchanged", ""
+            elif judge := _BY_RULES.get(item.check):
+                status, reason = judge(item, old.get(place), new.get(place), is_new=key in after)
             elif key in after:
                 reason = _incomplete(old.get(place)) or differs(item)
                 status = "not_compared" if reason else "new"
@@ -276,6 +342,14 @@ def _is_origin(asset: Any) -> bool:
         return False
 
 
+def rule_sets(stored: Any) -> dict[str, str]:
+    """The state of the rules, from the sandbox or from ``checks.json``."""
+    return {
+        web.clean(name, 40): web.clean(value, 80)
+        for name, value in (stored if isinstance(stored, dict) else {}).items()
+    }
+
+
 def read_earlier(run_dir: Path, findings: list[dict[str, Any]]) -> dict[str, Any] | None:
     """What the fixed checks of the scan in ``run_dir`` found, or None without them."""
     path = run_dir / CHECKS_FILENAME
@@ -302,6 +376,7 @@ def read_earlier(run_dir: Path, findings: list[dict[str, Any]]) -> dict[str, Any
             "rate_limited": settings.get("rate_limited") is True,
         },
         "rules": numbers,
+        "rule_sets": rule_sets(document.get("rule_sets")),
         "checks": [result.to_json() for result in good],
         "reports": _own_reports(document.get("filed"), findings),
     }

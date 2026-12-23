@@ -4,6 +4,8 @@
 **Status**: accepted
 **Deciders**: fork maintainers
 
+> Since [ADR-0031](0031-sandbox-image-built-on-the-users-computer.md) the image is built on the user's computer and no longer published.
+
 ## Context
 
 Agents need wordlists, hash cracking and metadata tools that the upstream sandbox does not ship. The upstream image keeps changing, and every tool in it is something agents and skills already rely on. Extra tools also widen the supply-chain surface of a container that runs attacker-facing commands.

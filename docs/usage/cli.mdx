@@ -137,8 +137,14 @@ strix (--target <target> | --target-list <path>) [options]
 <ParamField path="--checks" type="string">
   `new` (default) runs the fixed checks in every scan of a web target, beside the agents and
   without model costs: security headers, cookie attributes, CORS, exposed standard files,
-  the redirect to HTTPS, and TLS protocols and certificate. `standard` adds known TLS
-  weaknesses, `deep` also ciphers and key exchange. They look at the start page without a
+  error pages with details, GraphQL introspection, JavaScript libraries with known flaws,
+  source maps, the redirect to HTTPS, TLS protocols and certificate, and a small fixed set
+  of nuclei templates. `standard` adds templates for critical and high CVEs that are known
+  to be exploited and known TLS weaknesses, `deep` more CVEs since 2021, ciphers and key
+  exchange. The templates send `GET` and `HEAD` requests only and stop as soon as the target blocks;
+  a hit goes to an agent and is never filed by itself. Scripts from other hosts are judged by
+  their address and not requested. The library rules and templates ship with the sandbox
+  image; an image without them skips these two checks. They look at the start page without a
   login (and at `https://` of the same host when an `http://` target leads there), keep to `--hard-scope`, use at most half of `--rate-limit` (TLS then runs its short
   set only), and store their results in `checks.json`. `classic` leaves them out. A
   scan limited to code changes runs without them. A `--retest` repeats them when the

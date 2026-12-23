@@ -22,7 +22,6 @@ from strix.runtime.sandbox_image import (
     DEFAULT_IMAGE,
     SandboxImageError,
     build_sandbox_image,
-    find_former_image,
 )
 from strix.telemetry import report_error
 
@@ -243,18 +242,11 @@ def _exit_without_image(console: Console, title: str, message: str, detail: str)
 
 
 def _provide_default_image(console: Console, client: Any) -> None:
-    """Name the image downloaded by an earlier version, or build it here."""
-    former = find_former_image(client, DEFAULT_IMAGE)
-    if former is not None:
-        repository, _, tag = DEFAULT_IMAGE.rpartition(":")
-        client.images.get(former).tag(repository, tag=tag)
-        logger.info("Using %s as %s", former, DEFAULT_IMAGE)
-        return
     console.print()
     console.print(f"[dim]Building image[/] {DEFAULT_IMAGE}")
     console.print(
-        "[dim yellow]This only happens on first run. It downloads several GB "
-        "and can take a while...[/]"
+        "[dim yellow]This happens once per version of the image. The first time it "
+        "downloads several GB and can take a while...[/]"
     )
     console.print()
     build_sandbox_image(DEFAULT_IMAGE)

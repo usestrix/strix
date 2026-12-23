@@ -21,10 +21,6 @@ from tests.test_sandbox_image_tag import _Docker, _prepare
 
 ROOT = Path(__file__).parents[1]
 TAG = DEFAULT_IMAGE.rpartition(":")[2]
-FORMER = [
-    f"ghcr.io/jakobkretz/strix-sandbox:{TAG}",
-    *(f"ghcr.io/jakobkretz/amberowl-sandbox@{d}" for d in sandbox_image._FORMER_DIGESTS.values()),
-]
 
 
 def test_a_missing_default_image_is_built_and_not_pulled(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -35,24 +31,6 @@ def test_a_missing_default_image_is_built_and_not_pulled(monkeypatch: pytest.Mon
 
     assert DEFAULT_IMAGE in docker.present
     assert docker.pulled == []
-
-
-@pytest.mark.parametrize("former", FORMER)
-def test_the_image_of_an_earlier_version_is_used_again(
-    monkeypatch: pytest.MonkeyPatch, former: str
-) -> None:
-    docker = _Docker(former)
-    monkeypatch.setattr(environment, "build_sandbox_image", lambda _image: pytest.fail("built"))
-
-    _prepare(monkeypatch, docker, DEFAULT_IMAGE)
-
-    assert DEFAULT_IMAGE in docker.present
-
-
-def test_an_image_of_another_version_is_not_used() -> None:
-    docker = _Docker("ghcr.io/jakobkretz/amberowl-sandbox:0.0.1-fork.1")
-
-    assert sandbox_image.find_former_image(docker, DEFAULT_IMAGE) is None
 
 
 def _fails(_image: str) -> None:
@@ -135,7 +113,7 @@ def test_a_changed_image_gets_a_new_tag() -> None:
     for name in sorted(used):
         digest.update(name.encode() + b"\0" + files[name] + b"\0")
 
-    assert (TAG, digest.hexdigest()[:16]) == ("1.4.2-fork.3", "b34f31879d740a3e")
+    assert (TAG, digest.hexdigest()[:16]) == ("1.4.2-fork.4", "14235ed9c184d08a")
 
 
 def test_no_workflow_publishes_an_image() -> None:

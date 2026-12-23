@@ -209,24 +209,21 @@ def test_a_ready_computer_passes(capsys: pytest.CaptureFixture[str], tmp_path: P
 
 @pytest.mark.usefixtures("_ready")
 @pytest.mark.parametrize(
-    ("image", "former", "expected"),
+    ("image", "expected"),
     [
-        (doctor.DEFAULT_IMAGE, "registry.example/former:1", "under its former name"),
-        (doctor.DEFAULT_IMAGE, None, "not built yet"),
-        ("registry.example/own:1", None, "not downloaded yet"),
+        (doctor.DEFAULT_IMAGE, "not built yet"),
+        ("registry.example/own:1", "not downloaded yet"),
     ],
 )
 def test_a_missing_image_says_where_it_will_come_from(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     image: str,
-    former: str | None,
     expected: str,
 ) -> None:
     settings = SimpleNamespace(runtime=SimpleNamespace(image=image))
     monkeypatch.setattr(doctor, "load_settings", lambda: settings)
     monkeypatch.setattr(doctor, "image_exists", lambda _client, _image: False)
-    monkeypatch.setattr(doctor, "find_former_image", lambda _client, _image: former)
     assert doctor.run_doctor([]) == 0
     assert expected in capsys.readouterr().out
 
@@ -238,7 +235,6 @@ def test_optional_things_do_not_fail_the_check(
     monkeypatch.setattr(doctor, "has_browser", lambda: False)
     monkeypatch.setattr(doctor, "former_install", lambda: "pipx uninstall strix-agent")
     monkeypatch.setattr(doctor, "image_exists", lambda _client, _image: False)
-    monkeypatch.setattr(doctor, "find_former_image", lambda _client, _image: None)
     monkeypatch.delenv("DOCKER_HOST", raising=False)
     monkeypatch.setattr(doctor.shutil, "disk_usage", lambda _path: SimpleNamespace(free=3e9))
     assert doctor.run_doctor([]) == 0

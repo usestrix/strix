@@ -26,6 +26,8 @@ for jinja_file in strix_root.rglob('agents/**/*.jinja'):
     rel_path = jinja_file.relative_to(project_root)
     datas.append((str(jinja_file), str(rel_path.parent)))
 
+datas.append((str(strix_root / 'core/checks/nuclei_templates.json'), 'strix/core/checks'))
+
 for xml_file in strix_root.rglob('*.xml'):
     rel_path = xml_file.relative_to(project_root)
     datas.append((str(xml_file), str(rel_path.parent)))

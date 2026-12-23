@@ -27,7 +27,7 @@ from strix.interface.fork_update import former_install
 from strix.interface.update_check import restart_env
 from strix.interface.utils import image_exists
 from strix.runtime.docker_connection import DockerConnectionError, connect_docker
-from strix.runtime.sandbox_image import DEFAULT_IMAGE, find_former_image
+from strix.runtime.sandbox_image import DEFAULT_IMAGE
 
 
 # The sandbox image unpacked, with room for what a scan writes into it.
@@ -203,10 +203,6 @@ def _docker_checks() -> list[Check]:
             checks = [Check("Docker", ok=True, detail=f"running ({system})")]
         if image_exists(client, image):
             found = Check("Sandbox image", ok=True, detail="ready")
-        elif find_former_image(client, image):
-            detail = "ready, under its former name"
-            fix = "The next scan adds the name amberowl uses now, without a new download."
-            found = Check("Sandbox image", ok=True, detail=detail, fix=fix)
         else:
             checks.extend(_space_check(str(info.get("DockerRootDir", ""))))
             if image == DEFAULT_IMAGE:

@@ -19,11 +19,12 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from strix.core.agent_processes import reap_agent_processes, tag_command
-from strix.core.checks import tls, web
+from strix.core.checks import nuclei, scripts, tls, web
 from strix.core.checks.compare import (
     CHECKS_FILENAME,
     FINISHED,
     compare,
+    rule_sets,
     stored_result,
 )
 from strix.core.checks.findings import LANGUAGES, REPORTER, TEMPLATES, file_finding
@@ -60,6 +61,9 @@ _PROCESS_TAG = "fixed-checks"
 _CAIDO = ["127.0.0.1", 48080]
 _PAUSE = 0.1
 _PROBE_SECONDS = 150
+_MATCH_SECONDS = 60
+_RULES_PATH = "/opt/amberowl-rules/rules.json"
+_FIRST_CHECKS = (*web.WEB_CHECKS, *scripts.SCRIPT_CHECKS)
 _REAP_SECONDS = 10.0
 _MAX_OPEN_POINTS = 20
 _MAX_LINES = 40
@@ -114,7 +118,8 @@ def fixed_checks_wanted(scan_config: dict[str, Any]) -> bool:
 def _fingerprint(settings: dict[str, Any]) -> str:
     """Changes with everything that decides about the results, except the target."""
     digest = hashlib.sha256(json.dumps(settings, sort_keys=True).encode("utf-8"))
-    for source in sorted(Path(__file__).parent.glob("*.py")):
+    folder = Path(__file__).parent
+    for source in sorted([*folder.glob("*.py"), *folder.glob("*.json")]):
         digest.update(source.read_text(encoding="utf-8").encode("utf-8"))
     return digest.hexdigest()[:16]
 
@@ -153,6 +158,9 @@ class FixedChecks:
         self._language = report_language_code(report_language)
         self._record_coverage = record_coverage
         self._settings = {"mode": mode, "image": image, "rate_limited": self._gentle}
+        # The state of the rules that come with the sandbox image, {} for one without.
+        self._rule_sets: dict[str, str] = {}
+        self._rules_read = False
         self._results: dict[tuple[str, str], dict[str, Any]] = {}
         self._filed: dict[str, dict[str, Any]] = {}
         self._task: asyncio.Task[None] | None = None
@@ -179,6 +187,8 @@ class FixedChecks:
                 self._filed[name] = known
         # Results of other settings or an older version do not count for this run.
         same = stored.get("fingerprint") == _fingerprint(self._settings)
+        if same:
+            self._rule_sets = rule_sets(stored.get("rule_sets"))
         origins = {_place(url)[0]: _place(url)[1] for url in self._urls}
         for entry in checks if same and isinstance(checks, list) else []:
             result = stored_result(entry)
@@ -201,6 +211,7 @@ class FixedChecks:
         document = {
             "fingerprint": _fingerprint(self._settings),
             "settings": self._settings,
+            "rule_sets": self._rule_sets,
             "targets": self._urls,
             "checks": [self._results[key] for key in sorted(self._results)],
             # Apart from the rest: two runs with equal results differ only here.
@@ -230,11 +241,18 @@ class FixedChecks:
         try:
             # _web can add the HTTPS side of a target to the list.
             for url in self._urls:
-                await self._guarded(self._web(url), url, web.WEB_CHECKS)
+                await self._guarded(self._web(url), url, _FIRST_CHECKS)
             self._file(final=False)
             self._save()
             self._web_done.set()
             await self._flush()
+            for url in self._urls:
+                await self._guarded(self._nuclei(url), url, (nuclei.NUCLEI,))
+            if not self._earlier:
+                # testssl can take minutes. A re-test settles everything at once instead.
+                self._file(final=False)
+                self._save()
+                await self._flush()
             for url in self._urls:
                 await self._guarded(self._tls(url), url, (tls.TLS,))
             self._close("not run")
@@ -262,7 +280,8 @@ class FixedChecks:
         """Give every check without a result one that says so, then file and save."""
         for url in self._urls:
             asset = _place(url)[0]
-            specs = [*web.WEB_CHECKS, *([tls.TLS] if asset.startswith("https:") else [])]
+            secure = [tls.TLS] if asset.startswith("https:") else []
+            specs = [*_FIRST_CHECKS, nuclei.NUCLEI, *secure]
             for spec in specs:
                 if (asset, spec.id) not in self._results:
                     self._note(web.CheckResult(spec, asset, status="failed", reason=reason))
@@ -289,10 +308,10 @@ class FixedChecks:
 
     async def _web(self, url: str) -> None:
         asset, host, port = _place(url)
-        if not self._is_open(asset, web.WEB_CHECKS):
+        if not self._is_open(asset, _FIRST_CHECKS):
             return
         if self._refused(host, port):
-            self._note_all(asset, web.WEB_CHECKS, "skipped", "outside the scope")
+            self._note_all(asset, _FIRST_CHECKS, "skipped", "outside the scope")
             return
         reason = ""
         if not (asset.startswith("https:") and port == 443):
@@ -302,6 +321,17 @@ class FixedChecks:
         elif self._refused(host, 80):
             reason = "port 80 is outside the scope"
         requests = web.requests_for(url, plain_http=not reason)
+        answers = await self._fetch(requests)
+        if not answers:
+            self._note_all(asset, _FIRST_CHECKS, "failed", "no answer from the target in time")
+            return
+        for result in web.evaluate(asset, answers, plain_http_reason=reason):
+            self._note(result)
+        await self._guarded(self._scripts(asset, answers[0]), url, scripts.SCRIPT_CHECKS)
+        self._follow_to_https(asset, host, web.redirect_of(answers[0]))
+
+    async def _fetch(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """One answer per request, or [] if the client did not come to its end."""
         job = {
             "requests": requests,
             "delay": self._pause,
@@ -313,13 +343,64 @@ class FixedChecks:
         try:
             answers = json.loads(output)
         except ValueError:
-            answers = None
-        if not isinstance(answers, list) or len(answers) != len(requests):
-            self._note_all(asset, web.WEB_CHECKS, "failed", "no answer from the target in time")
+            return []
+        return answers if isinstance(answers, list) and len(answers) == len(requests) else []
+
+    async def _rules(self, name: str) -> str:
+        """The state of the rule set ``name`` in the sandbox, "" if it has none."""
+        if not self._rules_read:
+            self._rules_read = True
+            output, _code = await self._exec(["cat", _RULES_PATH], 30)
+            try:
+                self._rule_sets = rule_sets(json.loads(output))
+            except ValueError:
+                self._rule_sets = {}
+        return self._rule_sets.get(name, "")
+
+    async def _scripts(self, asset: str, page: dict[str, Any]) -> None:
+        found, own = scripts.Scripts([], []), list[str]()
+        answers, output = list[dict[str, Any]](), ""
+        if "error" not in page and page["status"] < 300:
+            found = scripts.scripts_of(page)
+            own = found.own
+        if own and not (answers := await self._fetch(scripts.script_requests(own))):
+            self._note_all(asset, scripts.SCRIPT_CHECKS, "failed", "the scripts gave no answer")
             return
-        for result in web.evaluate(asset, answers, plain_http_reason=reason):
-            self._note(result)
-        self._follow_to_https(asset, host, web.redirect_of(answers[0]))
+        rules = await self._rules("retire")
+        if rules and scripts.matched_scripts(own, answers, found.others):
+            command = scripts.match_command(own, answers, found.others)
+            output, _code = await self._exec(command, _MATCH_SECONDS)
+        self._note(scripts.evaluate_libraries(asset, page, found, answers, output, rules))
+        maps = scripts.map_requests(own, answers)
+        requests = [{"url": address} for address in maps.values() if address]
+        replies = await self._fetch(requests) if requests else []
+        replies = replies or [{"error": "no answer in time"}] * len(requests)
+        self._note(scripts.evaluate_maps(asset, page, found, answers, maps, replies))
+
+    async def _nuclei(self, url: str) -> None:
+        asset, host, port = _place(url)
+        if not self._is_open(asset, (nuclei.NUCLEI,)):
+            return
+        reason = ""
+        if self._refused(host, port):
+            reason = "outside the scope"
+        elif await self._rules("nuclei_templates") != nuclei.version():
+            reason = "the sandbox image does not have the templates of this version"
+        if reason:
+            self._note_all(asset, (nuclei.NUCLEI,), "skipped", reason)
+            return
+        stored = [stored_result(entry) for entry in (self._earlier or {}).get("checks", [])]
+        before = [r for r in stored if r and (r.asset, r.spec) == (asset, nuclei.NUCLEI)]
+        result = await nuclei.run(
+            asset,
+            self._mode,
+            execute=self._exec,
+            fetch=self._fetch,
+            pause=self._pause,
+            proxy=self._upstream_proxy,
+            earlier=before[0] if before else None,
+        )
+        self._note(result)
 
     def _follow_to_https(self, asset: str, host: str, target: str) -> None:
         """Check https://host too when http://host only leads there."""

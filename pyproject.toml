@@ -248,6 +248,7 @@ ignore = [
 "tests/test_codex_auth.py" = ["S105", "S106", "SLF001"]
 # Hatchling loads the build hook by path, not as an importable package.
 "scripts/tui_sidecar_hook.py" = ["INP001"]
+"scripts/nuclei_lists.py" = ["INP001", "T201"]
 # Standalone CLI copied into the sandbox: it reports on stdout.
 "strix/core/race_helper.py" = ["T201"]
 "tests/test_race_helper.py" = ["N802"]

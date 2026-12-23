@@ -4,20 +4,30 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shlex
 import subprocess
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from strix.core.checks import FixedChecks, fixed_checks_wanted, set_current_checks, tls, web
+from strix.core.checks import (
+    FixedChecks,
+    fixed_checks_wanted,
+    nuclei,
+    scripts,
+    set_current_checks,
+    tls,
+    web,
+)
 from strix.core.checks.findings import LANGUAGES, TEMPLATES, build
 from strix.core.checks.probe import probe_sandbox_files
-from strix.core.nuclei_config import configure_nuclei, nuclei_settings
+from strix.core.nuclei_config import _MARK, configure_nuclei, nuclei_settings
 from strix.core.scope_policy import ScopePolicy
 from strix.report.cvss_rating import validate_rationale
 from strix.tools.coverage import tools as coverage
@@ -28,7 +38,6 @@ from tests.test_cvss4 import _resumable_run, cli_main
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-    from pathlib import Path
 
 SITE = "https://shop.example.com"
 SAFE = [
@@ -61,6 +70,7 @@ def answers(**changed: Any) -> list[Any]:
         "foreign": answer(),
         "null": answer(),
         **{path: answer(404, []) for path in web._STANDARD_FILES},
+        **{path: answer(404, []) for path in (*web._BROKEN_PATHS, *web._GRAPHQL_PATHS)},
         "http": answer(301, [["Location", f"{SITE}/"]]),
     }
     assert set(changed) <= set(paths)
@@ -285,11 +295,33 @@ class Reports:
         next(r for r in self.vulnerability_reports if r["id"] == report_id).update(fields)
 
 
+ALL_CHECKS = {spec.id for spec in (*web.WEB_CHECKS, *scripts.SCRIPT_CHECKS)}
+ALL_CHECKS |= {nuclei.NUCLEI.id, tls.TLS.id}
+RULES = {"date": "2026-12-23", "nuclei_templates": nuclei.version(), "retire": "abc"}
+
+
+def nuclei_line(name: str, *, hit: bool = False, error: str = "", **changed: Any) -> str:
+    info = {"name": "A flaw", "severity": "high"}
+    entry = {"template-id": name, "info": info, "matcher-status": hit, "error": error}
+    return json.dumps({**entry, "matched-at": f"{SITE}/found?token=topsecret", **changed})
+
+
 class Session:
-    """Answers the client and testssl from prepared output."""
+    """Answers the client, testssl and nuclei from prepared output.
+
+    ``probe`` answers the first set of requests of a target. The addresses in ``more``
+    answer the later ones, everything else there is the safe start page.
+    """
+
+    rules: Any = RULES
+    more: dict[str, Any]
+    hits: tuple[str, ...] = ()
+    silent: tuple[str, ...] = ()
+    libraries: Any = ()
 
     def __init__(self, probe: Callable[[], str], scan: str = "", *, hang: bool = False) -> None:
         self.probe, self.scan, self.hang, self.calls = probe, scan, hang, list[str]()
+        self.more = {}
 
     async def exec(self, *argv: str, **_: Any) -> Any:
         command = argv[-1]
@@ -297,8 +329,27 @@ class Session:
         if "testssl" in command:
             if self.hang:
                 await asyncio.sleep(60)
-            return SimpleNamespace(stdout=self.scan.encode(), stderr=b"", exit_code=0)
-        return SimpleNamespace(stdout=self.probe().encode(), stderr=b"", exit_code=0)
+            return self._output(self.scan)
+        argv = shlex.split(shlex.split(command)[-1])
+        if argv[0] == "cat":
+            return self._output(json.dumps(self.rules))
+        if "nuclei" in argv:
+            paths = argv[argv.index("-t") + 1].split(",")
+            known = {entry["path"]: name for name, entry in nuclei.templates_for("deep").items()}
+            names = [known[path.partition("nuclei-templates/")[2]] for path in paths]
+            lines = [nuclei_line(n, hit=n in self.hits) for n in names if n not in self.silent]
+            return self._output("\n".join(lines))
+        if argv[0] == "sh":
+            return self._output(json.dumps(self.libraries))
+        requests = json.loads(argv[2])["requests"]
+        if len(requests) > 10 and requests[0].get("follow"):
+            return self._output(self.probe())
+        found = [self.more.get(r["url"], {**answer(), "whole": True}) for r in requests]
+        return self._output(json.dumps(found))
+
+    @staticmethod
+    def _output(text: str) -> Any:
+        return SimpleNamespace(stdout=text.encode(), stderr=b"", exit_code=0)
 
 
 def checks_for(tmp_path: Path, session: Session, reports: Any, **options: Any) -> FixedChecks:
@@ -334,7 +385,7 @@ async def test_results_reach_findings_rows_and_the_root_agent(tmp_path: Path) ->
     assert "Filed as vuln-0002" in text
     assert text.count("cookie sid is set without") == 1
     rows = {e["risk_area"]: e["outcome"] for e in coverage.get_coverage_entries()}
-    assert len(rows) == 6
+    assert len(rows) == len(ALL_CHECKS)
     assert rows["fixed check: cookie attributes (WSTG-SESS-02)"] == "needs_follow_up"
     assert rows["fixed check: security headers (WSTG-CONF-14)"] == "reported"
     assert rows["fixed check: cross-origin access (WSTG-CLNT-07)"] == "no_issue_found"
@@ -381,7 +432,7 @@ async def test_the_https_side_of_a_plain_target_is_checked_too(tmp_path: Path) -
     assert await checks.settle(5)
     stored = json.loads((tmp_path / "checks.json").read_text())["checks"]
     done = {e["id"] for e in stored if e["asset"] == SITE and e["status"] == "done"}
-    assert len(done) == 6
+    assert done == ALL_CHECKS
     again = Session(lambda: "")
     second = checks_for(tmp_path, again, Reports(), urls=["http://shop.example.com/"])
     second.start()
@@ -398,7 +449,7 @@ async def test_a_damaged_file_of_results_is_ignored(tmp_path: Path, stored: str)
     checks = checks_for(tmp_path, Session(problem_site, tls_output()), Reports())
     checks.start()
     assert await checks.settle(5)
-    assert len(json.loads((tmp_path / "checks.json").read_text())["checks"]) == 6
+    assert len(json.loads((tmp_path / "checks.json").read_text())["checks"]) == len(ALL_CHECKS)
 
 
 async def test_results_for_another_host_are_not_taken_over(tmp_path: Path) -> None:
@@ -500,8 +551,10 @@ async def test_an_upstream_proxy_is_not_bypassed(tmp_path: Path) -> None:
     checks = checks_for(tmp_path, session, Reports(), upstream_proxy=True)
     checks.start()
     assert await checks.settle(5)
-    assert len(session.calls) == 1
-    assert "48080" in session.calls[0]
+    sent = [call for call in session.calls if "/rules.json" not in call]
+    assert sent
+    assert [call for call in sent if "48080" not in call] == []
+    assert not [call for call in session.calls if "testssl" in call]
 
 
 async def test_another_report_language_leaves_the_finding_to_an_agent(tmp_path: Path) -> None:
@@ -610,6 +663,12 @@ def test_nuclei_uses_no_public_callback_server() -> None:
         'interactsh-server: "oast.corp.example"',
         'interactsh-token: "t"',
     ]
+
+
+def test_the_image_does_not_look_as_if_the_settings_were_written() -> None:
+    # configure_nuclei skips a file with its mark: public callback servers would stay on.
+    image = Path(__file__).parents[1] / "containers" / "Dockerfile.fork"
+    assert _MARK not in image.read_text(encoding="utf-8")
 
 
 async def test_a_sandbox_without_nuclei_does_not_stop_the_scan(

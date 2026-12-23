@@ -13,9 +13,15 @@ from typing import Any
 PROBE_SANDBOX_PATH = "/workspace/.strix/checks/probe.py"
 
 _PROBE = '''\
-"""Fetch the requests given as JSON in argv[1]; print one JSON answer per request."""
+"""Fetch the requests given as JSON in argv[1]; print one JSON answer per request.
+
+A request with "save" writes its body, a script, to that file. The answer has only what
+the script says about its source map.
+"""
 import http.client
 import json
+import os
+import re
 import ssl
 import sys
 import time
@@ -38,7 +44,12 @@ def context():
     return ctx
 
 
-def fetch(url, method, headers):
+def fetch(url, request):
+    limit, data = request.get("limit", LIMIT), request.get("json")
+    headers = {"User-Agent": JOB["agent"], "Accept": "*/*", **(request.get("headers") or {})}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(data).encode()
     scheme, host, port = origin(url)
     parts = urlsplit(url)
     path = (parts.path or "/") + ("?" + parts.query if parts.query else "")
@@ -53,17 +64,26 @@ def fetch(url, method, headers):
         if proxy:
             path = url
     try:
-        conn.request(method, path, headers={"User-Agent": JOB["agent"], "Accept": "*/*", **headers})
+        conn.request("GET" if data is None else "POST", path, body=data, headers=headers)
         reply = conn.getresponse()
         # The socket timeout starts again with every byte, so a slow body needs its own end.
-        body, end = b"", time.monotonic() + 10
-        while len(body) < LIMIT and time.monotonic() < end:
-            part = reply.read1(LIMIT - len(body))
+        body, whole, end = b"", False, time.monotonic() + 10
+        while len(body) < limit and time.monotonic() < end:
+            part = reply.read1(limit - len(body))
             if not part:
+                # Closed before the announced length: a part is missing.
+                whole = not reply.length
                 break
             body += part
-        text = body.decode("utf-8", "replace")
-        return {"url": url, "status": reply.status, "headers": reply.getheaders(), "body": text}
+        answer = {"url": url, "status": reply.status, "headers": reply.getheaders()}
+        if name := request.get("save"):
+            os.makedirs(os.path.dirname(name), exist_ok=True)
+            with open(name, "wb") as file:
+                file.write(body)
+            named = re.findall(rb"[#@] *sourceMappingURL=([^ <>\\x22'\\\\\\s]{1,3000})", body)
+            answer["map"] = named[-1].decode("utf-8", "replace") if named else ""
+            body = b""
+        return {**answer, "body": body.decode("utf-8", "replace"), "whole": whole}
     finally:
         conn.close()
 
@@ -72,7 +92,7 @@ def run(request):
     url, hops = request["url"], []
     for _ in range(6):
         time.sleep(JOB["delay"])
-        answer = fetch(url, "GET", request.get("headers") or {})
+        answer = fetch(url, request)
         location = dict((k.lower(), v) for k, v in answer["headers"]).get("location")
         if not request.get("follow") or not 300 <= answer["status"] < 400 or not location:
             break

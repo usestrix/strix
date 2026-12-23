@@ -37,4 +37,5 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0029](0029-fixed-checks-run-without-a-model.md) | Standard checks run as code beside the agents | accepted | 2026-12-23 |
 | [0030](0030-a-re-test-compares-the-fixed-checks.md) | A re-test repeats the fixed checks and compares them problem by problem | accepted | 2026-12-23 |
 | [0031](0031-sandbox-image-built-on-the-users-computer.md) | The default sandbox image is built on the user's computer | accepted | 2026-12-23 |
+| [0032](0032-fixed-rule-sets-for-the-standard-checks.md) | The fixed checks use rule sets with a fixed state | accepted | 2026-12-23 |
 | [0033](0033-replace-caido-with-mitmproxy.md) | Caido is replaced by mitmproxy, in steps | accepted | 2026-12-23 |

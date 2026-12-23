@@ -26,6 +26,27 @@ _STANDARD_FILES = (
     "/swagger.json",
     "/v3/api-docs",
 )
+# Small and harmless: it asks for the name of one type only.
+_INTROSPECTION = {"query": "{__schema{queryType{name}}}"}
+_GRAPHQL_PATHS = ("/graphql", "/api/graphql", "/v1/graphql")
+# A page that does not exist, and an address that is no valid text.
+_BROKEN_PATHS = ("/amberowl-check-404", "/%ff")
+# What only shows up when error details are switched on.
+_ERROR_DETAILS = {
+    "a Python stack trace": re.compile(r"Traceback \(most recent call last\)"),
+    "the Django debug page": re.compile(r"You're seeing this error because you have <code>DEBUG"),
+    "a Node.js stack trace": re.compile(r"\bat [^\n<]{1,200}\.[cm]?[jt]s:\d+:\d+\)?"),
+    "a Java stack trace": re.compile(r"\bat [\w.$<>]{3,200}\(\w+\.(?:java|kt|scala):\d+\)"),
+    "a PHP error with a file path": re.compile(
+        r"(?:Fatal error|Warning|Parse error|Notice)(?:</b>)?: .{1,500}? in (?:<b>)?/\S+", re.S
+    ),
+    "a PHP stack trace": re.compile(r"Stack trace:\s*(?:<[^>]{1,100}>\s*)*#0 "),
+    "the Laravel error page": re.compile(r"window\.ignite\(|laravel-ignition|Whoops\\Exception"),
+    "an ASP.NET error with details": re.compile(r"\[\w*Exception[^\]]*\]|<b>\s*Stack Trace:"),
+    "a Ruby stack trace": re.compile(r"\.rb:\d+:in [`']"),
+    "a Go stack trace": re.compile(r"goroutine \d+ \[running\]"),
+}
+_PAGE_LIMIT = 1_000_000
 # Noted when the start page answers with an error, which can be a firewall or a removed site.
 START_PAGE = "start page"
 _MAX_TEXT = 160
@@ -56,7 +77,9 @@ COOKIES = CheckSpec("AO-WEB-COOKIES", "WSTG-SESS-02", "cookie attributes")
 CORS = CheckSpec("AO-WEB-CORS", "WSTG-CLNT-07", "cross-origin access")
 FILES = CheckSpec("AO-WEB-FILES", "WSTG-CONF-04", "exposed standard files")
 PLAIN_HTTP = CheckSpec("AO-WEB-PLAINHTTP", "WSTG-CRYP-03", "redirect to HTTPS")
-WEB_CHECKS = (HEADERS, COOKIES, CORS, FILES, PLAIN_HTTP)
+ERRORS = CheckSpec("AO-WEB-ERRORS", "WSTG-ERRH-01", "error pages")
+GRAPHQL = CheckSpec("AO-WEB-GRAPHQL", "WSTG-APIT-99", "GraphQL introspection")
+WEB_CHECKS = (HEADERS, COOKIES, CORS, FILES, ERRORS, GRAPHQL, PLAIN_HTTP)
 
 
 @dataclass
@@ -74,6 +97,8 @@ class CheckResult:
     observations: dict[str, str] = field(default_factory=dict[str, str])
     leads: list[str] = field(default_factory=list[str])
     findings: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
+    # For the comparison in a re-test only. No agent and no report shows it.
+    data: dict[str, str] = field(default_factory=dict[str, str])
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -87,6 +112,7 @@ class CheckResult:
             "observations": dict(sorted(self.observations.items())),
             "leads": sorted(self.leads),
             "findings": {name: sorted(facts) for name, facts in sorted(self.findings.items())},
+            **({"data": dict(sorted(self.data.items()))} if self.data else {}),
         }
 
 
@@ -115,17 +141,19 @@ def requests_for(url: str, *, plain_http: bool) -> list[dict[str, Any]]:
     parts = urlsplit(url)
     origin = f"{parts.scheme}://{parts.netloc}"
     requests: list[dict[str, Any]] = [
-        {"url": url, "follow": True},
+        {"url": url, "follow": True, "limit": _PAGE_LIMIT},
         {"url": url, "follow": True, "headers": {"Origin": FOREIGN_ORIGIN}},
         {"url": url, "follow": True, "headers": {"Origin": "null"}},
         *({"url": f"{origin}{path}"} for path in _STANDARD_FILES),
+        *({"url": f"{origin}{path}"} for path in _BROKEN_PATHS),
+        *({"url": f"{origin}{path}", "json": _INTROSPECTION} for path in _GRAPHQL_PATHS),
     ]
     if plain_http:
         requests.append({"url": f"http://{bracketed(parts.hostname or '')}/"})
     return requests
 
 
-def _header(answer: Mapping[str, Any], name: str) -> str:
+def header(answer: Mapping[str, Any], name: str) -> str:
     values = [str(v) for k, v in answer.get("headers") or [] if str(k).lower() == name]
     return ", ".join(values)
 
@@ -140,10 +168,10 @@ def redirect_of(page: Mapping[str, Any]) -> str:
     """Where the start page leads when that is another origin, else ""."""
     if _failure(page) or not 300 <= page["status"] < 400:
         return ""
-    return urljoin(str(page.get("url") or ""), _header(page, "location"))
+    return urljoin(str(page.get("url") or ""), header(page, "location"))
 
 
-def _unusable(result: CheckResult, page: Mapping[str, Any]) -> bool:
+def unusable(result: CheckResult, page: Mapping[str, Any]) -> bool:
     """Whether ``page`` says nothing about the site, noted in ``result``."""
     if reason := _failure(page):
         result.status, result.reason = "failed", reason
@@ -153,7 +181,7 @@ def _unusable(result: CheckResult, page: Mapping[str, Any]) -> bool:
         result.reason = f"the start page answered {page['status']}"
     elif 300 <= page["status"] < 400:
         result.status = "not_applicable"
-        result.reason = f"redirects to another origin: {_without_query(redirect_of(page))}"
+        result.reason = f"redirects to another origin: {without_query(redirect_of(page))}"
     else:
         if not 200 <= page["status"] < 300:
             result.observations[START_PAGE] = f"answers {page['status']}"
@@ -161,34 +189,34 @@ def _unusable(result: CheckResult, page: Mapping[str, Any]) -> bool:
     return True
 
 
-def _without_query(url: str) -> str:
+def without_query(url: str) -> str:
     # It can carry a token.
     return clean(url.partition("?")[0].partition("#")[0])
 
 
 def _headers(asset: str, page: Mapping[str, Any]) -> CheckResult:
     result = CheckResult(HEADERS, asset)
-    if _unusable(result, page):
+    if unusable(result, page):
         target = redirect_of(page)
         if target and urlsplit(target).hostname != urlsplit(asset).hostname:
             result.leads.append(
-                f"the start page leads to {_without_query(target)}, which was not checked"
+                f"the start page leads to {without_query(target)}, which was not checked"
             )
         return result
-    policy = _header(page, "content-security-policy")
+    policy = header(page, "content-security-policy")
     found = {
-        "x-content-type-options": _header(page, "x-content-type-options"),
+        "x-content-type-options": header(page, "x-content-type-options"),
     }
-    if "html" in _header(page, "content-type").lower():
-        frame = _header(page, "x-frame-options")
+    if "html" in header(page, "content-type").lower():
+        frame = header(page, "x-frame-options")
         found |= {
             "content-security-policy": policy,
-            "referrer-policy": _header(page, "referrer-policy"),
+            "referrer-policy": header(page, "referrer-policy"),
             "x-frame-options": frame or ("frame-ancestors" in policy.lower() and "by CSP") or "",
         }
     host = urlsplit(asset).hostname or ""
     if asset.startswith("https:") and not is_local(host):
-        found["strict-transport-security"] = _header(page, "strict-transport-security")
+        found["strict-transport-security"] = header(page, "strict-transport-security")
     result.observations |= {
         # A nonce is new in every answer.
         name: re.sub(r"'nonce-[^']*'", "'nonce-*'", clean(value, 400)) if value else "missing"
@@ -201,7 +229,7 @@ def _headers(asset: str, page: Mapping[str, Any]) -> CheckResult:
 
 def _cookies(asset: str, page: Mapping[str, Any]) -> CheckResult:
     result = CheckResult(COOKIES, asset)
-    if _unusable(result, page):
+    if unusable(result, page):
         return result
     sets = [
         str(value)
@@ -235,7 +263,7 @@ def _cors(
     asset: str, page: Mapping[str, Any], foreign: Mapping[str, Any], null: Mapping[str, Any]
 ) -> CheckResult:
     result = CheckResult(CORS, asset)
-    if _unusable(result, page):
+    if unusable(result, page):
         return result
     for answer in (foreign, null):
         # A 403 is fine here: the server refuses the origin.
@@ -247,8 +275,8 @@ def _cors(
         ("a foreign origin", FOREIGN_ORIGIN, foreign),
         ("the origin null", "null", null),
     ):
-        allowed = _header(answer, "access-control-allow-origin").strip()
-        credentials = _header(answer, "access-control-allow-credentials").lower() == "true"
+        allowed = header(answer, "access-control-allow-origin").strip()
+        credentials = header(answer, "access-control-allow-credentials").lower() == "true"
         if allowed == sent:
             how = "with credentials" if credentials else "without credentials"
             result.observations[label] = f"allowed {how}"
@@ -287,7 +315,7 @@ def _file_failure(answer: Mapping[str, Any]) -> str:
 
 def _files(asset: str, page: Mapping[str, Any], answers: list[Mapping[str, Any]]) -> CheckResult:
     result = CheckResult(FILES, asset)
-    if not _failure(page) and page["status"] in {401, 403} and _unusable(result, page):
+    if not _failure(page) and page["status"] in {401, 403} and unusable(result, page):
         return result
     failed = [reason for answer in answers if (reason := _file_failure(answer))]
     if failed:
@@ -323,6 +351,58 @@ def _files(asset: str, page: Mapping[str, Any], answers: list[Mapping[str, Any]]
     return result
 
 
+def _errors(asset: str, page: Mapping[str, Any], answers: list[Mapping[str, Any]]) -> CheckResult:
+    result = CheckResult(ERRORS, asset)
+    if unusable(result, page):
+        return result
+    for path, answer in zip(_BROKEN_PATHS, answers, strict=True):
+        if reason := _failure(answer):
+            result.status, result.reason = "partial", reason
+        elif answer["status"] in {401, 403} or 300 <= answer["status"] < 400:
+            result.observations[path] = f"answers {answer['status']}"
+        else:
+            body = str(answer["body"])
+            shown = [name for name, pattern in _ERROR_DETAILS.items() if pattern.search(body)]
+            result.observations[path] = f"shows {', '.join(shown)}" if shown else "no details"
+            if shown:
+                result.leads.append(f"{path}: the error page shows {', '.join(shown)}")
+    if not result.observations:
+        result.status = "failed"
+    return result
+
+
+def _graphql_state(answer: Mapping[str, Any]) -> str:
+    if answer["status"] in {404, 405, 410}:
+        return "not found"
+    try:
+        document = json.loads(str(answer["body"]))
+    except (ValueError, RecursionError):
+        document = None
+    if isinstance(document, dict):
+        data = document.get("data")
+        if isinstance(data, dict) and data.get("__schema"):
+            return "introspection answers"
+        if document.get("errors") and answer["status"] in {200, 400}:
+            return "refused introspection"
+    return "not found" if answer["status"] == 200 else f"answers {answer['status']}"
+
+
+def _graphql(asset: str, page: Mapping[str, Any], answers: list[Mapping[str, Any]]) -> CheckResult:
+    result = CheckResult(GRAPHQL, asset)
+    if unusable(result, page):
+        return result
+    for path, answer in zip(_GRAPHQL_PATHS, answers, strict=True):
+        if reason := _failure(answer):
+            result.status, result.reason = "partial", reason
+            continue
+        result.observations[path] = state = _graphql_state(answer)
+        if state == "introspection answers":
+            result.leads.append(f"{path}: GraphQL describes its whole schema without a login")
+    if not result.observations:
+        result.status = "failed"
+    return result
+
+
 def _plain_http(asset: str, answer: Mapping[str, Any] | None, reason: str) -> CheckResult:
     result = CheckResult(PLAIN_HTTP, asset)
     if answer is None:
@@ -335,7 +415,7 @@ def _plain_http(asset: str, answer: Mapping[str, Any] | None, reason: str) -> Ch
         else:
             result.status, result.reason = "failed", failure
         return result
-    location = _header(answer, "location")
+    location = header(answer, "location")
     if 200 <= answer["status"] < 300:
         result.observations["http"] = "serves content"
         host = urlsplit(asset).hostname or ""
@@ -351,13 +431,17 @@ def evaluate(
     asset: str, answers: list[dict[str, Any]], *, plain_http_reason: str = ""
 ) -> list[CheckResult]:
     """Results of all web checks for the answers to :func:`requests_for`."""
-    page, foreign, null, *rest = answers
-    files = rest[: len(_STANDARD_FILES)]
-    plain = rest[len(_STANDARD_FILES) :]
+    page, foreign, null, *others = answers
+    rest = iter(others)
+    files: list[Mapping[str, Any]] = [next(rest) for _ in _STANDARD_FILES]
+    broken: list[Mapping[str, Any]] = [next(rest) for _ in _BROKEN_PATHS]
+    graphql: list[Mapping[str, Any]] = [next(rest) for _ in _GRAPHQL_PATHS]
     return [
         _headers(asset, page),
         _cookies(asset, page),
         _cors(asset, page, foreign, null),
-        _files(asset, page, list(files)),
-        _plain_http(asset, plain[0] if plain else None, plain_http_reason),
+        _files(asset, page, files),
+        _errors(asset, page, broken),
+        _graphql(asset, page, graphql),
+        _plain_http(asset, next(rest, None), plain_http_reason),
     ]

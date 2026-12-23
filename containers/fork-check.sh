@@ -60,6 +60,21 @@ grep -q -- "--no-verification --no-update" "$(command -v trufflehog)" || {
     missing=1
 }
 
+# Rules of the fixed checks: complete, readable for the scan user, not writable by it.
+rules=/opt/amberowl-rules
+for path in "$rules/rules.json" "$rules/retire/jsrepository.json" "$rules/retire/LICENSE.md" \
+    "$rules/nuclei-templates/LICENSE.md" "$rules/nuclei-templates/http/exposures/configs/git-config.yaml"; do
+    [ -r "$path" ] || { echo "MISSING: $path" >&2; missing=1; }
+    if [ -w "$path" ]; then echo "$path must not be writable" >&2; missing=1; fi
+done
+python3 -c 'import json, sys; [json.load(open(p, encoding="utf-8")) for p in sys.argv[1:]]' \
+    "$rules/rules.json" "$rules/retire/jsrepository.json" || missing=1
+templates="$(nuclei -duc -silent -tl -tags kev 2>/dev/null | wc -l)"
+if [ "$templates" -lt 100 ]; then
+    echo "nuclei finds only ${templates} known-exploited templates" >&2
+    missing=1
+fi
+
 # --hard-scope warden: nft, dnsmasq with nftset support, and both scripts.
 for path in /usr/sbin/nft /usr/sbin/dnsmasq /usr/local/bin/strix-scope-warden /usr/local/bin/strix-scope-gate; do
     [ -x "$path" ] || { echo "MISSING: $path" >&2; missing=1; }

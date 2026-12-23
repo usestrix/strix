@@ -14,9 +14,6 @@ import shutil
 import subprocess
 import tarfile
 from pathlib import Path
-from typing import Any
-
-from docker.errors import ImageNotFound  # type: ignore[import-untyped, unused-ignore]
 
 from strix.config.settings import RuntimeSettings
 
@@ -32,38 +29,11 @@ SHARED_MODULES = (
     "core/secrets_vault.py",
 )
 
-# Names of the same image while it was published (up to 1.49.0).
-_FORMER_NAMES = (
-    "ghcr.io/jakobkretz/amberowl-sandbox",
-    "ghcr.io/jakobkretz/strix-sandbox",
-)
-# Docker keeps no tag for an image that it pulled by digest.
-_FORMER_DIGESTS = {
-    "1.4.2-fork.3": "sha256:92df0c832768f44aec07a727911252521a8a341507f877283df7ee1d453f65c6",
-}
-
 _PACKAGE = Path(__file__).resolve().parents[1]
 
 
 class SandboxImageError(RuntimeError):
     """The sandbox image could not be built."""
-
-
-def find_former_image(client: Any, image: str) -> str | None:
-    """The same version of the default image under a name it was downloaded with."""
-    if image != DEFAULT_IMAGE:
-        return None
-    tag = image.rpartition(":")[2]
-    candidates = [f"{name}:{tag}" for name in _FORMER_NAMES]
-    if digest := _FORMER_DIGESTS.get(tag):
-        candidates += [f"{name}@{digest}" for name in _FORMER_NAMES]
-    for former in candidates:
-        try:
-            client.images.get(former)
-        except ImageNotFound:
-            continue
-        return former
-    return None
 
 
 def build_files() -> dict[str, bytes]:

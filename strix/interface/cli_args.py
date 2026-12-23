@@ -314,8 +314,9 @@ Examples:
         dest="check_plan",
         choices=CHECK_PLANS,
         help="'new' runs the fixed checks (security headers, cookies, CORS, TLS, exposed "
-        "standard files) beside the agents in every scan of a web target, without model "
-        "costs. 'classic' leaves them out, as before. "
+        "files, JavaScript libraries, a fixed set of nuclei templates) beside the agents "
+        "in every scan of a web target, without model costs. 'classic' leaves them out, "
+        "as before. "
         f"Default: {DEFAULT_CHECK_PLAN}.",
     )
 

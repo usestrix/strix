@@ -100,6 +100,43 @@ RUN set -eux; \
     chmod +x JS-Snooper/js_snooper.sh jsniper.sh/jsniper.sh jwt_tool/jwt_tool.py; \
     /app/.venv/bin/pip install --no-cache-dir -r jwt_tool/requirements.txt
 
+# Rules of the fixed checks. A scan uses exactly these, so two scans of the same target stay
+# comparable and nothing is downloaded while one runs. Root owns them: an update inside a
+# scan must not change them. The agents' own nuclei calls use the same templates.
+ARG RULES_DATE=2026-12-23
+ARG NUCLEI_TEMPLATES_VERSION=10.5.4
+ARG NUCLEI_TEMPLATES_COMMIT=e7a2f7f0267cc447568b0463bf398a85685e6793
+ARG RETIRE_COMMIT=75beb5a00463ba2e28acae4de7df6a9cd1b59ed5
+ARG RETIRE_SHA256=3fbfd6aa4f0a01df4248c481ed5576dd28f07f2fc2a4b4a572a576883a468be2
+USER root
+RUN set -eux; \
+    rules=/opt/amberowl-rules; \
+    templates="${rules}/nuclei-templates"; \
+    mkdir -p "${rules}/retire"; \
+    git init -q "${templates}"; \
+    git -C "${templates}" fetch -q --depth 1 \
+        https://github.com/projectdiscovery/nuclei-templates.git "${NUCLEI_TEMPLATES_COMMIT}"; \
+    git -C "${templates}" checkout -q FETCH_HEAD; \
+    test "$(git -C "${templates}" rev-parse HEAD)" = "${NUCLEI_TEMPLATES_COMMIT}"; \
+    rm -rf "${templates}/.git" "${templates}/.github"; \
+    raw="https://raw.githubusercontent.com/RetireJS/retire.js/${RETIRE_COMMIT}"; \
+    curl -fsSL -o "${rules}/retire/jsrepository.json" "${raw}/repository/jsrepository-v5.json"; \
+    echo "${RETIRE_SHA256}  ${rules}/retire/jsrepository.json" | sha256sum -c -; \
+    curl -fsSL -o "${rules}/retire/LICENSE.md" "${raw}/LICENSE.md"; \
+    printf '{"date": "%s", "nuclei_templates": "%s", "retire": "%s"}\n' \
+        "${RULES_DATE}" "${NUCLEI_TEMPLATES_VERSION}" "${RETIRE_COMMIT}" > "${rules}/rules.json"; \
+    chmod -R a+rX,go-w "${rules}"
+USER pentester
+# nuclei does not follow a link, so its own settings name the folder. No update by itself.
+RUN set -eux; \
+    config=/home/pentester/.config/nuclei; \
+    jq -c --arg dir /opt/amberowl-rules/nuclei-templates --arg version "v${NUCLEI_TEMPLATES_VERSION}" \
+        '."nuclei-templates-directory" = $dir | ."nuclei-templates-version" = $version' \
+        "${config}/.templates-config.json" > /tmp/templates-config.json; \
+    cat /tmp/templates-config.json > "${config}/.templates-config.json"; \
+    rm /tmp/templates-config.json; \
+    printf '\n# The rules come with the image.\ndisable-update-check: true\n' >> "${config}/config.yaml"
+
 # --hard-scope: the warden script (run in its own container that shares the
 # sandbox's network namespace) and the entrypoint gate that waits for it.
 USER root
