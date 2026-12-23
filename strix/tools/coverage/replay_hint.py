@@ -1,7 +1,9 @@
-"""One reminder, when an agent closes a row as safe, of a replay tool that fits it.
+"""One reminder, when an agent closes a row as safe, of what it may have left untested.
 
-The hint names requests already captured for that surface. It never blocks or
-changes the row, comes once per agent and tool, and any problem means no hint.
+Either a replay tool that fits the row, with requests already captured for that
+surface, or the question whether the write under test should have been allowed.
+It never blocks or changes the row, and any problem means no hint. A tool is
+named once per agent, a write asked about once per agent and surface.
 """
 
 from __future__ import annotations
@@ -39,6 +41,13 @@ _AUTHORIZATION = re.compile(
     r"\b(?:idor|bola|bfla|authori[sz]ation|access control|privilege|tenant)", re.I
 )
 _INJECTION = re.compile(r"(?<!prompt )\binjection|\bsqli\b|\bssti\b", re.I)
+# Tests that leave their payload in the target, so a write there succeeded.
+_STORED = re.compile(
+    r"\b(?:(?:stored|persistent)[ -](?:dom[ -])?"
+    r"(?:xss|html|cross|sqli|ssti|\w+ injection|injection)"
+    r"|xss\W+(?:stored|persistent)|blind xss|second[ -]order)",
+    re.I,
+)
 _WRITES = re.compile(r"\b(?:POST|PUT|PATCH|DELETE)\b")
 # A path after a host, or one that starts a word: "email/password" names none.
 _SURFACE = re.compile(
@@ -62,6 +71,39 @@ _WAIT_SECONDS = 8.0
 
 _hinted: set[tuple[str, str]] = set()
 _running: set[asyncio.Task[str | None]] = set()
+
+
+def _written_paths(surface: str) -> frozenset[str]:
+    """The paths a row that names a write is about, ids replaced by ``*``."""
+    if not _WRITES.search(surface):
+        return frozenset()
+    return frozenset(
+        "/".join("*" if _VARIABLE_SEGMENT.search(part) else part for part in path.split("/"))
+        .rstrip("/")
+        .lower()
+        for _host, path in _SURFACE.findall(surface)
+    )
+
+
+def write_hint(
+    agent_id: str, *, surface: str, risk_area: str, outcome: str, rows: list[dict[str, Any]]
+) -> str | None:
+    """Ask whether a write that carried another test's payload was allowed at all."""
+    if outcome not in _CLOSED_AS_SAFE or not _STORED.search(risk_area):
+        return None
+    paths = _written_paths(surface)
+    for row in rows:
+        if _AUTHORIZATION.search(str(row.get("risk_area", ""))):
+            paths -= _written_paths(str(row.get("surface", "")))
+    asked = {(agent_id, path) for path in paths}
+    if asked <= _hinted:
+        return None
+    _hinted.update(asked)
+    return (
+        "Did a write here succeed? If this role should not be allowed to make it, or it changed "
+        "another user's object or acted under another user's name, that is a flaw of its own: "
+        "record it as a separate authorization row and verify it. Otherwise ignore this."
+    )
 
 
 class _Surface(NamedTuple):

@@ -270,6 +270,52 @@ async def test_a_check_without_a_second_user_does_not_count_as_tested(
     assert ("hint" in await _close(_Requests(ORDERS))) is hinted
 
 
+@pytest.mark.parametrize(
+    ("surface", "risk_area", "outcome", "asked"),
+    [
+        ("PUT /api/items/:id (description)", "Stored XSS", "no_issue_found", True),
+        ("PUT /api/items/{id} and POST /api/notes", "Persistent XSS", "ruled_out", True),
+        ("https://shop.test/x PATCH /api/items/7", "second-order SQLi", "no_issue_found", True),
+        ("GET /api/items/:id", "Stored XSS", "no_issue_found", False),
+        ("PUT /api/items/:id", "Stored XSS", "reported", False),
+        ("PUT /api/items/:id", "Stored XSS", "needs_follow_up", False),
+        ("POST /api/notes", "XSS (stored)", "no_issue_found", True),
+        ("POST /upload", "XXE", "no_issue_found", False),
+        ("POST /api/users", "password stored in plaintext", "no_issue_found", False),
+        ("POST /login", "persistent session", "no_issue_found", False),
+        ("PUT the comment field", "Stored XSS", "no_issue_found", False),
+    ],
+)
+async def test_a_stored_payload_raises_the_question_who_may_write(
+    surface: str, risk_area: str, outcome: str, asked: bool
+) -> None:
+    result = await _close(None, surface=surface, risk_area=risk_area, outcome=outcome)
+    assert ("Did a write here succeed?" in result.get("hint", "")) is asked
+
+
+async def test_the_question_who_may_write_comes_once_per_agent_and_surface() -> None:
+    async def asked(surface: str, risk_area: str = "Stored XSS", agent_id: str = "a") -> bool:
+        return "hint" in await _close(None, surface=surface, risk_area=risk_area, agent_id=agent_id)
+
+    assert await asked("PUT /api/items/:id")
+    assert not await asked("PUT /api/items/{item}", "Stored XSS in the title")
+    assert await asked("POST /api/notes")
+    assert await asked("PUT /api/items/7", agent_id="b")
+
+
+@pytest.mark.parametrize(
+    ("tested", "asked"),
+    [("PATCH /api/items/{id}", False), ("GET /api/items/{id}", True), ("PUT /api/other", True)],
+)
+async def test_a_write_whose_authorization_was_tested_raises_no_question(
+    tested: str, asked: bool
+) -> None:
+    await _close(None, surface=tested, risk_area="IDOR", outcome="reported")
+    assert (
+        "hint" in await _close(None, surface="PUT /api/items/:id", risk_area="Stored XSS")
+    ) is asked
+
+
 async def test_the_hint_comes_once_per_agent() -> None:
     assert "hint" in await _close(_Requests(ORDERS))
     assert "hint" not in await _close(_Requests(ORDERS), surface="GET /api/orders/7")
