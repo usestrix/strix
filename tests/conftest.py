@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from strix.config import loader
 from strix.core import own_runs, traffic
 from strix.core.run_lock import release_runs
 from strix.interface.tui import approval_history
@@ -53,6 +54,15 @@ def _isolate_own_runs(
 ) -> None:
     """No test may note its scans in the developer's home folder."""
     monkeypatch.setattr(own_runs, "OWN_RUNS_DIR", tmp_path_factory.mktemp("own-runs"))
+
+
+@pytest.fixture(autouse=True)
+def _isolate_settings_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """A test that starts a scan saves its settings, and not in the developer's own file."""
+    path = tmp_path_factory.mktemp("settings") / "cli-config.json"
+    monkeypatch.setattr(loader, "_DEFAULT_PATH", path)
 
 
 @pytest.fixture(autouse=True)

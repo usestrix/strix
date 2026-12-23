@@ -19,11 +19,11 @@ from strix.interface.web import continue_run
 from strix.interface.web import review as review_module
 from tests.test_web_gui import _command, _eventually, _until
 from tests.test_web_past_runs import _shown, _store
-from tests.test_web_setup import TESTED, _own_environment, models, page
+from tests.test_web_setup import TESTED, _open, _own_environment, models, page
 
 
 if TYPE_CHECKING:
-    from tests.test_web_setup import _Start
+    from tests.test_web_setup import _Models, _Start
 
 
 __all__ = ["_own_environment", "models", "page"]
@@ -103,12 +103,15 @@ async def test_a_stored_scan_goes_on_with_its_own_options(page: _Start, tmp_path
     assert shown["state"]["run"] == "shop"
 
 
-async def test_stricter_limits_from_the_command_line_stay(page: _Start, tmp_path: Path) -> None:
-    _stored(tmp_path, hard_scope=False, scope_allow=[])
-    vars(page.runtime.args).update(rate_limit=2.0, hard_scope=True)
-    await _continue(page)
-    assert page.runtime.scan_config["rate_limit"] == 2.0
-    assert page.runtime.scan_config["hard_scope"]
+async def test_stricter_limits_from_the_command_line_stay(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, models: _Models
+) -> None:
+    argv = ["--rate-limit", "2", "--hard-scope"]
+    async with _open(monkeypatch, tmp_path, models, argv) as page:
+        _stored(tmp_path, hard_scope=False, scope_allow=[])
+        await _continue(page)
+        assert page.runtime.scan_config["rate_limit"] == 2.0
+        assert page.runtime.scan_config["hard_scope"]
 
 
 async def test_a_scan_started_here_can_be_continued(page: _Start) -> None:

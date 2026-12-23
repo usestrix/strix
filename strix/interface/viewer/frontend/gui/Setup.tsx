@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode }
 import { Check, LoaderCircle, Play } from "lucide-react";
 import { Accounts, accountsReady, asSent, type Draft } from "./Accounts";
 import { SignInCode } from "./SignIn";
+import { draftOf, Options, optionsAsSent, optionsMissing } from "./Options";
 import { cancelStep, connectModel, forgetContinue, launch, listModels, setupDefaults, signIn, signOut, store, storedScan, toContinue, useStore, type Defaults, type SetupState, type StoredScan } from "./store";
 import { Folder } from "./Folder";
 
@@ -126,6 +127,7 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
   const [passage, setPassage] = useState(defaults.scope_passage.join("\n"));
   const [accounts, setAccounts] = useState<Draft[]>([]);
   const [brief, setBrief] = useState(defaults.brief);
+  const [options, setOptions] = useState(() => draftOf(defaults.options));
   const [name, setName] = useState("");
   const [mode, setMode] = useState(defaults.scan_mode);
   const [budget, setBudget] = useState(defaults.max_budget_usd?.toString() ?? "");
@@ -175,6 +177,7 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
     !wanted.length && "add a target",
     !accountsReady(accounts, defaults.given_profiles) && "complete the test accounts",
     !budgetValid && "correct the budget",
+    ...optionsMissing(options, defaults.options),
   ].filter(Boolean);
   // A result belongs to the model it was asked for, not to one entered since.
   const testIsCurrent = connecting || setup.test?.model === connection.model;
@@ -246,6 +249,7 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
     const max_budget_usd = budget.trim() ? Number(budget) : null;
     void attempt("launching", launch(stored ? { folder: stored.folder, connection: verified, resume: stored.name, max_budget_usd } : {
       folder,
+      ...optionsAsSent(options, defaults.options),
       connection: verified,
       name: name.trim(),
       targets: wanted,
@@ -271,6 +275,7 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
     <main className="setup" onInput={() => { store.typed = true; }}>
       <div className="steps">
         <Folder locked={!idle || !!stored} />
+        <div className="large">
         <Step number={1} title="Model" done={ready}>
           {verified && (
             <div className="tested" data-current={ready}>
@@ -357,7 +362,7 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
           <Step number={2} title={`Continue ${stored.name}`} done>
             <Stored stored={stored} onLeave={launching ? undefined : onLeave} />
           </Step>
-        ) : <>
+        ) : (
         <Step number={2} title="Targets and scope" done={wanted.length > 0}>
           <fieldset disabled={launching}>
             <label>Targets, one per line
@@ -380,6 +385,10 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
             )}
           </fieldset>
         </Step>
+        )}
+        </div>
+        {!stored && <>
+        <div className="two">
         <Step number={3} title="Test accounts (optional)" done={(accounts.length > 0 || defaults.given_profiles.length > 0) && accountsReady(accounts, defaults.given_profiles)}>
           <fieldset disabled={launching}>
             <Accounts accounts={accounts} given={defaults.given_profiles} onChange={setAccounts} />
@@ -392,10 +401,14 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
                 <button key={title} type="button" className="chip" title={help} disabled={brief.includes(`## ${title}\n`) || (!!defaults.long_brief && !brief)} onClick={() => addSection(title)}>+ {title}</button>
               ))}
             </div>
-            <textarea ref={briefField} aria-label="Brief" className="brief" rows={7} value={brief} onChange={(event) => setBrief(event.target.value)} placeholder={defaults.long_brief ? `The brief from the command line (${defaults.long_brief} characters) is used. Type here to replace it.` : "What should the agents know about this application?"} />
-            <p className="hint">The model provider reads this. Leave out passwords and keys: enter them as test accounts above, or pass them with --secret when you start amberowl.</p>
+            <textarea ref={briefField} aria-label="Brief" className="brief" rows={4} value={brief} onChange={(event) => setBrief(event.target.value)} placeholder={defaults.long_brief ? `The brief from the command line (${defaults.long_brief} characters) is used. Type here to replace it.` : "What should the agents know about this application?"} />
+            <p className="hint">The model provider reads this. Leave out passwords and keys: enter them as test accounts above, or as secrets below.</p>
           </fieldset>
         </Step>
+        </div>
+        <fieldset className="bare" disabled={launching}>
+          <Options draft={options} given={defaults.options} onChange={setOptions} />
+        </fieldset>
         </>}
       </div>
       <aside className="panel step launch" aria-label="Start">

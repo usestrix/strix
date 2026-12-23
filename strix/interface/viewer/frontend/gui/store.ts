@@ -241,6 +241,34 @@ export interface Defaults extends ModelConnection {
   scope_passage: string[];
   /** Test accounts from --auth-profile. */
   given_profiles: { name: string; role: string }[];
+  options: GivenOptions;
+}
+
+/** What the command line set for the small tiles, and what can be chosen there. */
+export interface GivenOptions {
+  rate_limit: number | null;
+  report_language: string;
+  cvss_version: string;
+  /** The first one is the default. */
+  cvss_versions: string[];
+  scope_mode: "auto" | "diff" | "full";
+  diff_base: string;
+  skills: string[];
+  available_skills: { name: string; description: string }[];
+  given_files: string[];
+  /** Names only. */
+  given_secrets: string[];
+}
+
+export interface SentOptions {
+  rate_limit: number | null;
+  report_language: string;
+  cvss_version: string;
+  files: string[];
+  secrets: { name: string; value: string }[];
+  scope_mode: GivenOptions["scope_mode"];
+  diff_base: string;
+  skills: string[];
 }
 
 /** A test account as typed. Headers and cookies are lines. */
@@ -258,7 +286,7 @@ export interface Account {
   session_check_contains: string;
 }
 
-export interface Launch {
+export interface Launch extends SentOptions {
   /** Empty: named after the target. */
   name: string;
   /** The one the page shows: another tab may have changed it since. */

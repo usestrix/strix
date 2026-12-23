@@ -68,7 +68,8 @@ strix (--target <target> | --target-list <path>) [options]
 <ParamField path="--secret" type="string">
   A credential agents may use without seeing it, as `NAME=env:VARIABLE` or
   `NAME=file:PATH`. Repeat the option for more. Agents write `{{secret:NAME}}`
-  and Strix fills in the value right before a request or command is sent. See
+  and Strix fills in the value right before a request or command is sent. The
+  start page of `amberowl gui` can take secrets too. See
   [Secrets](/usage/instructions#secrets).
 </ParamField>
 
@@ -245,15 +246,27 @@ Runs a scan and shows it in a local web page: scan state, target, model, cost, a
 
 The start page asks for:
 
-- **Model**: a LiteLLM model name, its API key and, optionally, its API address. For `bedrock/` models, an existing AWS profile and region. For `chatgpt/` models, and for an AWS profile with SSO settings, a sign-in button starts the sign-in in the browser. A test checks the model before the scan can start. The test runs in a separate process. A blank key is reused only for the same provider and address. A profile other than the shell's `AWS_PROFILE` takes precedence over static AWS keys from the shell. The page never shows the key again.
-- **Targets**, one per line.
-- **Test accounts** (optional): a name and a password, TOTP secret, header or cookie, with optionally a role, user name, login page, notes and a session check, as in [Auth profiles](/usage/instructions#auth-profiles). At the start of the scan they are saved as an auth profile file in `~/.strix/auth-profiles`, under a random name and readable only by you, and their secrets go into the vault, as with `--auth-profile`. The run remembers the file, so `--resume` works. The file holds the passwords and stays after the scan until you delete it; without it the run cannot be resumed with these accounts. A start that fails removes it. For secrets from environment variables (`password_env`), use `--auth-profile`.
-- **Scope** (optional): enforce it, add hosts to test, and add hosts to reach but never attack.
-- **Brief** (optional), with buttons that add the usual sections.
-- **Name** (optional): becomes the folder name of the scan under `amberowl_runs`. Letters, digits and dashes; other characters become dashes, the name is lower case and up to 60 characters. A random four-character suffix follows, for example `shop-release_3f2a`. Without a name the folder is named after the target.
-- **Depth** (`quick`, `standard` or `deep`) and an optional budget in US dollars.
+- **Model** (no flag; values from the shell and `~/.strix/cli-config.json` fill it): a LiteLLM model name, its API key and, optionally, its API address. For `bedrock/` models, an existing AWS profile and region. For `chatgpt/` models, and for an AWS profile with SSO settings, a sign-in button starts the sign-in in the browser. A test checks the model before the scan can start. The test runs in a separate process. A blank key is reused only for the same provider and address. A profile other than the shell's `AWS_PROFILE` takes precedence over static AWS keys from the shell. The page never shows the key again.
+- **Targets**, one per line (`--target` or `-t`).
+- **Test accounts** (optional, `--auth-profile`): a name and a password, TOTP secret, header or cookie, with optionally a role, user name, login page, notes and a session check, as in [Auth profiles](/usage/instructions#auth-profiles). At the start of the scan they are saved as an auth profile file in `~/.strix/auth-profiles`, under a random name and readable only by you, and their secrets go into the vault, as with `--auth-profile`. The run remembers the file, so `--resume` works. The file holds the passwords and stays after the scan until you delete it; without it the run cannot be resumed with these accounts. A start that fails removes it. For secrets from environment variables (`password_env`), use `--auth-profile`.
+- **Scope** (optional, `--hard-scope`, `--scope-allow`, `--scope-passage`): enforce it, add hosts to test, and add hosts to reach but never attack.
+- **Brief** (optional, `--instruction` or `--instruction-file`), with buttons that add the usual sections.
+- **Name** (optional, no flag): becomes the folder name of the scan under `amberowl_runs`. Letters, digits and dashes; other characters become dashes, the name is lower case and up to 60 characters. A random four-character suffix follows, for example `shop-release_3f2a`. Without a name the folder is named after the target.
+- **Depth** (`quick`, `standard` or `deep`, `--scan-mode`) and an optional budget in US dollars (`--max-budget`).
 
-Options given on the command line fill in the page, for example `strix gui --hard-scope --max-budget 10`. Other options, such as `--secret`, apply as usual. Accounts from `--auth-profile` are kept, and the test accounts typed on the page are added to them.
+The start page is laid out as tiles. The model, the targets and scope are large tiles; the test accounts and the brief are medium ones. The column with the name, depth, budget and the start button stays beside them. Below the medium tiles, small tiles show the value of each option; a click opens it below them:
+
+- **Rate limit** (`--rate-limit`): requests per second, from 0.1 to 1000. Empty means no limit.
+- **Report language** (`--report-language`): the language of the report text the agents write, for example German. Code, requests and severity values stay as they are.
+- **CVSS** (`--cvss-version`): 4.0 (default) or 3.1.
+- **Files** (`--workspace-file`): one per line, as `PATH` or `PATH:DEST`, copied into the workspace. Up to 50.
+- **Secrets** (`--secret`): a name and a value for each, up to 50. A name has letters, digits, dots, dashes and underscores; a value may not start or end with a space, and the page warns about values under 6 characters.
+- **Code changes only** (`--scope-mode diff` and `--diff-base`): concentrates on the files changed against a base branch or commit. It needs a target that is a git repository.
+- **Skills** (`--skills`): up to 20 skills, loaded into the root agent before the scan starts. Without any, the agents choose the skills themselves.
+
+Options given on the command line fill in the page, for example `amberowl gui --hard-scope --max-budget 10`. Values given there fill the tiles. Files and secrets given on the command line are listed in their tiles and stay; the page adds to them. Accounts from `--auth-profile` are kept, and the test accounts typed on the page are added to them.
+
+Secrets typed on the page are saved when the scan starts: one file each in `~/.strix/secrets`, readable only by you, so the scan can be continued. They stay there until you delete them. A start that fails removes the files. The page does not show a saved value again.
 
 Model, key and address are saved to `~/.strix/cli-config.json` when the scan starts, like values from the shell. The AWS profile is not saved. A separate model for deduplication or action approvals from another provider needs its own key.
 
@@ -296,7 +309,7 @@ The page listens on `127.0.0.1` only and opens up to four tabs. The link printed
 
 ### New scan
 
-While a scan is shown, the **New scan** button closes it. A scan that still runs is stopped after a confirmation. Its results are kept, and the start page comes back behind the same link, without restarting `strix gui`. The model, the scan mode and the limits (`--hard-scope`, `--rate-limit`, `--max-budget`, `--max-turns`) stay as they were, and so do the report language, the CVSS version, `--config` and the MCP options. What belongs to one target does not follow to the next scan: targets, brief, `--scope-allow`, `--scope-passage`, `--secret`, `--auth-profile`, `--workspace-file` and `--skills`. Enter what the next scan needs on the page. One scan runs at a time. Each following scan runs in a fresh process, so nothing of the last scan stays in memory.
+While a scan is shown, the **New scan** button closes it. A scan that still runs is stopped after a confirmation. Its results are kept, and the start page comes back behind the same link, without restarting `strix gui`. The model, the scan mode and the limits (`--hard-scope`, `--rate-limit`, `--max-budget`, `--max-turns`) stay as they were, and so do the report language, the CVSS version, `--config` and the MCP options. What belongs to one target does not follow to the next scan: targets, brief, `--scope-allow`, `--scope-passage`, `--scope-mode`, `--diff-base`, `--secret`, `--auth-profile`, `--workspace-file` and `--skills`. Enter what the next scan needs on the page. One scan runs at a time. Each following scan runs in a fresh process, so nothing of the last scan stays in memory.
 
 <ParamField path="--port" type="integer" default="0">
   Port on `127.0.0.1`. `0` picks a free port.
@@ -317,7 +330,7 @@ The **Scans** button lists the scans of the current folder, newest first, with a
 
 Clicking a scan opens it in the same tab, read-only: its agents and activity, findings, leads, re-test results, the report download, and your own notes and status, which you can still change. It cannot be messaged, stopped or re-tested from there. A scan that was not finished shows as not finished. The current scan keeps running meanwhile. If it waits for an approval or a sign-in while you look at another scan, the page says so and offers a link back to it. The **Current scan** button returns to it. The list shows the newest 500 scans of the folder.
 
-An earlier scan that is not completed has a **Continue** button on its page. While another scan is open, the button asks you to close that scan with **New scan** first. Continue opens the start page, which asks only for the model (tested as on the start page) and an optional budget in US dollars. The budget counts what the scan has already spent. Before you continue, the page shows what the scan uses again: its targets, local folders, files, test accounts, secret sources, scope, depth and brief. The scan goes on with its own options; an enforced scope and a lower rate limit from the command line stay in force, and the page shows the rate limit. Only a scan that amberowl started in this home folder with unchanged settings can be continued there: scans from before 1.39.0, and scans that were copied, moved or edited, need one `--resume <run name>` in the terminal first. Completed scans cannot be continued there, and neither can scans without targets or scans whose copied repository is gone. The page names `--resume` in the terminal for a scan without targets.
+An earlier scan that is not completed has a **Continue** button on its page. While another scan is open, the button asks you to close that scan with **New scan** first. Continue opens the start page, which asks only for the model (tested as on the start page) and an optional budget in US dollars. The budget counts what the scan has already spent. Before you continue, the page shows what the scan uses again: its targets, local folders, files, test accounts, secret sources, scope, depth and brief. The scan goes on with its own options; an enforced scope and a lower rate limit from the command line stay in force, and the page shows the rate limit. The start page shows no tiles here. Only a scan that amberowl started in this home folder with unchanged settings can be continued there: scans from before 1.39.0, and scans that were copied, moved or edited, need one `--resume <run name>` in the terminal first. Completed scans cannot be continued there, and neither can scans without targets or scans whose copied repository is gone. The page names `--resume` in the terminal for a scan without targets.
 
 A scan runs in one amberowl at a time. This applies in every interface, including `--resume`. A second amberowl that tries to run the same scan is refused with a message that the scan runs in another amberowl; close it there first. The lock ends with the process that holds it, so a crash does not leave a scan locked.
 

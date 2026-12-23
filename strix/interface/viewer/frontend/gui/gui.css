@@ -283,8 +283,10 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
 .panel :is([class*="bg-[#"], .bg-black) { background-color: var(--bg); }
 
 /* Scrolls over the full width, so the scrollbar is at the edge of the window and not between the panels. */
-.setup { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); align-items: start; overflow: auto; padding-inline: max(20px, calc((100% - 1140px) / 2)); }
-.steps { display: grid; gap: 14px; }
+.setup { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); align-items: start; overflow: auto; padding-inline: max(20px, calc((100% - 1520px) / 2)); }
+.steps { container-type: inline-size; display: grid; gap: 14px; }
+.large { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+@container (min-width: 860px) { .large { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .setup .panel { display: flex; min-height: auto; overflow: visible; }
 .step-mark { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 50%; font-size: 13px; color: var(--muted); transition: background-color 250ms, border-color 250ms; }
 .step-mark[data-done="true"] { background: var(--amber); border-color: var(--amber); color: var(--bg); }
@@ -298,7 +300,7 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
 .step :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { width: 100%; min-width: 0; font-size: 15px; color: var(--text); }
 .step form.rows { gap: 20px; }
 .step textarea { resize: vertical; field-sizing: content; max-height: 50vh; }
-.step textarea.brief { min-height: 11em; }
+.step textarea.brief { min-height: 6.5em; }
 .step [aria-invalid="true"] { border-color: var(--red); }
 .step small { display: block; font-size: 13px; color: var(--faint); }
 .accounts, .account, .account-more { display: grid; gap: 12px; min-width: 0; }
@@ -314,6 +316,23 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
 .mode:has(:checked) { border-color: var(--amber); background: var(--raised); }
 .mode span::first-letter { text-transform: uppercase; }
 .launch { position: sticky; top: 0; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+/* An account has many fields and takes the whole width. */
+.two > :has(.account) { grid-column: 1 / -1; }
+.bare { margin: 0; padding: 0; border: 0; min-width: 0; }
+.bare:disabled { opacity: 0.6; }
+.options { display: grid; gap: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 12px; }
+.tile { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; gap: 4px 8px; padding: 12px 14px; background: var(--card); border-radius: 12px; text-align: left; }
+.tile svg { width: 16px; height: 16px; margin-top: 2px; color: var(--faint); }
+.tile span { font-size: 13px; color: var(--muted); }
+.tile strong { grid-column: 1 / -1; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.tile[data-changed="true"] svg { color: var(--amber); }
+.tile[aria-expanded="true"] { border-color: var(--amber); background: var(--raised); }
+.tile[data-problem="true"] strong { color: var(--red); }
+.secret { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 12px; }
+.secret > p { grid-column: 1 / -1; }
+.skills { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 10px 16px; max-height: 340px; overflow: auto; }
 .start { justify-content: center; padding: 11px 14px; }
 .step .status { display: inline-flex; align-items: center; gap: 6px; }
 .tested { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
@@ -352,5 +371,6 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
   .setup .panel { display: flex; }
   .setup { grid-template-columns: minmax(0, 1fr); }
   .launch { position: static; }
-  .pair { grid-template-columns: minmax(0, 1fr); }
+  .pair, .two { grid-template-columns: minmax(0, 1fr); }
+  .tiles { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 }

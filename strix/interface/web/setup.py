@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import logging
@@ -27,6 +28,7 @@ from strix.core.secrets_vault import get_vault
 from strix.interface.scan_setup import HOST_GATEWAY_HOSTNAME, PREFLIGHT_QUESTION
 from strix.interface.tui.backend.projection import SCAN_MODES
 from strix.interface.utils import chosen_run_name, rewrite_localhost_auth_profiles
+from strix.interface.web import options as scan_options
 from strix.interface.web.connection import (
     Connection,
     adopt,
@@ -52,6 +54,7 @@ from strix.interface.web.signin import (
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
+    from pathlib import Path
 
     from strix.interface.tui.runtime import ScanSession
 
@@ -174,6 +177,8 @@ class ScanSetup:
         self._failed_step = ""
         self._given_brief = self._controller.instruction
         self._typed_secrets: set[str] = set()
+        # Those of the command line, which an attempt that failed must not add to.
+        self._given_options = dict(vars(session.args))
 
     def snapshot(self) -> dict[str, Any]:
         verified = self._known if self._environment is not None else None
@@ -258,6 +263,9 @@ class ScanSetup:
             "hard_scope": bool(getattr(args, "hard_scope", False)),
             "scope_allow": list(getattr(args, "scope_allow", None) or []),
             "scope_passage": list(getattr(args, "scope_passage", None) or []),
+            "options": await asyncio.to_thread(
+                scan_options.defaults, argparse.Namespace(**self._given_options)
+            ),
         }
 
     def _given_profiles(self) -> list[AuthProfile]:
@@ -449,7 +457,12 @@ class ScanSetup:
                 f"At most {MAX_PROFILES} test accounts are possible, "
                 f"{len(given)} of them come from the command line"
             )
-        self._register(profiles)
+        options = scan_options.chosen(payload, self._given_options)
+        secrets = scan_options.secrets_from_page(payload.get("secrets", []))
+        self._register(profiles, secrets)
+        readable = [name, *targets, *scope["scope_allow"], *scope["scope_passage"]]
+        if any(get_vault().mask(text) != text for text in readable):
+            raise ValueError("The name, a target or the scope contains a secret, and is stored")
         # None keeps a brief from the command line that is too long for the page.
         brief = self._given_brief
         if payload.get("brief") is not None:
@@ -459,16 +472,25 @@ class ScanSetup:
         self._controller.targets = targets
         self._controller.scan_mode = str(scan_mode)
         self._controller.max_budget_usd = budget
-        vars(self._session.args).update(hard_scope=hard_scope, chosen_name=chosen_name, **scope)
-        self._begin("launching", self._start(environment, profiles))
+        # The start takes these two from the controller.
+        self._controller.scope_mode = options["scope_mode"]
+        self._controller.diff_base = options["diff_base"]
+        vars(self._session.args).update(
+            hard_scope=hard_scope, chosen_name=chosen_name, **scope, **options
+        )
+        self._begin("launching", self._start(environment, profiles, secrets))
 
     async def _continue(self, environment: dict[str, str], name: str, budget: float | None) -> None:
         """Go on with a stored scan, with its own options but the model tested here."""
         session, controller = self._session, self._controller
         vault = get_vault()
         secrets = vault.snapshot()
+        # Typed for another target, by an attempt that failed.
+        vault.forget(self._typed_secrets)
         shown = {key: getattr(controller, key) for key in _SHOWN}
         given = dict(vars(session.args))
+        # Without what such an attempt chose, like a rate limit.
+        vars(session.args).update(self._given_options)
         try:
             continued = await asyncio.to_thread(continued_args, session.args, name)
             continued.max_budget_usd = budget
@@ -478,7 +500,7 @@ class ScanSetup:
             controller.scan_mode = continued.scan_mode
             controller.instruction = continued.user_instruction or ""
             controller.max_budget_usd = budget
-            await self._start(environment, [])
+            await self._start(environment, [], {})
         except BaseException:
             session.continued = None
             vars(session.args).clear()
@@ -489,41 +511,61 @@ class ScanSetup:
             vault.restore(secrets)
             raise
 
-    def _register(self, profiles: list[AuthProfile]) -> None:
+    def _register(self, profiles: list[AuthProfile], secrets: dict[str, str]) -> None:
         """Put the secrets into the vault, without those of an attempt that failed."""
         vault = get_vault()
         vault.forget(self._typed_secrets)
         before = set(vault.names())
         try:
             register_auth_profiles(profiles)
+            if taken := sorted(secrets.keys() & set(vault.names())):
+                raise ValueError(f"There is already a secret named {taken[0]}")
+            for name, value in secrets.items():
+                vault.register(name, value)
         finally:
             self._typed_secrets = set(vault.names()) - before
 
-    async def _start(self, environment: dict[str, str], profiles: list[AuthProfile]) -> None:
+    async def _start(
+        self, environment: dict[str, str], profiles: list[AuthProfile], secrets: dict[str, str]
+    ) -> None:
         self._checker.close()
         adopt(environment)
         self._session.model_verified = True
-        if not profiles:
-            await self._controller.handle("setup.start", {})
-            return
         args = self._session.args
         before = {
             name: list(getattr(args, name, None) or [])
-            for name in ("auth_profiles", "auth_profile_paths")
+            for name in ("auth_profiles", "auth_profile_paths", "secret_specs")
         }
-        path = save_profiles(profiles)
+        path: Path | None = None
+        specs: list[str] = []
         try:
-            # From the file, so that a resumed run gets the same.
-            loaded = rewrite_localhost_auth_profiles(
-                load_auth_profiles([path]), HOST_GATEWAY_HOSTNAME
-            )
-            args.auth_profiles = [*before["auth_profiles"], *loaded]
-            args.auth_profile_paths = [*before["auth_profile_paths"], str(path)]
+            if profiles:
+                path = save_profiles(profiles)
+                # From the file, so that a resumed run gets the same.
+                loaded = rewrite_localhost_auth_profiles(
+                    load_auth_profiles([path]), HOST_GATEWAY_HOSTNAME
+                )
+                args.auth_profiles = [*before["auth_profiles"], *loaded]
+                args.auth_profile_paths = [*before["auth_profile_paths"], str(path)]
+            if secrets:
+                specs = scan_options.save_secrets(secrets)
+                args.secret_specs = [*before["secret_specs"], *specs]
             await self._controller.handle("setup.start", {})
-        except BaseException:
-            # The form still has the accounts, and the next attempt saves them again.
+        except BaseException as error:
+            # The form still has them, and the next attempt saves them again.
             vars(args).update(before)
-            path.unlink(missing_ok=True)
+            scan_options.remove_secrets(specs)
+            if path is not None:
+                path.unlink(missing_ok=True)
+            if str(error).startswith("Diff-scope is active"):
+                raise ValueError(
+                    "Code changes only needs a target that is a git repository"
+                ) from error
+            if "--diff-base" in str(error):
+                raise ValueError(
+                    "The default branch of the repository was not found. "
+                    "Enter under Code changes what to compare with"
+                ) from error
             raise
 
     # --- one step at a time ---
