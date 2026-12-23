@@ -512,11 +512,7 @@ def _derive_target_label_for_run_name(targets_info: list[dict[str, Any]] | None)
         return str(details.get("target_ip", original) or original)
 
     if target_type == "android_apk":
-        apk_path = details.get("target_apk", original)
-        try:
-            return str(Path(apk_path).stem or apk_path)
-        except Exception:
-            return str(apk_path)
+        return Path(str(details.get("target_apk", original))).stem
 
     if target_type == "api_spec":
         if details.get("source") == "postman_api":
@@ -1552,10 +1548,7 @@ def stage_api_specs(targets_info: list[dict[str, Any]], run_name: str) -> list[d
     ``/workspace/api-specs`` instead of mounting its host location. Each target's
     ``workspace_path`` records where the agent will find it.
     """
-    staging = Path(tempfile.gettempdir()) / "strix_api_specs" / run_name
-    return _stage_file_targets(
-        targets_info, "api_spec", "target_spec", staging, API_SPEC_WORKSPACE_SUBDIR
-    )
+    return _stage_file_targets(targets_info, run_name, "api_spec", API_SPEC_WORKSPACE_SUBDIR)
 
 
 def stage_android_apks(targets_info: list[dict[str, Any]], run_name: str) -> list[dict[str, Any]]:
@@ -1564,24 +1557,19 @@ def stage_android_apks(targets_info: list[dict[str, Any]], run_name: str) -> lis
     The agent reviews a copy at ``/workspace/android-apks``, so the user's file
     and the directory it sits in are never mounted.
     """
-    staging = Path(tempfile.gettempdir()) / "strix_android_apks" / run_name
-    return _stage_file_targets(
-        targets_info, "android_apk", "target_apk", staging, ANDROID_APK_WORKSPACE_SUBDIR
-    )
+    return _stage_file_targets(targets_info, run_name, "android_apk", ANDROID_APK_WORKSPACE_SUBDIR)
 
 
 def _stage_file_targets(
-    targets_info: list[dict[str, Any]],
-    target_type: str,
-    path_key: str,
-    staging: Path,
-    workspace_subdir: str,
+    targets_info: list[dict[str, Any]], run_name: str, target_type: str, workspace_subdir: str
 ) -> list[dict[str, Any]]:
     """Copy single-file targets of one type into a staging directory to mount."""
     files = [t for t in targets_info if t.get("type") == target_type]
     if not files:
         return []
 
+    path_key = {"api_spec": "target_spec", "android_apk": "target_apk"}[target_type]
+    staging = Path(tempfile.gettempdir()) / f"strix_{target_type}s" / run_name
     staging.mkdir(parents=True, exist_ok=True)
 
     used: set[str] = set()

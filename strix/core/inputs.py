@@ -80,17 +80,10 @@ def _render_api_spec(details: dict[str, Any]) -> list[str]:
 
 
 def _render_android_apk(details: dict[str, Any]) -> list[str]:
-    """Render an APK target as root-task lines.
-
-    Only the packaged app is in the workspace: there is no source tree, and
-    nothing is running until the agent has a device to install it on.
-    """
-    workspace_path = str(details.get("workspace_path") or "")
-    name = workspace_path.rsplit("/", 1)[-1] or "app.apk"
+    """Render an APK target as root-task lines: a packaged app, with no source tree."""
+    workspace_path = str(details.get("workspace_path", ""))
     return [
-        f"- {name} (Android APK"
-        + (f", available at: {workspace_path}" if workspace_path else "")
-        + ")",
+        f"- {workspace_path.rsplit('/', 1)[-1]} (Android APK, available at: {workspace_path})",
         "  - This is a packaged app, not source code. Load the `android_static` "
         "and `jadx` skills, decompile it into a directory outside "
         "`/workspace/android-apks`, and review what it ships. Backend hosts found "

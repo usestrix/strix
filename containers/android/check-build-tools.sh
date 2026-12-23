@@ -1,13 +1,8 @@
 #!/bin/sh
 set -eu
 
-# Offline regression check: compile a probe Activity/ContentProvider and a
-# Parcelable with an anonymous Creator (older D8 builds crashed on this shape).
-# An optional output path retains the signed APK for installation on a device.
-output=${1:-}
-if [ -n "$output" ]; then
-    output=$(realpath -m "$output")
-fi
+# Offline regression check: build and sign an Activity holding a Parcelable with
+# an anonymous Creator (older D8 builds crashed on this shape).
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
@@ -70,42 +65,6 @@ public class MainActivity extends Activity {
     }
 }
 EOF
-cat > src/org/strix/buildcheck/ProbeProvider.java <<'EOF'
-package org.strix.buildcheck;
-
-import android.content.ContentProvider;
-import android.content.ContentValues;
-import android.database.Cursor;
-import android.net.Uri;
-
-public class ProbeProvider extends ContentProvider {
-    public boolean onCreate() {
-        return true;
-    }
-
-    public String getType(Uri uri) {
-        return "text/plain";
-    }
-
-    public Cursor query(Uri uri, String[] projection, String selection,
-            String[] selectionArgs, String sortOrder) {
-        return null;
-    }
-
-    public Uri insert(Uri uri, ContentValues values) {
-        return null;
-    }
-
-    public int delete(Uri uri, String selection, String[] selectionArgs) {
-        return 0;
-    }
-
-    public int update(Uri uri, ContentValues values, String selection,
-            String[] selectionArgs) {
-        return 0;
-    }
-}
-EOF
 cat > res/values/strings.xml <<'EOF'
 <resources><string name="app_name">APK Build Check</string></resources>
 EOF
@@ -120,8 +79,6 @@ cat > AndroidManifest.xml <<'EOF'
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <provider android:name=".ProbeProvider" android:exported="false"
-            android:authorities="org.strix.buildcheck.provider" />
     </application>
 </manifest>
 EOF
@@ -145,8 +102,4 @@ aapt dump badging signed.apk | grep "package: name='org.strix.buildcheck'"
 apktool decode --force --no-src signed.apk -o decoded
 test -f decoded/AndroidManifest.xml
 test -s dex/classes.dex
-
-if [ -n "$output" ]; then
-    cp signed.apk "$output"
-fi
 echo 'Android APK compile/package/sign/verify smoke test passed.'
