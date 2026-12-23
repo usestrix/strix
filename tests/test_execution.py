@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Tests for the scan-wide budget-stop signal on the agent coordinator."""
 
 from __future__ import annotations
@@ -9,13 +10,21 @@ from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
-from agents import RunConfig
-from agents.exceptions import MaxTurnsExceeded
-from agents.items import MessageOutputItem
+from agents import Agent, RunConfig, function_tool
+from agents.exceptions import MaxTurnsExceeded, ModelRefusalError
+from agents.items import MessageOutputItem, ModelResponse
 from agents.memory import SQLiteSession
+from agents.models.interface import Model
 from agents.run_config import CallModelData, ModelInputData
 from agents.tool_context import ToolContext
-from openai.types.responses import ResponseOutputMessage, ResponseOutputRefusal, ResponseOutputText
+from openai.types.responses import (
+    Response,
+    ResponseCompletedEvent,
+    ResponseFunctionToolCall,
+    ResponseOutputMessage,
+    ResponseOutputRefusal,
+    ResponseOutputText,
+)
 
 from strix.core import execution
 from strix.core.agents import AgentCoordinator, WaitKind
@@ -800,11 +809,14 @@ async def test_run_cycle_parked_parks_instead_of_raising(
 
 
 class _SalvageStream:
-    def __init__(self, replay: list[dict[str, Any]]) -> None:
-        self._replay = replay
+    """Like the SDK's: its input is the history the run loaded, plus what it was given."""
 
-    def to_input_list(self) -> list[dict[str, Any]]:
-        return self._replay
+    def __init__(self, loaded: list[Any], produced: list[dict[str, Any]]) -> None:
+        self.input = loaded
+        self._produced = produced
+
+    def to_input_list(self) -> list[Any]:
+        return [*self.input, *self._produced]
 
 
 @pytest.mark.asyncio
@@ -815,12 +827,13 @@ async def test_salvage_stream_to_session_preserves_full_history(tmp_path: Any) -
 
     # A crash mid-run: the stream produced two turns the SDK never committed.
     stream = _SalvageStream(
+        pre_run,
         [
             {"role": "assistant", "content": "recon turn 1"},
             {"role": "assistant", "content": "recon turn 2"},
-        ]
+        ],
     )
-    await execution._salvage_stream_to_session(session, pre_run, stream, "child")
+    await execution._salvage_stream_to_session(session, pre_run, [], stream, "child")
 
     stored = [cast("dict[str, Any]", i) for i in await session.get_items()]
     assert [i["content"] for i in stored] == [
@@ -830,10 +843,104 @@ async def test_salvage_stream_to_session_preserves_full_history(tmp_path: Any) -
     ]
 
     # A crash with nothing new to salvage leaves the session untouched.
+    stored_items = list(await session.get_items())
     await execution._salvage_stream_to_session(
-        session, list(await session.get_items()), _SalvageStream([]), "child"
+        session, stored_items, [], _SalvageStream(stored_items, []), "child"
     )
     assert len(await session.get_items()) == 3
+
+    # The run failed before it loaded the history: only its own input is new.
+    early = _SalvageStream([{"role": "user", "content": "go on"}], [])
+    await execution._salvage_stream_to_session(session, stored_items, "go on", early, "child")
+    stored = [cast("dict[str, Any]", i) for i in await session.get_items()]
+    assert [i["content"] for i in stored][2:] == ["recon turn 2", "go on"]
+
+    # A message that came in while the run was going is only in the session: keep it.
+    before = list(await session.get_items())
+    await session.add_items([{"role": "user", "content": "stop at /admin"}])
+    late = _SalvageStream(before, [{"role": "assistant", "content": "recon turn 3"}])
+    await execution._salvage_stream_to_session(session, before, [], late, "child")
+    stored = [cast("dict[str, Any]", i) for i in await session.get_items()]
+    assert [i["content"] for i in stored][4:] == ["recon turn 3", "stop at /admin"]
+
+    # The history could not be read before the run: never replace it with less.
+    await execution._salvage_stream_to_session(session, None, [], early, "child")
+    assert len(await session.get_items()) == 6
+    session.close()
+
+
+@function_tool
+def _ping() -> str:
+    """Answer."""
+    return "pong"
+
+
+class _RefusingModel(Model):
+    """Calls a tool twice, then the provider withholds the answer; again on every resume."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def get_response(self, *args: Any, **kwargs: Any) -> ModelResponse:
+        raise NotImplementedError
+
+    async def stream_response(self, *_args: Any, **_kwargs: Any) -> Any:
+        self.calls += 1
+        if self.calls % 3 == 0:
+            raise ModelRefusalError("withheld by the content filter")
+        call = ResponseFunctionToolCall(
+            type="function_call", name="_ping", arguments="{}", call_id=f"call-{self.calls}"
+        )
+        yield ResponseCompletedEvent(
+            type="response.completed",
+            sequence_number=0,
+            response=Response(
+                id="r",
+                created_at=0,
+                model="m",
+                object="response",
+                output=[call],
+                tool_choice="auto",
+                tools=[],
+                parallel_tool_calls=False,
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_refused_agent_keeps_its_history_once_however_often_it_resumes(
+    tmp_path: Any,
+) -> None:
+    session = SQLiteSession("child", tmp_path / "agents.db")
+    agent = Agent(name="child", model=_RefusingModel(), tools=[_ping])
+    coordinator = AgentCoordinator()
+    await coordinator.register("child", "child", parent_id=None)
+
+    for turn in range(3):
+        await execution._run_cycle(
+            agent,
+            coordinator,
+            "child",
+            input_data=[{"role": "user", "content": f"message {turn}"}],
+            run_config=RunConfig(tracing_disabled=True),
+            context={},
+            max_turns=9,
+            session=session,
+            interactive=True,
+            event_sink=None,
+            hooks=None,
+        )
+        assert coordinator.statuses["child"] == "failed"
+
+    items = [cast("dict[str, Any]", i) for i in await session.get_items()]
+    assert [i["content"] for i in items if i.get("role") == "user"] == [
+        "message 0",
+        "message 1",
+        "message 2",
+    ]
+    for kind in ("function_call", "function_call_output"):
+        ids = [i["call_id"] for i in items if i.get("type") == kind]
+        assert ids == ["call-1", "call-2", "call-4", "call-5", "call-7", "call-8"]
     session.close()
 
 
