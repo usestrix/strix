@@ -3,7 +3,7 @@ import { Check, LoaderCircle, Play } from "lucide-react";
 import { Accounts, accountsReady, asSent, type Draft } from "./Accounts";
 import { SignInCode } from "./SignIn";
 import { draftOf, Options, optionsAsSent, optionsMissing } from "./Options";
-import { cancelStep, connectModel, forgetContinue, launch, listModels, setupDefaults, signIn, signOut, store, storedScan, toContinue, useStore, type Defaults, type SetupState, type StoredScan } from "./store";
+import { cancelStep, connectModel, forgetPlan, launch, listModels, planned, retestScan, setupDefaults, signIn, signOut, store, storedScan, useStore, type Defaults, type RetestScan, type SetupState, type StoredScan } from "./store";
 import { Folder } from "./Folder";
 
 const MODELS = [
@@ -88,6 +88,8 @@ function Step({ number, title, done, children }: { number: number; title: string
   );
 }
 
+const SHOWN_FINDINGS = 6;
+
 /** Everything a stored scan leads to. Its folder may hold a record that someone else made. */
 function Stored({ stored, onLeave }: { stored: StoredScan; onLeave?: () => void }) {
   const rows: [string, string[]][] = [
@@ -114,20 +116,43 @@ function Stored({ stored, onLeave }: { stored: StoredScan; onLeave?: () => void 
   );
 }
 
-function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; defaults: Defaults; stored: StoredScan | null; onLeave: () => void }) {
+/** The findings that are tested again. Their texts are part of what the agents are told. */
+function Retest({ retest, onLeave }: { retest: RetestScan; onLeave?: () => void }) {
+  const row = ({ id, title, severity, method, endpoint, target, cwe, cve }: RetestScan["findings"][number]) => (
+    <li key={id}>{title} <small className="severity">{severity}</small><small>{[id, method, endpoint, target, cwe, cve].filter(Boolean).join(" · ")}</small></li>
+  );
+  const again = [retest.had_accounts && "test accounts", retest.had_secrets && "secrets"].filter(Boolean).join(" and ");
+  return (
+    <section className="panel step retest-note" aria-label="Re-test">
+      <div className="step-body">
+        <p><strong>Re-test of {retest.name}</strong></p>
+        <p className="hint">The agents get {retest.findings.length === 1 ? "this finding" : `these ${retest.findings.length} findings`} with the full report and check what is still there. Targets, scope and rate limit come from that scan and can be changed below.</p>
+        <ul>{retest.findings.slice(0, SHOWN_FINDINGS).map(row)}</ul>
+        {retest.findings.length > SHOWN_FINDINGS && <details><summary>{retest.findings.length - SHOWN_FINDINGS} more</summary><ul>{retest.findings.slice(SHOWN_FINDINGS).map(row)}</ul></details>}
+        {again && <p className="hint">The earlier scan used {again}. Enter them again below if a finding needs them.</p>}
+        {onLeave && <div className="actions"><button type="button" onClick={onLeave}>Set up a new scan instead</button></div>}
+      </div>
+    </section>
+  );
+}
+
+function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState; defaults: Defaults; stored: StoredScan | null; retest: RetestScan | null; onLeave: () => void }) {
   const folder = useStore().state?.working_dir ?? "";
   const [model, setModel] = useState(defaults.model);
   const [key, setKey] = useState("");
   const [base, setBase] = useState(defaults.api_base);
   const [profile, setProfile] = useState(defaults.aws_profile);
   const [region, setRegion] = useState(defaults.aws_region);
-  const [targets, setTargets] = useState(defaults.targets.join("\n"));
-  const [hardScope, setHardScope] = useState(defaults.hard_scope);
-  const [allow, setAllow] = useState(defaults.scope_allow.join("\n"));
-  const [passage, setPassage] = useState(defaults.scope_passage.join("\n"));
+  const [targets, setTargets] = useState((retest?.targets.length ? retest : defaults).targets.join("\n"));
+  const [hardScope, setHardScope] = useState(defaults.hard_scope || !!retest?.hard_scope);
+  const [allow, setAllow] = useState((retest?.hard_scope ? retest : defaults).scope_allow.join("\n"));
+  const [passage, setPassage] = useState((retest?.hard_scope ? retest : defaults).scope_passage.join("\n"));
   const [accounts, setAccounts] = useState<Draft[]>([]);
   const [brief, setBrief] = useState(defaults.brief);
-  const [options, setOptions] = useState(() => draftOf(defaults.options));
+  const [options, setOptions] = useState(() => {
+    const limits = [defaults.options.rate_limit, retest?.rate_limit].filter((limit) => limit != null);
+    return draftOf({ ...defaults.options, rate_limit: limits.length ? Math.min(...limits) : null });
+  });
   const [name, setName] = useState("");
   const [mode, setMode] = useState(defaults.scan_mode);
   const [budget, setBudget] = useState(defaults.max_budget_usd?.toString() ?? "");
@@ -248,7 +273,9 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
     if (!idle || missing.length || !verified) return;
     const max_budget_usd = budget.trim() ? Number(budget) : null;
     void attempt("launching", launch(stored ? { folder: stored.folder, connection: verified, resume: stored.name, max_budget_usd } : {
-      folder,
+      folder: retest?.folder ?? folder,
+      retest: retest?.name ?? "",
+      retest_digest: retest?.digest ?? "",
       ...optionsAsSent(options, defaults.options),
       connection: verified,
       name: name.trim(),
@@ -262,6 +289,15 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
       max_budget_usd,
     }));
   };
+  /** Back to what the command line gave. The model and what was typed below stay. */
+  const leaveRetest = () => {
+    setTargets(defaults.targets.join("\n"));
+    setHardScope(defaults.hard_scope);
+    setAllow(defaults.scope_allow.join("\n"));
+    setPassage(defaults.scope_passage.join("\n"));
+    setOptions((current) => ({ ...current, rate: draftOf(defaults.options).rate }));
+    onLeave();
+  };
   const addSection = (title: string) => {
     setBrief((current) => `${current.trimEnd()}${current.trim() ? "\n\n" : ""}## ${title}\n`);
     setTimeout(() => {
@@ -274,7 +310,8 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
   return (
     <main className="setup" onInput={() => { store.typed = true; }}>
       <div className="steps">
-        <Folder locked={!idle || !!stored} />
+        <Folder locked={!idle || !!stored || !!retest} />
+        {retest && <Retest retest={retest} onLeave={launching ? undefined : leaveRetest} />}
         <div className="large">
         <Step number={1} title="Model" done={ready}>
           {verified && (
@@ -431,7 +468,7 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
             {stored && stored.spent > 0 && <p className="hint">This scan has already cost ${stored.spent.toFixed(2)}. That counts towards the budget.</p>}
           </fieldset>
           <button type="button" className="primary start" aria-disabled={!idle} disabled={missing.length > 0} onClick={start}>
-            {launching ? <><LoaderCircle className="spin" aria-hidden="true" /> Preparing the scan…</> : <><Play aria-hidden="true" /> {stored ? "Continue the scan" : "Start the scan"}</>}
+            {launching ? <><LoaderCircle className="spin" aria-hidden="true" /> Preparing the scan…</> : <><Play aria-hidden="true" /> {stored ? "Continue the scan" : retest ? "Start the re-test" : "Start the scan"}</>}
           </button>
           {idle && missing.length > 0 && <p className="hint">Still to do: {missing.join(", ")}.</p>}
           {failure("launching")}
@@ -443,16 +480,18 @@ function Form({ setup, defaults, stored, onLeave }: { setup: SetupState; default
 
 export function Setup({ setup }: { setup: SetupState }) {
   const [defaults, setDefaults] = useState<Defaults | null>(null);
-  const [wanted, setWanted] = useState(toContinue);
+  const [wanted, setWanted] = useState(planned);
   const [stored, setStored] = useState<StoredScan | null>(null);
+  const [retest, setRetest] = useState<RetestScan | null>(null);
   const [problem, setProblem] = useState("");
   const [refused, setRefused] = useState("");
   const { connection } = useStore();
   const missing = !defaults;
   const leave = () => {
-    forgetContinue();
-    setWanted("");
+    forgetPlan();
+    setWanted(null);
     setStored(null);
+    setRetest(null);
     setTimeout(() => document.getElementById("targets")?.focus());
   };
   useEffect(() => {
@@ -460,23 +499,24 @@ export function Setup({ setup }: { setup: SetupState }) {
     setProblem("");
     setupDefaults().then(setDefaults, (reason: Error) => setProblem(reason.message));
   }, [connection, missing]);
-  const asked = connection === "open" && !stored ? wanted : "";
+  const asked = connection === "open" && !stored && !retest ? wanted : null;
   useEffect(() => {
     if (!asked) return;
-    storedScan(asked).then(setStored, (reason: Error) => {
+    const { plan, name } = asked;
+    (plan === "retest" ? retestScan(name).then(setRetest) : storedScan(name).then(setStored)).catch((reason: Error) => {
       if (store.connection !== "open") return; // asked again after reconnecting
-      setRefused(`${asked} cannot be continued: ${reason.message}`);
+      setRefused(`${name} cannot be ${plan === "retest" ? "re-tested" : "continued"}: ${reason.message}`);
       leave();
     });
   }, [asked]);
   // Once the scan runs. A reload of this page keeps it.
-  useEffect(() => forgetContinue, []);
+  useEffect(() => forgetPlan, []);
   if (problem) return <p className="error empty" role="alert">{problem}</p>;
-  if (!defaults || (wanted && !stored)) return null;
+  if (!defaults || (wanted && !stored && !retest)) return null;
   return (
     <>
       {refused && <div className="notices"><p className="error" role="alert">{refused}</p></div>}
-      <Form setup={setup} defaults={defaults} stored={stored} onLeave={leave} />
+      <Form setup={setup} defaults={defaults} stored={stored} retest={retest} onLeave={leave} />
     </>
   );
 }

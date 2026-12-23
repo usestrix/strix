@@ -42,6 +42,7 @@ from strix.interface.web.continue_run import continued_args, describe
 from strix.interface.web.folders import list_folders, usable_folder, work_in
 from strix.interface.web.model_check import ModelChecker
 from strix.interface.web.profiles import MAX_PROFILES, profiles_from_page, save_profiles
+from strix.interface.web.retest_run import describe_retest, source_of
 from strix.interface.web.signin import (
     read_aws_config,
     sign_in_to_aws,
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
     from collections.abc import Coroutine
     from pathlib import Path
 
+    from strix.core.retest import RetestSource
     from strix.interface.tui.runtime import ScanSession
 
 logger = logging.getLogger(__name__)
@@ -70,6 +72,7 @@ SETUP_COMMANDS = frozenset(
         "setup.cancel",
         "setup.launch",
         "setup.stored_scan",
+        "setup.retest_scan",
         "folder.list",
         "folder.open",
     }
@@ -218,6 +221,8 @@ class ScanSetup:
             return await self._defaults()
         if command == "setup.stored_scan":
             return await asyncio.to_thread(describe, _line(payload, "name", 256))
+        if command == "setup.retest_scan":
+            return await asyncio.to_thread(describe_retest, _line(payload, "name", 256))
         if command == "folder.list":
             return await asyncio.to_thread(list_folders, _text(payload, "path", MAX_PATH))
         if command == "setup.cancel":
@@ -431,6 +436,8 @@ class ScanSetup:
         if stored := _line(payload, "resume", 256):
             self._begin("launching", self._continue(environment, stored, _budget(payload)))
             return
+        # Before anything changes: the findings may be gone since the page showed them.
+        retest = self._retest(payload)
         targets = _lines(payload, "targets")
         if not targets:
             raise ValueError("Add at least one target")
@@ -476,9 +483,19 @@ class ScanSetup:
         self._controller.scope_mode = options["scope_mode"]
         self._controller.diff_base = options["diff_base"]
         vars(self._session.args).update(
-            hard_scope=hard_scope, chosen_name=chosen_name, **scope, **options
+            hard_scope=hard_scope,
+            chosen_name=chosen_name,
+            retest_source=retest,
+            retest_path=retest.path if retest else None,
+            **scope,
+            **options,
         )
         self._begin("launching", self._start(environment, profiles, secrets))
+
+    def _retest(self, payload: dict[str, Any]) -> RetestSource | None:
+        if earlier := _line(payload, "retest", 256):
+            return source_of(earlier, _line(payload, "retest_digest", 64))
+        return self._given_options.get("retest_source")
 
     async def _continue(self, environment: dict[str, str], name: str, budget: float | None) -> None:
         """Go on with a stored scan, with its own options but the model tested here."""

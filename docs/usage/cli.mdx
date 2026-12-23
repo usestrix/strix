@@ -328,9 +328,11 @@ strix gui --hard-scope --max-budget 10   # start page with scope and budget fill
 
 The **Scans** button lists the scans of the current folder, newest first, with a search by name, target or title. It reads `amberowl_runs` and the older `strix_runs` folder; a name in both shows the one in `amberowl_runs`. Each row shows the start time, the status and the number of findings, and the current scan is marked.
 
-Clicking a scan opens it in the same tab, read-only: its agents and activity, findings, leads, re-test results, the report download, and your own notes and status, which you can still change. It cannot be messaged, stopped or re-tested from there. A scan that was not finished shows as not finished. The current scan keeps running meanwhile. If it waits for an approval or a sign-in while you look at another scan, the page says so and offers a link back to it. The **Current scan** button returns to it. The list shows the newest 500 scans of the folder.
+Clicking a scan opens it in the same tab, read-only: its agents and activity, findings, leads, re-test results, the report download, and your own notes and status, which you can still change. It cannot be messaged or stopped from there; a re-test starts from its **Re-test** button, see below. A scan that was not finished shows as not finished. The current scan keeps running meanwhile. If it waits for an approval or a sign-in while you look at another scan, the page says so and offers a link back to it. The **Current scan** button returns to it. The list shows the newest 500 scans of the folder.
 
 An earlier scan that is not completed has a **Continue** button on its page. While another scan is open, the button asks you to close that scan with **New scan** first. Continue opens the start page, which asks only for the model (tested as on the start page) and an optional budget in US dollars. The budget counts what the scan has already spent. Before you continue, the page shows what the scan uses again: its targets, local folders, files, test accounts, secret sources, scope, depth and brief. The scan goes on with its own options; an enforced scope and a lower rate limit from the command line stay in force, and the page shows the rate limit. The start page shows no tiles here. Only a scan that amberowl started in this home folder with unchanged settings can be continued there: scans from before 1.39.0, and scans that were copied, moved or edited, need one `--resume <run name>` in the terminal first. Completed scans cannot be continued there, and neither can scans without targets or scans whose copied repository is gone. The page names `--resume` in the terminal for a scan without targets.
+
+An earlier scan that has findings has a **Re-test** button in its header. It works for completed scans too. While another scan is open, the button asks you to close that scan with **New scan** first. Re-test opens the start page, which lists the findings and fills in the targets, the enforced scope and the rate limit of that scan; all of them can be changed. The folder is that of the earlier scan. The page says that test accounts and secrets are not taken over: enter them again below if a finding needs them. The new scan gives a verdict per finding, as with `--retest`. Only a scan that amberowl started in this home folder with unchanged settings is offered; for other scans the page names `--retest <its folder>` in the terminal.
 
 A scan runs in one amberowl at a time. This applies in every interface, including `--resume`. A second amberowl that tries to run the same scan is refused with a message that the scan runs in another amberowl; close it there first. The lock ends with the process that holds it, so a crash does not leave a scan locked.
 
@@ -384,7 +386,7 @@ Values of query parameters with names that look like credentials are hidden. Res
 
 ### Re-test
 
-A re-test checks the findings of an earlier run after a fix. Choose it on the command line, not on the start page:
+A re-test checks the findings of an earlier run after a fix. Choose it on the command line, or with the **Re-test** button of an earlier scan (see Scans above):
 
 ```bash
 strix gui --retest amberowl_runs/<run-name>

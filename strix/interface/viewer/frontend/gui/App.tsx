@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react";
-import { ArrowLeft, Play, Plus, Power } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { ArrowLeft, Play, Plus, Power, RotateCcw } from "lucide-react";
 import { Activity } from "./Activity";
 import { Approvals } from "./Approvals";
 import { FindingDetail, Findings, REPORT } from "./Findings";
@@ -13,7 +13,7 @@ import { Retest, RETEST } from "./Retest";
 import { Runs, runStatus } from "./Runs";
 import { Setup } from "./Setup";
 import { SignInAgain } from "./SignIn";
-import { closeRun, continueRun, openRun, quit, statusText, useStore, wantedRun, type Agent, type Connection, type Finding } from "./store";
+import { closeRun, forgetPlan, openRun, planRun, quit, statusText, useStore, wantedRun, type Agent, type Connection, type Finding, type Plan } from "./store";
 
 const CONNECTION: Record<Connection, string> = {
   connecting: "Connecting…",
@@ -92,6 +92,14 @@ export default function App() {
     setTimeout(() => document.getElementById("composer")?.focus(), 50);
   }, [rootId, editDraft, selectAgent]);
   const ask = useCallback(({ id }: Finding, note = "") => compose(`About finding ${id}: ${note}`), [compose]);
+  // Another scan started before the start page could show the planned one.
+  const running = !!state && !setup && !past;
+  useEffect(() => { if (running) forgetPlan(); }, [running]);
+  const plan = (next: Plan) => {
+    if (!past) return;
+    setError(state?.on_start_page ? "" : `Another scan is open. Go to Current scan and close it with New scan, then ${next === "retest" ? "re-test" : "continue"} this one.`);
+    if (state?.on_start_page) void planRun(next, past);
+  };
   const facts: [string, string][] = state && !setup
     ? [
         ["Scan", past || state.run],
@@ -123,14 +131,13 @@ export default function App() {
             </button>
           )}
           {connection === "open" && past && state?.unfinished && (
-            <button
-              type="button"
-              onClick={() => {
-                setError(state.on_start_page ? "" : "Another scan is open. Go to Current scan and close it with New scan, then continue this one.");
-                if (state.on_start_page) void continueRun(past);
-              }}
-            >
+            <button type="button" onClick={() => plan("continue")}>
               <Play aria-hidden="true" /> Continue
+            </button>
+          )}
+          {connection === "open" && past && findings.size > 0 && (
+            <button type="button" title="Test the findings of this scan again" onClick={() => plan("retest")}>
+              <RotateCcw aria-hidden="true" /> Re-test
             </button>
           )}
           {connection === "open" && <Runs />}

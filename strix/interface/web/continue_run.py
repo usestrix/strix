@@ -78,8 +78,8 @@ def _is_our_clone(path: str, name: str) -> bool:
     return Path(path).resolve().is_relative_to(ours)
 
 
-def _checked(name: str) -> tuple[Path, dict[str, Any]]:
-    """The folder and record of a stored scan that can go on."""
+def own_run(name: str, otherwise: str) -> tuple[Path, dict[str, Any]]:
+    """The folder and record of a stored scan that amberowl started here."""
     run_dir = {path.name: path for path in stored_run_dirs(runs_base_dir())}.get(name)
     if run_dir is None:
         raise ValueError("There is no such scan in this folder")
@@ -91,8 +91,15 @@ def _checked(name: str) -> tuple[Path, dict[str, Any]]:
     if not is_own_run(run_dir, record):
         raise ValueError(
             "amberowl did not note that it started this scan here, or its settings were changed. "
-            f"If you trust it, continue it in the terminal with --resume {name}"
+            f"If you trust it, {otherwise}"
         )
+    return run_dir, record
+
+
+def _checked(name: str) -> tuple[Path, dict[str, Any]]:
+    """The folder and record of a stored scan that can go on."""
+    run_dir, record = own_run(name, f"continue it in the terminal with --resume {name}")
+    state_dir = runtime_state_dir(run_dir)
     if record.get("status") == "completed":
         raise ValueError("This scan is completed. Set up a new one instead")
     if not (state_dir / "agents.json").is_file():
@@ -170,4 +177,4 @@ def continued_args(args: argparse.Namespace, name: str) -> argparse.Namespace:
     return continued
 
 
-__all__ = ["continued_args", "describe"]
+__all__ = ["continued_args", "describe", "own_run"]

@@ -374,3 +374,8 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
   .pair, .two { grid-template-columns: minmax(0, 1fr); }
   .tiles { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 }
+.retest-note ul { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 4px 20px; overflow-wrap: anywhere; }
+.retest-note li small { color: var(--muted); }
+.retest-note li .severity { display: inline; margin-left: 4px; text-transform: capitalize; }
+.retest-note summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.retest-note details[open] summary { margin-bottom: 4px; }

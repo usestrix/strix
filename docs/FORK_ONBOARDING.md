@@ -84,7 +84,7 @@ One agent action, from decision to result:
 | Fork sandbox image | `STRIX_SANDBOX_GPU`, `STRIX_DOCKER_SANDBOX_DEVICES` | `containers/Dockerfile.fork` |
 | A/B bench | `STRIX_DISABLED_TOOLS` | `benchmarks/` |
 | Environment check | `strix doctor` | `strix/interface/doctor.py` |
-| Local web GUI (preview), with a start page | `amberowl gui` | `strix/interface/web/` (start page: `setup.py`, start page tiles: `options.py`, test accounts: `profiles.py`, sign-in: `signin.py`, model connection: `connection.py`, `model_check.py`; Bedrock model list: `bedrock_models.py`; findings: `findings.py`; status and notes: `review.py`; report download: `export.py`; leads view: `leads.py`, with `strix/tools/lead_changes.py`; re-test view: `retest.py`; Scans list and earlier scans read-only: `run_list.py`, `past_runs.py` (page: `Runs.tsx`); folder of the scans on the start page: `folders.py` (page: `Folder.tsx`); sign-in pause: `sign_in_again.py`; New scan, each following scan in a fresh process: `next_scan.py`; continue a stored scan from the start page: `continue_run.py`, which the settings note `core/own_runs.py` checks), page source in `strix/interface/viewer/frontend/gui/` (findings, notes, leads, re-test and report views: `Findings.tsx`, `Notes.tsx`, `Leads.tsx`, `Retest.tsx`, `Report.tsx`; sign-in card: `SignIn.tsx`; start page tiles: `Options.tsx`) |
+| Local web GUI (preview), with a start page | `amberowl gui` | `strix/interface/web/` (start page: `setup.py`, start page tiles: `options.py`, test accounts: `profiles.py`, sign-in: `signin.py`, model connection: `connection.py`, `model_check.py`; Bedrock model list: `bedrock_models.py`; findings: `findings.py`; status and notes: `review.py`; report download: `export.py`; leads view: `leads.py`, with `strix/tools/lead_changes.py`; re-test view: `retest.py`; Scans list and earlier scans read-only: `run_list.py`, `past_runs.py` (page: `Runs.tsx`); folder of the scans on the start page: `folders.py` (page: `Folder.tsx`); sign-in pause: `sign_in_again.py`; New scan, each following scan in a fresh process: `next_scan.py`; continue a stored scan from the start page: `continue_run.py`, which the settings note `core/own_runs.py` checks; re-test an earlier scan from the start page: `retest_run.py`), page source in `strix/interface/viewer/frontend/gui/` (findings, notes, leads, re-test and report views: `Findings.tsx`, `Notes.tsx`, `Leads.tsx`, `Retest.tsx`, `Report.tsx`; sign-in card: `SignIn.tsx`; start page tiles: `Options.tsx`) |
 
 ## Conventions
 
@@ -113,6 +113,7 @@ One agent action, from decision to result:
 |--------------|-----------|
 | Add a CLI flag | `strix/interface/cli_args.py`, then `scan_setup.py` |
 | Change which scans can continue, or the scan lock | `strix/interface/web/continue_run.py` (start page), `strix/core/own_runs.py` (settings note) and `strix/core/run_lock.py` (one process per scan) |
+| Change which scans can be re-tested from the page | `strix/interface/web/retest_run.py` (start page), with the same settings note in `continue_run.py` (`own_run`) |
 | Add an agent tool | `strix/tools/<family>/tools.py`, wiring in `strix/agents/factory.py` |
 | Change agent guidance | `strix/agents/prompts/system_prompt.jinja` or a skill in `strix/skills/` |
 | Change scope rules | `strix/core/scope_policy.py` (tools), `strix/runtime/scope_warden.py` (network) |

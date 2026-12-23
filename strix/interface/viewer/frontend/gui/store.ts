@@ -289,6 +289,10 @@ export interface Account {
 export interface Launch extends SentOptions {
   /** Empty: named after the target. */
   name: string;
+  /** Name of the earlier scan whose findings are re-tested, or empty. */
+  retest: string;
+  /** Stands for the findings that this page showed. */
+  retest_digest: string;
   /** The one the page shows: another tab may have changed it since. */
   folder: string;
   /** Must be the tested one: another tab may have tested a different model since. */
@@ -309,6 +313,21 @@ export interface Continued {
   resume: string;
   connection: ModelConnection;
   max_budget_usd: number | null;
+}
+
+/** The findings of an earlier scan to test again, and what the page takes over from it. */
+export interface RetestScan {
+  name: string;
+  folder: string;
+  findings: { id: string; title: string; severity?: string; method?: string; endpoint?: string; target?: string; cwe?: string; cve?: string }[];
+  digest: string;
+  targets: string[];
+  hard_scope: boolean;
+  scope_allow: string[];
+  scope_passage: string[];
+  rate_limit: number | null;
+  had_accounts: boolean;
+  had_secrets: boolean;
 }
 
 /** What someone has to see before a stored scan goes on. */
@@ -568,6 +587,7 @@ export const resumeAfterSignIn = () => send("signin.resume", {});
 export const launch = (scan: Launch | Continued) => send("setup.launch", scan);
 
 export const storedScan = (name: string) => send("setup.stored_scan", { name }) as Promise<StoredScan>;
+export const retestScan = (name: string) => send("setup.retest_scan", { name }) as Promise<RetestScan>;
 
 /** The folders inside one, and how many scans are stored there. */
 export interface FolderList {
@@ -602,12 +622,24 @@ export async function openRun(name: string, before = () => {}) {
   location.reload();
 }
 
-const CONTINUE_KEY = "amberowl-continue";
-export const toContinue = () => sessionStorage.getItem(CONTINUE_KEY) ?? "";
-export const forgetContinue = () => sessionStorage.removeItem(CONTINUE_KEY);
+/** What the start page does with an earlier scan after the page has loaded again. */
+export type Plan = "continue" | "retest";
+const PLANS: Plan[] = ["continue", "retest"];
+const planKey = (plan: Plan) => `amberowl-${plan}`;
+export function planned(): { plan: Plan; name: string } | null {
+  for (const plan of PLANS) {
+    const name = sessionStorage.getItem(planKey(plan));
+    if (name) return { plan, name };
+  }
+  return null;
+}
+export const forgetPlan = () => PLANS.forEach((plan) => sessionStorage.removeItem(planKey(plan)));
 
-/** Go to the start page, which then asks only for the model. */
-export const continueRun = (name: string) => openRun("", () => sessionStorage.setItem(CONTINUE_KEY, name));
+/** Go to the start page, to continue an earlier scan or to test its findings again. */
+export const planRun = (plan: Plan, name: string) => openRun("", () => {
+  forgetPlan();
+  sessionStorage.setItem(planKey(plan), name);
+});
 
 /** End this scan and come back to the start page. */
 export async function closeRun() {
