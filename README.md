@@ -355,7 +355,7 @@ python -m benchmarks.run_bench --variants brief,brief_min,full --compare brief,f
 
 ## For Contributors to This Fork
 
-Start with the [fork onboarding guide](docs/FORK_ONBOARDING.md), then the [module codemaps](docs/CODEMAPS/INDEX.md). For a guided walk through the fork's features, open [`.tours/feature-explainer-fork-features.tour`](.tours/feature-explainer-fork-features.tour) with the CodeTour extension. Why the fork's guarantees are built the way they are is recorded in the [architecture decision records](docs/adr/README.md). Pull requests and issues for the fork go to [jakobkretz/amberowl](https://github.com/jakobkretz/amberowl).
+Start with the [fork onboarding guide](docs/FORK_ONBOARDING.md), then the [module codemaps](docs/CODEMAPS/INDEX.md). For a guided walk through the fork's features, open [`.tours/feature-explainer-fork-features.tour`](.tours/feature-explainer-fork-features.tour) with the CodeTour extension. Why the fork's guarantees are built the way they are is recorded in the [architecture decision records](docs/adr/README.md). Pull requests and issues for the fork go to [jakobkretz/amberowl](https://github.com/jakobkretz/amberowl). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
 ## License and Modifications
 
