@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -219,33 +220,127 @@ def test_packaged_variant_and_separate_source_evidence(
         assert [f["title"] for f in findings] == ["APK: debuggable = true"]
 
 
-def test_cancel_removes_only_owned_group(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("outcome", ["success", "interrupt", "start_error", "cleanup_error"])
+def test_redroid_lifecycle(outcome: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(Path, "exists", lambda _p: True)
-    for key in ("ANDROID_HOST_OUT", "ANDROID_PRODUCT_OUT"):
-        monkeypatch.setenv(key, str(tmp_path))
+    image = "redroid/redroid@sha256:" + "ab" * 32
+    monkeypatch.setenv("STRIX_ANDROID_IMAGE", image)
     commands: list[list[str]] = []
+    serial = "127.0.0.1:45678"
 
-    def command(args: list[str], env: dict[str, str], _timeout: int) -> str:
+    def command(args: list[str], _env: dict[str, str], _timeout: int = 30) -> str:
         commands.append(args)
-        assert args[1] == "--group_name=" + env["PODCVD_CLIENT_ID"]
-        if "create" in args:
-            return json.dumps(
-                {
-                    "group_name": env["PODCVD_CLIENT_ID"],
-                    "instances": [{"web_access": "https://192.0.2.1:11443", "adb_port": 6520}],
-                }
-            )
+        if args[1] == "inspect":
+            return "sha256:" + "cd" * 32
+        if args[1] == "port":
+            return serial
+        if args[1] == "connect":
+            return f"connected to {serial}"
+        if (outcome == "start_error" and args[1] == "start") or (
+            outcome == "cleanup_error" and args[1] == "rm"
+        ):
+            raise ValueError(outcome)
         return ""
 
-    def interrupt(*_args: Any) -> None:
-        raise KeyboardInterrupt
+    def checks(
+        adb: list[str], _env: dict[str, str], apk: Path, package: str, result: dict[str, Any]
+    ) -> None:
+        assert adb == ["/usr/bin/adb", "-s", serial]
+        assert apk == tmp_path / "app.apk"
+        assert package == "dev.strix.fixture"
+        if outcome == "interrupt":
+            raise KeyboardInterrupt
+        result["checks"] = {
+            "boot": "passed",
+            "install": "passed",
+            "launch": "passed",
+            "permissions": "observed",
+            "crash_sample": "observed",
+        }
 
     monkeypatch.setattr(worker, "command", command)
-    monkeypatch.setattr(worker, "device_checks", interrupt)
-    with pytest.raises(KeyboardInterrupt):
-        worker.run_device(tmp_path / "app.apk", "dev.strix.fixture")
-    assert commands[-1] == [*commands[0][:2], "remove"]
+    monkeypatch.setattr(worker, "device_checks", checks)
+    if outcome == "interrupt":
+        with pytest.raises(KeyboardInterrupt):
+            worker.run_device(tmp_path / "app.apk", "dev.strix.fixture")
+    else:
+        result = worker.run_device(tmp_path / "app.apk", "dev.strix.fixture")
+        assert result["profile"] == "redroid-smoke-v1"
+        assert result["image"] == image
+        assert result["image_id"] == "sha256:" + "cd" * 32
+        assert result["status"] == ("completed" if outcome == "success" else "incomplete")
+        assert result["cleanup"] == ("unconfirmed" if outcome == "cleanup_error" else "removed")
+        assert bool(result["errors"]) == (outcome != "success")
+    group = commands[0][3]
+    assert commands[0] == [
+        "/usr/bin/docker",
+        "create",
+        "--name",
+        group,
+        "--privileged",
+        "--pull=never",
+        "--publish",
+        "127.0.0.1::5555",
+        "--volume",
+        "/data",
+        "--",
+        image,
+        "androidboot.use_memfd=1",
+        "androidboot.redroid_gpu_mode=guest",
+    ]
+    assert commands[-1] == ["/usr/bin/docker", "rm", "--force", "--volumes", group]
+    if outcome != "start_error":
+        assert commands[-2] == ["/usr/bin/adb", "disconnect", serial]
+
+
+@pytest.mark.parametrize("raw", ["0.0.0.0:5555", "127.0.0.1:0", "127.0.0.1:65536", ""])
+def test_redroid_rejects_invalid_adb_binding(raw: str) -> None:
+    with pytest.raises(ValueError, match="loopback-only"):
+        worker.instance_serial(raw)
+
+
+def test_redroid_waits_for_adb(monkeypatch: pytest.MonkeyPatch) -> None:
+    responses: list[str | ValueError] = [
+        ValueError("connection refused"),
+        "not ready",
+        "connected to 127.0.0.1:5555",
+    ]
+    replies = iter(responses)
+
+    def command(args: list[str], _env: dict[str, str], _timeout: int) -> str:
+        assert args == ["adb", "connect", "127.0.0.1:5555"]
+        reply = next(replies)
+        if isinstance(reply, ValueError):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(worker, "command", command)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    worker.connect_device("adb", "127.0.0.1:5555", {})
+
+
+def test_redroid_reports_exited_container(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    monkeypatch.setattr(worker, "command", lambda *_args: "connection refused")
+    with pytest.raises(ValueError, match="binder"):
+        worker.connect_device("adb", "127.0.0.1:5555", {}, lambda: False)
+
+
+def test_redroid_connect_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = iter([0, 0, 91])
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    monkeypatch.setattr(worker, "command", lambda *_args: "connection refused")
+    with pytest.raises(ValueError, match="Timed out connecting to redroid"):
+        worker.connect_device("adb", "127.0.0.1:5555", {})
+
+
+def test_redroid_missing_dependencies(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _: None)
+    result = worker.run_device(tmp_path / "app.apk", "dev.strix.fixture")
+    assert result["status"] == "not_run"
+    assert "redroid worker" in result["errors"][0]
+    assert set(result["checks"].values()) == {"not_run"}
 
 
 @pytest.mark.parametrize("incompatible", [False, True])
@@ -298,7 +393,7 @@ def test_device_profile_observes_only_installed_package(
         return replies[tuple(args[3:])]
 
     monkeypatch.setattr(worker, "command", command)
-    monkeypatch.setattr(worker.time, "sleep", lambda _: None)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
     result = worker.initial_result()
     if incompatible:
         with pytest.raises(ValueError, match="NO_MATCHING_ABIS"):
@@ -313,7 +408,7 @@ def test_device_profile_observes_only_installed_package(
 
 
 @pytest.mark.skipif(
-    os.environ.get("STRIX_TEST_ANDROID_DEVICE") != "1", reason="opt-in live KVM worker"
+    os.environ.get("STRIX_TEST_ANDROID_DEVICE") != "1", reason="opt-in live redroid worker"
 )
 def test_live_worker_clean_installs_twice(
     signed_variants: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -325,6 +420,8 @@ def test_live_worker_clean_installs_twice(
         folder, status, _ = run_assessment(targets, "both")
         evidence = json.loads((folder / "android/assessment.json").read_text())
         assert status == "completed", evidence
+        assert evidence["device"]["profile"] == "redroid-smoke-v1"
+        assert evidence["device"]["image_id"].startswith("sha256:")
         assert evidence["device"]["cleanup"] == "removed"
         groups.add(evidence["device"]["group"])
     assert len(groups) == 2

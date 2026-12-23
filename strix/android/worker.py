@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Standalone Linux worker for the fixed Cuttlefish install/launch profile."""
+"""Standalone Linux worker for the fixed redroid install/launch profile."""
 
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import json
 import os
 import re
@@ -15,13 +14,17 @@ import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
-from urllib.parse import urlsplit
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
-PROFILE = "cuttlefish-smoke-v1"
+PROFILE = "redroid-smoke-v1"
+DEFAULT_IMAGE = "redroid/redroid:16.0.0-latest"
 
 
 def initial_result() -> dict[str, Any]:
@@ -45,16 +48,77 @@ def command(args: list[str], env: dict[str, str], timeout: int = 30) -> str:
     return proc.stdout.decode(errors="replace").strip()
 
 
-def instance_serial(raw: str, group: str) -> str:
-    created = json.loads(raw)
-    if created["group_name"] != group or len(created["instances"]) != 1:
-        raise ValueError("Unexpected instance group returned by podcvd")
-    instance = created["instances"][0]
-    host = urlsplit(str(instance["web_access"])).hostname or ""
-    port = int(instance["adb_port"])
-    if not 0 < port < 65536:
-        raise ValueError("Invalid instance ADB port")
-    return f"{ipaddress.IPv4Address(host)}:{port}"
+def instance_serial(raw: str) -> str:
+    match = re.fullmatch(r"127\.0\.0\.1:(\d+)", raw.strip())
+    if not match or not 0 < int(match[1]) < 65536:
+        raise ValueError("Expected one loopback-only redroid ADB port")
+    return f"127.0.0.1:{int(match[1])}"
+
+
+def connect_device(
+    adb: str, serial: str, env: dict[str, str], alive: Callable[[], bool] | None = None
+) -> None:
+    # Docker publishes the port before Android's ADB daemon is ready.
+    deadline = time.monotonic() + 90
+    detail = "ADB is not ready"
+    while time.monotonic() < deadline:
+        try:
+            detail = command([adb, "connect", serial], env, 10)
+            if detail in {f"connected to {serial}", f"already connected to {serial}"}:
+                return
+        except (ValueError, subprocess.TimeoutExpired) as exc:
+            detail = str(exc)
+        if alive is not None and not alive():
+            # Android's init exits at once when the Docker host kernel lacks binder.
+            raise ValueError(
+                "redroid container exited during boot; check that the Docker host kernel "
+                "provides Android binder support"
+            )
+        time.sleep(1)
+    raise ValueError(f"Timed out connecting to redroid at {serial}: {detail}")
+
+
+def start_device(
+    docker: str,
+    adb: str,
+    name: str,
+    image: str,
+    env: dict[str, str],
+    record: dict[str, Any],
+    options: Sequence[str] = (),
+) -> str:
+    """Boot one uniquely named redroid container; return its loopback-only ADB serial."""
+    command(
+        [
+            docker,
+            "create",
+            "--name",
+            name,
+            "--privileged",
+            "--pull=never",
+            "--publish",
+            "127.0.0.1::5555",
+            "--volume",
+            "/data",
+            *options,
+            "--",
+            image,
+            "androidboot.use_memfd=1",
+            "androidboot.redroid_gpu_mode=guest",
+        ],
+        env,
+        300,
+    )
+    record["image_id"] = command([docker, "inspect", "--format", "{{.Image}}", name], env)
+    command([docker, "start", name], env, 120)
+    serial = instance_serial(command([docker, "port", name, "5555/tcp"], env))
+    record["serial"] = serial
+
+    def alive() -> bool:
+        return command([docker, "inspect", "--format", "{{.State.Running}}", name], env) == "true"
+
+    connect_device(adb, serial, env, alive)
+    return serial
 
 
 def device_checks(
@@ -126,43 +190,29 @@ def run_device(apk: Path, package: str) -> dict[str, Any]:
     result = initial_result()
     if not PACKAGE.fullmatch(package):
         raise ValueError("Invalid Android application ID")
-    cvd, adb = shutil.which("podcvd"), shutil.which("adb")
-    if not cvd or not adb or not Path("/dev/kvm").exists():
+    docker, adb = shutil.which("docker"), shutil.which("adb")
+    if not docker or not adb:
         result["errors"].append(
-            "Device profile needs a Linux KVM worker with podcvd and adb on PATH."
+            "Device profile needs a redroid worker with docker and adb on PATH."
         )
         return result
-    for key in ("ANDROID_HOST_OUT", "ANDROID_PRODUCT_OUT"):
-        if (
-            not os.environ.get(key)
-            or not Path(os.environ[key]).is_absolute()
-            or not Path(os.environ[key]).is_dir()
-        ):
-            result["errors"].append(
-                f"Set {key} to the extracted pinned AOSP build directory on the worker."
-            )
-            return result
     group = "strix" + uuid4().hex[:16]
-    env = {**os.environ, "PODCVD_CLIENT_ID": group}
-    selector = [cvd, f"--group_name={group}"]
-    result.update(group=group, status="incomplete")
+    env = dict(os.environ)
+    image = env.get("STRIX_ANDROID_IMAGE", DEFAULT_IMAGE)
+    result.update(group=group, image=image, status="incomplete")
     try:
-        raw = command(
-            [
-                *selector,
-                "create",
-                f"--base_directory={apk.parent / 'device-state'}",
-                "--report_anonymous_usage_stats=n",
-            ],
-            env,
-            300,
-        )
-        device_checks([adb, "-s", instance_serial(raw, group)], env, apk, package, result)
+        serial = start_device(docker, adb, group, image, env, result)
+        device_checks([adb, "-s", serial], env, apk, package, result)
     except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.TimeoutExpired) as exc:
         result["errors"].append(str(exc))
     finally:
+        if connected := result.get("serial"):
+            try:
+                command([adb, "disconnect", connected], env)
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                result["errors"].append(f"Could not disconnect {connected}: {exc}")
         try:
-            command([*selector, "remove"], env, 120)
+            command([docker, "rm", "--force", "--volumes", group], env, 120)
             result["cleanup"] = "removed"
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             result["cleanup"] = "unconfirmed"

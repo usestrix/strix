@@ -155,7 +155,7 @@ Strix Cloud:
         "--android-analysis",
         choices=("static", "both"),
         help="Run fixed Android baseline checks without an LLM; 'both' also runs the Linux "
-        "Cuttlefish launch profile. For agent-driven Android testing use a target directory "
+        "redroid launch profile. For agent-driven Android testing use a target directory "
         "and the Android MCP connection instead.",
     )
     parser.add_argument(
