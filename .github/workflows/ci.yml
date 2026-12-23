@@ -51,6 +51,7 @@ jobs:
       - run: uv run --frozen pytest -q --shard "$SHARD/4"
         env:
           SHARD: ${{ matrix.shard }}
+          STRIX_REQUIRE_BROWSER: "1"  # the page tests need Chrome: fail without it, do not skip
 
   # amberowl also runs in PowerShell. Only the sandbox is always Linux.
   windows:

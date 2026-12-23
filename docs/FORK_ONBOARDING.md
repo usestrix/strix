@@ -90,7 +90,7 @@ One agent action, from decision to result:
 
 - **Files and names**: snake_case modules; one package per tool family under `strix/tools/<family>/`, with `tools.py` as the agent-facing side and `engine.py` where the logic is large.
 - **Errors**: tools answer with refusals the agent can read rather than raising; setup problems that would weaken a guarantee stop the scan (fail closed, for example a warden that does not start).
-- **Tests**: pytest; `tests/test_branding.py` checks that no server address is back in the code and that nothing is sent.
+- **Tests**: pytest; `tests/test_branding.py` checks that no server address is back in the code and that nothing is sent. `tests/test_web_page.py` drives the built page in an installed Chrome (skipped without one).
 - **Commits**: Conventional Commits (`feat(scope): ...`, `fix(report): ...`, `chore: ...`) with a plain-language subject.
 - **Branches and PRs**: one feature per branch and PR; upstream syncs land as merge commits so upstream stays an ancestor. Every PR bumps `FORK_VERSION` and updates README and docs for new flags and env vars. A bump that merges to `main` publishes the `fork-v<version>` release automatically ([ADR-0011](adr/0011-fork-releases-tagged-fork-v.md)).
 - **Before pushing**: ruff, mypy, bandit, pyright on changed files, targeted tests and the full suite.

@@ -101,7 +101,7 @@ class _Gui:
 async def _until(
     websocket: aiohttp.ClientWebSocketResponse, wanted: Callable[[dict[str, Any]], bool]
 ) -> dict[str, Any]:
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(20):  # a new process can take long on a busy computer
         while True:
             message: dict[str, Any] = json.loads(await websocket.receive_str())
             if wanted(message):

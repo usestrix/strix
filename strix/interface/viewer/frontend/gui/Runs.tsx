@@ -31,7 +31,8 @@ export function Runs() {
 
   // The list covers the approvals and the sign-in, so it must not stay in their way.
   const { state } = useStore();
-  const waiting = `${state?.pending_approval_count} ${!!state?.sign_in} ${!!state?.current_needs_you}`;
+  // The first state arrives after the button does: nothing waiting must look the same before it.
+  const waiting = `${state?.pending_approval_count ?? 0} ${!!state?.sign_in} ${!!state?.current_needs_you}`;
   useEffect(() => dialog.current?.close(), [waiting]);
 
   const closeOutside = ({ clientX: x, clientY: y, currentTarget }: PointerEvent) => {

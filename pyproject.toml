@@ -74,6 +74,7 @@ dev = [
   "pytest>=8.3",
   "pytest-asyncio>=0.24",
   "types-requests>=2.32",
+  "playwright>=1.50",
 ]
 
 [tool.pytest.ini_options]
