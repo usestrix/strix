@@ -251,6 +251,7 @@ export interface GivenOptions {
   rate_limit: number | null;
   report_language: string;
   cvss_version: string;
+  check_plan: string;
   /** The first one is the default. */
   cvss_versions: string[];
   scope_mode: "auto" | "diff" | "full";
@@ -266,6 +267,7 @@ export interface SentOptions {
   rate_limit: number | null;
   report_language: string;
   cvss_version: string;
+  check_plan: string;
   files: string[];
   secrets: { name: string; value: string }[];
   scope_mode: GivenOptions["scope_mode"];

@@ -134,6 +134,17 @@ strix (--target <target> | --target-list <path>) [options]
   (3.1 for runs from before this option).
 </ParamField>
 
+<ParamField path="--checks" type="string">
+  `new` (default) runs the fixed checks in every scan of a web target, beside the agents and
+  without model costs: security headers, cookie attributes, CORS, exposed standard files,
+  the redirect to HTTPS, and TLS protocols and certificate. `standard` adds known TLS
+  weaknesses, `deep` also ciphers and key exchange. They look at the start page without a
+  login (and at `https://` of the same host when an `http://` target leads there), keep to `--hard-scope`, use at most half of `--rate-limit` (TLS then runs its short
+  set only), and store their results in `checks.json`. `classic` leaves them out. A
+  `--retest` and a scan limited to code changes run without them. `--resume` keeps the
+  run's choice (`classic` for runs from before this option).
+</ParamField>
+
 <ParamField path="--retest" type="string">
   Re-test the findings of an earlier run instead of starting a new assessment.
   Pass that run's directory (for example `amberowl_runs/<run-name>`) or its
@@ -255,6 +266,7 @@ The start page asks for:
 - **Brief** (optional, `--instruction` or `--instruction-file`), with buttons that add the usual sections.
 - **Name** (optional, no flag): becomes the folder name of the scan under `amberowl_runs`. Letters, digits and dashes; other characters become dashes, the name is lower case and up to 60 characters. A random four-character suffix follows, for example `shop-release_3f2a`. Without a name the folder is named after the target.
 - **Depth** (`quick`, `standard` or `deep`, `--scan-mode`) and an optional budget in US dollars (`--max-budget`).
+- **Fixed checks**: **New** or **Old** below the depth (`--checks new` or `classic`).
 
 The start page is laid out as tiles. The model, the targets and scope are large tiles; the test accounts and the brief are medium ones. The column with the name, depth, budget and the start button stays beside them. Below the medium tiles, small tiles show the value of each option. A click makes the tile grow to the full width and shows its fields inside it; another click on its title closes it, and what you typed stays:
 

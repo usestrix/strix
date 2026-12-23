@@ -42,6 +42,7 @@ from strix.core.action_approvals import (
     build_execution_facts,
 )
 from strix.core.agents import AgentCoordinator, BudgetPolicy
+from strix.core.checks import FixedChecks, fixed_checks_wanted, set_current_checks
 from strix.core.execution import (
     respawn_subagents,
     run_agent_loop,
@@ -62,10 +63,11 @@ from strix.core.inputs import (
     build_scope_context,
     make_model_settings,
 )
+from strix.core.nuclei_config import configure_nuclei
 from strix.core.paths import create_run_dir, run_dir_for, runtime_state_dir
 from strix.core.scope_policy import ScopePolicy, scan_scope, set_scan_scope
 from strix.core.sessions import open_agent_session
-from strix.core.traffic import set_scan_rate_limit
+from strix.core.traffic import scan_rate_limit, set_scan_rate_limit
 from strix.report.cvss_rating import set_cvss_version
 from strix.report.state import get_global_report_state
 from strix.runtime import scope_warden, session_manager
@@ -94,6 +96,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _MCP_PROMPT_WARMUP_TIMEOUT_SECONDS = 30.0
+# How long the root agent waits for the first results of the fixed checks. The rest follows
+# as a message.
+FIRST_RESULTS_SECONDS = 45.0
 
 StreamEventSink = Callable[[str, Any], None]
 
@@ -239,19 +244,29 @@ def _compose_root_instructions_override(
 def _with_builtin_helpers(
     extra_files: list[dict[str, Any]] | Awaitable[list[dict[str, Any]] | None] | None,
 ) -> list[dict[str, Any]] | Awaitable[list[dict[str, Any]] | None]:
-    """Add the helpers every scan gets (OAST client wrapper, race helper) to ``extra_files``."""
+    """Add the helpers every scan gets (OAST, race, fixed checks) to ``extra_files``."""
+    from strix.core.checks.probe import probe_sandbox_files
     from strix.core.oast import oast_sandbox_files
     from strix.core.race import race_sandbox_files
 
+    helpers = [*oast_sandbox_files(), *race_sandbox_files(), *probe_sandbox_files()]
     if not inspect.isawaitable(extra_files):
-        return [*(extra_files or []), *oast_sandbox_files(), *race_sandbox_files()]
+        return [*(extra_files or []), *helpers]
 
     pending = extra_files
 
     async def _merged() -> list[dict[str, Any]] | None:
-        return [*((await pending) or []), *oast_sandbox_files(), *race_sandbox_files()]
+        return [*((await pending) or []), *helpers]
 
     return _merged()
+
+
+async def _send_check_results(coordinator: AgentCoordinator, root_id: str, text: str) -> None:
+    await coordinator.send(
+        root_id,
+        {"from": "amberowl", "type": "information", "priority": "normal", "content": text},
+        interrupt=False,
+    )
 
 
 def _configure_retest(scan_config: dict[str, Any], state_dir: Path) -> list[Tool]:
@@ -458,7 +473,7 @@ async def run_strix_scan(
 
     from strix.tools.app_model.tools import hydrate_app_model
     from strix.tools.attack_chains.tools import hydrate_attack_chains
-    from strix.tools.coverage.baseline import seed_baseline_coverage
+    from strix.tools.coverage.baseline import seed_baseline_coverage, web_targets
     from strix.tools.coverage.tools import hydrate_coverage_from_disk
     from strix.tools.diff_replay.tools import hydrate_authz_matrix
     from strix.tools.notes.tools import hydrate_notes_from_disk
@@ -487,6 +502,7 @@ async def run_strix_scan(
             diff_scoped=bool(
                 isinstance(diff_scope_config, dict) and diff_scope_config.get("active")
             ),
+            fixed_checks=fixed_checks_wanted(scan_config),
         )
     hydrate_threat_models_from_disk(state_dir)
     hydrate_attack_chains(state_dir)
@@ -592,8 +608,11 @@ async def run_strix_scan(
 
     sessions_to_close: list[SQLiteSession] = []
     mcp_registry: McpRegistry | None = None
+    checks: FixedChecks | None = None
+    set_current_checks(None)
 
     try:
+        await configure_nuclei(sandbox_session)
         targets = scan_config.get("targets") or []
         scan_mode = str(scan_config.get("scan_mode") or "deep")
         is_whitebox = has_source_targets(targets)
@@ -644,6 +663,22 @@ async def run_strix_scan(
 
         scope_context = build_scope_context(scan_config)
         set_scan_rate_limit(scan_config.get("rate_limit"))
+        if fixed_checks_wanted(scan_config):
+            checks = FixedChecks(
+                session=sandbox_session,
+                urls=[urls[0] for urls in web_targets(targets)],
+                mode=scan_mode,
+                image=image,
+                run_dir=run_dir,
+                report_state=report_state,
+                scope=scope,
+                rate_limit=scan_rate_limit(),
+                upstream_proxy=bool(proxy_upstream),
+                report_language=scan_config.get("report_language"),
+                record_coverage=coverage_tools,
+            )
+            checks.start()
+            set_current_checks(checks)
 
         # Attach the run's MCP connections and hold their live sessions in a
         # per-run registry. The connections are source-agnostic: a caller
@@ -742,6 +777,11 @@ async def run_strix_scan(
             effort_levels=effort_levels,
             extra_tools=retest_tools,
         )
+
+        if checks is not None and not is_resume:
+            report("Running the fixed checks")
+            if first_results := await checks.brief(FIRST_RESULTS_SECONDS):
+                root_task = f"{root_task}\n\n{first_results}"
 
         if not is_resume:
             await coordinator.register(
@@ -883,6 +923,9 @@ async def run_strix_scan(
         async with coordinator._lock:
             root_status = coordinator.statuses.get(root_id)
 
+        if checks is not None:
+            await checks.deliver_to(functools.partial(_send_check_results, coordinator, root_id))
+
         set_scan_phase("agent_loop")
         result = await run_agent_loop(
             agent=root_agent,
@@ -953,6 +996,10 @@ async def run_strix_scan(
         if root_id is not None:
             with contextlib.suppress(Exception):
                 await coordinator.cancel_descendants(root_id)
+        if checks is not None:
+            with contextlib.suppress(Exception):
+                await checks.stop()
+            set_current_checks(None)
         for s in sessions_to_close:
             with contextlib.suppress(Exception):
                 s.close()

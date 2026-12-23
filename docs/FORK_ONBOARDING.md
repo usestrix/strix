@@ -75,6 +75,7 @@ One agent action, from decision to result:
 | No usage data sent, web search without target data | `STRIX_WEB_SEARCH_ALLOW_TARGET` | `strix/telemetry/posthog.py` and `scarf.py` (send nothing), `strix/tools/web_search/tool.py` |
 | Hard scope (tools + network) | `--hard-scope`, `--scope-allow`, `--scope-passage` | `strix/core/scope_policy.py`, `strix/runtime/scope_warden.py` |
 | Coverage baseline | standard and deep scans | `strix/tools/coverage/` |
+| Fixed checks without a model | `--checks` | `strix/core/checks/` |
 | Multi-identity and anomaly testing | agent tools | `strix/tools/diff_replay/`, `strix/tools/probe_anomalies/` |
 | Retest an earlier run | `--retest` | `strix/core/retest.py` |
 | Traffic limits | `--rate-limit` | `strix/core/traffic.py` |

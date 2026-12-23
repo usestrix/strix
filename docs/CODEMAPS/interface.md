@@ -106,7 +106,7 @@ strix (console script) -> interface/main.py: main
 
 ## Fork Features Here
 
-- **Fork flags:** `--hard-scope`, `--scope-allow`, `--scope-passage`, `--scope-mode`, `--auth-profile`, `--secret`, `--retest`, `--rate-limit`, `--report-language`, `--cvss-version`, `--diff-base`, `--fail-on` (defined in `cli_args.py`).
+- **Fork flags:** `--hard-scope`, `--scope-allow`, `--scope-passage`, `--scope-mode`, `--auth-profile`, `--secret`, `--retest`, `--rate-limit`, `--report-language`, `--cvss-version`, `--checks`, `--diff-base`, `--fail-on` (defined in `cli_args.py`).
 - **Auth and secrets at the CLI:** `--secret` and `--auth-profile` are parsed in `cli_args.py`; `scan_setup.py` records only where each secret comes from (`env:`/`file:`), and `check_header_safe_credentials` rejects credentials that would break HTTP headers. Secrets typed on the start page are written by `web/options.py` (`save_secrets`) when the scan starts, as `file:` sources.
 - **Report commands:** `report_cli.py` (`--format`, `--template`, `--strict`, `--no-encrypt`), `viewer/` (`strix view`).
 - **Names and servers:** the name shown comes from `branding.py`. amberowl sends no usage data and has no managed platform; `telemetry/` only keeps no-op calls so upstream changes still merge (see [ADR-0020](../adr/0020-no-strix-name-and-no-strix-servers.md)).

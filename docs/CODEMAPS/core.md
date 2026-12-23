@@ -46,6 +46,8 @@ interface/cli.py or tui/runtime.py
 | `retest.py` | Re-runs the findings of an earlier run | `load_retest_source`, `retest_scan_config`, `build_retest_document` |
 | `oast.py` | Out-of-band callback helper for the sandbox | `start`, `url`, `poll`, `status`, `stop`, `oast_sandbox_files` |
 | `race.py` | Places the race helper in the sandbox | `race_sandbox_files`, `RACE_HELPER_SANDBOX_PATH` |
+| `checks/` | Fixed checks beside the agents: `run.py` runs them and hands over results, `probe.py` is the client in the sandbox, `web.py` and `tls.py` judge the answers, `findings.py` holds the templates | `FixedChecks`, `fixed_checks_wanted`, `current_checks` |
+| `nuclei_config.py` | Turns off nuclei's public callback servers in the sandbox | `configure_nuclei` |
 | `race_helper.py` | Standalone race helper run in the sandbox: HTTP/2 single packet or HTTP/1.1 last-byte sync | `race_h2`, `race_h1`, `main` |
 | `traffic.py` | Rate limit and WAF/block detection | `set_scan_rate_limit`, `scan_rate_limit`, `detect_waf`, `tally`, `verdict`, `traffic_policy` |
 | `anomaly.py` | Mutation and scoring engine for anomaly probes | `injection_points`, `mutations`, `apply`, `score`, `Baseline` |
@@ -76,6 +78,7 @@ interface/cli.py or tui/runtime.py
 - **Action approval:** `action_approvals.py` (`STRIX_ACTION_APPROVALS`, `STRIX_ACTION_APPROVAL_MODE`).
 - **Multi-identity and anomaly tests:** `http_diff.py`, `replay.py`, `anomaly.py` (used by `strix/tools/diff_replay/` and `strix/tools/probe_anomalies/`).
 - **OAST helper:** `oast.py` (`STRIX_OAST_SERVER`).
+- **Fixed checks:** `checks/` (`--checks`), started in `runner.py`; `finish_scan` waits for them.
 - **Race helper:** `race.py` places `race_helper.py` at `/workspace/.strix/race/race.py`.
 - **Report language:** `report_language.py` (`--report-language`).
 

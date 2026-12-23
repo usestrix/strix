@@ -489,7 +489,16 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
                   <span>{name} <small>{help}</small></span>
                 </label>
               ))}
-            </div></>}
+            </div>
+            {!retest && <div className="plans" role="radiogroup" aria-label={texts.start.checks}>
+              {texts.check_plans.map(({ name, label, hint: help }) => (
+                <label key={name} title={help}>
+                  <input type="radio" name="checks" value={name} checked={options.checks === name} onChange={() => setOptions({ ...options, checks: name })} />
+                  <span>{label}</span>
+                </label>
+              ))}
+              <p className="hint">{texts.check_plans.find(({ name }) => name === options.checks)?.hint}</p>
+            </div>}</>}
             <label>{texts.start.budget}
               <input inputMode="decimal" value={budget} onChange={(event) => setBudget(event.target.value)} placeholder={texts.start.no_limit} aria-invalid={check?.budget_ok === false} autoComplete="off" />
             </label>

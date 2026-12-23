@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 from strix.config import load_settings, persist_current
 from strix.core.agents import AgentCoordinator
 from strix.core.auth_profiles import auth_profile_sandbox_files, summarize_auth_profiles
+from strix.core.checks import DEFAULT_CHECK_PLAN
 from strix.core.hooks import BudgetExceededError
 from strix.core.retest import retest_sandbox_files, retest_scan_config
 from strix.core.runner import run_strix_scan
@@ -136,6 +137,7 @@ class ScanSession:
             "hard_scope": hard_scope_config(self.args),
             "report_language": getattr(self.args, "report_language", None),
             "cvss_version": getattr(self.args, "cvss_version", None) or DEFAULT_CVSS_VERSION,
+            "check_plan": getattr(self.args, "check_plan", None) or DEFAULT_CHECK_PLAN,
             "scope_mode": self.args.scope_mode,
             "skills": list(getattr(self.args, "skills", None) or []),
             "diff_base": self.args.diff_base,

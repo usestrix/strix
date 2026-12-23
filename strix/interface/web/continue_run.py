@@ -48,6 +48,7 @@ _OF_THE_SCAN: dict[str, Any] = {
     "rate_limit": None,
     "report_language": None,
     "cvss_version": None,
+    "check_plan": None,
     "retest_source": None,
     "retest_path": None,
     "scan_mode": "deep",

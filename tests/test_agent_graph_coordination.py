@@ -10,7 +10,9 @@ to go asking.
 
 from __future__ import annotations
 
+import asyncio
 import json
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -160,6 +162,24 @@ async def test_wait_returns_at_once_when_no_child_can_answer() -> None:
     assert result["wait_outcome"] == "no_active_agents"
     assert result["agents"] == [{"agent_id": "child", "name": "Validator", "status": "completed"}]
     assert coordinator.statuses["root"] == "running"
+
+
+@pytest.mark.asyncio
+async def test_wait_lasts_until_the_fixed_checks_are_done(monkeypatch: pytest.MonkeyPatch) -> None:
+    coordinator = await _graph(interactive=False)
+    await coordinator.set_status("child", "completed")
+    announced = asyncio.Event()
+    checks = SimpleNamespace(running=True, announce_end=announced.set)
+    monkeypatch.setattr("strix.tools.agents_graph.tools.current_checks", lambda: checks)
+
+    waiting = asyncio.create_task(
+        _call(wait_for_agents, coordinator, "root", {"reason": "checks", "timeout_seconds": 30})
+    )
+    await asyncio.wait_for(announced.wait(), 5)
+    await coordinator.send("root", {"from": "amberowl", "content": "done"}, interrupt=False)
+    result = await asyncio.wait_for(waiting, 5)
+
+    assert result["wait_outcome"] == "message_arrived"
 
 
 class _StubStream:

@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from strix.core.checks import CHECK_PLANS, DEFAULT_CHECK_PLAN
 from strix.core.report_language import normalize_report_language
 from strix.core.secrets_vault import SecretVault
 from strix.core.traffic import MAX_RATE_LIMIT, MIN_RATE_LIMIT
@@ -37,6 +38,7 @@ _NAMES = (
     "rate_limit",
     "report_language",
     "cvss_version",
+    "check_plan",
     "skills",
     "scope_mode",
     "diff_base",
@@ -53,6 +55,7 @@ def defaults(args: argparse.Namespace) -> dict[str, Any]:
         "report_language": getattr(args, "report_language", None) or "",
         "cvss_version": getattr(args, "cvss_version", None) or DEFAULT_CVSS_VERSION,
         "cvss_versions": list(CVSS_VERSIONS),
+        "check_plan": getattr(args, "check_plan", None) or DEFAULT_CHECK_PLAN,
         "scope_mode": getattr(args, "scope_mode", "auto"),
         "diff_base": getattr(args, "diff_base", None) or "",
         "skills": list(getattr(args, "skills", None) or []),
@@ -124,6 +127,10 @@ def chosen(payload: dict[str, Any], given: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"Report language: {error}") from None
     if "cvss_version" in payload:
         options["cvss_version"] = normalize_cvss_version(_text(payload, "cvss_version"))
+    if "check_plan" in payload:
+        options["check_plan"] = _text(payload, "check_plan")
+        if options["check_plan"] not in CHECK_PLANS:
+            raise ValueError(f"check_plan must be one of: {', '.join(CHECK_PLANS)}")
     if "skills" in payload:
         options["skills"] = _strings(
             payload, "skills", max(MAX_SKILLS, len(given.get("skills") or []))

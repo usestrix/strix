@@ -51,7 +51,7 @@ amberowl runs a team of AI agents that probe your application like a human pente
 | Credentials and found secrets | Secret vault with placeholders; found keys vaulted on sight; every report format and every model request masked | [Authenticated testing](#authenticated-testing-credentials-never-reach-the-model), [ADR-0002](docs/adr/0002-secrets-never-reach-the-model.md) |
 | Data egress | No usage data is sent; with `LLM_API_BASE` set, model requests and the key go to that address and not to the provider ([exceptions](docs/advanced/configuration.mdx)); web search refuses queries that name a target; skills send only a tag to the OAST server, out-of-band data only to your own (`STRIX_OAST_SERVER`) | [Data egress](#hard-scope-and-data-egress), [ADR-0003](docs/adr/0003-engagement-data-stays-local-by-default.md) |
 | Scope | Opt-in `--hard-scope`, enforced in the request tools and by a network warden | [Hard scope](#hard-scope-and-data-egress), [ADR-0004](docs/adr/0004-hard-scope-is-opt-in-and-enforced-at-two-layers.md) |
-| Testing depth | `diff_replay`, `probe_anomalies`, invariants, attempt memory, target facts, race helper, attack chains, account-safe multi-role scans | [Deeper testing](#deeper-testing) |
+| Testing depth | Fixed checks without model costs in every web scan, `diff_replay`, `probe_anomalies`, invariants, attempt memory, target facts, race helper, attack chains, account-safe multi-role scans | [Deeper testing](#deeper-testing) |
 | Engagement brief | Your instructions reach every agent verbatim, sub-agents included | [Instructions guide](docs/usage/instructions.mdx), [ADR-0006](docs/adr/0006-engagement-brief-verbatim-in-every-agent.md) |
 | Reporting | Machine-checked evidence, CVSS 4.0 with reasons, compliance mapping, root-cause merging, re-tests, report language, HTML/PDF/Word export | [Reporting](#reporting), [ADR-0005](docs/adr/0005-machine-checked-evidence-never-blocks-a-report.md) |
 | Interface | Local web GUI (preview) with a start page for model, targets, scope and brief, and a live view of the scan: activity, chat with agents, findings, approvals, stop and quit | [Local web GUI](#local-web-gui-preview), [ADR-0013](docs/adr/0013-local-web-gui-shares-the-tui-session.md) |
@@ -159,6 +159,7 @@ For CI and scripts add `-n` (headless): exit code `2` means findings at the gate
 
 ### Deeper Testing
 
+- **Fixed Checks** - every full scan of a web target checks the start page the same way, without an agent deciding it and without model costs: security headers, cookie attributes, CORS, exposed standard files (`.git`, `.env`, API descriptions, `robots.txt`, `security.txt`), the redirect to HTTPS, and TLS protocols and certificate. `standard` adds known TLS weaknesses, `deep` also ciphers and key exchange. What the output proves is filed from fixed templates in English or German; what needs judgement goes to an agent as an open coverage row. A check that was blocked or cut off is never shown as clean. `--checks classic`, or **Old** below the depth in the web GUI, leaves them out ([ADR-0029](docs/adr/0029-fixed-checks-run-without-a-model.md))
 - **Multi-Identity Authorization Testing** - `diff_replay` replays captured requests as every other identity (and anonymously), compares the response content and flags IDOR/BOLA and partial leaks of the owner's data, with results in `authz_matrix.json`. A comparison with only a visitor without a login is marked as such and asks for a second user. An agent that closes an authorization check as safe without comparing two users is reminded once, with the captured requests to use; the same goes for injection checks and `probe_anomalies`
 - **Who May Write?** - an agent that stores a test payload in the target and closes the check as safe is asked once per surface whether that write should have been allowed, so a missing permission check found on the way is reported too
 - **Anomaly Probing** - `probe_anomalies` mutates each input of a captured request (quotes, template markers, type flips, boundaries, duplicates) against a repeated baseline, keeps only signals that reproduce, and stops at a WAF block page (`anomalies.json`)
@@ -300,6 +301,7 @@ What leaves your machine, by default:
 | Usage data | **never sent**; there is no telemetry server and no setting turns it on |
 | Web search (Perplexity/Exa) | only questions that name no target host or IP; `STRIX_WEB_SEARCH_ALLOW_TARGET=true` for OSINT work |
 | OAST callbacks | public interactsh server by default; a callback carries what the payload puts in it, so self-host with `STRIX_OAST_SERVER` for real engagements |
+| nuclei callbacks | off; nuclei uses your `STRIX_OAST_SERVER` when it is set, never the public servers by default |
 | trufflehog | never verifies found keys against vendor APIs |
 
 Every setting named here and the main user-facing environment variables are listed in the [configuration reference](docs/advanced/configuration.mdx).
@@ -325,6 +327,7 @@ Every run directory under `amberowl_runs/<run-name>/` holds:
 | `attack_chains.json` | Findings linked into end-to-end attacks |
 | `authz_matrix.json`, `anomalies.json`, `app_model.json` | Results of authorization testing, anomaly probing and business-logic invariants |
 | `retest.json` | Verdicts of a `--retest` run |
+| `checks.json` | Results of the fixed checks per origin, in the same order and form in every run |
 | `run.json` | Run metadata: status, cost, configuration |
 
 Scans from before the rename stay in `strix_runs/<run-name>/` and still work with `--resume`, `--retest`, `view`, `report` and the listings. New scans go to `amberowl_runs/`, which holds a `.gitignore` with `*` so git leaves them alone.

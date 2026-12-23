@@ -17,6 +17,7 @@ from strix.config import load_settings
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.agents import AgentCoordinator
 from strix.core.auth_profiles import auth_profile_sandbox_files, summarize_auth_profiles
+from strix.core.checks import DEFAULT_CHECK_PLAN
 from strix.core.paths import shown_run_dir
 from strix.core.retest import retest_sandbox_files, retest_scan_config
 from strix.core.runner import run_strix_scan
@@ -109,6 +110,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         "hard_scope": hard_scope_config(args),
         "report_language": getattr(args, "report_language", None),
         "cvss_version": getattr(args, "cvss_version", None) or DEFAULT_CVSS_VERSION,
+        "check_plan": getattr(args, "check_plan", None) or DEFAULT_CHECK_PLAN,
         "scope_mode": getattr(args, "scope_mode", "auto"),
         "skills": list(getattr(args, "skills", None) or []),
         "diff_base": getattr(args, "diff_base", None),

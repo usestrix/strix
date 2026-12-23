@@ -38,6 +38,7 @@ Details: [agents.md](agents.md) for the factory wrappers, [runtime.md](runtime.m
 | Multi-identity and anomaly testing | agent tools | [tools.md](tools.md), [core.md](core.md) |
 | Retest an earlier run | `--retest` | [core.md](core.md), [report.md](report.md) |
 | Traffic limits | `--rate-limit` | [core.md](core.md) |
+| Fixed checks without a model | `--checks` | [core.md](core.md) |
 | Action approval | `STRIX_ACTION_APPROVALS` | [core.md](core.md) |
 | CVSS 4.0, OWASP/CWE mapping, dedupe, attack chains | `--cvss-version`, default | [report.md](report.md) |
 | Report formats and language | `strix report --format`, `--report-language` | [report.md](report.md), [interface.md](interface.md) |

@@ -10,6 +10,7 @@ export interface Draft {
   rate: string;
   language: string;
   cvss: string;
+  checks: string;
   files: string;
   secrets: Secret[];
   changesOnly: boolean;
@@ -25,6 +26,7 @@ export const draftOf = (given: GivenOptions): Draft => ({
   rate: given.rate_limit?.toString() ?? "",
   language: given.report_language,
   cvss: given.cvss_version,
+  checks: given.check_plan,
   files: "",
   secrets: [],
   changesOnly: given.scope_mode === "diff",
@@ -43,6 +45,7 @@ export const optionsAsSent = (draft: Draft, given: GivenOptions): SentOptions =>
   rate_limit: draft.rate.trim() ? Number(draft.rate) : null,
   report_language: draft.language.trim(),
   cvss_version: draft.cvss,
+  check_plan: draft.checks,
   files: lines(draft.files),
   secrets: draft.secrets.map(({ name, value }) => ({ name: name.trim(), value })),
   scope_mode: draft.changesOnly ? "diff" : given.scope_mode === "diff" ? "full" : given.scope_mode,

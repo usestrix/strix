@@ -29,6 +29,14 @@ BASELINE_AGENT_NAME = "amberowl baseline"
 # Quick scans stay focused on high-impact issues; the baseline is for full scans.
 _SEEDED_SCAN_MODES = frozenset({"standard", "deep"})
 
+_MISCONFIGURATION = "baseline: misconfiguration and exposure scan"
+_MISCONFIGURATION_AFTER_CHECKS = (
+    "Run nuclei with the exposure, misconfiguration and default-login templates at a low "
+    "rate. The fixed checks already looked at headers, CORS and cookies of the start page: "
+    "look at the pages and API behind it instead. Confirm every scanner hit manually before "
+    "reporting it."
+)
+
 # (risk_area, how to test). One row per target and check. Short risk areas keep
 # the rows easy to find and close with update_coverage.
 BASELINE_CHECKS: tuple[tuple[str, str], ...] = (
@@ -62,7 +70,7 @@ BASELINE_CHECKS: tuple[tuple[str, str], ...] = (
         "working exploit with create_vulnerability_report.",
     ),
     (
-        "baseline: misconfiguration and exposure scan",
+        _MISCONFIGURATION,
         "Run nuclei with the exposure, misconfiguration and default-login templates at a low "
         "rate, and check security headers, CORS and cookie flags by hand. Confirm every "
         "scanner hit manually before reporting it.",
@@ -134,7 +142,7 @@ def _origin(url: str) -> str:
     return f"{scheme}://{parts.hostname}" + (f":{port}" if port else "")
 
 
-def _web_targets(targets: Any) -> list[list[str]]:
+def web_targets(targets: Any) -> list[list[str]]:
     """Target URLs grouped by origin, first-seen order: URLs on the same scheme,
     host and port share one set of baseline rows, which names the others."""
     groups: dict[str, list[str]] = {}
@@ -148,17 +156,22 @@ def _web_targets(targets: Any) -> list[list[str]]:
     return [urls for urls in groups.values() if urls]
 
 
-def seed_baseline_coverage(targets: Any, scan_mode: str, *, diff_scoped: bool = False) -> int:
+def seed_baseline_coverage(
+    targets: Any, scan_mode: str, *, diff_scoped: bool = False, fixed_checks: bool = False
+) -> int:
     """Add the baseline rows for every web target; returns how many were new.
 
-    Quick scans and diff-scoped runs are focused on purpose and get none.
+    Quick scans and diff-scoped runs are focused on purpose and get none. With
+    ``fixed_checks`` the start page's headers, CORS and cookies are not asked for again.
     """
     if scan_mode not in _SEEDED_SCAN_MODES or diff_scoped:
         return 0
     added = 0
-    for url, *others in _web_targets(targets):
+    for url, *others in web_targets(targets):
         also = f" Also covers the target URLs {', '.join(others)}." if others else ""
         for risk_area, how in BASELINE_CHECKS:
+            if fixed_checks and risk_area == _MISCONFIGURATION:
+                how = _MISCONFIGURATION_AFTER_CHECKS  # noqa: PLW2901
             result = record_coverage_entry(
                 surface=url,
                 risk_area=risk_area,

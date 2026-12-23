@@ -12,6 +12,7 @@ from typing import Any, cast
 from strix.config import apply_config_override
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.auth_profiles import load_auth_profiles, register_auth_profiles
+from strix.core.checks import CHECK_PLANS, DEFAULT_CHECK_PLAN
 from strix.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
 from strix.core.report_language import REPORT_LANGUAGE_ENV, normalize_report_language
 from strix.core.retest import load_retest_source
@@ -306,6 +307,16 @@ Examples:
         help="CVSS version that rates findings. The score and severity are computed from "
         "the vector the agent gives, with a reason for each metric. "
         f"Default: 4.0, or ${CVSS_VERSION_ENV}.",
+    )
+
+    parser.add_argument(
+        "--checks",
+        dest="check_plan",
+        choices=CHECK_PLANS,
+        help="'new' runs the fixed checks (security headers, cookies, CORS, TLS, exposed "
+        "standard files) beside the agents in every scan of a web target, without model "
+        "costs. 'classic' leaves them out, as before. "
+        f"Default: {DEFAULT_CHECK_PLAN}.",
     )
 
     parser.add_argument(
@@ -801,6 +812,10 @@ def load_resume_state(args: argparse.Namespace) -> None:
             args.report_language = normalize_report_language(state.get("report_language"))
         except ValueError:
             args.report_language = None
+    # Runs from before the fixed checks go on without them.
+    if getattr(args, "check_plan", None) is None:
+        saved_plan = state.get("check_plan")
+        args.check_plan = saved_plan if saved_plan in CHECK_PLANS else "classic"
     # Keep rating with the run's CVSS version: its findings already carry it. Runs
     # from before the choice existed rated with 3.1.
     if getattr(args, "cvss_version", None) is None:

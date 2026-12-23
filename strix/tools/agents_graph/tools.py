@@ -15,6 +15,7 @@ from agents import RunContextWrapper, function_tool
 
 from strix.core.agent_processes import KEEP_PROCESSES_KEY
 from strix.core.agents import ACTIVE_STATUSES, Status, coordinator_from_context
+from strix.core.checks import current_checks
 from strix.core.execution import notify_parent_on_terminal, reap_stopped_agents
 from strix.core.hooks import LLM_TURN_KEY
 from strix.report.state import get_global_report_state
@@ -424,7 +425,11 @@ async def wait_for_agents(  # noqa: PLR0911
     # Non-interactive agents cannot be woken once terminal, so with nobody
     # running or waiting there is no message left to wait for.
     # A stopped agent still in its turn can send its report, so it counts here.
-    if not await coordinator.unsettled_agents_except(me):
+    checks = current_checks() if inner.get("parent_id") is None else None
+    if checks is not None and checks.running:
+        # The fixed checks send the root agent a message when they are done.
+        checks.announce_end()
+    elif not await coordinator.unsettled_agents_except(me):
         _, statuses, names, _ = await coordinator.graph_snapshot()
         return json.dumps(
             {

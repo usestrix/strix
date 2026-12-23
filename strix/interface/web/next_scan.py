@@ -45,6 +45,7 @@ KEPT_OPTIONS = (
     "scan_mode",
     "report_language",
     "cvss_version",
+    "check_plan",
 )
 
 

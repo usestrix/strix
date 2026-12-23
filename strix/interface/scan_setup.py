@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from strix.config import Settings, codex, load_settings
+from strix.core.checks import DEFAULT_CHECK_PLAN
 from strix.core.paths import create_run_dir, run_dir_for
 from strix.core.run_lock import lock_run, release_runs
 from strix.interface.utils import (
@@ -399,6 +400,8 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "report_language": getattr(args, "report_language", None),
         # Persisted so --resume keeps rating findings with the same CVSS version.
         "cvss_version": getattr(args, "cvss_version", None) or DEFAULT_CVSS_VERSION,
+        # Persisted so --resume runs the same checks.
+        "check_plan": getattr(args, "check_plan", None) or DEFAULT_CHECK_PLAN,
         # Persisted so --resume can remount the workspace: it is not a target,
         # so it cannot be rebuilt from targets_info.
         "workspace_mount": getattr(args, "workspace_mount", None),

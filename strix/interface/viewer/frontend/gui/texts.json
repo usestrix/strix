@@ -138,6 +138,18 @@
       "hint": "Local model; set the API address, usually http://localhost:11434"
     }
   ],
+  "check_plans": [
+    {
+      "name": "new",
+      "label": "New",
+      "hint": "Fixed basic checks run beside the agents, at no model cost."
+    },
+    {
+      "name": "classic",
+      "label": "Old",
+      "hint": "As before: only what the agents decide to check."
+    }
+  ],
   "depths": [
     {
       "name": "quick",
@@ -268,6 +280,7 @@
     "name": "Name of the scan (optional)",
     "name_example": "Named after the target",
     "depth": "Depth",
+    "checks": "Fixed checks",
     "budget": "Budget in US dollars",
     "no_limit": "No limit",
     "start": "Start the scan",
