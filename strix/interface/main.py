@@ -469,10 +469,19 @@ def main() -> None:
 
         sys.exit(run_cloud(sys.argv[2:]))
 
-    start_import_warmup()
-
     args = parse_arguments()
     _fall_back_to_headless(args)
+
+    if getattr(args, "android_analysis", None):
+        from strix.android.assess import run_assessment
+
+        folder, status, findings = run_assessment(args.targets_info, args.android_analysis)
+        Console().print(f"Android baseline: {status}. Results: {folder}", markup=False)
+        if status != "completed":
+            sys.exit(1)
+        sys.exit(2 if findings_fail_build(findings, args.fail_on) else 0)
+
+    start_import_warmup()
 
     start_background_check()
     if not args.non_interactive and prompt_update_if_available(Console()):
