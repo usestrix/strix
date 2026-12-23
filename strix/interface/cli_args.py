@@ -152,6 +152,13 @@ Strix Cloud:
         "Can be specified multiple times and combined with --target.",
     )
     parser.add_argument(
+        "--android-analysis",
+        choices=("static", "both"),
+        help="Run fixed Android baseline checks without an LLM; 'both' also runs the Linux "
+        "redroid launch profile. For agent-driven Android testing use a target directory "
+        "and the Android MCP connection instead.",
+    )
+    parser.add_argument(
         "--instruction",
         type=str,
         help="Custom instructions for the penetration test. This can be "
@@ -410,6 +417,22 @@ Strix Cloud:
     # prepare_run prepends the diff-scope preamble to that. This is the text the
     # transcript shows as their opening message.
     args.user_instruction = args.instruction or None
+
+    from strix.android.targets import android_targets, looks_like_apk
+    from strix.interface.utils import read_target_list_file
+
+    android_inputs = list(args.target or [])
+    try:
+        for target_list in args.target_list or []:
+            android_inputs.extend(read_target_list_file(target_list))
+        if args.android_analysis or any(looks_like_apk(t) for t in android_inputs):
+            if args.resume is not None:
+                parser.error("Fixed Android assessments cannot resume an agent scan")
+            args.android_analysis = args.android_analysis or "both"
+            args.targets_info = android_targets(android_inputs, args.android_analysis)
+            return args
+    except ValueError as error:
+        parser.error(str(error))
 
     if args.resume is not None:
         if args.target or args.target_list:

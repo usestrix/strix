@@ -1,0 +1,91 @@
+---
+title: Android assessment
+description: Review an APK with JADX in the standard sandbox, or run fixed Android baseline checks.
+---
+
+## Agent-driven static analysis
+
+The standard sandbox Dockerfile includes Java, the Android toolchain, Androguard,
+and JADX. APK static review uses this single sandbox image; no host Android SDK,
+emulator, or device connection is needed. Configure your model credentials and
+start Docker before running the scan.
+
+To try this branch locally, build the standard Dockerfile once. Published images
+from before this change do not include the new tools.
+
+```bash
+uv sync --frozen
+docker build -f containers/Dockerfile -t strix-sandbox:local .
+
+mkdir -p android-scan/target
+cp /path/to/release.apk android-scan/target/input.apk
+
+STRIX_IMAGE=strix-sandbox:local uv run strix -n \
+  --target android-scan/target \
+  --skills android_static,jadx --scope-mode full \
+  --scan-mode quick --max-budget 5
+```
+
+The image override selects your local build. Once a published standard sandbox
+includes these tools, the same scan can use that image without an Android-specific
+override.
+
+Use a **directory containing the APK** as the target. Passing an APK directly or
+using `--android-analysis` selects the separate fixed baseline below. Agent reports
+are written to `strix_runs/<run-name>/`, including `penetration_test_report.md`,
+`vulnerabilities.json`, and `run.json`.
+
+## Fixed Android baseline (no agent)
+
+Run one app per assessment. Pass a single installable APK, a local checkout, or both. Use a universal or ABI-compatible APK rather than an app bundle or a split APK set.
+
+```bash
+strix -t ./release.apk --android-analysis static         # packaged artifact only
+strix -t ./android-app --android-analysis static          # source only
+strix -t ./release.apk -t ./android-app --android-analysis static # compare source and artifact
+strix -t ./release.apk -t ./android-app --android-analysis both
+```
+
+### Static analysis
+
+Source-only checks require no Android SDK. For APKs, install a Java runtime compatible with your Android SDK, [SDK Command-line Tools](https://developer.android.com/tools/apkanalyzer) (`apkanalyzer`), and [Build Tools](https://developer.android.com/tools/releases/build-tools) (`apksigner`, `aapt2`). Set `JAVA_HOME` and `ANDROID_HOME` to the installed JDK/JRE and SDK, or add the tools to `PATH`. No device, Docker daemon, or model credentials are required. The profile never runs Gradle or executes code from the checkout.
+
+| Input | Evidence |
+|---|---|
+| APK | SHA-256 of the analyzed bytes, application ID, SDK declarations, declared permissions, native ABIs, verified signing schemes and signer certificate SHA-256. Checks packaged debuggability, backup policy, cleartext declaration and referenced network policy resources. |
+| Source | Manifest declarations by source set, network-policy XML, literal Gradle debuggability settings, and Java/Kotlin WebView debugging and universal file URL access settings. Source observations link to paths and lines. |
+| Both | Compares source and packaged declarations side by side. A debug overlay is not evidence that a release APK is debuggable. Package findings are based on the compiled manifest. The comparison does not establish that the supplied revision produced the APK. |
+
+These are fixed baseline checks. Source rules do not resolve control flow, merge manifests, or evaluate Gradle, and the package profile does not analyze DEX or native code. A cleartext declaration is a policy observation, not evidence of transmitted data. A successful signature verification confirms integrity, not the signer's identity or trustworthiness.
+
+### Configure a redroid worker
+
+`both` runs the same static profile first, then installs and launches the exact APK snapshot on a disposable **redroid Docker container per run**. Redroid is the only supported device backend. Passing an APK without `--android-analysis` selects `both`.
+
+1. Prepare a Linux Docker host following the [redroid setup instructions](https://github.com/remote-android/redroid-doc). The kernel running the Docker daemon must support Android binder and memfd. Install Docker and Android platform-tools (`adb`), and give the worker account access to the local Docker daemon. The worker starts privileged containers; use a dedicated test host. Hardware virtualization is not required.
+2. Pull an ABI-compatible redroid image on the worker, for example `docker pull redroid/redroid:16.0.0-latest`. Set `STRIX_ANDROID_IMAGE` to choose another redroid image or pin a repository digest. The default is `redroid/redroid:16.0.0-latest`; assessments never pull implicitly and record the actual image ID. Software rendering and memfd are enabled at startup.
+3. On that host, run `strix -t ./release.apk --android-analysis both`. On macOS or another client, use the SSH worker below unless the local Docker VM's kernel provides binder; a container that exits during boot is reported as missing binder support.
+
+**Remote worker.** On the Linux worker, install `strix/android/worker.py` from the same Strix checkout as an executable named `strix-android-worker` on the noninteractive SSH `PATH`. It only needs Python 3, Docker, and `adb`; it does not require Strix or the SDK analyzers. For example, install the Python file at `/opt/strix/android-worker.py` and put this wrapper on `PATH` (set the image on the worker, not the SSH client):
+
+```sh
+#!/bin/sh
+export STRIX_ANDROID_IMAGE=redroid/redroid:16.0.0-latest
+exec /usr/bin/python3 /opt/strix/android-worker.py "$@"
+```
+
+On the client, set `STRIX_ANDROID_WORKER` to an SSH config host alias configured for noninteractive login. Only the APK is transferred; the worker checks its SHA-256 before boot. Each job has a unique container, fresh anonymous `/data` volume, and dynamically allocated loopback-only ADB port. Cleanup disconnects only that ADB serial and removes only that container and its anonymous volumes. No Strix sandbox or source checkout needs device access.
+
+```bash
+STRIX_ANDROID_WORKER=android-lab strix -n -t ./release.apk --android-analysis both
+```
+
+The worker checks Android boot and package-manager readiness, verifies the package was absent, installs it, starts its launcher activity, records granted permissions, and samples Java crashes immediately after launch. It records the device fingerprint and ABIs. Apps without a launcher activity do not pass this launch profile. An installation error such as `INSTALL_FAILED_NO_MATCHING_ABIS` means the device and APK require a different build pairing.
+
+### Results and CI
+
+`strix_runs/android_<id>/android/assessment.json` contains the per-stage evidence, comparisons, errors and per-device check status. The same run includes `run.json`, `penetration_test_report.md`, `vulnerabilities.json`, and `findings.sarif`. If a worker is unavailable or a stage cannot complete, already collected static evidence is preserved. Tests marked `not_run` did not pass.
+
+Exit codes are `0` for a complete profile without gating findings, `2` for findings at or above the threshold (default: any finding), and `1` for incomplete assessments, including worker failures. Use `-n --fail-on medium` for a CI gate. Invalid CLI inputs are argparse usage errors (exit `2`, no report).
+
+To verify the integration from a checkout, run `uv run pytest tests/test_android_assessment.py`. With a JDK, SDK Build Tools, Command-line Tools and an SDK platform installed, the suite builds and signs debug and release fixtures and checks real binary manifests and resources. Set `STRIX_TEST_ANDROID_DEVICE=1` to additionally run two clean installs against a configured local or SSH redroid worker.
