@@ -787,6 +787,10 @@ def configure_sdk_model_defaults(settings: Settings) -> None:
     if settings.telemetry.run_record_timings:
         request_log.register_sink(record_llm_request)
     if codex.subscription_model(llm.model):
+        if llm.model_connections or (
+            settings.dedupe.model and not codex.subscription_model(settings.dedupe.model)
+        ):
+            _configure_litellm_compatibility()
         return
     _configure_litellm_compatibility()
     _configure_attribution(llm.model)

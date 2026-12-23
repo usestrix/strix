@@ -8,6 +8,7 @@ from typing import Any
 from agents.usage import Usage, deserialize_usage, serialize_usage
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from strix.config import codex
 from strix.config.loader import load_settings
 from strix.report.pricing import resolve_litellm_model
 
@@ -97,7 +98,7 @@ class LLMUsageLedger:
         if model:
             metadata["model"] = model
 
-        if not self.zero_cost:
+        if not self.zero_cost and not codex.subscription_model(model):
             estimated = _estimate_litellm_cost(usage, model)
             if estimated:
                 self._estimated_cost += estimated
@@ -152,7 +153,12 @@ class LLMUsageLedger:
             )
         return _round_cost(self._observed_cost if self._has_observed_cost else self._estimated_cost)
 
+    def _is_subscription_agent(self, agent_id: str) -> bool:
+        return bool(codex.subscription_model(self._agent_metadata.get(agent_id, {}).get("model")))
+
     def _configured_agent_cost(self, agent_id: str, model: str | None, prices: Prices) -> float:
+        if self._is_subscription_agent(agent_id):
+            return 0.0
         if self._agent_metadata.get(agent_id, {}).get("model") == model:
             return _configured_usage_cost(self._agent_usage[agent_id], prices)
         estimated = self._agent_estimated_cost.get(agent_id, 0.0)
@@ -160,7 +166,11 @@ class LLMUsageLedger:
             return estimated
         # LiteLLM cannot price this agent's model, so it gets its token share of
         # what the providers reported; a zero would let it run past the budget.
-        tokens = {aid: _resolve_total_tokens(u) for aid, u in self._agent_usage.items()}
+        tokens = {
+            aid: _resolve_total_tokens(u)
+            for aid, u in self._agent_usage.items()
+            if not self._is_subscription_agent(aid)
+        }
         total = sum(tokens.values())
         return self._observed_cost * tokens[agent_id] / total if total else 0.0
 
@@ -207,17 +217,23 @@ class LLMUsageLedger:
         for more. One LiteLLM cannot price weighs its tokens at the priced agents'
         average rate. With no estimate at all the split is by tokens.
         """
-        tokens = {aid: _resolve_total_tokens(u) for aid, u in self._agent_usage.items()}
+        tokens = {
+            aid: 0 if self._is_subscription_agent(aid) else _resolve_total_tokens(u)
+            for aid, u in self._agent_usage.items()
+        }
         priced = {
             aid: self._agent_estimated_cost.get(aid, 0.0)
             for aid in tokens
-            if self._agent_estimated_cost.get(aid, 0.0) > 0
+            if not self._is_subscription_agent(aid) and self._agent_estimated_cost.get(aid, 0.0) > 0
         }
         priced_tokens = sum(tokens[aid] for aid in priced)
         if not priced_tokens:
             return {aid: float(count) for aid, count in tokens.items()}
         rate = sum(priced.values()) / priced_tokens
-        return {aid: priced.get(aid, count * rate) for aid, count in tokens.items()}
+        return {
+            aid: 0.0 if self._is_subscription_agent(aid) else priced.get(aid, count * rate)
+            for aid, count in tokens.items()
+        }
 
     def hydrate(self, raw_usage: Any) -> None:
         self._total_usage = Usage()
@@ -252,20 +268,26 @@ class LLMUsageLedger:
             self._has_observed_cost = True
 
         for raw_agent in raw_usage.get("agents") or []:
-            if not isinstance(raw_agent, dict):
-                continue
-            agent_id = str(raw_agent.get("agent_id") or "").strip()
-            if not agent_id:
-                continue
-            try:
-                self._agent_usage[agent_id] = deserialize_usage(raw_agent)
-            except Exception:
-                logger.exception("Failed to hydrate llm_usage for agent %s", agent_id)
-                self._agent_usage[agent_id] = Usage()
+            self._hydrate_agent(raw_agent)
 
-            metadata: dict[str, str] = {}
-            agent_name = raw_agent.get("agent_name")
-            model = raw_agent.get("model")
+    def _hydrate_agent(self, raw_agent: Any) -> None:
+        if not isinstance(raw_agent, dict):
+            return
+        agent_id = str(raw_agent.get("agent_id") or "").strip()
+        if not agent_id:
+            return
+        try:
+            self._agent_usage[agent_id] = deserialize_usage(raw_agent)
+        except Exception:
+            logger.exception("Failed to hydrate llm_usage for agent %s", agent_id)
+            self._agent_usage[agent_id] = Usage()
+
+        metadata: dict[str, str] = {}
+        agent_name = raw_agent.get("agent_name")
+        model = raw_agent.get("model")
+        if isinstance(model, str) and codex.subscription_model(model):
+            self._agent_estimated_cost[agent_id] = 0.0
+        else:
             # An unpriced model's cost is its share of the observed cost, which is
             # worked out again as that grows rather than kept at the saved amount.
             if not self._has_observed_cost or _estimate_litellm_cost(
@@ -277,11 +299,11 @@ class LLMUsageLedger:
             self._agent_estimated_cost[agent_id] = _float_or_zero(
                 raw_agent.get("estimated_cost", self._agent_estimated_cost.get(agent_id))
             )
-            if isinstance(agent_name, str) and agent_name:
-                metadata["agent_name"] = agent_name
-            if isinstance(model, str) and model:
-                metadata["model"] = model
-            self._agent_metadata[agent_id] = metadata
+        if isinstance(agent_name, str) and agent_name:
+            metadata["agent_name"] = agent_name
+        if isinstance(model, str) and model:
+            metadata["model"] = model
+        self._agent_metadata[agent_id] = metadata
 
 
 def _resolve_total_tokens(usage: Usage) -> int:
