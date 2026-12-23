@@ -1,7 +1,96 @@
 ---
 title: Android assessment
-description: Inspect a shipped APK, review a local Android codebase, and run a Cuttlefish launch check.
+description: Combine APK reverse engineering with a scan-owned Android device, or run fixed baseline checks.
 ---
+
+## Agent-driven testing with JADX and Cuttlefish
+
+The normal Strix agent can use a persistent Android device over its existing MCP
+connection. The Linux Docker sandbox performs static analysis and builds test
+APKs; the host-side MCP process owns Cuttlefish and exposes device-only commands,
+installation, UI hierarchy, screenshots, logcat, file upload, and a controlled
+HTTP receiver. It never exposes a host shell to the agent.
+
+### Native macOS prerequisites
+
+On Apple silicon, use Meta's
+[cuttlefish-wearables](https://github.com/facebookincubator/cuttlefish-wearables)
+host patches and [qemu-wearables](https://github.com/facebookincubator/qemu-wearables).
+These repositories provide source, not ready-to-boot images. Follow their build
+instructions, including the patch compatibility check and case-sensitive AOSP
+volume. Build the patched `cvd-host_package.tar.gz` and install the QEMU fork with
+Hypervisor.framework support. Install Android platform-tools (`adb`) on the host.
+Use compatible ARM64 Cuttlefish phone images, recording their build ID and hashes.
+For the manifest's Android 16 host target:
+
+```bash
+source build/envsetup.sh
+lunch aosp_cf_arm64_phone-bp2a-userdebug
+m out/host/darwin-x86/cvd-host_package.tar.gz
+```
+
+The device runs natively on macOS; Docker/Colima is still used for the Strix
+analysis sandbox. Allocate resources for both. The default device allocation is
+2 CPUs and 3072 MiB RAM, configurable in `device.json`.
+
+### Configure a scan workspace
+
+Create a dedicated directory containing a copy of the APK. This directory is
+shared with the sandbox and the Android connector. Keep emulator builds,
+configuration, credentials, and earlier results outside it.
+
+```bash
+mkdir -p .benchmarks/android-local/target
+cp /path/to/release.apk .benchmarks/android-local/target/input.apk
+
+uv run python -m strix.android.configure \
+  --host-out /path/to/extracted/darwin-host-package \
+  --product-out /path/to/arm64-phone-images \
+  --qemu-binary-dir /path/to/meta-qemu/bin \
+  --shared-dir .benchmarks/android-local/target \
+  --output .benchmarks/android-local/connection
+
+STRIX_IMAGE=strix-sandbox:android-jadx uv run strix -n \
+  --target .benchmarks/android-local/target \
+  --mcp-config .benchmarks/android-local/connection/mcp.json \
+  --skills android_dynamic,jadx --scope-mode full \
+  --scan-mode quick --max-budget 5
+```
+
+Build the JADX image using `containers/Dockerfile.android-jadx` and the instructions
+in `benchmarks/android-jadx/README.md`. Use a **directory** target for the agent
+workflow. Passing an APK directly selects the separate fixed baseline below.
+The configuration generator writes the standard JSON **list** of MCP connections,
+not an `mcpServers` object. It does not change the user's global MCP configuration.
+It runs from a Python installation/source checkout, not the frozen binary.
+
+`android_status` boots a fresh device and reports its SDK, ABI and fingerprint.
+The device stays alive until the MCP session exits. All scan agents share it;
+calls are serialized. Native instance 10 is used by default; choose another with
+`--instance-num` for parallel scans. An in-use instance is rejected, not stopped.
+State is isolated per session, and cleanup targets only that session's instance.
+Startup failures and unconfirmed cleanup are retained in `device.json` under
+`~/.strix/android/runs/<id>/`, alongside screenshots, tool output, installed APK
+snapshots and HTTP request records. Retained state may contain sensitive test data.
+A separate cleanup process watches the session's lifetime pipe, holds its native
+instance lock, and stops the owned device even if the MCP client kills its parent.
+Cleanup updates `device.json` independently. A `removed` record confirms successful
+cleanup; `pending` or `unconfirmed` does not. On a cleanup failure, the record
+includes the exact owned-instance stop command and isolated home for recovery.
+
+For attacker apps, build in the sandbox and copy the resulting APK into its mounted
+target directory; pass the corresponding relative path to `android_install`.
+The connector cannot read arbitrary host paths or sandbox-only paths. The controlled
+HTTP collector binds host loopback and uses ADB reverse to supply a device-accessible
+loopback URL. It is an observation endpoint, not transparent HTTPS interception.
+Respect app network policies and challenge restrictions; a privileged ADB command
+must not substitute for an exploit that requires ordinary user input.
+
+The persistent connector also supports a **local Linux** worker with `--backend
+podcvd`, using the same host/product paths and existing KVM/podcvd prerequisites.
+The SSH transport below remains specific to the fixed launch profile.
+
+## Fixed Android baseline (no agent)
 
 Run one app per assessment. Pass a single installable APK, a local checkout, or both. Use a universal or ABI-compatible APK rather than an app bundle or a split APK set.
 

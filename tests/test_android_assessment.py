@@ -261,6 +261,7 @@ def test_device_profile_observes_only_installed_package(
         ("shell", "pm", "path", "android"): "package:/system/framework/framework-res.apk",
         ("shell", "getprop", "ro.build.fingerprint"): "fixture-build",
         ("shell", "getprop", "ro.product.cpu.abilist"): "x86_64",
+        ("shell", "getprop", "ro.build.version.sdk"): "36",
         ("shell", "pm", "list", "packages", package): "",
         ("install", str(apk)): "Failure [INSTALL_FAILED_NO_MATCHING_ABIS]"
         if incompatible
