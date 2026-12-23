@@ -118,7 +118,7 @@ input, textarea, select { background: var(--bg); border: 1px solid var(--line); 
 input::placeholder, textarea::placeholder { color: var(--faint); }
 @keyframes rise { from { opacity: 0; transform: translateY(-6px); } }
 
-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr) minmax(220px, 320px); gap: 14px; padding: 14px 20px 20px; }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200px, clamp(260px, 21vw, 420px)) minmax(0, 1fr) minmax(220px, clamp(320px, 26vw, 540px)); gap: 14px; padding: 14px 20px 20px; }
 .panel { position: relative; min-height: 0; display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .panel > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 11px 16px; border-bottom: 1px solid var(--line); }
 .panel > header h2 { margin: 0 auto 0 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
@@ -132,8 +132,8 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
 .agent, .finding { width: 100%; border-color: transparent; padding: 7px 9px; text-align: left; }
 .agent:hover, .finding:hover { background: var(--raised); }
 .agent[aria-current="true"], .finding[aria-current="true"] { background: var(--raised); border-color: var(--amber); }
-.agent-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-status { font-size: 12px; color: var(--faint); }
+.agent-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.agent-status { flex: none; font-size: 12px; color: var(--faint); }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
 .dot.running { background: var(--green); }
 .dot.asks { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
