@@ -11,7 +11,7 @@ import logging
 import os
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlparse
 
@@ -25,6 +25,7 @@ from agents.models.fake_id import FAKE_RESPONSES_ID
 from agents.models.interface import Model, ModelProvider
 from agents.models.multi_provider import MultiProvider
 from agents.models.openai_responses import OpenAIResponsesModel
+from agents.models.reasoning_content_replay import default_should_replay_reasoning_content
 from agents.retry import (
     ModelRetryBackoffSettings,
     ModelRetrySettings,
@@ -58,6 +59,7 @@ if TYPE_CHECKING:
     from agents.handoffs import Handoff
     from agents.items import ModelResponse, TResponseInputItem, TResponseStreamEvent
     from agents.models.interface import ModelTracing
+    from agents.models.reasoning_content_replay import ReasoningContentReplayContext
     from agents.retry import ModelRetryAdvice, ModelRetryAdviceRequest
     from agents.tool import Tool
     from agents.usage import Usage
@@ -562,11 +564,25 @@ def _response_usage(usage: Usage | None) -> ResponseUsage | None:
     )
 
 
-class _CredentialedLitellmProvider(ModelProvider):
-    """LiteLLM route bound to one endpoint's credentials.
+def _replays_reasoning(context: ReasoningContentReplayContext) -> bool:
+    """Whether a past reasoning item is sent back with its assistant message.
 
-    ``LitellmProvider`` reads them from the process-wide LiteLLM globals, which
-    belong to the main model; a secondary endpoint needs its own.
+    The SDK does this for DeepSeek only. On OpenRouter every model can take it:
+    those that continue from their earlier reasoning get it, and OpenRouter
+    drops it for the rest.
+    """
+    model = context.model.lower()
+    if model.startswith("openrouter/"):
+        origin = (context.reasoning.origin_model or "").lower()
+        return origin in ("", model)
+    return default_should_replay_reasoning_content(context)
+
+
+class _CredentialedLitellmProvider(ModelProvider):
+    """LiteLLM route, bound to one endpoint's credentials when given.
+
+    Without them LiteLLM reads its process-wide globals, which belong to the
+    main model; a secondary endpoint needs its own.
     """
 
     def __init__(self, api_key: str | None, base_url: str | None) -> None:
@@ -577,10 +593,16 @@ class _CredentialedLitellmProvider(ModelProvider):
         from agents.extensions.models.litellm_model import LitellmModel
         from agents.models.default_models import get_default_model
 
+        model = model_name or get_default_model()
+        if _credentials_route(model) == "azure_ai":
+            from strix.llm.azure_ai import install_header_hook
+
+            install_header_hook()
         return LitellmModel(
-            model=model_name or get_default_model(),
+            model=model,
             api_key=self._api_key,
             base_url=self._base_url,
+            should_replay_reasoning_content=_replays_reasoning,
         )
 
 
@@ -652,11 +674,11 @@ class StrixProvider(MultiProvider):
         self._override_base_url = base_url
 
     def _create_fallback_provider(self, prefix: str) -> ModelProvider:
-        if prefix == "litellm" and (self._override_api_key or self._override_base_url):
-            return _CredentialedLitellmProvider(self._override_api_key, self._override_base_url)
-        provider = super()._create_fallback_provider(prefix)
+        if prefix != "litellm":
+            return super()._create_fallback_provider(prefix)
+        provider = _CredentialedLitellmProvider(self._override_api_key, self._override_base_url)
         if (
-            prefix == "litellm"
+            not (self._override_api_key or self._override_base_url)
             and not load_settings().llm.api_key
             and anthropic_wif.is_configured()
         ):
@@ -837,17 +859,24 @@ def resolve_effort_models(main_model: str, settings: Settings) -> list[str]:
     so one that those cannot serve is refused.
     """
     names = settings.llm.effort_models
+    check_same_provider(names, main_model, settings, setting="STRIX_EFFORT_LLMS")
+    return names
+
+
+def check_same_provider(
+    names: Sequence[str], main_model: str, settings: Settings, *, setting: str
+) -> None:
+    """Refuse a model that the main model's key and base URL cannot serve."""
     for name in names:
         # Only an unwrapped chatgpt/ model uses the subscription client.
         if codex.auth_mode(name) != codex.auth_mode(main_model) or not (
             settings.llm.api_base or _credentials_route(name) == _credentials_route(main_model)
         ):
             raise ValueError(
-                f"STRIX_EFFORT_LLMS={name} is on a different provider than "
+                f"{setting}={name} is on a different provider than "
                 f"STRIX_LLM={main_model}. It uses the main model's key and endpoint, "
                 "so both must be on the same provider."
             )
-    return names
 
 
 def provider_for_model(model_name: str, settings: Settings) -> StrixProvider:
@@ -1001,7 +1030,7 @@ APP_ATTRIBUTION_HEADERS = {
 
 OPENROUTER_ATTRIBUTION_HEADERS = {
     **APP_ATTRIBUTION_HEADERS,
-    "X-OpenRouter-Categories": "cli-agent",
+    "X-OpenRouter-Categories": "security,agent-framework",
 }
 
 
@@ -1128,8 +1157,16 @@ def _is_azure_route(model_name: str, api_base: str | None) -> bool:
 
 
 def model_supports_reasoning(model_name: str) -> bool:
+    """Return whether to send the model a reasoning effort.
+
+    LiteLLM's catalog trails new models, and lists few under ``openrouter/``. A model
+    it routes but has no entry for is sent the effort: LiteLLM then forwards or drops
+    it by provider.
+    """
     entry = _catalog_entry(model_name)
-    return bool(entry and entry.get("supports_reasoning"))
+    if entry is None:
+        return routes_through_litellm(model_name)
+    return bool(entry.get("supports_reasoning"))
 
 
 def model_supports_images(model_name: str) -> bool:

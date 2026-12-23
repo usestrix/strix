@@ -1,8 +1,10 @@
+import asyncio
 import json
 import logging
 import re
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
@@ -32,6 +34,12 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+# Token usage changes after every model reply, and one save rewrites every
+# artifact, so usage-triggered saves are spaced out: at least this many seconds
+# apart, and at least this multiple of how long the last save took.
+_USAGE_SAVE_MIN_INTERVAL = 5.0
+_USAGE_SAVE_COST_MULTIPLE = 20.0
 
 _global_report_state: Optional["ReportState"] = None
 
@@ -236,6 +244,10 @@ class ReportState:
         }
         self._run_dir: Path | None = None
         self._saved_vuln_ids: set[str] = set()
+        self._llm_usage_record_stale = False
+        self._last_save_at: float | None = None
+        self._last_save_seconds = 0.0
+        self._pending_usage_save: asyncio.TimerHandle | None = None
 
         self.caido_url: str | None = None
         self.vulnerability_found_callback: Callable[[dict[str, Any]], None] | None = None
@@ -654,7 +666,36 @@ class ReportState:
             model=model,
             usage=usage,
         ):
+            self._llm_usage_record_stale = True
+            self._save_usage_soon()
+
+    def _save_usage_soon(self) -> None:
+        """Persist new usage now, or once the save interval has passed.
+
+        With many agents a save per model reply keeps the event loop busy
+        writing files instead of reading model streams.
+        """
+        if self._pending_usage_save is not None:
+            return
+        wait = 0.0
+        if self._last_save_at is not None:
+            interval = max(
+                _USAGE_SAVE_MIN_INTERVAL, self._last_save_seconds * _USAGE_SAVE_COST_MULTIPLE
+            )
+            wait = self._last_save_at + interval - time.monotonic()
+        if wait <= 0:
             self.save_run_data()
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # No loop to defer on: the next save of any kind carries the usage.
+            return
+        self._pending_usage_save = loop.call_later(wait, self._save_pending_usage)
+
+    def _save_pending_usage(self) -> None:
+        self._pending_usage_save = None
+        self.save_run_data()
 
     def record_observed_llm_cost(self, cost: float) -> None:
         self._llm_usage.record_observed_cost(cost)
@@ -689,6 +730,8 @@ class ReportState:
         return providers
 
     def get_total_llm_usage(self) -> dict[str, Any]:
+        if self._llm_usage_record_stale:
+            self._sync_llm_usage_record()
         return dict(self.run_record.get("llm_usage") or self._build_llm_usage_record())
 
     def get_process_llm_usage(self) -> dict[str, int | float]:
@@ -858,6 +901,17 @@ class ReportState:
     def _write_artifacts(self) -> None:
         """Write scan artifacts under ``run_dir``, raising when the index or
         run record cannot be written."""
+        if self._pending_usage_save is not None:
+            self._pending_usage_save.cancel()
+            self._pending_usage_save = None
+        started = time.monotonic()
+        try:
+            self._write_artifacts_now()
+        finally:
+            self._last_save_at = time.monotonic()
+            self._last_save_seconds = self._last_save_at - started
+
+    def _write_artifacts_now(self) -> None:
         run_dir = self.get_run_dir()
         run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -947,6 +1001,7 @@ class ReportState:
 
     def _sync_llm_usage_record(self) -> None:
         self.run_record["llm_usage"] = self._build_llm_usage_record()
+        self._llm_usage_record_stale = False
 
     def _build_llm_usage_record(self) -> dict[str, Any]:
         return self._llm_usage.to_record()
