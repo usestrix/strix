@@ -178,3 +178,34 @@ def test_observed_child_replaces_only_its_estimate_with_manual_root_prices(
     resumed = LLMUsageLedger()
     resumed.hydrate(ledger.to_record())
     assert resumed.total_cost == pytest.approx(2.001)
+
+
+@pytest.mark.parametrize(
+    ("models", "charged", "expected"),
+    [
+        (("openai/cheap", "openai/pricey"), "openai/cheap", 2.9),
+        (("openai/pricey", "openai/cheap"), "openai/cheap", 2.9),
+    ],
+)
+def test_switching_models_on_resume_counts_each_models_spend_once(
+    models: tuple[str, str], charged: str, expected: float
+) -> None:
+    before, after = models
+    ledger = _ledger({"root": (before, 1000)})
+    if charged == before:
+        ledger.record_observed_cost(2.0, agent_id="root", model=before)
+
+    resumed = LLMUsageLedger()
+    resumed.hydrate(ledger.to_record())
+    resumed.record(
+        agent_id="root",
+        usage=Usage(requests=1, input_tokens=1000, total_tokens=1000),
+        model=after,
+    )
+    if charged == after:
+        resumed.record_observed_cost(2.0, agent_id="root", model=after)
+
+    assert resumed.total_cost == pytest.approx(expected)
+    again = LLMUsageLedger()
+    again.hydrate(resumed.to_record())
+    assert again.total_cost == pytest.approx(expected)

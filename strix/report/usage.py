@@ -114,6 +114,8 @@ class LLMUsageLedger:
         if agent_name:
             metadata["agent_name"] = agent_name
         if model:
+            if metadata.get("model") not in (None, model):
+                self._settle_estimate(normalized_agent_id)
             metadata["model"] = model
 
         if not self.zero_cost and not codex.subscription_model(model):
@@ -124,6 +126,17 @@ class LLMUsageLedger:
                 )
 
         return True
+
+    def _settle_estimate(self, agent_id: str) -> None:
+        """Close an agent's estimate before it moves to another model.
+
+        Charges observed for the old model already cover its requests. Otherwise the
+        estimate is the only trace of that spend, so it stays in the scan's total.
+        """
+        if self._observed_agent_cost(agent_id) is not None:
+            self._agent_estimated_cost.pop(agent_id, None)
+        elif _configured_prices()[1] is None:
+            self._hydrated_estimated_cost += self._agent_estimated_cost.pop(agent_id, 0.0)
 
     def record_observed_cost(
         self,
