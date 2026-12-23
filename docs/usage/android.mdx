@@ -1,0 +1,58 @@
+---
+title: Android assessment
+description: Inspect a shipped APK, review a local Android codebase, and run a Cuttlefish launch check.
+---
+
+Run one app per assessment. Pass a single installable APK, a local checkout, or both. Use a universal or ABI-compatible APK rather than an app bundle or a split APK set.
+
+```bash
+strix -t ./release.apk                                   # packaged artifact only
+strix -t ./android-app --android-analysis static          # source only
+strix -t ./release.apk -t ./android-app                   # compare source and artifact
+strix -t ./release.apk -t ./android-app --android-analysis both
+```
+
+### Static analysis
+
+Source-only checks require no Android SDK. For APKs, install a Java runtime compatible with your Android SDK, [SDK Command-line Tools](https://developer.android.com/tools/apkanalyzer) (`apkanalyzer`), and [Build Tools](https://developer.android.com/tools/releases/build-tools) (`apksigner`, `aapt2`). Set `JAVA_HOME` and `ANDROID_HOME` to the installed JDK/JRE and SDK, or add the tools to `PATH`. No device, Docker daemon, or model credentials are required. The profile never runs Gradle or executes code from the checkout.
+
+| Input | Evidence |
+|---|---|
+| APK | SHA-256 of the analyzed bytes, application ID, SDK declarations, declared permissions, native ABIs, verified signing schemes and signer certificate SHA-256. Checks packaged debuggability, backup policy, cleartext declaration and referenced network policy resources. |
+| Source | Manifest declarations by source set, network-policy XML, literal Gradle debuggability settings, and Java/Kotlin WebView debugging and universal file URL access settings. Source observations link to paths and lines. |
+| Both | Compares source and packaged declarations side by side. A debug overlay is not evidence that a release APK is debuggable. Package findings are based on the compiled manifest. The comparison does not establish that the supplied revision produced the APK. |
+
+These are fixed baseline checks. Source rules do not resolve control flow, merge manifests, or evaluate Gradle, and the package profile does not analyze DEX or native code. A cleartext declaration is a policy observation, not evidence of transmitted data. A successful signature verification confirms integrity, not the signer's identity or trustworthiness.
+
+### Configure a Cuttlefish worker
+
+`both` runs the same static profile first, then installs and launches the exact APK snapshot on a disposable Android device. The worker uses AOSP's `podcvd` to create a **rootless Podman container per run**. No Strix sandbox or source checkout needs device access.
+
+1. On a Linux host with KVM, follow the [upstream podcvd setup](https://github.com/google/android-cuttlefish/blob/main/container/src/podcvd/README.md) for the worker account (`cuttlefish-podcvd`, `podcvd-setup`). Install Android platform-tools so `adb` is on that account's `PATH`.
+2. Choose an [AOSP Cuttlefish phone build](https://source.android.com/docs/devices/cuttlefish/get-started) compatible with the worker and the APK's native ABI. Pin a build ID and extract its device image ZIP and matching `cvd-host_package.tar.gz`. Set `ANDROID_HOST_OUT` to the absolute directory containing the extracted `bin/` and `ANDROID_PRODUCT_OUT` to the directory containing the images. The two can be the same directory. Pin the `podcvd` package/container version in worker provisioning as well.
+3. If Strix runs on that Linux host, export the two paths and run `strix -t ./release.apk --android-analysis both`. For macOS or another client, use an SSH worker as described below.
+
+**Remote worker.** On the Linux worker, install `strix/android/worker.py` from the same Strix checkout as an executable named `strix-android-worker` on the noninteractive SSH `PATH`. It only needs Python 3, `podcvd`, and `adb`; it does not require Strix or the SDK analyzers. For example, to supply the worker environment explicitly, install the Python file at `/opt/strix/android-worker.py` and put this wrapper on `PATH`:
+
+```sh
+#!/bin/sh
+export ANDROID_HOST_OUT=/srv/cuttlefish/pinned-build
+export ANDROID_PRODUCT_OUT=/srv/cuttlefish/pinned-build
+exec /usr/bin/python3 /opt/strix/android-worker.py "$@"
+```
+
+On the client, set `STRIX_ANDROID_WORKER` to an SSH config host alias configured for noninteractive login. Only the APK is transferred; the worker checks its SHA-256 before boot. The APK and writable device data use a per-job temporary directory. Each job targets the ADB serial of its own new group and removes only that group on exit.
+
+```bash
+STRIX_ANDROID_WORKER=android-lab strix -n -t ./release.apk --android-analysis both
+```
+
+The worker checks Android boot and package-manager readiness, verifies the package was absent, installs it, starts its launcher activity, records granted permissions, and samples Java crashes immediately after launch. It records the device fingerprint and ABIs. Apps without a launcher activity do not pass this launch profile. An installation error such as `INSTALL_FAILED_NO_MATCHING_ABIS` means the device and APK require a different build pairing.
+
+### Results and CI
+
+`strix_runs/android_<id>/android/assessment.json` contains the per-stage evidence, comparisons, errors and per-device check status. The same run includes `run.json`, `penetration_test_report.md`, `vulnerabilities.json`, and `findings.sarif`. If a worker is unavailable or a stage cannot complete, already collected static evidence is preserved. Tests marked `not_run` did not pass.
+
+Exit codes are `0` for a complete profile without gating findings, `2` for findings at or above the threshold (default: any finding), and `1` for incomplete assessments, including worker failures. Use `-n --fail-on medium` for a CI gate. Invalid CLI inputs are argparse usage errors (exit `2`, no report).
+
+To verify the integration from a checkout, run `uv run pytest tests/test_android_assessment.py`. With a JDK, SDK Build Tools, Command-line Tools and an SDK platform installed, the suite builds and signs debug and release fixtures and checks real binary manifests and resources. Set `STRIX_TEST_ANDROID_DEVICE=1` to additionally run two clean installs against a configured local or SSH KVM worker.
