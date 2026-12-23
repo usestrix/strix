@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import json
 import os
 import socket
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -28,6 +30,7 @@ from strix.app import window as window_module
 from strix.app.link import CommandError, Link
 from strix.app.view import snapshot
 from strix.app.wording import wording_for
+from strix.interface import app_window
 
 
 if TYPE_CHECKING:
@@ -87,6 +90,16 @@ class _Desk:
         )
         self.window: Any = self.engine.rootObjects()[0]
         self.window.show()
+
+    def close(self) -> None:
+        self.window.hide()
+        del self.window
+        self.engine.deleteLater()
+        # Here and not by the garbage collector, which can run in the thread of a link: Qt
+        # crashes when an object with a timer goes in another thread than its own.
+        self.bridge.deleteLater()
+        QTest.qWait(10)
+        assert self.warnings == []
 
     def show(self, *approvals: dict[str, Any], **state: Any) -> None:
         self.link.state = {
@@ -148,11 +161,7 @@ def desk(application: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Desk]:
     desk = _Desk(monkeypatch)
     desk.show()
     yield desk
-    desk.window.hide()
-    del desk.window
-    desk.engine.deleteLater()
-    QTest.qWait(10)
-    assert desk.warnings == []
+    desk.close()
 
 
 def test_every_state_is_drawn_without_a_warning(desk: _Desk) -> None:
@@ -452,3 +461,68 @@ def test_started_by_hand_it_says_what_to_do() -> None:
     )
     assert done.returncode == 2
     assert "amberowl app" in done.stderr
+
+
+def test_the_system_draws_the_frame_unless_told_otherwise(desk: _Desk) -> None:
+    assert not desk.window.flags() & Qt.WindowType.FramelessWindowHint
+    assert not desk.find("titleBar").property("visible")
+    assert not desk.child("edge1").isVisible()
+
+
+@pytest.fixture
+def framed(application: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Desk]:
+    del application
+    monkeypatch.setenv(window_module.FRAME, "own")
+    desk = _Desk(monkeypatch)
+    desk.show()
+    yield desk
+    desk.close()
+
+
+def test_the_title_bar_of_the_window_works(framed: _Desk) -> None:
+    window = framed.window
+    # Written in both places, because the command does not load Qt.
+    assert window_module.FRAME == app_window.FRAME
+    assert window.flags() & Qt.WindowType.FramelessWindowHint
+    framed.click("maximize")
+    framed.until(lambda: window.visibility() == window.Visibility.Maximized)
+    framed.click("maximize")
+    framed.until(lambda: window.visibility() == window.Visibility.Windowed)
+    framed.click("minimize")
+    framed.until(lambda: window.visibility() == window.Visibility.Minimized)
+    window.showNormal()
+    framed.click("close")
+    # A running scan is not stopped without a question.
+    framed.until(lambda: framed.find("leave").property("visible"))
+    assert framed.exits == []
+
+
+def test_every_edge_of_the_window_can_be_pulled(framed: _Desk) -> None:
+    window = framed.window
+    width, height = window.width(), window.height()
+    middle = {1: (width // 2, 2), 2: (2, height // 2), 4: (width - 4, height // 2)}
+    middle |= {8: (width // 2, height - 2), 3: (2, 2), 5: (width - 2, 2)}
+    middle |= {10: (2, height - 2), 12: (width - 2, height - 2)}
+    for edge, (x, y) in middle.items():
+        area = framed.child(f"edge{edge}")
+        QTest.mousePress(window, Qt.MouseButton.LeftButton, pos=QPoint(x, y))
+        assert area.property("pressed"), edge
+        QTest.mouseRelease(window, Qt.MouseButton.LeftButton, pos=QPoint(x, y))
+
+
+def test_the_icon_is_sharp_in_every_size(application: Any) -> None:
+    for size in (16, 32, 48, 256):
+        image = application.windowIcon().pixmap(size).toImage()
+        assert image.width() >= size
+        half = image.width() // 2
+        assert image.pixelColor(0, 0).alpha() == 0
+        assert image.pixelColor(half, image.width() // 10).name() == "#1f1b14"
+
+
+def test_windows_does_not_count_the_window_to_python(monkeypatch: pytest.MonkeyPatch) -> None:
+    named: list[str] = []
+    shell = SimpleNamespace(SetCurrentProcessExplicitAppUserModelID=named.append)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(shell32=shell), raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    window_module._be_an_app_of_its_own()
+    assert named == ["amberowl"]

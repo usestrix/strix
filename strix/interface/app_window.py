@@ -37,6 +37,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SOFTWARE_DRAWING = "QT_QUICK_BACKEND"
+# The same name as in strix.app.window, which loads Qt.
+FRAME = "AMBEROWL_WINDOW_FRAME"
 # These would make Qt load code from somewhere else.
 _FOREIGN_CODE = ("QML", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_QUICK_CONTROLS")
 _CLOSE_SECONDS = 3
@@ -76,6 +78,7 @@ def window_environment() -> dict[str, str]:
     if _is_wsl():
         # The graphics driver of WSL is not there on every computer.
         environment.setdefault(SOFTWARE_DRAWING, "software")
+        environment.setdefault(FRAME, "own")
     return environment
 
 

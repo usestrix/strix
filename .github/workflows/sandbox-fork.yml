@@ -1,7 +1,7 @@
 name: Fork sandbox image
 
 # Builds containers/Dockerfile.fork natively on amd64 and arm64 and publishes
-# ghcr.io/<owner>/strix-sandbox:<IMAGE_TAG> from main only, with a build
+# ghcr.io/<owner>/amberowl-sandbox:<IMAGE_TAG> from main only, with a build
 # provenance attestation. No third-party actions: plain docker CLI plus
 # GitHub's own attest action. Never pushes git tags.
 # A published IMAGE_TAG is never overwritten: change the image, bump the tag.
@@ -75,7 +75,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      packages: read
+      packages: write
+    outputs:
+      copied: ${{ steps.former.outputs.copied }}
     steps:
       - name: Tag must be new
         env:
@@ -83,16 +85,39 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           ACTOR: ${{ github.actor }}
         run: |
-          image="ghcr.io/${OWNER,,}/strix-sandbox:${IMAGE_TAG}"
+          image="ghcr.io/${OWNER,,}/amberowl-sandbox:${IMAGE_TAG}"
           echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
           if docker buildx imagetools inspect "${image}" >/dev/null 2>&1; then
             echo "::error::${image} is already published; bump IMAGE_TAG here and in strix/config/settings.py"
             exit 1
           fi
-          docker logout ghcr.io
+      # The package was named strix-sandbox up to 1.4.2-fork.3. That image moves over as it is:
+      # with the same digest, nobody downloads it again and its attestation stays valid.
+      - name: Copy the image from the former name
+        id: former
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          former="ghcr.io/${OWNER,,}/strix-sandbox:${IMAGE_TAG}"
+          image="ghcr.io/${OWNER,,}/amberowl-sandbox:${IMAGE_TAG}"
+          if ! want="$(docker buildx imagetools inspect "${former}" --format '{{json .Manifest}}' | jq -er .digest)"; then
+            exit 0
+          fi
+          docker buildx imagetools create -t "${image}" "${former}"
+          got="$(docker buildx imagetools inspect "${image}" --format '{{json .Manifest}}' | jq -r .digest)"
+          if [ "${got}" != "${want}" ]; then
+            echo "::error::${image} has ${got}, not ${want}"
+            exit 1
+          fi
+          echo "${image}@${got}"
+          echo "copied=true" >> "${GITHUB_OUTPUT}"
+      - name: Log out
+        if: always()
+        run: docker logout ghcr.io
 
   publish:
     needs: guard
+    if: needs.guard.outputs.copied != 'true'
     name: publish (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -124,7 +149,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           ACTOR: ${{ github.actor }}
         run: |
-          image="ghcr.io/${OWNER,,}/strix-sandbox:${IMAGE_TAG}-${ARCH}"
+          image="ghcr.io/${OWNER,,}/amberowl-sandbox:${IMAGE_TAG}-${ARCH}"
           echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
           docker tag "strix-sandbox-fork:${ARCH}" "${image}"
           docker push "${image}"
@@ -147,9 +172,9 @@ jobs:
           ACTOR: ${{ github.actor }}
           COMMIT: ${{ github.sha }}
         run: |
-          image="ghcr.io/${OWNER,,}/strix-sandbox:${IMAGE_TAG}"
+          image="ghcr.io/${OWNER,,}/amberowl-sandbox:${IMAGE_TAG}"
           echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
-          docker buildx imagetools create -t "${image}" -t "ghcr.io/${OWNER,,}/strix-sandbox:sha-${COMMIT}" \
+          docker buildx imagetools create -t "${image}" -t "ghcr.io/${OWNER,,}/amberowl-sandbox:sha-${COMMIT}" \
             "${image}-amd64" "${image}-arm64"
           digest="$(docker buildx imagetools inspect "${image}" --format '{{json .Manifest}}' | jq -r .digest)"
           echo "Pin this in strix/config/settings.py: ${image}@${digest}"

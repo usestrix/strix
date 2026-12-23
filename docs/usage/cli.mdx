@@ -432,7 +432,7 @@ One of these commands is enough: it installs amberowl and the window. The same c
 
 `amberowl --update` keeps the window. In a checkout, changes to the window arrive with the update and need only a restart. When the packages behind it change, the update prints the command to reinstall, with `[app]`; run it once.
 
-On Linux, the package manager may need to install libraries first; `amberowl doctor` tests the window and names them. The window needs macOS 14 or later, or Linux with glibc 2.34 (x86_64) or 2.39 (arm64). It is tested on macOS, on Ubuntu and Fedora (X11 and Wayland). Windows and WSL are not tested yet. It is not part of the standalone binary.
+On Linux, the package manager may need to install libraries first; `amberowl doctor` tests the window and names them. The window needs macOS 14 or later, Windows, or Linux (also WSL) with glibc 2.34 (x86_64) or 2.39 (arm64). It is tested on macOS, on Ubuntu and Fedora (X11 and Wayland). On WSL it draws its own title bar. It is not part of the standalone binary.
 
 Environment variable: `QT_QUICK_BACKEND=software` makes the window draw in software. It is set by default on WSL; see [Configuration](/advanced/configuration#app-window).
 

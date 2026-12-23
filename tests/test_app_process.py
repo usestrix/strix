@@ -197,6 +197,16 @@ def test_wsl_draws_without_the_graphics_card(monkeypatch: pytest.MonkeyPatch) ->
     assert app_window.window_environment()[app_window.SOFTWARE_DRAWING] == "rhi"
 
 
+def test_only_wsl_gets_a_title_bar_of_our_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(app_window.FRAME, raising=False)
+    monkeypatch.setattr(app_window, "_is_wsl", lambda: False)
+    assert app_window.FRAME not in app_window.window_environment()
+    monkeypatch.setattr(app_window, "_is_wsl", lambda: True)
+    assert app_window.window_environment()[app_window.FRAME] == "own"
+    monkeypatch.setenv(app_window.FRAME, "system")
+    assert app_window.window_environment()[app_window.FRAME] == "system"
+
+
 # --- before it opens ---------------------------------------------------------------
 
 

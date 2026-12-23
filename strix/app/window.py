@@ -23,7 +23,7 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QIcon, QImage, QPainter
+from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtNetwork import QNetworkProxy
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickImageProvider
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from collections.abc import Coroutine
 
 QML = Path(__file__).resolve().parent / "qml"
-ICON = Path(__file__).resolve().parents[1] / "interface" / "web" / "static" / "icon.png"
+ICON = Path(__file__).with_name("icon.svg")
 # The process that runs the scan is gone, or it closes the window itself.
 EXIT_LEFT_ALONE = 3
 # So that a click meant for the last card never answers the one that takes its place.
@@ -63,6 +63,11 @@ class _Icons(QQuickImageProvider):
         )
         painter.end()
         return image
+
+
+# "own": the window draws its title bar itself. WSL has none to offer, and the one that Qt
+# draws instead does not fit in.
+FRAME = "AMBEROWL_WINDOW_FRAME"
 
 
 class Bridge(QObject):
@@ -270,7 +275,30 @@ class _Pipe(QObject):
         threading.Thread(target=wait, daemon=True).start()
 
 
+def _icon() -> QIcon:
+    """Drawn for every size a dock or task bar asks for, so that it is sharp in each."""
+    icon = QIcon()
+    drawing = QSvgRenderer(str(ICON))
+    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        image = QImage(size, size, QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        drawing.render(painter, QRectF(image.rect()))
+        painter.end()
+        icon.addPixmap(QPixmap.fromImage(image))
+    return icon
+
+
+def _be_an_app_of_its_own() -> None:
+    """Otherwise the Windows task bar counts the window to Python and shows Python's icon."""
+    if sys.platform == "win32":
+        import ctypes  # noqa: PLC0415
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("amberowl")
+
+
 def _application() -> QGuiApplication:
+    _be_an_app_of_its_own()
     QGuiApplication.setApplicationName("amberowl")
     QGuiApplication.setDesktopFileName("amberowl")
     # The window shows plain text only, so a target cannot make it load anything. Should one
@@ -280,7 +308,7 @@ def _application() -> QGuiApplication:
         QNetworkProxy(QNetworkProxy.ProxyType.Socks5Proxy, "127.0.0.1", 0)
     )
     application = QGuiApplication(sys.argv[:1])
-    application.setWindowIcon(QIcon(str(ICON)))
+    application.setWindowIcon(_icon())
     font = QFont(application.font())
     font.setPixelSize(15)
     application.setFont(font)
@@ -291,7 +319,8 @@ def _engine(bridge: Bridge) -> QQmlApplicationEngine:
     engine = QQmlApplicationEngine()
     engine.addImageProvider("icons", _Icons())
     mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont).family()
-    engine.setInitialProperties({"app": bridge, "mono": mono})
+    own_frame = os.environ.get(FRAME) == "own"
+    engine.setInitialProperties({"app": bridge, "mono": mono, "ownFrame": own_frame})
     engine.load(QUrl.fromLocalFile(str(QML / "Main.qml")))
     return engine
 

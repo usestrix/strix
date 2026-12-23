@@ -71,9 +71,11 @@ The terminal, `--help`, the reports (PDF, HTML, and the SARIF tool name) and the
 ```bash
 git clone https://github.com/jakobkretz/amberowl.git
 cd amberowl
-pipx install --editable .        # installs the `amberowl` command from this checkout
+pipx install --editable ".[app]" # the `amberowl` command with the window of `amberowl app`
 amberowl --version               # prints "amberowl <fork version> (upstream <upstream version>)"
 ```
+
+Without the window, the download is smaller: `pipx install --editable .` installs everything else, also the web GUI (`amberowl gui`). To switch between the two later, run the other command with `--force`.
 
 pipx and pip install only the Python packages. Docker, a graphical browser (to open links), xdg-utils on Linux and git come from the system; `amberowl doctor` checks them and the sandbox image, and prints how to fix what is missing. If the web GUI finds no browser on Linux, it offers to install one.
 
@@ -216,7 +218,7 @@ See the [CLI reference](docs/usage/cli.mdx#web-gui-preview) and [ADR-0013](docs/
 - **Install** - the window is an optional extra: `pipx install --force "amberowl[app] @ git+https://github.com/jakobkretz/amberowl.git"`, or `pipx install --force --editable ".[app]"` in a checkout. This one command installs amberowl and the window; the same command without `[app]` removes the window again
 - **Update** - `amberowl --update` keeps the window. In a checkout, changes to the window arrive with the update and need only a restart. When the packages behind it change, the update says so and prints the command to reinstall, with `[app]`
 - **Closing** - closing the window stops the scan and quits; while a scan runs, amberowl asks first. If the window crashes, the scan goes on and the terminal shows the link to the browser
-- **Systems** - macOS 14 or later, or Linux with glibc 2.34 (x86_64) or 2.39 (arm64). Tested on macOS, on Ubuntu and Fedora, on X11 and Wayland. Linux may need system libraries; `amberowl doctor` tests the window and names them. Windows and WSL are not tested yet. The window is not part of the standalone binary
+- **Systems** - macOS 14 or later, Windows, or Linux (also WSL) with glibc 2.34 (x86_64) or 2.39 (arm64). Tested on macOS, on Ubuntu and Fedora, on X11 and Wayland. Linux may need system libraries; `amberowl doctor` tests the window and names them. On WSL it draws its own title bar. The window is not part of the standalone binary
 
 ```bash
 amberowl app -t https://staging.shop.example.com --instruction-file ./brief.md

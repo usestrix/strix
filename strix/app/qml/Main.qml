@@ -6,6 +6,7 @@ ApplicationWindow {
     id: window
     required property var app
     required property string mono
+    required property bool ownFrame
     readonly property var view: app.view
     readonly property bool asks: !!app.card.id
     readonly property bool wide: width >= 1120
@@ -16,6 +17,7 @@ ApplicationWindow {
     minimumHeight: 480
     title: asks ? "Approval needed · amberowl" : view.signIn ? "Sign-in needed · amberowl" : "amberowl"
     color: Theme.bg
+    flags: ownFrame ? Qt.Window | Qt.FramelessWindowHint : Qt.Window
 
     // Brings the window to mind in the dock or task bar, without taking the focus.
     onAsksChanged: if (asks && !active) alert(0)
@@ -29,6 +31,7 @@ ApplicationWindow {
     }
     Question {
         id: leave
+        objectName: "leave"
         text: window.view.setup ? "Quit amberowl? What you typed on the start page is lost." : "Stop the scan and quit amberowl?"
         yes: window.view.setup ? "Quit" : "Stop and quit"
         onAgreed: window.app.quit()
@@ -46,7 +49,10 @@ ApplicationWindow {
             }
         }
     }
-    header: Item {
+    header: Column {
+      TitleBar { objectName: "titleBar"; visible: window.ownFrame; width: parent.width; frame: window }
+      Item {
+        width: parent.width
         implicitHeight: narrowFacts.visible ? 113 : 65
         Facts { id: narrowFacts; visible: !window.wide && window.view.facts.length > 0; x: 20; y: 62 }
         RowLayout {
@@ -67,12 +73,13 @@ ApplicationWindow {
             AmberButton { objectName: "quit"; text: "Quit"; sign: "power"; danger: true; onClicked: window.close() }
         }
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
+      }
     }
 
     // Scrolls over the full width, so the scroll bar is at the edge of the window.
     Flickable {
         id: page
-        anchors.fill: parent
+        anchors { fill: parent; rightMargin: window.ownFrame ? 5 : 0 } // The edge to pull at.
         contentWidth: width
         contentHeight: column.implicitHeight + 34
         boundsBehavior: Flickable.StopAtBounds
