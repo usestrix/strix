@@ -208,12 +208,14 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200p
 .runs::backdrop { background: rgb(0 0 0 / 0.6); }
 .runs > :is(.hint, input) { margin: 12px 16px 0; }
 .folder { flex-direction: row; align-items: center; gap: 12px; padding: 12px 16px; }
-.folder > svg { flex: none; color: var(--amber); }
-.folder > p { flex: 1; min-width: 0; margin: 0; }
-.folder > p > * { display: block; margin: 0; overflow-wrap: anywhere; }
+.template { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; }
+:is(.folder, .template) > svg { flex: none; color: var(--amber); }
+:is(.folder, .template) > p { flex: 1; min-width: 0; margin: 0; }
+:is(.folder, .template) > p > * { display: block; margin: 0; overflow-wrap: anywhere; }
 .folders .finding { display: flex; flex-direction: row; justify-content: flex-start; align-items: center; gap: 10px; }
+.template > p { flex-basis: 220px; }
 .runs.folders > ul { min-height: min(260px, 30dvh); }
-.setup .panel.folders { overflow: auto; }
+.panel.folders, .setup .panel.folders { overflow: auto; }
 .folders .finding { overflow-wrap: anywhere; }
 .folders .finding svg { flex: none; color: var(--amber); }
 .folders footer { display: grid; gap: 12px; padding: 14px 16px; border-top: 1px solid var(--line); }
@@ -367,8 +369,8 @@ button.expand { align-items: flex-start; padding: 0; border: 0; text-align: left
 @keyframes spin { to { transform: rotate(1turn); } }
 
 @media (max-width: 900px) {
-  .folder { flex-wrap: wrap; }
-  .folder > p { flex-basis: 70%; }
+  :is(.folder, .template) { flex-wrap: wrap; }
+  :is(.folder, .template) > p { flex-basis: 70%; }
   .top { flex-wrap: wrap; padding: 10px 14px; }
   .top dl { order: 1; width: 100%; margin: 0; gap: 18px; }
   .top-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }

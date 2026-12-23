@@ -6,13 +6,16 @@ import asyncio
 import json
 import threading
 from io import BytesIO
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from docx import Document
 from pypdf import PdfReader
 
+from strix.interface.web import client as web_client
 from strix.interface.web import export as web_export
+from strix.interface.web import folders
 from strix.interface.web import review as web_review
 from strix.interface.web.findings import with_details
 from strix.report.html_report import render_html_report
@@ -28,8 +31,6 @@ from tests.test_web_gui import (
 
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import aiohttp
 
 
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
 def reviews_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     folder = tmp_path / "home" / "reviews"
     monkeypatch.setattr(web_review, "REVIEWS_DIR", folder)
+    monkeypatch.setattr(folders, "_last_template_path", lambda: tmp_path / "last-template.json")
     return folder
 
 
@@ -268,6 +270,92 @@ async def test_a_word_template_gets_the_notes(gui: _Gui, tmp_path: Path) -> None
     _, body, _ = await _download(gui, answer["result"]["url"])
     text = Document(BytesIO(body)).paragraphs[0].text
     assert text == "|SQL injection in search: handwritten"
+    assert answer["result"]["warnings"] == []
+
+
+async def test_a_word_template_is_chosen_and_found_again(
+    gui: _Gui,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    _add_finding(gui)
+    folder = tmp_path / "templates"
+    (folder / "old").mkdir(parents=True)
+    (folder / ".hidden.docx").touch()
+    (folder / "~$report.docx").touch()
+    (folder / "notes.txt").touch()
+    (folder / "folder.docx").mkdir()
+    document = Document()
+    document.add_paragraph("{{ no_such_field }}")
+    for name in ("b.DOCX", "A.docx"):
+        document.save(str(folder / name))
+    tab = await gui.tab()
+    listed = (await _command(tab, "report.templates", {"path": str(folder)}))["result"]
+    assert [entry["name"] for entry in listed["templates"]] == ["A.docx", "b.DOCX"]
+    assert [entry["name"] for entry in listed["folders"]] == ["folder.docx", "old"]
+    assert listed["last"] == ""
+
+    chosen = listed["templates"][0]["path"]
+    built = await _command(tab, "report.export", {"format": "docx", "template": chosen})
+    assert "no_such_field" in " ".join(built["result"]["warnings"])
+
+    again = (await _command(tab, "report.templates", {"path": ""}))["result"]
+    assert again["last"] == chosen
+    assert again["folder"] == str(folder.resolve())
+    Path(chosen).unlink()
+    assert (await _command(tab, "report.templates", {"path": ""}))["result"]["last"] == ""
+
+
+def test_a_template_behind_a_link_is_remembered_by_the_link(tmp_path: Path) -> None:
+    target, link = tmp_path / "v3.docx", tmp_path / "current.docx"
+    target.touch()
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("links are not allowed here")
+    folders.remember_template(link)
+    assert folders.last_template() == str(link)
+
+
+async def test_an_approval_does_not_wait_for_a_slow_folder(
+    gui: _Gui,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started, release = threading.Event(), threading.Event()
+
+    def slow(_path: str) -> dict[str, Any]:
+        started.set()
+        release.wait(5)
+        return {}
+
+    monkeypatch.setattr(web_client, "list_templates", slow)
+    decisions = _show_pending(monkeypatch, _guard(gui))
+    tab = await gui.tab()
+    message = {"version": 3, "type": "report.templates", "request_id": "slow", "payload": {}}
+    try:
+        await tab.send_json(message)
+        await _eventually(started.is_set)
+        await _command(tab, "approval.decide", {"approval_id": "a1", "approved": True})
+        assert decisions == [True]
+        assert not release.is_set()
+    finally:
+        release.set()
+    finished = await _until(tab, lambda answer: answer.get("request_id") == "slow")
+    assert finished["payload"]["ok"]
+
+
+@pytest.mark.parametrize("path", [7, "x" * 5000, "relative", "/no/such/folder"])
+async def test_a_folder_of_templates_that_cannot_be_read_says_why(
+    gui: _Gui,  # noqa: F811
+    path: object,
+) -> None:
+    answer = await _command(await gui.tab(), "report.templates", {"path": path})
+    assert answer["error"]["message"]
+
+
+@pytest.mark.parametrize("content", ["{", "[]", '{"template": 7}'])
+def test_a_broken_note_of_the_last_template_is_ignored(content: str) -> None:
+    folders._last_template_path().write_text(content, encoding="utf-8")
+    assert folders.last_template() == ""
 
 
 @pytest.mark.parametrize(
@@ -321,10 +409,10 @@ async def test_an_approval_does_not_wait_for_a_report(
 ) -> None:
     started, release = threading.Event(), threading.Event()
 
-    def slow(*_args: object) -> bytes:
+    def slow(*_args: object) -> tuple[bytes, list[str], list[str]]:
         started.set()
         release.wait(5)
-        return b"done"
+        return b"done", [], []
 
     monkeypatch.setattr(web_export, "_render", slow)
     decisions = _show_pending(monkeypatch, _guard(gui))

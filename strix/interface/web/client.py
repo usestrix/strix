@@ -21,10 +21,11 @@ from strix.interface.tui.backend.server import (
     _CollectionState,  # pyright: ignore[reportPrivateUsage]
 )
 from strix.interface.web.findings import with_details
+from strix.interface.web.folders import list_templates
 from strix.interface.web.leads import leads
 from strix.interface.web.retest import retest_rows, retest_source
 from strix.interface.web.run_list import list_runs
-from strix.interface.web.setup import SETUP_COMMANDS
+from strix.interface.web.setup import MAX_PATH, SETUP_COMMANDS
 from strix.interface.web.sign_in_again import SIGN_IN_COMMANDS
 from strix.tools.lead_changes import leads_version
 from strix.tools.retest.tools import get_retest_results
@@ -50,12 +51,15 @@ logger = logging.getLogger(__name__)
 SHOWN_COLLECTIONS = ("agents", "vulnerabilities")
 COLLECTIONS = (*SHOWN_COLLECTIONS, "reviews", "leads", "retest", "events")
 EXPORT_COMMAND = "report.export"
+TEMPLATES_COMMAND = "report.templates"
+# They can take seconds, and an approval must not wait behind them.
+_SLOW_COMMANDS = (EXPORT_COMMAND, TEMPLATES_COMMAND)
 # Everything the page may ask for. A test compares the page with it.
 COMMANDS = (
     SETUP_COMMANDS
     | SIGN_IN_COMMANDS
     | {"agent.send_message", "agent.stop", "approval.decide", "app.quit"}
-    | {"review.save", EXPORT_COMMAND, "runs.list", "run.close"}
+    | {"review.save", EXPORT_COMMAND, TEMPLATES_COMMAND, "runs.list", "run.close"}
 )
 # The scan runs on the same loop, so no piece may keep it waiting noticeably.
 _PIECE_SECONDS = 0.008
@@ -150,6 +154,11 @@ class TabController:
             return self._review.save(payload)
         if command == EXPORT_COMMAND:
             return await self._export.build(payload)
+        if command == TEMPLATES_COMMAND:
+            path = payload.get("path", "")
+            if not isinstance(path, str) or len(path) > MAX_PATH:
+                raise ValueError("This path is too long")
+            return await asyncio.to_thread(list_templates, path.strip())
         if command == "runs.list":
             return await asyncio.to_thread(list_runs, self._current_run())
         if command == "run.close":
@@ -178,7 +187,7 @@ class WebClient(TuiBackendServer):
         self._sent_versions = {"reviews": -1, "leads": -1}
         self._sent_retest: object = None
         self._collections = {name: _CollectionState() for name in COLLECTIONS}
-        self._exports: set[asyncio.Task[None]] = set()
+        self._slow_answers: set[asyncio.Task[None]] = set()
         self._event_cursor: int | None = None
         self._websocket = websocket
         self._close_task: asyncio.Task[None] | None = None
@@ -194,7 +203,7 @@ class WebClient(TuiBackendServer):
             await self._read_loop()
         finally:
             self.activated = False
-            for task in self._exports:
+            for task in self._slow_answers:
                 task.cancel()
             await self.close()
             if self._close_task is not None:
@@ -209,20 +218,19 @@ class WebClient(TuiBackendServer):
         self._close_socket()
 
     async def _handle_message(self, raw: bytes) -> tuple[dict[str, Any] | None, str | None]:
-        if EXPORT_COMMAND.encode() in raw and self._is_export(raw):
-            # Building a report takes seconds, and an approval must not wait behind it.
+        if any(name.encode() in raw for name in _SLOW_COMMANDS) and self._is_slow(raw):
             task = asyncio.create_task(self._answer_later(raw))
-            self._exports.add(task)
-            task.add_done_callback(self._exports.discard)
+            self._slow_answers.add(task)
+            task.add_done_callback(self._slow_answers.discard)
             return None, None
         return await super()._handle_message(raw)
 
     @staticmethod
-    def _is_export(raw: bytes) -> bool:
+    def _is_slow(raw: bytes) -> bool:
         with contextlib.suppress(ValueError, RecursionError):
             message: Any = json.loads(raw)
             if isinstance(message, dict):
-                return cast("dict[str, Any]", message).get("type") == EXPORT_COMMAND
+                return cast("dict[str, Any]", message).get("type") in _SLOW_COMMANDS
         return False
 
     async def _answer_later(self, raw: bytes) -> None:

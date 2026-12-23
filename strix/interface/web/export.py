@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from strix.core.found_secrets import redact_for_report
-from strix.report.docx_report import DocxTemplateError, export_docx
+from strix.interface.web.folders import remember_template
+from strix.report.docx_report import DocxTemplateError, build_template_context, render_docx
 from strix.report.html_report import SCAN_NOTE, ReportDataError, render_html_report
 from strix.report.run_data import load_run
 
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from strix.interface.web.review import Review
+    from strix.report.run_data import RunData
     from strix.report.state import ReportState
 
 FORMATS = ("html", "pdf", "docx")
@@ -57,7 +59,7 @@ class ReportExport:
             raise ValueError(f"The format must be one of: {', '.join(FORMATS)}")
         template = payload.get("template")
         if kind == "docx" and (not isinstance(template, str) or not template.strip()):
-            raise ValueError("Enter the path of your Word template")
+            raise ValueError("Choose your Word template first")
         notes: dict[str, str] = {}
         if payload.get("include_notes") is True:
             notes = {
@@ -78,7 +80,7 @@ class ReportExport:
         building.add_done_callback(self._built)
         try:
             # A closed tab cannot stop the thread, so it stays busy until that is done.
-            content = await asyncio.shield(building)
+            content, warnings, missing = await asyncio.shield(building)
         except (ReportDataError, DocxTemplateError) as exc:
             raise ValueError(str(exc)) from exc
         name = re.sub(r"[^A-Za-z0-9._-]+", "-", f"report-{run_dir.name}")[:120]
@@ -90,10 +92,11 @@ class ReportExport:
             "name": report.name,
             "password": password,
             # A finding that never reached the disk is missing from the report too.
-            "incomplete": sorted(state.artifact_errors),
+            "incomplete": sorted({*state.artifact_errors, *missing}),
+            "warnings": warnings,
         }
 
-    def _built(self, building: asyncio.Future[bytes]) -> None:
+    def _built(self, building: asyncio.Future[tuple[bytes, list[str], list[str]]]) -> None:
         self._busy = False
         if not building.cancelled():
             building.exception()  # marks it as seen when the tab is gone
@@ -114,11 +117,24 @@ def _keep_orphans(notes: dict[str, str], findings: set[str]) -> None:
 
 def _render(
     run_dir: Path, kind: str, notes: Mapping[str, str], template: str, password: str
-) -> bytes:
+) -> tuple[bytes, list[str], list[str]]:
+    """The file, warnings about the template, and the files the scan could not write."""
     # The renderers show an unreadable file as an empty one; this raises instead.
-    load_run(run_dir)
+    run = load_run(run_dir)
+    content, warnings = _content(run, run_dir, kind, notes, template, password)
+    return content, warnings, list(run.artifact_errors)
+
+
+def _content(
+    run: RunData,
+    run_dir: Path,
+    kind: str,
+    notes: Mapping[str, str],
+    template: str,
+    password: str,
+) -> tuple[bytes, list[str]]:
     if kind == "html":
-        return render_html_report(run_dir, notes).encode("utf-8")
+        return render_html_report(run_dir, notes).encode("utf-8"), []
     if kind == "pdf":
         # reportlab is slow to import and most scans never export a PDF.
         from strix.interface.viewer.report_pdf import (  # noqa: PLC0415
@@ -127,11 +143,12 @@ def _render(
         )
 
         pdf = generate_report_pdf(run_dir, notes)
-        return encrypt_pdf(pdf, password) if password else pdf
+        return encrypt_pdf(pdf, password) if password else pdf, []
     with tempfile.TemporaryDirectory(prefix="amberowl-report-") as folder:
         source = Path(template).expanduser()
         if not source.is_file():
             raise DocxTemplateError(f"There is no file {source}")
         output = Path(folder) / "report.docx"
-        export_docx(run_dir, source, output, notes=notes)
-        return output.read_bytes()
+        warnings = render_docx(source, build_template_context(run, notes=notes), output)
+        remember_template(source)
+        return output.read_bytes(), warnings

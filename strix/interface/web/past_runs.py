@@ -17,7 +17,7 @@ from strix.core.paths import runs_base_dir, runtime_state_dir, stored_run_dirs
 from strix.core.retest import RETEST_FILENAME, as_list, as_mapping
 from strix.interface.tui.backend.controller import TuiController
 from strix.interface.tui.backend.live_view import TuiLiveView
-from strix.interface.web.client import EXPORT_COMMAND, TabController
+from strix.interface.web.client import EXPORT_COMMAND, TEMPLATES_COMMAND, TabController
 from strix.interface.web.export import ReportExport
 from strix.interface.web.findings import with_details
 from strix.interface.web.leads import build_leads, without_secrets
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_COMMANDS = frozenset({"review.save", "runs.list", EXPORT_COMMAND})
+_COMMANDS = frozenset({"review.save", "runs.list", EXPORT_COMMAND, TEMPLATES_COMMAND})
 _ACTIVE = frozenset({"running", "waiting", "budget_paused"})
 
 

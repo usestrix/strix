@@ -159,6 +159,8 @@ async def test_notes_and_reports_belong_to_the_scan_that_is_shown(
     note = {"id": "vuln-0001", "status": "confirmed", "note": "checked", "revision": 0}
     assert (await _command(past, "review.save", note))["ok"] is True
 
+    listed = await _command(past, "report.templates", {"path": str(tmp_path)})
+    assert listed["result"]["templates"] == []
     built = await _command(past, "report.export", {"format": "html", "include_notes": True})
     async with gui.http.get(gui.base + built["result"]["url"]) as response:
         page = await response.text()
@@ -167,6 +169,17 @@ async def test_notes_and_reports_belong_to_the_scan_that_is_shown(
     assert "Stored XSS" in page
     assert "checked" in page
     assert (await _command(await gui.tab(), "review.save", note))["ok"] is False
+
+
+async def test_a_report_names_the_files_an_earlier_scan_could_not_write(
+    gui: _Gui, tmp_path: Path
+) -> None:
+    record_path = _store(tmp_path) / "run.json"
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record["artifact_errors"] = {"compliance.json": "disk full"}
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    built = await _command(await _open(gui, "shop"), "report.export", {"format": "html"})
+    assert built["result"]["incomplete"] == ["compliance.json"]
 
 
 @pytest.mark.parametrize("name", ["missing", "../shop", "/etc", ".", "amberowl_runs/shop"])

@@ -139,6 +139,8 @@ export interface ReportFile {
   name: string;
   password: string;
   incomplete: string[];
+  /** What the user should know about the Word template, such as unknown fields. */
+  warnings: string[];
 }
 
 export interface ScanState {
@@ -617,9 +619,18 @@ export interface FolderList {
   parent: string;
   folders: { name: string; path: string }[];
   total: number;
+}
+/** The folder of the scans also says how many it has. */
+export interface ScanFolderList extends FolderList {
   scans: number;
 }
-export const listFolders = (path: string) => send("folder.list", { path }) as Promise<FolderList>;
+export interface TemplateList extends FolderList {
+  templates: { name: string; path: string }[];
+  /** The template of the latest report, if it is still there. */
+  last: string;
+}
+export const listFolders = (path: string) => send("folder.list", { path }) as Promise<ScanFolderList>;
+export const listTemplates = (path: string) => send("report.templates", { path }) as Promise<TemplateList>;
 export const openFolder = (path: string, new_folder = "") => send("folder.open", { path, new_folder });
 
 export const listRuns = () => send("runs.list", {}) as Promise<{ folder: string; total: number; runs: RunSummary[] }>;
