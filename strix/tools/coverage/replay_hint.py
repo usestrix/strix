@@ -15,7 +15,12 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from urllib.parse import urlsplit
 
 from strix.core.replay import CapturedRequest
-from strix.tools.diff_replay.engine import credential_headers, names_an_object
+from strix.tools.diff_replay.engine import (
+    OPEN_WITHOUT_A_SECOND_USER,
+    credential_headers,
+    names_an_object,
+    only_anonymous,
+)
 from strix.tools.diff_replay.tools import get_authz_matrix
 from strix.tools.probe_anomalies.tools import get_anomalies
 from strix.tools.proxy import caido_api
@@ -217,7 +222,15 @@ def _tested_paths(results: list[dict[str, Any]]) -> set[str]:
 
 
 async def _authorization_hint(client: Client, rows: list[_Row]) -> str | None:
-    tested = _tested_paths(get_authz_matrix())
+    # Refusing a visitor without a login says nothing about the next user.
+    tested = _tested_paths(
+        [
+            entry
+            for entry in get_authz_matrix()
+            if entry.get("verdict") not in OPEN_WITHOUT_A_SECOND_USER
+            or not only_anonymous(entry.get("results") or [])
+        ]
+    )
     if any(row.path in tested for row in rows):
         return None
     owner = next((row for row in rows if row.identity and names_an_object(row.request)), None)
@@ -237,9 +250,10 @@ async def _authorization_hint(client: Client, rows: list[_Row]) -> str | None:
     if other is None:
         return None
     return (
-        f"diff_replay has not run on this surface. Request {owner.request.id} reads an object "
-        f"here and request {other.request.id} carries different credentials. Unless both are "
-        f"sessions of one account, diff_replay(request_ids=['{owner.request.id}'], "
+        "diff_replay has not compared two users on this surface. "
+        f"Request {owner.request.id} reads an object here and request {other.request.id} "
+        "carries different credentials. Unless both are sessions of one account, "
+        f"diff_replay(request_ids=['{owner.request.id}'], "
         f"identities=['{other.request.id}', 'anonymous']) compares what each one receives. "
         "If it finds a leak, move this row with update_coverage."
     )

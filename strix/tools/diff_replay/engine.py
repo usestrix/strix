@@ -88,6 +88,11 @@ MIN_PRIVATE_VALUES = 2
 _ID_VALUE_RE = re.compile(r"^(?!v\d+$)(?=.*(?:\d|@))\S+$", re.I)
 _ID_NAME_RE = re.compile(r"(?:^|[_-])(?:id|uuid|guid)$|[a-z](?:Id|ID|Uuid|UUID)$")
 _LOGOUT_RE = re.compile(r"\b(?:log|sign)[\s_-]?(?:out|off)\b", re.I)
+_ONLY_ANONYMOUS_NOTE = (
+    "Only a visitor without a login was compared: whether another user gets this data is "
+    "untested. Use a second session (register an account if the target allows sign-up), make "
+    "one request with it through the proxy and pass that request's id in identities."
+)
 _UNPROVEN_NOTE = (
     "no other identity with a working session was compared, so the refusals prove nothing: "
     "see identities, log in again and pass a fresh GET request"
@@ -242,6 +247,15 @@ def _verdict(results: list[dict[str, Any]]) -> Verdict:
     return "inconclusive"
 
 
+# What these say about a visitor without a login leaves open what the next user gets.
+OPEN_WITHOUT_A_SECOND_USER = frozenset({"enforced", "scoped_to_caller", "inconclusive"})
+
+
+def only_anonymous(results: list[dict[str, Any]]) -> bool:
+    """Whether no other user was compared, only a visitor without a login."""
+    return all(result.get("identity") == ANONYMOUS for result in results)
+
+
 @dataclass
 class _Baseline:
     """The owner's two replies: what to compare with, and whether the request repeats."""
@@ -372,6 +386,8 @@ async def _diff_one(
     ):
         verdict = "inconclusive"
         entry.setdefault("note", _UNPROVEN_NOTE)
+    if verdict in OPEN_WITHOUT_A_SECOND_USER and only_anonymous(results):
+        entry["note"] = " ".join(filter(None, [entry.get("note"), _ONLY_ANONYMOUS_NOTE]))
     done = {
         **entry,
         "verdict": verdict,

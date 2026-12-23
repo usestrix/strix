@@ -703,6 +703,23 @@ async def test_a_page_with_a_password_field_proves_a_session_only_with_a_logout(
         assert "prove nothing" in result["targets"][0]["note"]
 
 
+async def test_enforced_against_visitors_only_asks_for_a_second_user() -> None:
+    requests = {"r": _req("r", Cookie="s=alice"), "bob": _req("bob", url=_ME_URL, Cookie="s=bob")}
+    reply = _as(owner=_json(200, {"mail": "alice@t.test"}), other=_json(403, {}))
+
+    alone = (await run_diff_replay(_WithSession(reply, requests), ["r"], ["anonymous"]))["targets"]
+    assert alone[0]["verdict"] == "enforced"
+    assert "another user gets this data is untested" in alone[0]["note"]
+
+    empty = _as(owner=_json(200, {"mail": "alice@t.test"}), other=_json(200, {"data": []}))
+    nothing = await run_diff_replay(_WithSession(empty, requests), ["r"], ["anonymous"])
+    assert "is untested" in nothing["targets"][0]["note"]
+
+    both = await run_diff_replay(_WithSession(reply, requests), ["r"], ["bob", "anonymous"])
+    assert both["targets"][0]["verdict"] == "enforced"
+    assert "note" not in both["targets"][0]
+
+
 async def test_an_unchecked_session_cannot_prove_enforcement_but_can_prove_a_leak() -> None:
     requests = {"r": _req("r", Cookie="s=alice"), "bob": _req("bob", "POST", Cookie="s=bob")}
     owner = _json(200, {"mail": "alice@t.test"})

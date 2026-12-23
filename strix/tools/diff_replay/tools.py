@@ -65,7 +65,7 @@ GUIDANCE = {
         "Shared or public values -> close the row."
     ),
     "public": "The captured request carries no credentials, so there is nothing to swap.",
-    "enforced": "Every other identity was denied.",
+    "enforced": "Every identity that was compared was denied; the results name them.",
     "scoped_to_caller": (
         "Other identities got a successful but different response: usually their own data. "
         "Check whether an id in the request was simply ignored."

@@ -539,7 +539,8 @@ PASSWORD CRACKING, if present (only hashes or protected files found in scope; al
 
 {% if proxy_tools -%}
 PROXY & INTERCEPTION:
-- Caido CLI - Modern web proxy (already running). Use the proxy tools
+- Caido CLI - Modern web proxy (already running on 127.0.0.1:48080 and set in the proxy
+  variables, so commands need no proxy option). Use the proxy tools
   directly, or import `caido_api` from sandbox Python scripts.
 - Every proxied exchange has a request id (`list_requests`/`view_request`). Note the ids of the
   requests that prove a finding as you test — they go into `http_exchange_ids` when you report it.

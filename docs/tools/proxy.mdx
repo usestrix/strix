@@ -123,11 +123,11 @@ For each captured request it:
 | `same_data_without_login` | Same response without credentials: public by design, or missing authentication |
 | `partial_owner_data` | Another user, or a visitor without a login when the reply is JSON, got at least 2 of the owner's values that are not on its own page or in the public reply. It opens a coverage row only when the request names an object id |
 | `scoped_to_caller` | Others got a successful but different response, usually their own data |
-| `enforced` | Every other identity was denied |
+| `enforced` | Every identity that was compared was denied. If that was only a visitor without a login, a note says that other users are untested |
 | `public` / `inconclusive` | No credentials to swap / no clear signal |
 
-`enforced` and `scoped_to_caller` need at least one other identity whose own
-request was seen working. Otherwise the result is `inconclusive`. A leak
+When other users are compared, `enforced` and `scoped_to_caller` need at least
+one whose own request was seen working. Otherwise the result is `inconclusive`. A leak
 (`other_identity_gets_owner_data`, `partial_owner_data`) is reported even when
 that check was not possible.
 
