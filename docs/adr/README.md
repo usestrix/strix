@@ -39,3 +39,4 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0031](0031-sandbox-image-built-on-the-users-computer.md) | The default sandbox image is built on the user's computer | accepted | 2026-12-23 |
 | [0032](0032-fixed-rule-sets-for-the-standard-checks.md) | The fixed checks use rule sets with a fixed state | accepted | 2026-12-23 |
 | [0033](0033-replace-caido-with-mitmproxy.md) | Caido is replaced by mitmproxy, in steps | accepted | 2026-12-23 |
+| [0034](0034-own-search-language-for-traffic.md) | Traffic is searched with amberowl's own filter language | accepted | 2026-12-23 |

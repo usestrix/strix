@@ -29,6 +29,8 @@ output_store.bound_and_store  bounds every long result before it returns
 | `proxy/backend.py` | Interface the proxy tools use: the recorded traffic and replays of one scan, with no proxy imported | `ProxyBackend`, `ProxyError`, `HistoryPage`, `Exchange`, `ReplayOutcome` |
 | `proxy/caido_backend.py` | `ProxyBackend` implementation on Caido (the only one in use) | `CaidoBackend`, `raw_request` |
 | `proxy/caido_api.py` | Caido GraphQL client, used by `caido_backend.py` | `get_client`, `call_with_client`, `list_requests_with_client`, `build_raw_request` |
+| `proxy/history_filter.py` | Search language for recorded traffic (`field=value`, `OR`, `-`, parentheses), translated to SQL with bound values. **Not in use yet** | `compile_filter`, `register_functions`, `FilterError`, `Condition` |
+| `proxy/history_store.py` | Recorded traffic and scopes in one SQLite file (WAL, 0600). **Not in use yet** | `HistoryStore`, `Recording`, `Answer` |
 | `proxy/replay_transport.py` | Replay transport; hard-scope and vault hooks | `request_refusal` and `get_vault().substitute_request` call sites |
 | `reporting/tool.py` | Files, updates and deletes findings; CVSS and CWE checks | `create_vulnerability_report`, `update_vulnerability_report`, `delete_vulnerability_report`, `create_dependency_report`, `list_reports`, `get_report` |
 | `reporting/evidence_links.py` | Ties verified evidence to request ids and the coverage ledger | `with_replay_exchanges`, `link_coverage` |

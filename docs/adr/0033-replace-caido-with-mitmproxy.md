@@ -59,7 +59,7 @@ The change is made in steps, one pull request per step:
 
 ### Negative
 - Until the switch, Caido is still used, and this step changes nothing for users.
-- Recorded traffic (not replayed) has known gaps compared with Caido:
+- Recorded traffic (not replayed) is not exactly what was sent:
   - spaces around header values are lost;
   - chunk extensions are dropped;
   - odd `Transfer-Encoding` values are refused;
