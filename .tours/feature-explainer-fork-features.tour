@@ -7,7 +7,7 @@
       "file": "strix/fork_version.py",
       "pattern": "FORK_VERSION = ",
       "title": "Fork version",
-      "description": "The fork carries its own SemVer next to the upstream version, shown by `amberowl --version`. Every fork PR bumps it, so a user can tell which fork features an install has."
+      "description": "The fork carries its own SemVer next to the upstream version, shown by `amberowl --version`. Each release bumps it, so a user can tell which fork features an install has."
     },
     {
       "file": "strix/core/secrets_vault.py",
