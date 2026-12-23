@@ -36,7 +36,8 @@ type Client struct {
 // ConnectInherited opens the connected socket descriptor passed by the Python
 // parent. No listener, network address, or authentication secret is involved.
 func ConnectInherited(fdValue string) (*Client, error) {
-	fd, err := strconv.ParseUint(fdValue, 10, 64)
+	// 32 bits hold every descriptor and Windows handle, and fit into a uintptr everywhere.
+	fd, err := strconv.ParseUint(fdValue, 10, 32)
 	if err != nil {
 		return nil, fmt.Errorf("invalid STRIX_TUI_FD: %w", err)
 	}

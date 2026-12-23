@@ -282,3 +282,11 @@ func TestConnectFromEnvironmentPrefersInheritedDescriptor(t *testing.T) {
 		t.Fatalf("error = %v, want inherited descriptor parse error", err)
 	}
 }
+
+func TestConnectInheritedRefusesANumberThatIsNoDescriptor(t *testing.T) {
+	for _, value := range []string{"-1", "4294967296", "18446744073709551615"} {
+		if _, err := ConnectInherited(value); err == nil || !strings.Contains(err.Error(), "invalid STRIX_TUI_FD") {
+			t.Errorf("ConnectInherited(%q) = %v, want an invalid descriptor", value, err)
+		}
+	}
+}
