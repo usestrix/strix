@@ -29,6 +29,7 @@ from strix.interface.utils import (
     read_target_list_file,
     resolve_diff_scope_context,
     rewrite_localhost_targets,
+    stage_android_apks,
     stage_api_specs,
     write_fetched_collection,
 )
@@ -276,6 +277,7 @@ def prepare_run(args: argparse.Namespace) -> None:
 
     args.local_sources = collect_local_sources(args.targets_info)
     args.local_sources.extend(stage_api_specs(args.targets_info, args.run_name))
+    args.local_sources.extend(stage_android_apks(args.targets_info, args.run_name))
     diff_scope = resolve_diff_scope_context(
         local_sources=args.local_sources,
         scope_mode=args.scope_mode,

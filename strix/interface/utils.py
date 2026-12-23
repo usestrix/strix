@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -509,6 +510,13 @@ def _derive_target_label_for_run_name(targets_info: list[dict[str, Any]] | None)
 
     if target_type == "ip_address":
         return str(details.get("target_ip", original) or original)
+
+    if target_type == "android_apk":
+        apk_path = details.get("target_apk", original)
+        try:
+            return str(Path(apk_path).stem or apk_path)
+        except Exception:
+            return str(apk_path)
 
     if target_type == "api_spec":
         if details.get("source") == "postman_api":
@@ -1135,6 +1143,24 @@ def _is_http_git_repo(url: str) -> bool:
         return False
 
 
+def _infer_local_path_type(path: Path, target: str) -> tuple[str, dict[str, str]]:
+    """Classify a path that exists: a directory to mount, or a file the agent reads."""
+    if path.is_dir():
+        check_mountable_dir(path)
+        return "local_code", {"target_path": str(path.resolve())}
+    if path.suffix.lower() == ".apk":
+        if not zipfile.is_zipfile(path):
+            raise ValueError(f"Not a valid APK (not a ZIP archive): {target}")
+        return "android_apk", {"target_apk": str(path.resolve())}
+    spec_format = detect_spec_format(path)
+    if spec_format is not None:
+        return "api_spec", {
+            "target_spec": str(path.resolve()),
+            "spec_format": spec_format,
+        }
+    raise ValueError(f"Path exists but is not a directory: {target}")
+
+
 def infer_target_type(target: str) -> tuple[str, dict[str, str]]:  # noqa: PLR0911
     if not target or not isinstance(target, str):
         raise ValueError("Target must be a non-empty string")
@@ -1188,21 +1214,16 @@ def infer_target_type(target: str) -> tuple[str, dict[str, str]]:  # noqa: PLR09
     path = Path(target).expanduser()
     try:
         if path.exists():
-            if path.is_dir():
-                check_mountable_dir(path)
-                return "local_code", {"target_path": str(path.resolve())}
-            spec_format = detect_spec_format(path)
-            if spec_format is not None:
-                return "api_spec", {
-                    "target_spec": str(path.resolve()),
-                    "spec_format": spec_format,
-                }
-            raise ValueError(f"Path exists but is not a directory: {target}")
+            return _infer_local_path_type(path, target)
     except (OSError, RuntimeError) as e:
         raise ValueError(f"Invalid path: {target} - {e!s}") from e
 
     if target.endswith(".git"):
         return "repository", {"target_repo": target}
+
+    # A bare or path-like name ending in .apk is a file, never a domain to browse.
+    if target.lower().endswith(".apk") and ("/" not in target or target[0] in "./~"):
+        raise ValueError(f"APK file not found: {target}")
 
     if "/" in target:
         host_part, _, path_part = target.partition("/")
@@ -1224,6 +1245,7 @@ def infer_target_type(target: str) -> tuple[str, dict[str, str]]:  # noqa: PLR09
         "- A Git repository URL (https://host/org/repo or git@host:org/repo.git)\n"
         "- A local directory path\n"
         "- An API spec file (OpenAPI/Swagger .json/.yaml or a Postman collection)\n"
+        "- An Android APK file\n"
         "- A Postman collection by id (postman://<collection-uid>[?env=<environment-uid>], "
         "needs POSTMAN_API_KEY)\n"
         "- A domain name (e.g., example.com)\n"
@@ -1505,6 +1527,9 @@ def rewrite_localhost_targets(targets_info: list[dict[str, Any]], host_gateway: 
 #: from wherever they happen to live on the host.
 API_SPEC_WORKSPACE_SUBDIR = "api-specs"
 
+#: Workspace subdirectory that holds every APK passed directly as a target.
+ANDROID_APK_WORKSPACE_SUBDIR = "android-apks"
+
 
 def write_fetched_collection(collection: dict[str, Any], collection_uid: str) -> str:
     """Write a collection fetched from the Postman API to a local file.
@@ -1527,17 +1552,42 @@ def stage_api_specs(targets_info: list[dict[str, Any]], run_name: str) -> list[d
     ``/workspace/api-specs`` instead of mounting its host location. Each target's
     ``workspace_path`` records where the agent will find it.
     """
-    specs = [t for t in targets_info if t.get("type") == "api_spec"]
-    if not specs:
+    staging = Path(tempfile.gettempdir()) / "strix_api_specs" / run_name
+    return _stage_file_targets(
+        targets_info, "api_spec", "target_spec", staging, API_SPEC_WORKSPACE_SUBDIR
+    )
+
+
+def stage_android_apks(targets_info: list[dict[str, Any]], run_name: str) -> list[dict[str, Any]]:
+    """Copy every ``android_apk`` target into one directory for the sandbox.
+
+    The agent reviews a copy at ``/workspace/android-apks``, so the user's file
+    and the directory it sits in are never mounted.
+    """
+    staging = Path(tempfile.gettempdir()) / "strix_android_apks" / run_name
+    return _stage_file_targets(
+        targets_info, "android_apk", "target_apk", staging, ANDROID_APK_WORKSPACE_SUBDIR
+    )
+
+
+def _stage_file_targets(
+    targets_info: list[dict[str, Any]],
+    target_type: str,
+    path_key: str,
+    staging: Path,
+    workspace_subdir: str,
+) -> list[dict[str, Any]]:
+    """Copy single-file targets of one type into a staging directory to mount."""
+    files = [t for t in targets_info if t.get("type") == target_type]
+    if not files:
         return []
 
-    staging = Path(tempfile.gettempdir()) / "strix_api_specs" / run_name
     staging.mkdir(parents=True, exist_ok=True)
 
     used: set[str] = set()
-    for target in specs:
+    for target in files:
         details = target["details"]
-        source = Path(str(details["target_spec"]))
+        source = Path(str(details[path_key]))
         name = source.name
         stem, suffix = source.stem, source.suffix
         count = 1
@@ -1546,12 +1596,12 @@ def stage_api_specs(targets_info: list[dict[str, Any]], run_name: str) -> list[d
             name = f"{stem}-{count}{suffix}"
         used.add(name)
         shutil.copy2(source, staging / name)
-        details["workspace_path"] = f"/workspace/{API_SPEC_WORKSPACE_SUBDIR}/{name}"
+        details["workspace_path"] = f"/workspace/{workspace_subdir}/{name}"
 
     return [
         {
             "source_path": str(staging),
-            "workspace_subdir": API_SPEC_WORKSPACE_SUBDIR,
+            "workspace_subdir": workspace_subdir,
             "protect_metadata": False,
         }
     ]

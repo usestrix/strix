@@ -79,6 +79,25 @@ def _render_api_spec(details: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _render_android_apk(details: dict[str, Any]) -> list[str]:
+    """Render an APK target as root-task lines.
+
+    Only the packaged app is in the workspace: there is no source tree, and
+    nothing is running until the agent has a device to install it on.
+    """
+    workspace_path = str(details.get("workspace_path") or "")
+    name = workspace_path.rsplit("/", 1)[-1] or "app.apk"
+    return [
+        f"- {name} (Android APK"
+        + (f", available at: {workspace_path}" if workspace_path else "")
+        + ")",
+        "  - This is a packaged app, not source code. Load the `android_static` "
+        "and `jadx` skills, decompile it into a directory outside "
+        "`/workspace/android-apks`, and review what it ships. Backend hosts found "
+        "in the app are not in scope unless they are also listed as targets.",
+    ]
+
+
 def _render_workspace_files(scan_config: dict[str, Any]) -> list[str]:
     """List the files the user handed to the run.
 
@@ -115,6 +134,7 @@ def build_root_task(scan_config: dict[str, Any]) -> str:
         "URLs": [],
         "IP Addresses": [],
         "API Specifications": [],
+        "Android Apps": [],
     }
 
     for target in targets:
@@ -142,6 +162,8 @@ def build_root_task(scan_config: dict[str, Any]) -> str:
             sections["IP Addresses"].append(f"- {details.get('target_ip', '')}")
         elif ttype == "api_spec":
             sections["API Specifications"].extend(_render_api_spec(details))
+        elif ttype == "android_apk":
+            sections["Android Apps"].extend(_render_android_apk(details))
 
     parts: list[str] = []
     for label, items in sections.items():
@@ -197,6 +219,7 @@ def build_scope_context(scan_config: dict[str, Any]) -> dict[str, Any]:
         "web_application": "target_url",
         "ip_address": "target_ip",
         "api_spec": "target_spec",
+        "android_apk": "target_apk",
     }
     for target in scan_config.get("targets", []) or []:
         ttype = target.get("type", "unknown")
@@ -206,6 +229,9 @@ def build_scope_context(scan_config: dict[str, Any]) -> dict[str, Any]:
 
         workspace_subdir = details.get("workspace_subdir")
         workspace_path = f"/workspace/{workspace_subdir}" if workspace_subdir else ""
+        if ttype == "android_apk":
+            # The scan's name for the app is the staged copy, not its host path.
+            workspace_path = details.get("workspace_path", "")
         authorized.append(
             {"type": ttype, "value": value, "workspace_path": workspace_path},
         )

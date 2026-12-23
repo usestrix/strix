@@ -1,0 +1,39 @@
+---
+title: Android assessment
+description: Review an APK with JADX and the Android toolchain in the standard sandbox.
+---
+
+## Static analysis of an APK
+
+The standard sandbox Dockerfile includes Java, the Android toolchain, Androguard,
+and JADX. APK static review uses this single sandbox image; no host Android SDK,
+emulator, or device connection is needed. Configure your model credentials and
+start Docker before running the scan.
+
+To try this branch locally, build the standard Dockerfile once. Published images
+from before this change do not include the new tools.
+
+```bash
+uv sync --frozen
+docker build -f containers/Dockerfile -t strix-sandbox:local .
+
+STRIX_IMAGE=strix-sandbox:local uv run strix -n \
+  --target /path/to/release.apk \
+  --scan-mode quick --max-budget 5
+```
+
+The image override selects your local build. Once a published standard sandbox
+includes these tools, the same scan can use that image without an Android-specific
+override.
+
+This is a normal agent scan with no Android-specific flag. Strix copies the APK into
+the sandbox at `/workspace/android-apks/`, so neither the file nor its directory is
+mounted. The agent is told the target is a packaged app and pointed at the
+`android_static` and `jadx` skills; add `--skills android_static,jadx` to preload them
+from the first turn. Backend hosts the agent finds inside the app are not in scope
+unless you also pass them as targets.
+
+A directory containing the APK works as a target too, and is mounted live like any
+other local directory. Use a universal or ABI-compatible APK rather than an app
+bundle or a split APK set. Reports are written to `strix_runs/<run-name>/`, including
+`penetration_test_report.md`, `vulnerabilities.json`, and `run.json`.
