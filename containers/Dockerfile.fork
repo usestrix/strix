@@ -5,7 +5,7 @@
 # Every addition comes from the signed Kali archive, a release verified by
 # SHA256, or a fixed git commit. Nothing is fetched from a moving branch.
 #
-# Build: docker build -f containers/Dockerfile.fork -t strix-sandbox:fork .
+# Build: docker build -f containers/Dockerfile.fork -t amberowl-sandbox:fork .
 
 ARG BASE_IMAGE=ghcr.io/usestrix/strix-sandbox:1.4.2@sha256:3f1bf575830745935d8102aadcf70de66e4c3df174ecc375c715c51bf81ca719
 FROM ${BASE_IMAGE}

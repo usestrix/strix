@@ -35,3 +35,5 @@ Every scan runs agents inside `ghcr.io/jakobkretz/strix-sandbox`, with the targe
 
 ### Risks
 - A user who sets `STRIX_IMAGE` to a bare tag gets no pinning; the configuration reference says so.
+
+**Note (2026-12-23)**: since 1.45.2 the package is named `ghcr.io/jakobkretz/amberowl-sandbox`. Its first image is a copy of `strix-sandbox:1.4.2-fork.3` with the same digest. The former package stays for earlier versions.

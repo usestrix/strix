@@ -86,7 +86,7 @@ def test_without_the_toolkit_the_sandbox_starts_on_the_cpu(
 def test_default_image_is_pinned_by_digest() -> None:
     default = RuntimeSettings.model_fields["image"].default
     assert re.fullmatch(
-        r"ghcr\.io/jakobkretz/strix-sandbox:[\w.-]+@sha256:[0-9a-f]{64}", default
+        r"ghcr\.io/jakobkretz/amberowl-sandbox:[\w.-]+@sha256:[0-9a-f]{64}", default
     ), default
 
 
