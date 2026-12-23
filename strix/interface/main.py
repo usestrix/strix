@@ -64,6 +64,8 @@ Additional commands:
   strix cloud ...          Use the managed Strix platform
   strix auth ...           Manage model-subscription sign-in
   strix view [RUN]         View a completed or running scan
+  strix targets ...        Resolve and validate scan targets without starting a scan
+  strix runs               List prior scans under ./strix_runs (--json, --all, --limit)
   strix completions SHELL  Generate zsh, bash, or fish tab completion
 """
 
@@ -461,6 +463,18 @@ def main() -> None:
         from strix.interface.completions import run_completions
 
         sys.exit(run_completions(sys.argv[2:]))
+
+    # `strix targets` validates targets and `strix runs` lists prior runs; both
+    # are read-only and exit before any Docker, LLM, or scan setup.
+    if len(sys.argv) > 1 and sys.argv[1] == "targets":
+        from strix.interface.inspect_cli import run_targets
+
+        sys.exit(run_targets(sys.argv[2:]))
+
+    if len(sys.argv) > 1 and sys.argv[1] == "runs":
+        from strix.interface.inspect_cli import run_runs
+
+        sys.exit(run_runs(sys.argv[2:]))
 
     # `strix cloud …` drives the managed platform (app.strix.ai) and exits;
     # it needs no target, Docker, or scan setup.
