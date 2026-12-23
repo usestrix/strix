@@ -46,6 +46,27 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: uv run --frozen pytest -q
 
+  # The other jobs do not install Qt, so its tests are skipped there.
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python-env
+      - run: uv sync --frozen --extra app
+      - name: Install the libraries that amberowl names
+        run: |
+          packages="$(uv run --frozen --extra app python -c 'from strix.interface.app_window import _QT_LIBRARIES as names; print(names["apt-get"])')"
+          sudo apt-get update -qq
+          # Several arguments, so no quotes.
+          # shellcheck disable=SC2086
+          sudo apt-get -y -qq --no-install-recommends ${packages} xvfb
+      - run: uv run --frozen --extra app pytest -q tests/test_app_window.py tests/test_app_link.py tests/test_app_process.py
+      - name: The window loads on X11
+        run: QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software xvfb-run -a uv run --frozen --extra app python -m strix.app --check
+
   tui:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -109,6 +130,8 @@ jobs:
           assert "strix/interface/viewer/static/index.html" in names, names
           for page in ("index.html", "app.js", "app.css"):
               assert f"strix/interface/web/static/{page}" in names, names
+          for part in ("Main.qml", "Theme.qml", "qmldir"):
+              assert f"strix/app/qml/{part}" in names, names
           assert not any(name.startswith("strix/interface/viewer/frontend/") for name in names)
           assert not any(name.startswith("strix/interface/tui/cmd/") for name in names)
           PY

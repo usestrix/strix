@@ -54,7 +54,7 @@ amberowl runs a team of AI agents that probe your application like a human pente
 | Testing depth | `diff_replay`, `probe_anomalies`, invariants, attempt memory, target facts, race helper, attack chains, account-safe multi-role scans | [Deeper testing](#deeper-testing) |
 | Engagement brief | Your instructions reach every agent verbatim, sub-agents included | [Instructions guide](docs/usage/instructions.mdx), [ADR-0006](docs/adr/0006-engagement-brief-verbatim-in-every-agent.md) |
 | Reporting | Machine-checked evidence, CVSS 4.0 with reasons, compliance mapping, root-cause merging, re-tests, report language, HTML/PDF/Word export | [Reporting](#reporting), [ADR-0005](docs/adr/0005-machine-checked-evidence-never-blocks-a-report.md) |
-| Interface | Local web GUI (preview) with a start page for model, targets, scope and brief, and a live view of the scan: activity, chat with agents, findings, approvals, stop and quit | [Local web GUI](#local-web-gui-preview), [ADR-0013](docs/adr/0013-local-web-gui-shares-the-tui-session.md) |
+| Interface | Local web GUI (preview) with a start page for model, targets, scope and brief, and a live view of the scan: activity, chat with agents, findings, approvals, stop and quit; and a native window of the same scan (`amberowl app`, preview) | [Local web GUI](#local-web-gui-preview), [Native window](#native-window-preview), [ADR-0013](docs/adr/0013-local-web-gui-shares-the-tui-session.md), [ADR-0025](docs/adr/0025-native-window-with-qt-quick.md) |
 | Sandbox | Image built on the upstream image plus wordlists, cracking and metadata tools, with pinned versions | [Sandbox image](#sandbox-image-and-password-cracking), [ADR-0001](docs/adr/0001-fork-sandbox-image-extends-upstream.md) |
 | Bench tooling | A seeded test app, a scorer, an A/B runner and switchable tools (`STRIX_DISABLED_TOOLS`) | [Benchmark](#-benchmark) |
 | Names and servers | amberowl name in the terminal, help, reports and viewer; no Strix Cloud, no usage data, no e-mail or feedback in the viewer | [Names and servers](#names-and-servers), [ADR-0020](docs/adr/0020-no-strix-name-and-no-strix-servers.md) |
@@ -209,6 +209,20 @@ amberowl gui --hard-scope --max-budget 10        # start page, with scope and bu
 ```
 
 See the [CLI reference](docs/usage/cli.mdx#web-gui-preview) and [ADR-0013](docs/adr/0013-local-web-gui-shares-the-tui-session.md).
+
+### Native Window (Preview)
+
+- **Window** - `amberowl app -t TARGET` shows the scan in a window of its own, made with Qt Quick. It follows the scan, shows and answers approvals, counts agents and findings, and says when a sign-in is needed. The start page, chat and finding details are still in the browser, and one button opens them
+- **Install** - the window is an optional extra: `pipx install --force "amberowl[app] @ git+https://github.com/jakobkretz/amberowl.git"`. `amberowl --update` keeps it
+- **Closing** - closing the window stops the scan and quits; while a scan runs, amberowl asks first. If the window crashes, the scan goes on and the terminal shows the link to the browser
+- **Systems** - macOS 14 or later, or Linux with glibc 2.34 (x86_64) or 2.39 (arm64). Tested on macOS, on Ubuntu and Fedora, on X11 and Wayland. Linux may need system libraries; `amberowl doctor` tests the window and names them. Windows and WSL are not tested yet. The window is not part of the standalone binary
+
+```bash
+amberowl app -t https://staging.shop.example.com --instruction-file ./brief.md
+amberowl app -t ./my-app --port 8765             # fixed port
+```
+
+See the [CLI reference](docs/usage/cli.mdx#native-window-preview) and [ADR-0025](docs/adr/0025-native-window-with-qt-quick.md).
 
 ### Agents and Prompts
 

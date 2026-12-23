@@ -59,6 +59,13 @@ dependencies = [
   "pyyaml>=6.0",
 ]
 
+[project.optional-dependencies]
+# The native window of `amberowl app`. Not a normal dependency: it is large, and servers
+# and CI machines have no use for it. The add-ons of Qt (its browser engine) stay out.
+app = [
+  "PySide6-Essentials>=6.8,<7",
+]
+
 [project.scripts]
 strix = "strix.interface.main:main"
 amberowl = "strix.interface.main:main"
@@ -154,6 +161,18 @@ module = [
 ]
 ignore_missing_imports = true
 disable_error_code = ["import-untyped"]
+
+# Qt is an optional dependency, so type checks must not depend on it.
+[[tool.mypy.overrides]]
+module = ["PySide6.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["strix.app.window"]
+disallow_subclassing_any = false
+disallow_untyped_decorators = false
 
 [[tool.mypy.overrides]]
 module = ["tests.*"]

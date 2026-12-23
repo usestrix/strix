@@ -230,6 +230,10 @@ excludes = [
     'openhands-aci',
     'numpydoc',
 
+    # The window of `amberowl app` is only for installs with pipx
+    'PySide6',
+    'shiboken6',
+
     # Google Cloud / Vertex AI
     'google.cloud',
     'google.cloud.aiplatform',

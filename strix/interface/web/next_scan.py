@@ -32,6 +32,8 @@ from strix.interface.web.connection import without_credentials
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from strix.interface.app_window import AppWindow
+
 logger = logging.getLogger(__name__)
 
 WORKER_FLAG = "--worker"
@@ -62,6 +64,8 @@ class NextScan:
     folder: str
     # Whether the closed scan ended with an error.
     failed: bool = False
+    # Whether the native window is there for it. Only set for the process of the scan.
+    in_window: bool = False
 
 
 def _command() -> list[str]:
@@ -78,14 +82,16 @@ def _leave_it_to_the_scan(_signal: int, _frame: object) -> None:
     """Not SIG_IGN, which the new process would inherit."""
 
 
-def serve_next_scans(following: NextScan) -> int:
+def serve_next_scans(following: NextScan, window: AppWindow | None = None) -> int:
     """Run one process after another until someone quits. Returns the exit code."""
     environment, options, folder = following.environment, following.options, following.folder
     # Ctrl-C reaches both processes. The one with the scan decides when it is over.
     previous = signal.signal(signal.SIGINT, _leave_it_to_the_scan)
     try:
         while True:
-            code, result = _run_worker(following, environment, options, folder)
+            if window is not None and window.quit:
+                return 0
+            code, result = _run_worker(following, environment, options, folder, window)
             if result is None:
                 return code
             environment, options, folder = (
@@ -97,7 +103,11 @@ def serve_next_scans(following: NextScan) -> int:
 
 
 def _run_worker(
-    following: NextScan, environment: dict[str, str], options: dict[str, Any], folder: str
+    following: NextScan,
+    environment: dict[str, str],
+    options: dict[str, Any],
+    folder: str,
+    window: AppWindow | None = None,
 ) -> tuple[int, dict[str, Any] | None]:
     listener = following.listener
     process = subprocess.Popen(  # noqa: S603
@@ -121,6 +131,7 @@ def _run_worker(
                 "environment": environment,
                 "options": options,
                 "folder": folder,
+                "in_window": window is not None and not window.failed,
                 "listener": _share(listener, int(number)),
             }
             try:
@@ -128,9 +139,19 @@ def _run_worker(
                 stdin.flush()
             except OSError:
                 logger.warning("the next scan ended before it began", exc_info=True)
+            if window is not None:
+                # Without this end of the pipe, the process stops its scan and quits.
+                window.when_closed(lambda: _close_pipe(stdin))
             result = stdout.read()
+            if window is not None:
+                window.when_closed(None)
     code = process.wait()
     return code, cast("dict[str, Any]", json.loads(result)) if result else None
+
+
+def _close_pipe(pipe: IO[bytes]) -> None:
+    with contextlib.suppress(OSError):
+        pipe.close()
 
 
 def _share(listener: socket.socket, process_id: int) -> int | str:
@@ -179,6 +200,7 @@ class Worker:
             environment=request["environment"],
             options=request["options"],
             folder=request["folder"],
+            in_window=request.get("in_window", False),
         )
 
     def when_left_alone(self, callback: Callable[[], object]) -> None:

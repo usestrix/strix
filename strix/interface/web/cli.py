@@ -13,6 +13,8 @@ class GuiOptions:
     port: int
     open_browser: bool
     scan_argv: list[str]
+    # Shown in the native window instead of the browser.
+    window: bool = False
 
 
 def _port(value: str) -> int:
@@ -22,11 +24,14 @@ def _port(value: str) -> int:
     return port
 
 
-def parse_gui_options(argv: list[str]) -> GuiOptions:
+def parse_gui_options(argv: list[str], *, window: bool = False) -> GuiOptions:
     parser = argparse.ArgumentParser(
-        prog=f"{command()} gui",
-        usage="%(prog)s [-t TARGET] [--port PORT] [--no-open] [scan flags]",
-        description="Run a scan and follow it in a local web GUI (preview). "
+        prog=f"{command()} {'app' if window else 'gui'}",
+        usage=f"%(prog)s [-t TARGET] [--port PORT]{'' if window else ' [--no-open]'} [scan flags]",
+        description="Run a scan and answer its approvals in a window of its own (preview). "
+        "Closing the window stops the scan and quits."
+        if window
+        else "Run a scan and follow it in a local web GUI (preview). "
         "Without a target, the page asks for everything first.",
         epilog="All scan flags work here, except -n.",
         allow_abbrev=False,
@@ -37,8 +42,14 @@ def parse_gui_options(argv: list[str]) -> GuiOptions:
         default=0,
         help="Port on 127.0.0.1 (default: a free one).",
     )
-    parser.add_argument(
-        "--no-open", action="store_true", help="Do not open the browser automatically."
-    )
+    if not window:
+        parser.add_argument(
+            "--no-open", action="store_true", help="Do not open the browser automatically."
+        )
     options, scan_argv = parser.parse_known_args(argv)
-    return GuiOptions(port=options.port, open_browser=not options.no_open, scan_argv=scan_argv)
+    return GuiOptions(
+        port=options.port,
+        open_browser=window or not options.no_open,
+        scan_argv=scan_argv,
+        window=window,
+    )

@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     import argparse
     import socket
 
+    from strix.interface.app_window import AppWindow
+
 logger = logging.getLogger(__name__)
 
 
@@ -41,8 +43,10 @@ class WebRuntime(ScanSession):
         open_browser: bool,
         worker: Worker | None = None,
         environment: dict[str, str] | None = None,
+        window: AppWindow | None = None,
     ) -> None:
         super().__init__(args)
+        self._window = window
         self.setup = (
             ScanSetup(self, opens_browser=open_browser) if self.controller.setup_mode else None
         )
@@ -53,7 +57,7 @@ class WebRuntime(ScanSession):
             self.sign_in,
             self.setup,
             close_run=self.close_run,
-            token=worker.start.token if worker else "",
+            token=worker.start.token if worker else window.token if window else "",
         )
         self._listener = listener
         self._worker = worker
@@ -100,12 +104,21 @@ class WebRuntime(ScanSession):
             self.following.listener.close()
             self.following = None
 
+    @property
+    def _in_window(self) -> bool:
+        """Whether the native window shows this scan. The first process has it for all scans."""
+        if self._window is not None:
+            return not self._window.failed
+        return self._worker is not None and self._worker.start.in_window
+
     def capture_approval(self, event: dict[str, Any]) -> None:
         super().capture_approval(event)
         if event["type"] == "requested":
             summary = sanitize_terminal_text(event.get("summary", ""))
             self._console.print(
-                f"Approval needed in the web GUI: {summary[:200]}", markup=False, highlight=False
+                f"Approval needed{'' if self._in_window else ' in the web GUI'}: {summary[:200]}",
+                markup=False,
+                highlight=False,
             )
 
     async def _sync_agent_state(self) -> bool:
@@ -113,7 +126,8 @@ class WebRuntime(ScanSession):
         lost = self.sign_in.snapshot() is not None
         if lost and not self._sign_in_announced:
             self._console.print(
-                f"The scan is paused until you sign in to the model provider again: {self.web.url}",
+                "The scan is paused until you sign in to the model provider again"
+                + ("." if self._in_window else f": {self.web.url}"),
                 markup=False,
                 highlight=False,
                 soft_wrap=True,
@@ -122,6 +136,19 @@ class WebRuntime(ScanSession):
         return changed
 
     def _announce(self) -> None:
+        if self._in_window:
+            if not self._open_browser:
+                self._console.print("\nWhat the window does not show yet is at:")
+                self._console.print(
+                    f"  {self.web.url}", markup=False, highlight=False, soft_wrap=True
+                )
+            if self._worker is None:
+                self._console.print(
+                    "\nKeep this terminal open. Close the window or press Ctrl-C to stop the "
+                    "scan and quit.\n",
+                    style="dim",
+                )
+            return
         if self._worker is not None:
             self._console.print("\nReady for the next scan, in the page that is open or at:")
             self._console.print(
@@ -162,6 +189,8 @@ class WebRuntime(ScanSession):
                     self._worker.when_left_alone(
                         lambda: loop.call_soon_threadsafe(self._quit_requested.set)
                     )
+                if self._window is not None:
+                    self._quit_with(self._window)
                 await self._quit_requested.wait()
             finally:
                 await self._finish(sync_task)
@@ -172,6 +201,19 @@ class WebRuntime(ScanSession):
         if self.following is None:
             return None
         return replace(self.following, failed=self.scan_error is not None)
+
+    def _quit_with(self, window: AppWindow) -> None:
+        loop = asyncio.get_running_loop()
+
+        def quit_now() -> None:
+            self._drop_following()
+            self._quit_requested.set()
+
+        def closed() -> None:
+            with contextlib.suppress(RuntimeError):  # the loop ended meanwhile
+                loop.call_soon_threadsafe(quit_now)
+
+        window.when_closed(closed)
 
     async def _finish(self, sync_task: asyncio.Task[None] | None) -> None:
         # Also after Ctrl-C, so that no tab can ask for another scan now.
@@ -213,9 +255,15 @@ async def run_web_gui(
     open_browser: bool,
     worker: Worker | None = None,
     environment: dict[str, str] | None = None,
+    window: AppWindow | None = None,
 ) -> NextScan | None:
     """Returns what the next scan needs, or None when someone quit."""
     runtime = WebRuntime(
-        args, listener, open_browser=open_browser, worker=worker, environment=environment
+        args,
+        listener,
+        open_browser=open_browser,
+        worker=worker,
+        environment=environment,
+        window=window,
     )
     return await runtime.run()

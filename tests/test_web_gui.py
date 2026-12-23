@@ -179,6 +179,24 @@ def _show_pending(monkeypatch: pytest.MonkeyPatch, guard: Any, **fields: Any) ->
     return decisions
 
 
+@pytest.mark.parametrize("failed", [False, True])
+def test_the_terminal_only_counts_on_a_window_that_is_there(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failed: bool
+) -> None:
+    monkeypatch.setattr("strix.interface.web.runtime.open_in_browser", lambda _url: None)
+    window: Any = argparse.Namespace(token="window-token", failed=failed)  # noqa: S106
+    listener = bind_loopback(0)
+    runtime = WebRuntime(_args(), listener, open_browser=True, window=window)
+    listener.close()
+    runtime._announce()
+    said = capsys.readouterr().out
+    assert ("window-token" in said) == failed
+    assert ("Closing the tab" in said) == failed
+    runtime._open_browser = False
+    runtime._announce()
+    assert "window-token" in capsys.readouterr().out
+
+
 # --- who may connect ---------------------------------------------------------
 
 

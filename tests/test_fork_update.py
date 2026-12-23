@@ -39,6 +39,7 @@ def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for key in ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "BUILDKITE", "CIRCLECI"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(fork_update, "is_binary_install", lambda: False)
+    monkeypatch.setattr(fork_update, "_has_app", lambda: False)
     # A pipx venv without a suffix, unless a test says otherwise.
     venv = tmp_path / "venvs" / "amberowl"
     venv.mkdir(parents=True)
@@ -299,6 +300,28 @@ def _pipx_venv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> Pa
     venv.mkdir(parents=True)
     monkeypatch.setattr(fork_update.sys, "prefix", str(venv))
     return venv
+
+
+@pytest.mark.parametrize("method", ["pipx", "uv", "pip"])
+@pytest.mark.parametrize("checkout", [True, False])
+def test_an_update_keeps_the_app_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, checkout: bool
+) -> None:
+    monkeypatch.setattr(fork_update, "get_install_method", lambda: method)
+    monkeypatch.setattr(fork_update, "checkout_root", lambda: tmp_path if checkout else None)
+
+    def argv() -> list[str]:
+        if checkout:
+            return shlex.split(fork_update._reinstall_command(tmp_path))
+        return fork_update._package_upgrade_argv()
+
+    without = argv()
+    adding = shlex.split(fork_update.app_install_command())
+    monkeypatch.setattr(fork_update, "_has_app", lambda: True)
+    source = f"{tmp_path}[app]" if checkout else f"amberowl[app] @ {FORK_SOURCE}"
+    assert argv() == adding
+    assert source in adding
+    assert len(adding) == len(without)
 
 
 @pytest.mark.parametrize("suffix", ["-dev", "_mine", "2", ""])
@@ -791,6 +814,7 @@ def test_only_allowed_imports_from_the_upstream_update_module() -> None:
     allowed: dict[str, set[str] | None] = {
         "strix/interface/main.py": {"is_binary_install", "restart_after_update"},
         "strix/interface/doctor.py": {"restart_env"},
+        "strix/interface/app_window.py": {"is_binary_install"},
         "strix/interface/fork_update.py": None,  # may import helpers
     }
     module = "strix.interface.update_check"
