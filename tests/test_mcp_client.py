@@ -366,6 +366,7 @@ def test_build_server_stdio_branch() -> None:
         command="my-server",
         args=["--flag", "value"],
         env={"TOKEN": "x"},
+        session_timeout_seconds=900,
     )
 
     server = mcp_client._build_server(config).server
@@ -375,6 +376,7 @@ def test_build_server_stdio_branch() -> None:
     assert server.params.command == "my-server"
     assert server.params.args == ["--flag", "value"]
     assert server.params.env == {"TOKEN": "x"}
+    assert server.client_session_timeout_seconds == 900
 
 
 def test_build_server_http_branch() -> None:
