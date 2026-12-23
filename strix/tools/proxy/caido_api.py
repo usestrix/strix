@@ -8,10 +8,11 @@ import base64
 import contextlib
 import json
 import os
+import re
 import time
 import urllib.request
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import parse_qs, quote_plus, urlencode, urlparse, urlunparse
+from urllib.parse import quote_plus, unquote_plus, urlencode, urlparse, urlsplit, urlunsplit
 
 from strix.core.scope_policy import connection_refusal
 from strix.core.secrets_vault import PLACEHOLDER_RE
@@ -183,7 +184,7 @@ def build_raw_request(
     headers: dict[str, str],
     body: str,
 ) -> tuple[ConnectionInfoInput, bytes]:
-    parsed = urlparse(url)
+    parsed = urlsplit(url)  # urlparse would cut ";x.css" off the path
     if not parsed.scheme or not parsed.netloc:
         raise ValueError(f"Invalid URL: {url}")
     is_tls = parsed.scheme.lower() == "https"
@@ -297,6 +298,19 @@ def full_url_from_components(
     return f"{scheme}://{host_header}{components['url_path']}"
 
 
+def _with_params(query: str, changes: dict[str, Any]) -> str:
+    """Set the changed parameters in place; every other one stays as it was written."""
+    left = dict(changes)
+    parts: list[str] = []
+    for part in query.split("&") if query else []:
+        name = unquote_plus(part.partition("=")[0])
+        if name not in changes:
+            parts.append(part)
+        elif name in left:
+            parts.append(urlencode({name: left.pop(name)}))
+    return "&".join([*parts, *([urlencode(left)] if left else [])])
+
+
 def apply_modifications(
     components: dict[str, Any],
     modifications: dict[str, Any],
@@ -307,16 +321,14 @@ def apply_modifications(
     final_url = full_url
 
     if "params" in modifications:
-        parsed = urlparse(final_url)
-        existing = {k: v[0] if v else "" for k, v in parse_qs(parsed.query).items()}
-        existing.update(modifications["params"])
-        query = urlencode(existing)
+        parsed = urlsplit(final_url)
+        query = _with_params(parsed.query, modifications["params"])
         # A secret placeholder has to survive the encoding: it is filled in, and its
         # value encoded, right before the request is sent.
-        for value in existing.values():
+        for value in modifications["params"].values():
             for placeholder in PLACEHOLDER_RE.finditer(str(value)):
                 query = query.replace(quote_plus(placeholder.group(0)), placeholder.group(0))
-        final_url = urlunparse(parsed._replace(query=query))
+        final_url = urlunsplit(parsed._replace(query=query))
     if "headers" in modifications:
         headers.update(modifications["headers"])
     if "body" in modifications:
@@ -367,6 +379,30 @@ async def _uninterrupted[T](call: Awaitable[T]) -> T:
         raise
 
 
+# Signs of a request that may reach the target as two: an encoded line break, another
+# request in the body, or a header that decides where a request ends.
+_MAY_SPLIT_RE = re.compile(
+    rb"%(?:25)*(?:0|u000)[ad]|%(?:25)*e5%(?:25)*98%(?:25)*8[ad]"
+    rb"|\sHTTP/\d.*\sHTTP/\d|transfer.?encoding|^(?:upgrade|expect)[ \t]*:",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+
+
+def _may_close(raw: bytes) -> bool:
+    """Whether Caido may ask the target to close the connection after the answer.
+
+    Without that, Caido listens a second longer on a connection the target keeps
+    open. That second shows an answer nobody asked for, the sign of request
+    smuggling or splitting, so requests that may cause one keep it. A
+    ``Connection`` header with an unusual value is part of the test and stays.
+    """
+    if _MAY_SPLIT_RE.search(raw):
+        return False
+    head = raw.partition(b"\r\n\r\n")[0]
+    values = re.findall(rb"(?im)^connection[ \t]*:[ \t]*(.*?)[ \t]*\r?$", head)
+    return all(value.lower() in {b"", b"keep-alive", b"close"} for value in values)
+
+
 async def _start_replay(
     client: CaidoClient, session_id: str, raw: bytes, connection: ConnectionInfoInput
 ) -> str:
@@ -386,7 +422,7 @@ async def _start_replay(
                 },
                 "raw": base64.b64encode(raw).decode("ascii"),
                 "settings": {
-                    "connectionClose": False,
+                    "connectionClose": _may_close(raw),
                     "updateContentLength": True,
                     "placeholders": [],
                 },

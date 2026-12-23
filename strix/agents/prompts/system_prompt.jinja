@@ -580,6 +580,9 @@ response at all (`resp` null), unlike a real 502.
   http/https; timeout — filtered or unreachable from the sandbox.
 - NEVER treat these as target behavior: not a finding, not evidence, not a WAF, not a server
   error. Fix the url/host/port/scheme and retry, or move on — do not keep re-requesting a dead host.
+- Over plain `http://`, Caido also rewrites paths on the way (`/a/../b` arrives as `/b`, quotes get
+  encoded), so a negative traversal scan there proves nothing. `repeat_request` and
+  `curl -p --path-as-is` send them exactly; over `https://` they stay as they are.
 
 {% endif -%}
 PROGRAMMING:

@@ -101,6 +101,68 @@ async def test_a_replay_changes_only_what_was_asked_for(caido: _Caido) -> None:
     assert body == b"a=10"
 
 
+async def _sends(caido: _Caido, raw: bytes) -> dict[str, Any]:
+    connection: Any = SimpleNamespace(host="t", port=80, is_tls=False, sni=None)
+    client: Any = caido
+    await caido_api.replay_send_raw(client, raw=raw, connection=connection)
+    return caido.sent[-1]
+
+
+@pytest.mark.parametrize(
+    ("headers", "closes"),
+    [
+        (b"", True),
+        (b"Connection: keep-alive\r\n", True),
+        (b"connection: Close\r\n", True),
+        # The value is the attack, or the upgrade needs it: nothing may touch it.
+        (b"Connection: close, X-Forwarded-For\r\n", False),
+        (b"Connection: Upgrade\r\nUpgrade: h2c\r\n", False),
+        (b"Upgrade: h2c\r\n", False),
+        (b"Connection: close\r\nConnection: X-Real-IP\r\n", False),
+    ],
+)
+async def test_a_replay_does_not_wait_on_an_open_connection(
+    caido: _Caido, headers: bytes, closes: bool
+) -> None:
+    raw = b"POST / HTTP/1.1\r\nHost: t\r\n" + headers + b"\r\nConnection: in the body"
+    sent = await _sends(caido, raw)
+    assert sent["settings"]["connectionClose"] is closes
+    assert _raw(sent) == raw
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"GET /a%0d%0aX:1 HTTP/1.1\r\nHost: t\r\n\r\n",
+        b"GET /?next=%250D%250Ax HTTP/1.1\r\nHost: t\r\n\r\n",
+        b"GET /%E5%98%8A%E5%98%8Dx HTTP/1.1\r\nHost: t\r\n\r\n",
+        b"POST / HTTP/1.1\r\nHost: t\r\nContent-Length: 22\r\n\r\nGET /admin HTTP/1.1\r\nX",
+        b"POST / HTTP/1.1\r\nHost: t\r\nTransfer-Encoding : chunked\r\n\r\n0\r\n\r\n",
+        b"POST / HTTP/1.1\r\nHost: t\r\nExpect: 100-continue\r\n\r\na",
+    ],
+)
+async def test_a_second_answer_to_a_split_request_is_not_cut_off(caido: _Caido, raw: bytes) -> None:
+    assert (await _sends(caido, raw))["settings"]["connectionClose"] is False
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["/admin;x.css?a=1", "/a/../b/%2e%2e", "/a/..;/b;c", '/a|b"<?x={{7*7}}', "//b", "/?q=a%0ab&q="],
+)
+def test_the_path_and_query_are_sent_as_written(target: str) -> None:
+    _, raw = caido_api.build_raw_request(method="GET", url=f"http://t{target}", headers={}, body="")
+    assert raw.split(b"\r\n")[0].decode() == f"GET {target} HTTP/1.1"
+
+
+def test_changed_parameters_leave_the_others_alone() -> None:
+    changed = caido_api.apply_modifications(
+        {"method": "GET", "headers": {}, "body": ""},
+        {"params": {"id": "2", "new": "3"}},
+        "https://t/a;v=1?debug&id=1&role=a%20b;c&role=b&id=9&e=",
+    )
+    assert changed["url"] == "https://t/a;v=1?debug&id=2&role=a%20b;c&role=b&e=&new=3"
+
+
 @pytest.mark.usefixtures("_hard_scope")
 @pytest.mark.parametrize(
     "url",
