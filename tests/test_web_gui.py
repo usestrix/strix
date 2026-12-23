@@ -5,9 +5,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import itertools
 import json
 import socket
-import time
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
 
+_REQUESTS = itertools.count()
 _PAGE_SOURCE = Path(web_server.__file__).parents[1] / "viewer" / "frontend" / "gui"
 
 
@@ -109,7 +111,7 @@ async def _until(
 async def _command(
     websocket: aiohttp.ClientWebSocketResponse, name: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
-    request_id = f"{name}-{time.monotonic_ns()}"
+    request_id = f"{name}-{next(_REQUESTS)}"
     await websocket.send_json(
         {"version": 3, "type": name, "request_id": request_id, "payload": payload}
     )
@@ -629,6 +631,7 @@ async def test_interrupting_while_stopping_still_finishes_the_teardown(gui: _Gui
     assert (gui.scan.cancelled, gui.scan.torn_down) == (1, True)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a refused connection takes seconds there")
 async def test_no_new_tab_while_stopping(gui: _Gui) -> None:
     tab = await gui.tab()
     await _command(tab, "app.quit", {})

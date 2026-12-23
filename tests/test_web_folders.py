@@ -121,6 +121,7 @@ async def test_scans_of_the_same_name_in_two_folders_stay_apart(
     assert past._open == {}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the working directory cannot be removed there")
 async def test_a_removed_folder_is_said(page: _Start, tmp_path: Path) -> None:
     gone = tmp_path / "gone"
     gone.mkdir()

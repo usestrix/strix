@@ -6,6 +6,7 @@ import asyncio
 import base64
 import hashlib
 import socket
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -118,7 +119,8 @@ async def test_boto_can_use_the_saved_token(
     )
     assert provider.load_token().get_frozen_token().token == "at"  # noqa: S105
     (saved,) = folder.iterdir()
-    assert saved.stat().st_mode & 0o077 == 0
+    if sys.platform != "win32":
+        assert saved.stat().st_mode & 0o077 == 0
 
 
 class _Browser:
@@ -253,7 +255,7 @@ async def test_ending_a_browser_sign_in_closes_its_port(monkeypatch: pytest.Monk
     with pytest.raises(asyncio.CancelledError):
         await task
     port = urlsplit(browser.query["redirect_uri"]).port
-    with pytest.raises(OSError, match="refused"):
+    with pytest.raises((ConnectionRefusedError, TimeoutError)):  # Windows tries for longer
         socket.create_connection(("127.0.0.1", port), 2)
 
 

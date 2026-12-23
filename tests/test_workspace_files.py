@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from strix.core.inputs import build_root_task
+from strix.interface import utils
 from strix.interface.utils import read_workspace_files, resolve_workspace_files
 
 
@@ -113,3 +114,26 @@ def test_the_task_lists_workspace_files_apart_from_the_targets() -> None:
     assert "Files Provided By The User:" in task
     assert "/workspace/wordlist.txt" in task
     assert "not targets to assess" in task
+
+
+@pytest.mark.parametrize(
+    ("spec", "path", "dest"),
+    [
+        (r"C:\lists\words.txt", r"C:\lists\words.txt", ""),
+        ("C:/lists/words.txt", "C:/lists/words.txt", ""),
+        (r"C:\lists\words.txt:notes/w.txt", r"C:\lists\words.txt", "notes/w.txt"),
+        ("words.txt:w.txt", "words.txt", "w.txt"),
+    ],
+)
+def test_the_colon_of_a_drive_starts_no_destination(
+    monkeypatch: pytest.MonkeyPatch, spec: str, path: str, dest: str
+) -> None:
+    monkeypatch.setattr(utils.sys, "platform", "win32")
+    assert utils._split_workspace_file(spec) == (path, dest)
+
+
+def test_a_file_with_a_one_letter_name_keeps_its_destination_elsewhere(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(utils.sys, "platform", "linux")
+    assert utils._split_workspace_file("a:/workspace/b") == ("a", "/workspace/b")

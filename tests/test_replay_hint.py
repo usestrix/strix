@@ -231,7 +231,7 @@ async def test_no_second_lookup_while_one_hangs(
 ) -> None:
     monkeypatch.setattr(replay_hint, "_WAIT_SECONDS", 0.01)
     requests = _Requests(ORDERS)
-    requests.delay = 0.1
+    requests.delay = 1  # longer than two calls take on a busy computer
 
     await _close(requests)
     await _close(requests, surface="GET /search", risk_area="SQL injection")

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -389,9 +390,14 @@ def test_invariant_hints_do_not_name_a_switched_off_tool(switch: Any) -> None:
     assert any("through the proxy" in how for how in without)
 
 
-def test_a_scan_that_hangs_is_stopped_with_its_process_group(tmp_path: Path) -> None:
+@pytest.mark.skipif(sys.platform == "win32", reason="process groups are POSIX")
+def test_a_scan_that_hangs_is_stopped_with_its_process_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import time  # noqa: PLC0415 - only this test measures time
 
+    # A shell under load can miss the first signal. Then the whole group is killed.
+    monkeypatch.setattr(run_bench, "STOP_GRACE_SECONDS", 5)
     fake = tmp_path / "fake-strix"
     fake.write_text("#!/bin/sh\nsleep 60 &\necho $! > child.pid\nwait\n", encoding="utf-8")
     fake.chmod(0o755)

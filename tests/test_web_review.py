@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import threading
 from io import BytesIO
 from pathlib import Path
@@ -90,8 +91,9 @@ async def test_a_note_reaches_other_tabs_and_survives_a_restart(
     assert (await _reviews(other, finding))["note"] == "check again"
 
     (stored,) = reviews_dir.iterdir()
-    assert stored.stat().st_mode & 0o077 == 0
-    assert reviews_dir.stat().st_mode & 0o077 == 0
+    if sys.platform != "win32":
+        assert stored.stat().st_mode & 0o077 == 0
+        assert reviews_dir.stat().st_mode & 0o077 == 0
     again = web_review.Review(lambda: gui.runtime.report_state, lambda: None)
     assert again.items() == [{**_note(finding, status="confirmed"), "revision": 1}]
 

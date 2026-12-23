@@ -77,7 +77,7 @@ def _helper(tmp_path: Path, profiles: list[dict[str, object]]) -> Path:
     profiles_path = tmp_path / "profiles.json"
     profiles_path.write_text(json.dumps({"profiles": profiles}), encoding="utf-8")
     helper = tmp_path / "check_session.py"
-    helper.write_text(session_check_helper_source(str(profiles_path)), encoding="utf-8")
+    helper.write_text(session_check_helper_source(profiles_path.as_posix()), encoding="utf-8")
     return helper
 
 

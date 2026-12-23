@@ -351,7 +351,9 @@ async def test_same_root_cause_adds_affected_location(
     assert [(loc["method"], loc["endpoint"]) for loc in locations] == [("GET", "/search")]
     assert locations[0]["severity"] == "medium"
     assert saved[0]["update_history"][0]["fields"] == ["affected_locations"]
-    md = (report_state.get_run_dir() / "vulnerabilities" / "vuln-0001.md").read_text()
+    md = (report_state.get_run_dir() / "vulnerabilities" / "vuln-0001.md").read_text(
+        encoding="utf-8"
+    )
     assert "## Affected Locations" in md
     assert "found at 2 locations" in md
     # The original finding (no endpoint here) is listed first, then the merged one.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shlex
 import subprocess
+import sys
 import time
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, unquote, urlsplit
@@ -126,6 +127,7 @@ _COMMANDS = [
 ]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a real bash, as in the sandbox")
 @pytest.mark.parametrize("command", _COMMANDS)
 def test_a_value_never_runs_as_a_command(command: str, tmp_path: Path) -> None:
     payloads = [

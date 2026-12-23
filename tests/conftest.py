@@ -129,3 +129,10 @@ def _reset_cvss_version(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     cvss_rating.reset_cvss_version()
     yield
     cvss_rating.reset_cvss_version()
+
+
+def pytest_make_parametrize_id(val: object) -> str | None:
+    """A short name for a long value: Windows keeps the name of a test in a variable."""
+    if isinstance(val, str | bytes) and len(val) > 200:
+        return f"{type(val).__name__}-of-{len(val)}"
+    return None

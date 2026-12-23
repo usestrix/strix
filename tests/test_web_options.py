@@ -6,6 +6,7 @@ import asyncio
 import json
 import stat
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -82,7 +83,8 @@ async def test_every_option_reaches_the_scan(page: _Start, tmp_path: Path) -> No
     [file] = _saved()
     assert record["secret_specs"] == [f"deploy_key=file:{file}"]
     assert file.read_text() == SECRET
-    assert stat.S_IMODE(file.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(file.stat().st_mode) == 0o600
     assert get_vault().resolve("secret", "deploy_key") == SECRET
     assert record["user_instruction"] == "The key is {{secret:deploy_key}}"
     assert SECRET not in json.dumps(record)
@@ -201,14 +203,15 @@ async def test_what_the_command_line_gave_is_shown_and_stays(
     tmp_path: Path,
     models: _Models,
 ) -> None:
-    (tmp_path / "a:b.txt").write_text("a")
+    given = "ab.txt" if sys.platform == "win32" else "a:b.txt"
+    (tmp_path / given).write_text("a")
     (tmp_path / "more.txt").write_text("m")
     monkeypatch.setenv("GIVEN", SECRET)
     flags = {
         "--rate-limit": "9",
         "--report-language": "French",
         "--skills": "vulnerabilities/xss",
-        "--workspace-file": f"{tmp_path}/a:b.txt:a.txt",
+        "--workspace-file": f"{tmp_path / given}:a.txt",
         "--secret": "given=env:GIVEN",
         "--cvss-version": "3.1",
     }
@@ -218,7 +221,7 @@ async def test_what_the_command_line_gave_is_shown_and_stays(
         shown = (await _command(tab, "setup.defaults", {}))["result"]["options"]
         assert (shown["rate_limit"], shown["report_language"]) == (9.0, "French")
         assert (shown["cvss_version"], shown["skills"]) == ("3.1", ["vulnerabilities/xss"])
-        assert shown["given_files"] == [str((tmp_path / "a:b.txt").resolve())]
+        assert shown["given_files"] == [str((tmp_path / given).resolve())]
         assert shown["given_secrets"] == ["given"]
         assert SECRET not in json.dumps(shown)
         taken = await _launch(page, secrets=[{"name": "given", "value": "another-1"}])

@@ -82,6 +82,7 @@ def test_tag_command(cmd: str, shell: Any, agent_id: Any, expected: str) -> None
     assert tag_command(cmd, shell, agent_id) == expected
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a real bash, as in the sandbox")
 def test_a_tagged_command_does_not_run_when_its_workdir_is_missing(tmp_path: Path) -> None:
     marker = tmp_path / "ran"
     tagged = tag_command(f"echo first\ntouch {marker}", "bash", "a1b2c3d4")

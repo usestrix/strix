@@ -1813,10 +1813,19 @@ def validate_config_file(config_path: str) -> Path:
 # sources, so a large file makes session bring-up slower.
 
 
+def _split_workspace_file(spec: str) -> tuple[str, str]:
+    """The path and the destination of ``PATH[:DEST]``; the latter may be empty."""
+    path, sep, dest = spec.rpartition(":")
+    # The colon of a Windows drive, as in C:\notes.txt, does not start a destination.
+    is_drive = sys.platform == "win32" and len(path.strip()) == 1 and dest[:1] in ("\\", "/")
+    if not sep or not dest.strip() or is_drive:
+        return spec, ""
+    return path, dest.strip()
+
+
 def _workspace_file_dest(spec: str, source: Path) -> str:
     """Return the workspace-relative destination declared by ``spec``."""
-    _, sep, dest = spec.rpartition(":")
-    candidate = dest.strip() if sep and dest.strip() else source.name
+    candidate = _split_workspace_file(spec)[1] or source.name
     if candidate.startswith("/") or Path(candidate).is_absolute():
         if not candidate.startswith("/workspace/"):
             raise ValueError(
@@ -1846,9 +1855,7 @@ def resolve_workspace_files(specs: list[str] | None) -> list[dict[str, str]]:
     resolved: list[dict[str, str]] = []
     seen: dict[str, str] = {}
     for spec in specs or []:
-        raw, sep, dest = spec.rpartition(":")
-        source_text = raw if sep and dest.strip() else spec
-        source = Path(source_text.strip()).expanduser()
+        source = Path(_split_workspace_file(spec)[0].strip()).expanduser()
         if not source.is_file():
             raise ValueError(f"'{source}' is not an existing file")
         try:

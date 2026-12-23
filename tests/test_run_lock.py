@@ -29,7 +29,7 @@ def _other(run_dir: Path) -> subprocess.Popen[bytes]:
         [sys.executable, "-c", _OTHER, str(run_dir)], stdin=subprocess.PIPE, stdout=subprocess.PIPE
     )
     assert process.stdout is not None
-    assert process.stdout.readline() == b"locked\n"
+    assert process.stdout.readline().strip() == b"locked"
     return process
 
 

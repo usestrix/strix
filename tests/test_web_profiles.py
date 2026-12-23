@@ -125,7 +125,11 @@ async def test_accounts_reach_the_scan_the_vault_and_a_resumed_run(
 
     (run,) = Path("amberowl_runs").glob("*/")
     for text in (
-        *(path.read_text(errors="replace") for path in run.rglob("*") if path.is_file()),
+        *(
+            path.read_text(errors="replace")
+            for path in run.rglob("*")
+            if path.is_file() and path.suffix != ".lock"
+        ),
         json.dumps(page.runtime.controller.snapshot(), default=str),
         caplog.text,
     ):

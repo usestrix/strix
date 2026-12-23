@@ -1,7 +1,6 @@
 import ast
 import importlib
 import json
-import shlex
 import subprocess
 import sys
 import time
@@ -291,7 +290,7 @@ def test_upgrade_command_for_package_installs(
     monkeypatch.setattr(fork_update, "_package_root", lambda: tmp_path)
     monkeypatch.setattr(fork_update, "get_install_method", lambda: method)
     assert fork_update._package_upgrade_argv() == expected
-    assert fork_update.get_upgrade_command() == shlex.join(expected)
+    assert fork_update.get_upgrade_command() == fork_update._as_typed(expected)
 
 
 def _pipx_venv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> Path:
@@ -342,7 +341,7 @@ def test_pipx_reinstall_keeps_the_users_suffix(
         "--force",
     ]
     root = tmp_path / "strix fork"
-    assert fork_update._reinstall_command(root) == shlex.join(
+    assert fork_update._reinstall_command(root) == fork_update._as_typed(
         ["pipx", "install", "--editable", str(root), "--suffix=-mine", "--force"]
     )
 
@@ -351,6 +350,10 @@ class _Package:
     def __init__(self, name: str, *requires: str) -> None:
         self.metadata = {"Name": name}
         self.requires = list(requires)
+
+
+# Absolute on every system, or the program is not run.
+_BIN = Path(sys.prefix).as_posix()
 
 
 def _former_app(
@@ -376,7 +379,7 @@ def _former_app(
         "importlib.util.find_spec", lambda name: object() if name != "pip" or has_pip else None
     )
     monkeypatch.setattr(
-        "shutil.which", lambda name: None if name == "uv" and not has_uv else f"/bin/{name}"
+        "shutil.which", lambda name: None if name == "uv" and not has_uv else f"{_BIN}/{name}"
     )
     monkeypatch.setattr(
         "importlib.metadata.distributions", lambda **_: [own, qt, _Package("shiboken6"), *others]
@@ -389,9 +392,9 @@ def _former_app(
     ("method", "has_pip", "has_uv", "start"),
     [
         ("pipx", True, True, [sys.executable, "-I", "-m", "pip", "uninstall"]),
-        ("pipx", False, True, ["/bin/uv", "pip", "uninstall", "--no-config", "--python"]),
-        ("pipx", False, False, ["/bin/pipx", "runpip", "amberowl", "uninstall"]),
-        ("uv", False, True, ["/bin/uv", "pip", "uninstall", "--no-config", "--python"]),
+        ("pipx", False, True, [f"{_BIN}/uv", "pip", "uninstall", "--no-config", "--python"]),
+        ("pipx", False, False, [f"{_BIN}/pipx", "runpip", "amberowl", "uninstall"]),
+        ("uv", False, True, [f"{_BIN}/uv", "pip", "uninstall", "--no-config", "--python"]),
     ],
 )
 def test_the_packages_of_the_former_app_are_removed(
@@ -636,7 +639,7 @@ def test_checkout_update_asks_for_reinstall_when_dependencies_change(
     console = _console()
     monkeypatch.setattr(fork_update, "get_install_method", lambda: "pipx")
     assert fork_update.run_checkout_update(console, root) is True
-    expected = shlex.join(["pipx", "install", "--editable", str(root), "--force"])
+    expected = fork_update._as_typed(["pipx", "install", "--editable", str(root), "--force"])
     assert expected in console.export_text()
 
 
@@ -762,6 +765,7 @@ class _Installer:
 def _package_install(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installer: _Installer
 ) -> None:
+    monkeypatch.setattr(fork_update.sys, "platform", "linux")  # Windows only shows the command
     monkeypatch.setattr(fork_update, "_package_root", lambda: tmp_path)
     monkeypatch.setattr(fork_update, "get_install_method", lambda: "pipx")
     monkeypatch.setattr(fork_update.subprocess, "run", installer)
@@ -968,6 +972,7 @@ def test_only_allowed_imports_from_the_upstream_update_module() -> None:
 def test_the_install_from_before_the_new_name_is_found(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
 ) -> None:
+    monkeypatch.setattr(fork_update.sys, "platform", "linux")
     monkeypatch.setattr(fork_update, "get_install_method", lambda: "pipx")
     venv = _pipx_venv(tmp_path, monkeypatch, f"amberowl{suffix}")
     assert fork_update.former_install() == ""
@@ -1000,3 +1005,14 @@ def test_the_version_is_found_under_the_former_name(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(fork_version, "version", lookup)
     assert fork_version.installed_version() == "1.8.1"
+
+
+@pytest.mark.parametrize(
+    ("platform", "typed"),
+    [("win32", 'pip install "C:/my files"'), ("linux", "pip install 'C:/my files'")],
+)
+def test_a_command_is_quoted_for_the_shell_of_this_computer(
+    monkeypatch: pytest.MonkeyPatch, platform: str, typed: str
+) -> None:
+    monkeypatch.setattr(fork_update.sys, "platform", platform)
+    assert fork_update._as_typed(["pip", "install", "C:/my files"]) == typed

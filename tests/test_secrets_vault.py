@@ -8,6 +8,7 @@ import json
 import logging
 import shlex
 import subprocess
+import sys
 import time
 from html import escape, unescape
 from types import SimpleNamespace
@@ -588,6 +589,7 @@ def test_a_value_an_inner_shell_would_run_is_refused(command: str) -> None:
         vault.substitute_shell(command)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a real bash, as in the sandbox")
 def test_harmless_values_and_the_suggested_form_work_with_an_inner_shell() -> None:
     vault = SecretVault()
     vault.register("plain", "abcDEF123")
@@ -599,6 +601,7 @@ def test_harmless_values_and_the_suggested_form_work_with_an_inner_shell() -> No
     assert ran.stdout == "x;touch pwned $(id) 'q'"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a real bash, as in the sandbox")
 @pytest.mark.parametrize(
     "command",
     [

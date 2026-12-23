@@ -503,7 +503,7 @@ def _installed_fork_version() -> str | None:
 def run_package_update(console: Console, latest: str) -> bool:
     """Reinstall the fork with pipx, uv or pip. True when ``latest`` is installed."""
     argv = _package_upgrade_argv()
-    command = escape(shlex.join(argv))
+    command = escape(_as_typed(argv))
     console.print(f"[dim]Running[/] [#60a5fa]{command}[/]", soft_wrap=True)
     try:
         result = subprocess.run(argv, check=False)  # noqa: S603  # nosec B603

@@ -25,6 +25,7 @@ from strix.core.runner import _with_builtin_helpers
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="its client is a shell script")
 
 # Stands in for interactsh-client: records its argv, writes the payload file named
 # by -psf, then idles like the real client until it is killed.

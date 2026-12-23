@@ -130,7 +130,7 @@ def test_corrupt_findings_file_fails_instead_of_empty_report(
     monkeypatch.chdir(tmp_path)
 
     assert run_report([str(run_dir), "--format", "html", "-o", str(tmp_path / "r.html")]) == 1
-    assert "not valid JSON" in capsys.readouterr().err
+    assert "not valid JSON" in " ".join(capsys.readouterr().err.split())
     assert not (tmp_path / "r.html").exists()
 
 

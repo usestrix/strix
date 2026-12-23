@@ -103,7 +103,7 @@ def test_default_image_is_a_published_fork_tag() -> None:
 
 
 def test_installer_pulls_the_same_pinned_image() -> None:
-    script = (Path(__file__).parents[1] / "scripts/install.sh").read_text()
+    script = (Path(__file__).parents[1] / "scripts/install.sh").read_text(encoding="utf-8")
     pinned = re.search(r'^STRIX_IMAGE="([^"]+)"$', script, re.MULTILINE)
     assert pinned is not None
     assert pinned.group(1) == RuntimeSettings.model_fields["image"].default
