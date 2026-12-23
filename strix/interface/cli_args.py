@@ -393,7 +393,9 @@ Strix Cloud:
     if args.instruction_file:
         instruction_path = Path(args.instruction_file)
         try:
-            with instruction_path.open(encoding="utf-8") as f:
+            # ``utf-8-sig`` drops a leading UTF-8 BOM so a file saved by a Windows
+            # editor does not prepend an invisible U+FEFF to the agent's instructions.
+            with instruction_path.open(encoding="utf-8-sig") as f:
                 args.instruction = f.read().strip()
                 if not args.instruction:
                     parser.error(f"Instruction file '{instruction_path}' is empty")

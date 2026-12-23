@@ -556,11 +556,14 @@ def _load_data(value: str) -> dict[str, Any]:
     elif value.startswith("@"):
         path = Path(value[1:]).expanduser()
         try:
-            text = path.read_text(encoding="utf-8")
+            text = path.read_text(encoding="utf-8-sig")
         except OSError as exc:
             raise http.CloudError(f"could not read {path}: {exc}") from exc
     else:
         text = value
+    # ``utf-8-sig`` handles files, but stdin and inline values can still carry a
+    # BOM; ``json.loads`` rejects it as an unexpected leading character.
+    text = text.removeprefix("\ufeff")
     try:
         parsed_value = json.loads(text)
     except ValueError as exc:

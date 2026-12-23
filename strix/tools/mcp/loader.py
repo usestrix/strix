@@ -113,7 +113,7 @@ def load_user_mcp_configs(path: Path | None = None) -> list[McpConnectionConfig]
         return []
 
     try:
-        raw = json.loads(source.read_text(encoding="utf-8"))
+        raw = json.loads(source.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError):
         logger.exception("Could not read MCP config at %s; ignoring it", source)
         return []
