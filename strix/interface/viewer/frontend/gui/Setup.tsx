@@ -1,33 +1,12 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Check, LoaderCircle, Play } from "lucide-react";
-import { Accounts, accountsReady, asSent, type Draft } from "./Accounts";
+import { Accounts, accountsAsked, asSent, type Draft } from "./Accounts";
 import { SignInCode } from "./SignIn";
-import { draftOf, Options, optionsAsSent, optionsMissing } from "./Options";
-import { cancelStep, connectModel, forgetPlan, launch, listModels, planned, retestScan, setupDefaults, signIn, signOut, store, storedScan, useStore, type Defaults, type RetestScan, type SetupState, type StoredScan } from "./store";
+import { draftOf, Options, optionsAsked, optionsAsSent } from "./Options";
+import { cancelStep, checkStart, connectModel, forgetPlan, launch, listModels, planned, retestScan, setupDefaults, signIn, signOut, store, storedScan, useStore, type Defaults, type RetestScan, type SetupState, type StartCheck, type StartQuestion, type StoredScan } from "./store";
+import { texts } from "./texts";
 import { Folder } from "./Folder";
 
-const MODELS = [
-  ["Bedrock", "bedrock/", "AWS model ID, for example bedrock/us.anthropic.claude-…"],
-  ["Anthropic", "anthropic/", "Model name after the slash"],
-  ["OpenAI", "openai/", "Model name after the slash"],
-  ["ChatGPT", "chatgpt/", "Runs on your ChatGPT plan, no API key needed"],
-  ["OpenRouter", "openrouter/", "Vendor and model after the slash"],
-  ["Ollama", "ollama/", "Local model; set the API address, usually http://localhost:11434"],
-];
-const MODES: [string, string][] = [
-  ["quick", "Fast check of the most likely problems"],
-  ["standard", "Balanced depth for routine tests"],
-  ["deep", "Everything, takes the longest"],
-];
-const SECTIONS: [string, string][] = [
-  ["Application", "What it does and who uses it"],
-  ["Roles and tenants", "Which roles exist, who may see whose data"],
-  ["Critical flows", "Login, checkout, export, …"],
-  ["Business rules", "What must never be possible"],
-  ["Worst outcomes", "What would hurt most"],
-  ["Known issues", "What to recheck or leave out"],
-  ["Constraints", "Test times, accounts, things not to touch"],
-];
 const provider = (model: string) => (model.includes("/") ? model.trim().split("/")[0] : "");
 const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 
@@ -136,6 +115,31 @@ function Retest({ retest, onLeave }: { retest: RetestScan; onLeave?: () => void 
   );
 }
 
+/** The server says what is still missing, so that the page and the native app agree. */
+function useStartCheck(question: StartQuestion, verified: string) {
+  const { connection } = useStore();
+  const [last, setLast] = useState<{ check?: StartCheck; verified: string; problem: string }>();
+  const key = JSON.stringify([question, verified]);
+  const latest = useRef("");
+  latest.current = key;
+  const ask = async () => {
+    const check = await checkStart(question);
+    if (latest.current === key) setLast({ check, verified, problem: "" });
+    return check;
+  };
+  const known = !!last;
+  useEffect(() => {
+    if (connection !== "open") return;
+    const timer = setTimeout(() => {
+      ask().catch((reason: Error) => {
+        if (latest.current === key && store.connection === "open") setLast((before) => ({ ...before, verified, problem: reason.message }));
+      });
+    }, known ? 80 : 0);
+    return () => clearTimeout(timer);
+  }, [key, connection]);
+  return { last, ask };
+}
+
 function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState; defaults: Defaults; stored: StoredScan | null; retest: RetestScan | null; onLeave: () => void }) {
   const folder = useStore().state?.working_dir ?? "";
   const [model, setModel] = useState(defaults.model);
@@ -163,6 +167,7 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
   const keyFor = useRef("");
   const tested = useRef("");
   const forgetting = useRef(false);
+  const starting = useRef(false);
   const briefField = useRef<HTMLTextAreaElement>(null);
 
   const bedrock = model.trim().startsWith("bedrock/");
@@ -183,9 +188,6 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
   const leaving = current.model.startsWith("chatgpt/") ? (inChatgpt ? "chatgpt" : "")
     : current.model.startsWith("bedrock/") && defaults.aws_profiles.some(({ name, sso }) => sso && name === current.aws_profile) ? "aws"
     : verified || setup.has_key ? "key" : "";
-  // A key typed after the test has not been tested, so it counts as a change.
-  const ready = !!verified && !typedKey && verified.model === model.trim() && verified.api_base === (chatgpt ? "" : base.trim())
-    && (!bedrock || (verified.aws_profile === profile.trim() && verified.aws_region === region.trim()));
   const connection = {
     model: model.trim(), api_base: chatgpt ? "" : base.trim(),
     aws_profile: bedrock ? profile.trim() : "", aws_region: bedrock ? region.trim() : "",
@@ -195,15 +197,15 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
   const choices = bedrock && offered?.aws_profile === connection.aws_profile
     && (!connection.aws_region || offered.aws_region === connection.aws_region) ? offered : null;
   const wanted = lines(targets);
-  // The budget counts what the scan has already spent.
-  const budgetValid = !budget.trim() || Number(budget) > (stored?.spent ?? 0);
-  const missing = stored ? [!ready && "test the model", !budgetValid && "raise the budget"].filter(Boolean) : [
-    !ready && "test the model",
-    !wanted.length && "add a target",
-    !accountsReady(accounts, defaults.given_profiles) && "complete the test accounts",
-    !budgetValid && "correct the budget",
-    ...optionsMissing(options, defaults.options),
-  ].filter(Boolean);
+  const { last, ask } = useStartCheck({
+    connection, key_typed: !!typedKey, budget, stored: !!stored, spent: stored?.spent ?? 0,
+    targets: wanted.length ? [wanted[0]] : [], accounts: accountsAsked(accounts), ...optionsAsked(options),
+  }, JSON.stringify(verified));
+  const check = last?.check;
+  // Right after a test, before the answer: the fields are the ones that were tested.
+  const ready = !!verified && (last?.verified === JSON.stringify(verified) ? !!check?.tested : true);
+  const missing = check?.missing ?? [];
+  const accountProblems = check?.accounts.length === accounts.length ? check.accounts : [];
   // A result belongs to the model it was asked for, not to one entered since.
   const testIsCurrent = connecting || setup.test?.model === connection.model;
   const failure = (step: Phase) => {
@@ -215,8 +217,10 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
   // The server keeps the key once a test has passed. Until then it stays here to be corrected.
   useEffect(() => {
     if (setup.phase !== "idle") return;
-    if (setup.test?.answer !== undefined && tested.current) setKey((current) => (current === tested.current ? "" : current));
+    // Read now: React may run the update below only after the reset.
+    const passed = tested.current;
     tested.current = "";
+    if (setup.test?.answer !== undefined && passed) setKey((current) => (current === passed ? "" : current));
     if (forgetting.current && setup.failed_step !== "signing_out") {
       setModel("");
       setBase("");
@@ -270,9 +274,10 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
     document.getElementById("model")?.focus();
   };
   const start = () => {
-    if (!idle || missing.length || !verified) return;
+    if (!idle || !check || missing.length || !verified || starting.current) return;
+    starting.current = true;
     const max_budget_usd = budget.trim() ? Number(budget) : null;
-    void attempt("launching", launch(stored ? { folder: stored.folder, connection: verified, resume: stored.name, max_budget_usd } : {
+    const scan = stored ? { folder: stored.folder, connection: verified, resume: stored.name, max_budget_usd } : {
       folder: retest?.folder ?? folder,
       retest: retest?.name ?? "",
       retest_digest: retest?.digest ?? "",
@@ -287,7 +292,9 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
       brief: defaults.long_brief && !brief.trim() ? null : brief,
       scan_mode: mode,
       max_budget_usd,
-    }));
+    };
+    // Asked again, because the last answer can be older than the last key press.
+    void attempt("launching", ask().then((now) => (now.missing.length ? undefined : launch(scan)))).finally(() => { starting.current = false; });
   };
   /** Back to what the command line gave. The model and what was typed below stay. */
   const leaveRetest = () => {
@@ -329,7 +336,7 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
           <form onSubmit={test}>
             <fieldset disabled={launching}>
               <div className="actions">
-                {MODELS.map(([name, prefix]) => (
+                {texts.providers.map(({ name, prefix }) => (
                   <button key={name} type="button" className="chip" aria-pressed={model.startsWith(prefix)} onClick={() => {
                     if (!model.startsWith(prefix)) {
                       // Neither may reach another provider.
@@ -344,7 +351,7 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
               <label>Model
                 <input id="model" value={model} onChange={(event) => setModel(event.target.value)} placeholder="provider/model" autoComplete="off" spellCheck={false} />
               </label>
-              <p className="hint">{MODELS.find(([, prefix]) => model.startsWith(prefix))?.[2] ?? "Any LiteLLM model name"}</p>
+              <p className="hint">{texts.providers.find(({ prefix }) => model.startsWith(prefix))?.hint ?? "Any LiteLLM model name"}</p>
               {bedrock && (
                 <div className="pair">
                   <label>AWS profile
@@ -426,15 +433,15 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
         </div>
         {!stored && <>
         <div className="two">
-        <Step number={3} title="Test accounts (optional)" done={(accounts.length > 0 || defaults.given_profiles.length > 0) && accountsReady(accounts, defaults.given_profiles)}>
+        <Step number={3} title="Test accounts (optional)" done={accounts.length + defaults.given_profiles.length > 0 && !missing.includes("complete the test accounts")}>
           <fieldset disabled={launching}>
-            <Accounts accounts={accounts} given={defaults.given_profiles} onChange={setAccounts} />
+            <Accounts problems={accountProblems} accounts={accounts} given={defaults.given_profiles} onChange={setAccounts} />
           </fieldset>
         </Step>
         <Step number={4} title="Brief (optional)" done={!!brief.trim() || !!defaults.long_brief}>
           <fieldset disabled={launching}>
             <div className="actions">
-              {SECTIONS.map(([title, help]) => (
+              {texts.brief_sections.map(({ title, hint: help }) => (
                 <button key={title} type="button" className="chip" title={help} disabled={brief.includes(`## ${title}\n`) || (!!defaults.long_brief && !brief)} onClick={() => addSection(title)}>+ {title}</button>
               ))}
             </div>
@@ -444,7 +451,7 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
         </Step>
         </div>
         <fieldset className="bare" disabled={launching}>
-          <Options draft={options} given={defaults.options} onChange={setOptions} />
+          <Options check={check} draft={options} given={defaults.options} onChange={setOptions} />
         </fieldset>
         </>}
       </div>
@@ -455,7 +462,7 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
               <input value={name} maxLength={100} onChange={(event) => setName(event.target.value)} placeholder="Named after the target" autoComplete="off" spellCheck={false} />
             </label>
             <div className="modes" role="radiogroup" aria-label="Depth">
-              {MODES.map(([name, help]) => (
+              {texts.depths.map(({ name, hint: help }) => (
                 <label key={name} className="mode">
                   <input type="radio" name="mode" value={name} checked={mode === name} onChange={() => setMode(name)} />
                   <span>{name} <small>{help}</small></span>
@@ -463,14 +470,15 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
               ))}
             </div></>}
             <label>Budget in US dollars
-              <input inputMode="decimal" value={budget} onChange={(event) => setBudget(event.target.value)} placeholder="No limit" aria-invalid={!budgetValid} autoComplete="off" />
+              <input inputMode="decimal" value={budget} onChange={(event) => setBudget(event.target.value)} placeholder="No limit" aria-invalid={check?.budget_ok === false} autoComplete="off" />
             </label>
             {stored && stored.spent > 0 && <p className="hint">This scan has already cost ${stored.spent.toFixed(2)}. That counts towards the budget.</p>}
           </fieldset>
-          <button type="button" className="primary start" aria-disabled={!idle} disabled={missing.length > 0} onClick={start}>
+          <button type="button" className="primary start" aria-disabled={!idle} disabled={!check || missing.length > 0} onClick={start}>
             {launching ? <><LoaderCircle className="spin" aria-hidden="true" /> Preparing the scan…</> : <><Play aria-hidden="true" /> {stored ? "Continue the scan" : retest ? "Start the re-test" : "Start the scan"}</>}
           </button>
           {idle && missing.length > 0 && <p className="hint">Still to do: {missing.join(", ")}.</p>}
+          {last?.problem && <p className="error" role="alert">{last.problem}</p>}
           {failure("launching")}
         </div>
       </aside>

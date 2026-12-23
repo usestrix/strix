@@ -14,15 +14,12 @@ import { Runs, runStatus } from "./Runs";
 import { Setup } from "./Setup";
 import { SignInAgain } from "./SignIn";
 import { closeRun, forgetPlan, openRun, planRun, quit, statusText, useStore, wantedRun, type Agent, type Connection, type Finding, type Plan } from "./store";
+import { texts } from "./texts";
 
 const CONNECTION: Record<Connection, string> = {
-  connecting: "Connecting…",
+  ...texts.connection,
   open: "",
-  retrying: "Connection lost, trying again…",
-  stopping: "Stopping the scan…",
-  closing: "Closing the scan. The start page opens in a moment…",
-  ended: "Scan ended. You can close this tab.",
-  refused: "Not connected",
+  ended: `${texts.connection.ended} You can close this tab.`,
 };
 
 type Pane = "agents" | "main" | "findings";

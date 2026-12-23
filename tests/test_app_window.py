@@ -210,12 +210,12 @@ def test_the_key_for_one_card_does_not_answer_the_next(
 
 
 def test_every_suggestion_blocks_with_its_note(desk: _Desk) -> None:
-    presets = wording_for("deletes_data").presets
+    presets = wording_for("deletes_data")["presets"]
     desk.show(_approval())
     desk.wait_for_buttons()
     for place, preset in enumerate(presets):
         desk.click(f"preset{place}")
-        assert desk.decisions.pop() == (False, preset.note)
+        assert desk.decisions.pop() == (False, preset["note"])
     desk.click("ownNote")
     desk.find("note").setProperty("text", "  Use order 7  ")
     QTest.qWait(20)

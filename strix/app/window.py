@@ -32,6 +32,7 @@ from PySide6.QtSvg import QSvgRenderer
 from strix.app.icons import svg
 from strix.app.link import Link
 from strix.app.view import snapshot, time_left
+from strix.app.wording import TEXTS
 
 
 if TYPE_CHECKING:
@@ -154,6 +155,10 @@ class Bridge(QObject):
     def _show_problem(self, approval_id: str, problem: str) -> None:
         self._card_problem = (approval_id, problem)
         self.cardChanged.emit()
+
+    @Property("QVariantMap", constant=True)
+    def texts(self) -> dict[str, str]:
+        return dict(TEXTS["card"])
 
     @Property("QVariantMap", notify=viewChanged)
     def view(self) -> dict[str, Any]:

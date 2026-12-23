@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from strix.app.link import card_key
-from strix.app.wording import wording_for
+from strix.app.wording import TEXTS, wording_for
 
 
 if TYPE_CHECKING:
@@ -15,14 +15,6 @@ if TYPE_CHECKING:
 
     from strix.app.link import Link
 
-_CONNECTION = {
-    "connecting": "Connecting…",
-    "retrying": "Connection lost, trying again…",
-    "stopping": "Stopping the scan…",
-    "closing": "Closing the scan. The start page opens in a moment…",
-    "ended": "Scan ended.",
-    "refused": "Not connected",
-}
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 _INVISIBLE = re.compile(
     "[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]"
@@ -36,8 +28,8 @@ def plain(text: object, limit: int) -> str:
 
 
 def status(link: Link) -> str:
-    if waiting := _CONNECTION.get(link.connection):
-        return waiting
+    if waiting := TEXTS["connection"].get(link.connection):
+        return str(waiting)
     state = link.state
     if state is None:
         return "Connecting…"
@@ -106,10 +98,10 @@ def card(approval: dict[str, Any], answered: Collection[str], *, first: bool) ->
     return {
         "key": card_key(approval),
         "id": approval["approval_id"],
-        "agent": plain(approval.get("agent_name") or "An agent", 60),
-        "title": wording.title,
-        "allow": wording.allow,
-        "presets": [preset._asdict() for preset in wording.presets],
+        "agent": plain(approval.get("agent_name") or TEXTS["card"]["someone"], 60),
+        "title": wording["title"],
+        "allow": wording["allow"],
+        "presets": wording["presets"],
         "reason": plain(approval.get("reason"), 400),
         "summary": str(approval.get("summary") or ""),
         "truncated": bool(approval["truncated"]),

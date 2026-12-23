@@ -85,7 +85,7 @@ One agent action, from decision to result:
 | Fork sandbox image | `STRIX_SANDBOX_GPU`, `STRIX_DOCKER_SANDBOX_DEVICES` | `containers/Dockerfile.fork` |
 | A/B bench | `STRIX_DISABLED_TOOLS` | `benchmarks/` |
 | Environment check | `strix doctor` | `strix/interface/doctor.py` |
-| Native window (preview), in its own process | `amberowl app` | `strix/app/` (window, QML in `qml/`), `strix/interface/app_window.py` (starts it); see [ADR-0025](adr/0025-native-window-with-qt-quick.md) |
+| Native window (preview), in its own process | `amberowl app` | `strix/app/` (window, QML in `qml/`; shared texts `texts.json`), `strix/interface/app_window.py` (starts it); see [ADR-0025](adr/0025-native-window-with-qt-quick.md) and [ADR-0026](adr/0026-page-and-app-share-texts-and-checks.md) |
 | Local web GUI (preview), with a start page | `amberowl gui` | `strix/interface/web/` (start page: `setup.py`, start page tiles: `options.py`, test accounts: `profiles.py`, sign-in: `signin.py`, model connection: `connection.py`, `model_check.py`; Bedrock model list: `bedrock_models.py`; findings: `findings.py`; status and notes: `review.py`; report download: `export.py`; leads view: `leads.py`, with `strix/tools/lead_changes.py`; re-test view: `retest.py`; Scans list and earlier scans read-only: `run_list.py`, `past_runs.py` (page: `Runs.tsx`); folder of the scans on the start page: `folders.py` (page: `Folder.tsx`); sign-in pause: `sign_in_again.py`; New scan, each following scan in a fresh process: `next_scan.py`; continue a stored scan from the start page: `continue_run.py`, which the settings note `core/own_runs.py` checks; re-test an earlier scan from the start page: `retest_run.py`), page source in `strix/interface/viewer/frontend/gui/` (findings, notes, leads, re-test and report views: `Findings.tsx`, `Notes.tsx`, `Leads.tsx`, `Retest.tsx`, `Report.tsx`; sign-in card: `SignIn.tsx`; start page tiles: `Options.tsx`) |
 
 ## Conventions
@@ -120,6 +120,8 @@ One agent action, from decision to result:
 | Change agent guidance | `strix/agents/prompts/system_prompt.jinja` or a skill in `strix/skills/` |
 | Change scope rules | `strix/core/scope_policy.py` (tools), `strix/runtime/scope_warden.py` (network) |
 | Change the native window | Qt Quick: `strix/app/qml/`, `strix/app/window.py`; its link to the scan: `strix/app/link.py`; start from the CLI: `strix/interface/app_window.py`. Change web page and window together |
+| Change a text that the page and the window both show | `strix/app/texts.json`, then `npm run build` in `strix/interface/viewer/frontend` (the page is built from it; `tests/test_app_parity.py` notices when it was forgotten) |
+| Add a command the page sends | `COMMANDS` in `strix/interface/web/client.py`; add it to the page and to the window, or to `NOT_YET_IN_APP` in `tests/test_app_parity.py` |
 | Change secret handling | `strix/core/secrets_vault.py`, `strix/core/found_secrets.py` |
 | Change report output | `strix/report/` |
 | Change the web GUI | Page: `strix/interface/viewer/frontend/gui/` (then `make viewer`, which rebuilds and commits `web/static/`). Server and client: `strix/interface/web/`. Notes and reports: `web/review.py`, `web/export.py` (notes live in `~/.strix/reviews/`, not in the run folder). Shared session: `strix/interface/tui/runtime.py` (`ScanSession`) |

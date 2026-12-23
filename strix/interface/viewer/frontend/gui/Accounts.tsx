@@ -9,33 +9,21 @@ const EMPTY: Account = {
   name: "", role: "", login_url: "", username: "", password: "", totp_secret: "",
   headers: "", cookies: "", notes: "", session_check_url: "", session_check_contains: "",
 };
-const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const MAX = 20;
-const isUrl = (url: string) => !url.trim() || /^https?:\/\//.test(url.trim());
 const values = (lines: string, separator: string) =>
   lines.split("\n").filter((line) => line.includes(separator)).map((line) => line.slice(line.indexOf(separator) + 1).trim());
 
-/** What the server would refuse, so that it shows before the start. */
-function problems(account: Draft, accounts: Draft[], given: { name: string }[]): string[] {
-  const name = account.name.trim();
-  const sameName = [...given, ...accounts].filter((other) => other.name.trim() === name).length > 1;
-  const found = [
-    !name && "Needs a name.",
-    !!name && !NAME.test(name) && "The name may have letters, digits, dots, - and _.",
-    !!name && sameName && `There is another account named ${name}.`,
-    ![account.password, account.totp_secret, account.headers, account.cookies].some((secret) => secret.trim()) && "Needs a password, a header or a cookie.",
-    account.password !== account.password.trim() && "The password starts or ends with a space.",
-    !isUrl(account.session_check_url) && "The page only this account sees must start with http:// or https://.",
-    !!account.session_check_contains.trim() && !account.session_check_url.trim() && "The text to look for needs the page only this account sees.",
-  ];
-  return found.filter((problem) => problem !== false);
-}
-
-export const accountsReady = (accounts: Draft[], given: { name: string }[]) =>
-  accounts.length + given.length <= MAX && accounts.every((account) => problems(account, accounts, given).length === 0);
+/** Enough to say what is missing, without the values of the secrets. */
+export const accountsAsked = (accounts: Draft[]) => accounts.map((account) => ({
+  name: account.name,
+  session_check_url: account.session_check_url,
+  session_check_contains: account.session_check_contains,
+  has_secret: [account.password, account.totp_secret, account.headers, account.cookies].some((secret) => secret.trim()),
+  padded: account.password !== account.password.trim(),
+}));
 export const asSent = (accounts: Draft[]): Account[] => accounts.map(({ key: _key, ...account }) => account);
 
-export function Accounts({ accounts, given, onChange }: { accounts: Draft[]; given: { name: string; role: string }[]; onChange: (accounts: Draft[]) => void }) {
+export function Accounts({ accounts, given, problems, onChange }: { accounts: Draft[]; problems: string[][]; given: { name: string; role: string }[]; onChange: (accounts: Draft[]) => void }) {
   const next = useRef(0);
   const focusNext = useRef<"new" | "add" | null>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -59,7 +47,7 @@ export function Accounts({ accounts, given, onChange }: { accounts: Draft[]; giv
           <section key={account.key} className="account" aria-label={`Test account ${name || index + 1}`}>
             <div className="pair">
               <label>Name
-                <input value={account.name} onChange={set("name")} placeholder="admin" aria-invalid={!!name && !NAME.test(name)} autoComplete="off" spellCheck={false} />
+                <input value={account.name} onChange={set("name")} placeholder="admin" aria-invalid={!!name && problems[index]?.some((problem) => problem.startsWith("The name"))} autoComplete="off" spellCheck={false} />
               </label>
               <label>Role
                 <input value={account.role} onChange={set("role")} placeholder="administrator" autoComplete="off" />
@@ -99,7 +87,7 @@ export function Accounts({ accounts, given, onChange }: { accounts: Draft[]; giv
                 </label>
               </div>
             </details>
-            {problems(account, accounts, given).map((problem) => <p key={problem} className="hint">{problem}</p>)}
+            {problems[index]?.map((problem) => <p key={problem} className="hint">{problem}</p>)}
             {secrets.some((secret) => secret.trim().length < 6) && <p className="hint">Secrets under 6 characters cannot be hidden from the model when the target repeats them.</p>}
             <button type="button" className="chip" onClick={() => {
               focusNext.current = "add";

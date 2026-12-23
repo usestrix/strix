@@ -6,6 +6,7 @@ import type { ToolRendererProps } from "@/types/events";
 import { Guard } from "./Guard";
 import { eventsOf, needsSignIn, sendMessage, statusText, stopAgent, useStore, type Agent, type ScanEvent } from "./store";
 import { noticeOf, repliesFor } from "./suggestions";
+import { texts } from "./texts";
 
 const PAGE = 150;
 const MAX_MESSAGE = 12000;
@@ -86,14 +87,14 @@ function Composer({ agent, events, draft, setDraft }: {
   };
   const hint =
     needsSignIn(agent)
-      ? "Sign in above first. A message makes the agents try again at once."
+      ? texts.composer.sign_in
       : agent.status === "budget_paused"
-      ? "The agent is paused. A message resumes it, and the scan spends money again."
+      ? texts.composer.paused
       : agent.approval_pending
-        ? "The agent reads this after the open approval is decided."
+        ? texts.composer.approval
         : agent.status === "running"
-          ? "Interrupts the current step. The agent answers and then goes on."
-          : "Enter sends, Shift + Enter starts a new line.";
+          ? texts.composer.running
+          : texts.composer.ready;
   return (
     <form className="composer" onSubmit={(event) => { event.preventDefault(); void submit(draft, true); }}>
       <div className="actions">

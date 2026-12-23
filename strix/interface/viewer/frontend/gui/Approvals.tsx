@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ShieldAlert } from "lucide-react";
 import { decide, holdDecisions, mayDecide, useStore, type Approval } from "./store";
 import { wordingFor } from "./suggestions";
+import { texts } from "./texts";
 
-const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
 /** Names and reasons are written by a model: keep them apart from the wording of this page. */
 const plain = (text: string, max: number) => {
   const clean = text.replace(INVISIBLE, " ");
@@ -62,23 +63,23 @@ function Card({ approval, first, takeFocus, onTimeout, onAgent }: {
         <ShieldAlert aria-hidden="true" />
         <p>
           <button type="button" className="link" onClick={() => onAgent(approval.agent_id)}>
-            <bdi>{plain(approval.agent_name || "An agent", 60)}</bdi>
+            <bdi>{plain(approval.agent_name || texts.card.someone, 60)}</bdi>
           </button>{" "}
           {title}
         </p>
         <TimeLeft until={approval.expires_at} onTimeout={onTimeout} />
       </header>
-      {approval.reason && <p className="reason">Risk check: <bdi>{plain(approval.reason, 400)}</bdi></p>}
+      {approval.reason && <p className="reason">{texts.card.reason}<bdi>{plain(approval.reason, 400)}</bdi></p>}
       <pre ref={action} tabIndex={0} aria-label="Action" onScroll={checkSeen}>{approval.summary}</pre>
       {approval.truncated && (
         <p className="reason">
           {first
-            ? "This action is too long to show in full, so it can only be blocked here."
-            : "Shown in full when it is next in line. Until then it can only be blocked."}
+            ? texts.card.too_long
+            : texts.card.later}
         </p>
       )}
       {!approval.truncated && !seen && (
-        <p className="unseen">There is more. Scroll to the end of the action to allow it.</p>
+        <p className="unseen">{texts.card.unseen}</p>
       )}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
@@ -87,21 +88,21 @@ function Card({ approval, first, takeFocus, onTimeout, onAgent }: {
             {allow}
           </button>
         )}
-        <button type="button" disabled={locked} onClick={() => answer(false)}>Block</button>
-        <span className="divider">Block and suggest:</span>
+        <button type="button" disabled={locked} onClick={() => answer(false)}>{texts.card.block}</button>
+        <span className="divider">{texts.card.suggest}</span>
         {presets.map((preset) => (
           <button key={preset.label} type="button" className="chip" title={preset.note} disabled={locked} onClick={() => answer(false, preset.note)}>
             {preset.label}
           </button>
         ))}
         <button type="button" className="chip" aria-expanded={note !== null} onClick={() => setNote(note === null ? "" : null)}>
-          Own note…
+          {texts.card.own_note}
         </button>
       </div>
       {note !== null && (
         <form className="note" onSubmit={(event) => { event.preventDefault(); if (note.trim()) answer(false, note.trim()); }}>
-          <input autoFocus maxLength={500} value={note} aria-label="What should the agent do instead?" placeholder="What should the agent do instead?" onChange={(event) => setNote(event.target.value)} />
-          <button type="submit" disabled={locked || !note.trim()}>Block with note</button>
+          <input autoFocus maxLength={500} value={note} aria-label={texts.card.ask_note} placeholder={texts.card.ask_note} onChange={(event) => setNote(event.target.value)} />
+          <button type="submit" disabled={locked || !note.trim()}>{texts.card.block_with_note}</button>
         </form>
       )}
     </article>
@@ -147,11 +148,11 @@ export function Approvals({ onAgent }: { onAgent: (id: string) => void }) {
           className="queued"
           onClick={() => setChosen(approval.approval_id)}
         >
-          <b><bdi>{plain(approval.agent_name || "An agent", 60)}</bdi></b>
+          <b><bdi>{plain(approval.agent_name || texts.card.someone, 60)}</bdi></b>
           <code>{approval.summary}</code>
         </button>
       ))}
-      {more > 0 && <p className="reason">{more} more waiting</p>}
+      {more > 0 && <p className="reason">{more} {texts.card.more}</p>}
     </section>
   );
 }

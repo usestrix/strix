@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Eye, FileText, Gauge, GitCompare, Languages, Plus, Scale, Sparkles, Trash2 } from "lucide-react";
-import type { GivenOptions, SentOptions } from "./store";
+import type { GivenOptions, SentOptions, StartCheck } from "./store";
+import { texts } from "./texts";
 
 type Secret = { key: number; name: string; value: string };
 
@@ -16,8 +17,6 @@ export interface Draft {
   skills: string[];
 }
 
-const LANGUAGES = ["English", "German", "French", "Spanish", "Italian", "Dutch", "Polish", "Portuguese"];
-const NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 const count = (number: number, one: string, many: string) => (number === 1 ? `1 ${one}` : `${number} ${many}`);
 const short = (skill: string) => skill.slice(skill.indexOf("/") + 1).replaceAll("_", " ");
@@ -34,21 +33,11 @@ export const draftOf = (given: GivenOptions): Draft => ({
   skills: given.skills.map((name) => given.available_skills.find((skill) => skill.name === name || skill.name.endsWith(`/${name}`))?.name ?? name),
 });
 
-const rateValid = (rate: string) => !rate.trim() || (Number(rate) >= 0.1 && Number(rate) <= 1000);
-
-function secretProblem({ key, name, value }: Secret, { secrets }: Draft, given: string[]): string {
-  if (!name.trim()) return "Needs a name.";
-  if (!NAME.test(name.trim())) return "The name may have letters, digits, dots, - and _.";
-  if (given.includes(name.trim()) || secrets.some((other) => other.key !== key && other.name.trim() === name.trim())) return `There is another secret named ${name.trim()}.`;
-  if (!value) return "Needs a value.";
-  return value === value.trim() ? "" : "The value starts or ends with a space.";
-}
-
-/** What is still to do before the start. */
-export const optionsMissing = (draft: Draft, given: GivenOptions) => [
-  !rateValid(draft.rate) && "correct the rate limit",
-  draft.secrets.some((secret) => secretProblem(secret, draft, given.given_secrets)) && "complete the secrets",
-].filter((problem) => problem !== false);
+/** Enough to say what is missing, without the values of the secrets. */
+export const optionsAsked = ({ rate, secrets }: Draft) => ({
+  rate_limit: rate,
+  secrets: secrets.map(({ name, value }) => ({ name, has_value: !!value, padded: value !== value.trim() })),
+});
 
 export const optionsAsSent = (draft: Draft, given: GivenOptions): SentOptions => ({
   rate_limit: draft.rate.trim() ? Number(draft.rate) : null,
@@ -61,7 +50,7 @@ export const optionsAsSent = (draft: Draft, given: GivenOptions): SentOptions =>
   skills: draft.skills,
 });
 
-function Secrets({ draft, given, set }: { draft: Draft; given: string[]; set: (change: Partial<Draft>) => void }) {
+function Secrets({ draft, given, problems, set }: { draft: Draft; given: string[]; problems: string[][]; set: (change: Partial<Draft>) => void }) {
   const focusNext = useRef(false);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -74,7 +63,7 @@ function Secrets({ draft, given, set }: { draft: Draft; given: string[]; set: (c
       <p className="hint">Keys or tokens the agents may use but never see. They write a placeholder, and the value is filled in right before a request is sent.</p>
       {given.length > 0 && <p className="hint">From the command line: {given.join(", ")}</p>}
       {draft.secrets.map((secret, index) => {
-        const problem = secretProblem(secret, draft, given);
+        const problem = problems[index]?.[0];
         return (
           <div key={secret.key} className="secret" role="group" aria-label={`Secret ${secret.name.trim() || index + 1}`}>
             <label>Name
@@ -184,19 +173,20 @@ function useTiles() {
   return { grid, open, arrange, toggle };
 }
 
-export function Options({ draft, given, onChange }: { draft: Draft; given: GivenOptions; onChange: (draft: Draft) => void }) {
+export function Options({ draft, given, check, onChange }: { draft: Draft; given: GivenOptions; check: StartCheck | undefined; onChange: (draft: Draft) => void }) {
   const { grid, open, arrange, toggle } = useTiles();
   const set = (change: Partial<Draft>) => onChange({ ...draft, ...change });
   const files = lines(draft.files).length + given.given_files.length;
   const secrets = draft.secrets.length + given.given_secrets.length;
-  const wrong = optionsMissing(draft, given);
+  const rateWrong = check?.rate_ok === false;
+  const problems = check?.secrets.length === draft.secrets.length ? check.secrets : [];
 
   /** Title, icon, value, whether it differs from a plain scan, problem, editor. */
   const tiles: [string, typeof Gauge, string, boolean, boolean, ReactNode][] = [
-    ["Rate limit", Gauge, draft.rate.trim() ? `${draft.rate.trim()} per second` : "No limit", !!draft.rate.trim(), !rateValid(draft.rate), (
+    ["Rate limit", Gauge, draft.rate.trim() ? `${draft.rate.trim()} per second` : "No limit", !!draft.rate.trim(), rateWrong, (
       <div className="step-body">
         <label>Requests per second
-          <input inputMode="decimal" value={draft.rate} onChange={(event) => set({ rate: event.target.value })} placeholder="No limit" aria-invalid={!rateValid(draft.rate)} autoComplete="off" />
+          <input inputMode="decimal" value={draft.rate} onChange={(event) => set({ rate: event.target.value })} placeholder="No limit" aria-invalid={rateWrong} autoComplete="off" />
         </label>
         <p className="hint">From 0.1 to 1000, with a point, for fragile or production systems. The agents follow it; the proxy does not enforce it.</p>
       </div>
@@ -205,7 +195,7 @@ export function Options({ draft, given, onChange }: { draft: Draft; given: Given
       <div className="step-body">
         <label>Language of the report
           <input value={draft.language} onChange={(event) => set({ language: event.target.value })} list="languages" placeholder="English" maxLength={40} autoComplete="off" />
-          <datalist id="languages">{LANGUAGES.map((language) => <option key={language} value={language} />)}</datalist>
+          <datalist id="languages">{texts.report_languages.map((language) => <option key={language} value={language} />)}</datalist>
         </label>
         <p className="hint">For titles, descriptions, impact and advice. Code, requests and severity values stay as they are.</p>
       </div>
@@ -232,7 +222,7 @@ export function Options({ draft, given, onChange }: { draft: Draft; given: Given
         <p className="hint">Copied into the workspace of the agents, for example a word list or notes. The model provider can see what they read. After a colon: another place in the workspace.</p>
       </div>
     )],
-    ["Secrets", Eye, secrets ? count(secrets, "secret", "secrets") : "None", secrets > 0, wrong.includes("complete the secrets"), <Secrets draft={draft} given={given.given_secrets} set={set} />],
+    ["Secrets", Eye, secrets ? count(secrets, "secret", "secrets") : "None", secrets > 0, problems.some((found) => found.length > 0), <Secrets problems={problems} draft={draft} given={given.given_secrets} set={set} />],
     ["Code changes", GitCompare, draft.changesOnly ? "Changes only" : "All code", draft.changesOnly, false, (
       <div className="step-body">
         <label className="check">

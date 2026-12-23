@@ -576,6 +576,28 @@ export const sendMessage = (agent_id: string, message: string) =>
 export const stopAgent = (agent_id: string) => send("agent.stop", { agent_id });
 
 export const setupDefaults = () => send("setup.defaults", {}) as Promise<Defaults>;
+/** What the start page still needs. Values of passwords and secrets stay in the page. */
+export interface StartCheck {
+  tested: boolean;
+  budget_ok: boolean;
+  rate_ok: boolean;
+  /** Problems of each account and each secret, in their order. */
+  accounts: string[][];
+  secrets: string[][];
+  missing: string[];
+}
+export interface StartQuestion {
+  connection: ModelConnection;
+  key_typed: boolean;
+  budget: string;
+  stored: boolean;
+  spent: number;
+  targets: string[];
+  rate_limit: string;
+  accounts: { name: string; session_check_url: string; session_check_contains: string; has_secret: boolean; padded: boolean }[];
+  secrets: { name: string; has_value: boolean; padded: boolean }[];
+}
+export const checkStart = (question: StartQuestion) => send("setup.check", question) as Promise<StartCheck>;
 export const connectModel = (connection: ModelConnection & { api_key: string }) => send("setup.connect", connection);
 export const listModels = (connection: ModelConnection & { api_key: string }) => send("setup.list_models", connection);
 export const signIn = (service: Service, aws_profile = "", device_code = false) => send("setup.sign_in", { service, aws_profile, device_code });

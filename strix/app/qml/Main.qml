@@ -106,7 +106,7 @@ ApplicationWindow {
                     }
                 }
             }
-            PlainText { visible: window.view.more > 0; text: window.view.more + " more waiting"; color: Theme.faint; font.pixelSize: 13 }
+            PlainText { visible: window.view.more > 0; text: window.view.more + " " + window.app.texts.more; color: Theme.faint; font.pixelSize: 13 }
             PlainText { objectName: "lostAnswer"; visible: !!text; text: window.app.lostAnswer; color: Theme.red; wrapMode: Text.Wrap; Layout.fillWidth: true }
             Repeater {
                 model: window.view.errors

@@ -15,7 +15,7 @@ import pytest
 
 import strix.app
 from strix.app import link as link_module
-from strix.app import view, wording
+from strix.app import view
 from strix.app.link import CommandError, Link, read_start
 from strix.interface.tui.backend import protocol
 from strix.interface.web import server as web_server
@@ -232,52 +232,12 @@ def _javascript(text: str) -> str:
     return re.sub(r"//.*", "", text)
 
 
-def test_the_wording_is_that_of_the_web_page() -> None:
-    source = _javascript((WEB / "suggestions.ts").read_text())
-    known = {**wording._BY_CATEGORY, "OTHER": wording._OTHER}
-    for category, expected in known.items():
-        start = source.index("const OTHER" if category == "OTHER" else f"  {category}: {{")
-        body = source[start : source.index("\n};" if category == "OTHER" else "\n  },", start)]
-        title, allow = (re.search(rf'{key}: "(.*?)"', body) for key in ("title", "allow"))
-        assert title is not None
-        assert allow is not None
-        assert (title[1], allow[1]) == (expected.title, expected.allow)
-        presets = re.findall(r'label: "(.*?)",\s*note: "(.*?)"', body)
-        assert presets == [tuple(preset) for preset in expected.presets]
-    categories = re.findall(r"^  (\w+): \{$", source, flags=re.M)
-    assert set(categories) == set(wording._BY_CATEGORY)
-    explain = re.search(r'EXPLAIN: Preset = \{\s*label: "(.*?)",\s*note: "(.*?)"', source)
-    assert explain is not None
-    assert explain.groups() == tuple(wording._EXPLAIN)
-
-
-def test_the_status_texts_are_those_of_the_web_page() -> None:
-    page = (WEB / "App.tsx").read_text()
-    for text in view._CONNECTION.values():
-        assert text in page, text
-
-
 def test_the_card_waits_as_long_as_on_the_web_page() -> None:
     page = (WEB / "store.ts").read_text()
     window = (APP / "window.py").read_text()
     delay = re.search(r"^DECIDE_DELAY = ([\d.]+)$", window, flags=re.M)
     assert delay is not None
     assert f"DECIDE_DELAY = {float(delay[1]) * 1000:.0f};" in page
-
-
-def test_the_card_speaks_like_the_web_page() -> None:
-    page = (WEB / "Approvals.tsx").read_text()
-    card = (APP / "qml" / "ApprovalCard.qml").read_text()
-    for text in (
-        "Risk check: ",
-        "This action is too long to show in full, so it can only be blocked here.",
-        "Block and suggest:",
-        "Own note…",
-        "What should the agent do instead?",
-        "Block with note",
-    ):
-        assert text in page, text
-        assert text in card, text
 
 
 def test_the_colours_are_those_of_the_web_page() -> None:

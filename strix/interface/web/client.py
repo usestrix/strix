@@ -45,11 +45,18 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # viewer.open is left out on purpose: the GUI shows the scan itself.
-ALLOWED_COMMANDS = frozenset({"agent.send_message", "agent.stop", "approval.decide", "app.quit"})
 
 # The event log goes last and in pieces, see WebClient._send_events.
 SHOWN_COLLECTIONS = ("agents", "vulnerabilities")
+COLLECTIONS = (*SHOWN_COLLECTIONS, "reviews", "leads", "retest", "events")
 EXPORT_COMMAND = "report.export"
+# Everything the page and the window may ask for. A test compares both with it.
+COMMANDS = (
+    SETUP_COMMANDS
+    | SIGN_IN_COMMANDS
+    | {"agent.send_message", "agent.stop", "approval.decide", "app.quit"}
+    | {"review.save", EXPORT_COMMAND, "runs.list", "run.close"}
+)
 # The scan runs on the same loop, so no piece may keep it waiting noticeably.
 _PIECE_SECONDS = 0.008
 _PIECE_BYTES = 512 * 1024
@@ -133,6 +140,8 @@ class TabController:
     async def handle(  # noqa: PLR0911
         self, command: str, payload: dict[str, Any]
     ) -> dict[str, Any]:
+        if command not in COMMANDS or (self._setup is None and command in SETUP_COMMANDS):
+            raise ValueError(f"Command is not available in the web GUI: {command}")
         if self._setup is not None and command in SETUP_COMMANDS:
             return await self._setup.handle(command, payload)
         if command in SIGN_IN_COMMANDS:
@@ -146,8 +155,6 @@ class TabController:
         if command == "run.close":
             self._close_run()
             return {}
-        if command not in ALLOWED_COMMANDS:
-            raise ValueError(f"Command is not available in the web GUI: {command}")
         if command == "approval.decide" and payload.get("approved") is True:
             self._require_shown_in_full(payload.get("approval_id"))
         return await self._controller.handle(command, payload)
@@ -170,8 +177,7 @@ class WebClient(TuiBackendServer):
         # Compared by number, because comparing all items on every update would be slow.
         self._sent_versions = {"reviews": -1, "leads": -1}
         self._sent_retest: object = None
-        for name in (*self._sent_versions, "retest"):
-            self._collections[name] = _CollectionState()
+        self._collections = {name: _CollectionState() for name in COLLECTIONS}
         self._exports: set[asyncio.Task[None]] = set()
         self._event_cursor: int | None = None
         self._websocket = websocket

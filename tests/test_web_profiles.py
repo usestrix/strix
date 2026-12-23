@@ -206,7 +206,7 @@ def test_a_user_name_may_equal_the_password() -> None:
 async def test_accounts_of_both_kinds_stay_within_the_limit_of_a_resumed_run(
     page: _Start,  # noqa: F811
 ) -> None:
-    page.runtime.args.auth_profiles = profiles_from_page(
+    page.setup._given_options["auth_profiles"] = profiles_from_page(
         [{**ADMIN, "name": f"given{number}"} for number in range(20)]
     )
     tab = await page.tab()

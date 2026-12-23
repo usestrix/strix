@@ -213,7 +213,8 @@ See the [CLI reference](docs/usage/cli.mdx#web-gui-preview) and [ADR-0013](docs/
 ### Native Window (Preview)
 
 - **Window** - `amberowl app -t TARGET` shows the scan in a window of its own, made with Qt Quick. It follows the scan, shows and answers approvals, counts agents and findings, and says when a sign-in is needed. The start page, chat and finding details are still in the browser, and one button opens them
-- **Install** - the window is an optional extra: `pipx install --force "amberowl[app] @ git+https://github.com/jakobkretz/amberowl.git"`. `amberowl --update` keeps it
+- **Install** - the window is an optional extra: `pipx install --force "amberowl[app] @ git+https://github.com/jakobkretz/amberowl.git"`, or `pipx install --force --editable ".[app]"` in a checkout. This one command installs amberowl and the window; the same command without `[app]` removes the window again
+- **Update** - `amberowl --update` keeps the window. In a checkout, changes to the window arrive with the update and need only a restart. When the packages behind it change, the update says so and prints the command to reinstall, with `[app]`
 - **Closing** - closing the window stops the scan and quits; while a scan runs, amberowl asks first. If the window crashes, the scan goes on and the terminal shows the link to the browser
 - **Systems** - macOS 14 or later, or Linux with glibc 2.34 (x86_64) or 2.39 (arm64). Tested on macOS, on Ubuntu and Fedora, on X11 and Wayland. Linux may need system libraries; `amberowl doctor` tests the window and names them. Windows and WSL are not tested yet. The window is not part of the standalone binary
 

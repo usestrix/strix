@@ -51,6 +51,7 @@ from strix.interface.web.signin import (
     sign_out_of_chatgpt,
     sso_config,
 )
+from strix.interface.web.start_check import check_start
 
 
 if TYPE_CHECKING:
@@ -65,6 +66,7 @@ logger = logging.getLogger(__name__)
 SETUP_COMMANDS = frozenset(
     {
         "setup.defaults",
+        "setup.check",
         "setup.connect",
         "setup.list_models",
         "setup.sign_in",
@@ -77,6 +79,33 @@ SETUP_COMMANDS = frozenset(
         "folder.open",
     }
 )
+# A new field here belongs into the page and the window, which a test compares with it.
+LAUNCH_FIELDS = frozenset(
+    {
+        "connection",
+        "folder",
+        "name",
+        "targets",
+        "hard_scope",
+        "scope_allow",
+        "scope_passage",
+        "auth_profiles",
+        "brief",
+        "scan_mode",
+        "max_budget_usd",
+        "rate_limit",
+        "report_language",
+        "cvss_version",
+        "files",
+        "secrets",
+        "scope_mode",
+        "diff_base",
+        "skills",
+        "retest",
+        "retest_digest",
+    }
+)
+CONTINUE_FIELDS = frozenset({"connection", "folder", "resume", "max_budget_usd"})
 # What the controller shows of a scan, and gets back when continuing one fails.
 _SHOWN = ("targets", "scan_mode", "instruction", "max_budget_usd")
 MAX_TARGETS = 50
@@ -135,6 +164,13 @@ def _budget(payload: dict[str, Any]) -> float | None:
     if not math.isfinite(value) or value <= 0:
         raise ValueError("The budget must be greater than 0")
     return float(value)
+
+
+def _refuse_unknown_fields(payload: dict[str, Any]) -> None:
+    known = CONTINUE_FIELDS if payload.get("resume") else LAUNCH_FIELDS
+    if unknown := payload.keys() - known:
+        # Better than a scan that runs without an option someone chose.
+        raise ValueError(f"Unknown option: {min(unknown)}")
 
 
 def _aws_profiles() -> list[dict[str, Any]]:
@@ -212,13 +248,15 @@ class ScanSetup:
     def _has_key(self) -> bool:
         return bool(self._known.api_key and (self._known.model or self._known.api_base))
 
-    async def handle(  # noqa: PLR0912
+    async def handle(  # noqa: PLR0911, PLR0912
         self, command: str, payload: dict[str, Any]
     ) -> dict[str, Any]:
         if not self._controller.setup_mode:
             raise RuntimeError("The scan has already started")
         if command == "setup.defaults":
             return await self._defaults()
+        if command == "setup.check":
+            return self._check(payload)
         if command == "setup.stored_scan":
             return await asyncio.to_thread(describe, _line(payload, "name", 256))
         if command == "setup.retest_scan":
@@ -273,9 +311,20 @@ class ScanSetup:
             ),
         }
 
+    def _check(self, payload: dict[str, Any]) -> dict[str, Any]:
+        verified = self._public(self._known) if self._environment is not None else None
+        specs = cast("list[str]", self._given_options.get("secret_specs") or [])
+        return check_start(
+            payload,
+            verified=verified,
+            given_accounts=[profile.name for profile in self._given_profiles()],
+            given_secrets=[spec.partition("=")[0] for spec in specs],
+        )
+
     def _given_profiles(self) -> list[AuthProfile]:
         """Test accounts from ``--auth-profile``."""
-        return getattr(self._session.args, "auth_profiles", None) or []
+        # Not from session.args: during a start these hold the typed accounts too.
+        return self._given_options.get("auth_profiles") or []
 
     # --- model connection ---
 
@@ -422,6 +471,7 @@ class ScanSetup:
     # --- start ---
 
     def _launch(self, payload: dict[str, Any]) -> None:
+        _refuse_unknown_fields(payload)
         environment = self._environment
         if environment is None:
             raise ValueError("Test the model connection first")

@@ -31,3 +31,4 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0023](0023-installed-package-named-amberowl.md) | The installed package is named amberowl (supersedes the package-name part of ADR-0012) | accepted | 2026-12-22 |
 | [0024](0024-start-page-changes-the-working-folder.md) | The start page changes the working folder of the idle process instead of restarting it | accepted | 2026-12-22 |
 | [0025](0025-native-window-with-qt-quick.md) | The app is a native window with Qt Quick, in a process of its own | accepted | 2026-12-23 |
+| [0026](0026-page-and-app-share-texts-and-checks.md) | Page and app share texts and checks, a test finds what one of them lacks | accepted | 2026-12-23 |

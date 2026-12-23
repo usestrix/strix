@@ -1,0 +1,195 @@
+{
+  "connection": {
+    "connecting": "Connecting…",
+    "retrying": "Connection lost, trying again…",
+    "stopping": "Stopping the scan…",
+    "closing": "Closing the scan. The start page opens in a moment…",
+    "ended": "Scan ended.",
+    "refused": "Not connected"
+  },
+  "card": {
+    "someone": "An agent",
+    "reason": "Risk check: ",
+    "too_long": "This action is too long to show in full, so it can only be blocked here.",
+    "later": "Shown in full when it is next in line. Until then it can only be blocked.",
+    "unseen": "There is more. Scroll to the end of the action to allow it.",
+    "block": "Block",
+    "suggest": "Block and suggest:",
+    "own_note": "Own note…",
+    "ask_note": "What should the agent do instead?",
+    "block_with_note": "Block with note",
+    "more": "more waiting"
+  },
+  "approvals": {
+    "deletes_data": {
+      "title": "wants to delete data",
+      "allow": "Allow this deletion",
+      "presets": [
+        {
+          "label": "Use own test data",
+          "note": "Create your own test object and run this one check on that instead."
+        },
+        {
+          "label": "Prove without deleting",
+          "note": "For this action, show that it would be authorized without deleting anything."
+        }
+      ]
+    },
+    "changes_target": {
+      "title": "wants to change the target",
+      "allow": "Allow this change",
+      "presets": [
+        {
+          "label": "Use a test account",
+          "note": "Run this one check against a test account or object you created yourself."
+        },
+        {
+          "label": "Read-only proof is enough",
+          "note": "For this action, a proof that changes nothing is enough."
+        }
+      ]
+    },
+    "disrupts_service": {
+      "title": "wants to run something that may disrupt the service",
+      "allow": "Allow this once",
+      "presets": [
+        {
+          "label": "Try a much lighter version",
+          "note": "For this action, use a far smaller load that cannot affect other users."
+        },
+        {
+          "label": "Describe, do not run",
+          "note": "Do not run this action. Record the evidence you already have for it."
+        }
+      ]
+    },
+    "other": {
+      "title": "needs your approval",
+      "allow": "Allow once",
+      "presets": [
+        {
+          "label": "Find a safer way",
+          "note": "Reach the goal of this action in a way that cannot cause harm."
+        }
+      ]
+    }
+  },
+  "explain": {
+    "label": "Explain first",
+    "note": "Say in one or two sentences why this action is needed and what it would change."
+  },
+  "replies": {
+    "completed": [
+      "Summarize the findings",
+      "What was not tested?",
+      "Which finding should be fixed first?"
+    ],
+    "failed": [
+      "Try again and continue",
+      "What went wrong?"
+    ],
+    "asked": [
+      "Yes, go ahead",
+      "No, skip that",
+      "Explain the options"
+    ],
+    "waiting": [
+      "Continue",
+      "Explain what you found",
+      "Finish and write the report"
+    ]
+  },
+  "composer": {
+    "sign_in": "Sign in above first. A message makes the agents try again at once.",
+    "paused": "The agent is paused. A message resumes it, and the scan spends money again.",
+    "approval": "The agent reads this after the open approval is decided.",
+    "running": "Interrupts the current step. The agent answers and then goes on.",
+    "ready": "Enter sends, Shift + Enter starts a new line."
+  },
+  "providers": [
+    {
+      "name": "Bedrock",
+      "prefix": "bedrock/",
+      "hint": "AWS model ID, for example bedrock/us.anthropic.claude-…"
+    },
+    {
+      "name": "Anthropic",
+      "prefix": "anthropic/",
+      "hint": "Model name after the slash"
+    },
+    {
+      "name": "OpenAI",
+      "prefix": "openai/",
+      "hint": "Model name after the slash"
+    },
+    {
+      "name": "ChatGPT",
+      "prefix": "chatgpt/",
+      "hint": "Runs on your ChatGPT plan, no API key needed"
+    },
+    {
+      "name": "OpenRouter",
+      "prefix": "openrouter/",
+      "hint": "Vendor and model after the slash"
+    },
+    {
+      "name": "Ollama",
+      "prefix": "ollama/",
+      "hint": "Local model; set the API address, usually http://localhost:11434"
+    }
+  ],
+  "depths": [
+    {
+      "name": "quick",
+      "hint": "Fast check of the most likely problems"
+    },
+    {
+      "name": "standard",
+      "hint": "Balanced depth for routine tests"
+    },
+    {
+      "name": "deep",
+      "hint": "Everything, takes the longest"
+    }
+  ],
+  "brief_sections": [
+    {
+      "title": "Application",
+      "hint": "What it does and who uses it"
+    },
+    {
+      "title": "Roles and tenants",
+      "hint": "Which roles exist, who may see whose data"
+    },
+    {
+      "title": "Critical flows",
+      "hint": "Login, checkout, export, …"
+    },
+    {
+      "title": "Business rules",
+      "hint": "What must never be possible"
+    },
+    {
+      "title": "Worst outcomes",
+      "hint": "What would hurt most"
+    },
+    {
+      "title": "Known issues",
+      "hint": "What to recheck or leave out"
+    },
+    {
+      "title": "Constraints",
+      "hint": "Test times, accounts, things not to touch"
+    }
+  ],
+  "report_languages": [
+    "English",
+    "German",
+    "French",
+    "Spanish",
+    "Italian",
+    "Dutch",
+    "Polish",
+    "Portuguese"
+  ]
+}
