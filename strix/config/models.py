@@ -1104,15 +1104,11 @@ def _register_openai_client_with_headers(llm: LlmSettings, headers: dict[str, st
 def _register_litellm_cost_callback() -> None:
     import litellm
 
-    from strix.report.state import litellm_cost_callback
+    from strix.report.state import async_litellm_cost_callback
 
-    for bucket_name in ("success_callback", "_async_success_callback"):
-        bucket = getattr(litellm, bucket_name, None)
-        if not isinstance(bucket, list):
-            continue
-        if litellm_cost_callback in bucket:
-            continue
-        bucket.append(litellm_cost_callback)
+    bucket = getattr(litellm, "_async_success_callback", None)
+    if isinstance(bucket, list) and async_litellm_cost_callback not in bucket:
+        bucket.append(async_litellm_cost_callback)
 
 
 def _configure_litellm_default(name: str, value: str) -> None:

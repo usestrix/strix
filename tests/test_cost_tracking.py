@@ -7,22 +7,25 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import httpx
 import litellm
 import pytest
+from agents.usage import Usage
 from litellm.types.utils import LlmProviders
 from litellm.utils import ProviderConfigManager
 
 from strix.config.models import (
     _configure_litellm_compatibility,
     _install_openrouter_stream_cost_capture,
+    _register_litellm_cost_callback,
 )
-from strix.core.hooks import ReportUsageHooks
+from strix.core.hooks import LLM_MODEL_KEY, BudgetExceededError, ReportUsageHooks
 from strix.llm import request_log
 from strix.report.state import (
     ReportState,
+    async_litellm_cost_callback,
     litellm_cost_callback,
     openrouter_stream_cost,
     record_llm_request,
@@ -144,7 +147,9 @@ def test_cost_callback_estimates_cost_with_provider_prefixed_model() -> None:
     ):
         litellm_cost_callback(kwargs, response)
 
-    report_state.record_observed_llm_cost.assert_called_once_with(0.5)
+    report_state.record_observed_llm_cost.assert_called_once_with(
+        0.5, model="openrouter/anthropic/claude-sonnet-4.5"
+    )
 
 
 def test_cost_callback_estimates_cost_with_bare_model_fallback() -> None:
@@ -167,7 +172,9 @@ def test_cost_callback_estimates_cost_with_bare_model_fallback() -> None:
     ):
         litellm_cost_callback(kwargs, response)
 
-    report_state.record_observed_llm_cost.assert_called_once_with(0.025)
+    report_state.record_observed_llm_cost.assert_called_once_with(
+        0.025, model="openrouter/openai/gpt-4o-mini"
+    )
 
 
 def test_cost_callback_records_nothing_when_no_cost_available() -> None:
@@ -208,7 +215,7 @@ def test_cost_callback_recovers_streamed_openrouter_cost_by_response_id() -> Non
     ):
         litellm_cost_callback({"response_cost": None, "model": "moonshotai/kimi-k3"}, response)
 
-    report_state.record_observed_llm_cost.assert_called_once_with(0.42)
+    report_state.record_observed_llm_cost.assert_called_once_with(0.42, model="moonshotai/kimi-k3")
     # The entry is consumed so a later response cannot double-count it.
     assert streamed_openrouter_costs.take(response) is None
 
@@ -228,7 +235,7 @@ def test_streamed_openrouter_cost_prefers_provider_report_over_estimate() -> Non
     ):
         litellm_cost_callback({"response_cost": None, "model": "moonshotai/kimi-k3"}, response)
 
-    report_state.record_observed_llm_cost.assert_called_once_with(0.9)
+    report_state.record_observed_llm_cost.assert_called_once_with(0.9, model="moonshotai/kimi-k3")
     estimate.assert_not_called()
 
 
@@ -528,3 +535,133 @@ async def test_tool_call_timings_land_in_run_record() -> None:
     assert entry["agent_id"] == "agent-1"
     assert entry["tool"] == "terminal_execute"
     assert entry["duration_ms"] >= 0
+
+
+@pytest.mark.asyncio
+async def test_mixed_provider_budget_combines_native_openai_and_observed_litellm_spend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STRIX_LLM", "openai/gpt-5")
+    state = ReportState()
+    hooks = ReportUsageHooks(model="openai/gpt-5", max_budget_usd=5.0)
+    usage = Usage(requests=1, input_tokens=1000, output_tokens=200, total_tokens=1200)
+
+    root_ctx = MagicMock(context={"agent_id": "root", "parent_id": None})
+    child_ctx = MagicMock(
+        context={"agent_id": "child", "parent_id": "root", LLM_MODEL_KEY: "openrouter/vendor/sub"}
+    )
+
+    try:
+        set_global_report_state(state)
+        with (
+            patch("strix.report.usage._configured_prices", return_value=(None, None)),
+            patch(
+                "strix.report.usage._estimate_litellm_cost",
+                side_effect=lambda _usage, model: 4.0 if model == "openai/gpt-5" else 1.5,
+            ),
+        ):
+            await hooks.on_llm_end(root_ctx, MagicMock(name="strix"), MagicMock(usage=usage))
+            assert state.get_total_llm_cost() == pytest.approx(4.0)
+
+            token = request_log.bind_call_context("child", "sub")
+            try:
+                await async_litellm_cost_callback(
+                    {
+                        "response_cost": 2.0,
+                        "model": "vendor/sub",
+                        "litellm_params": {"custom_llm_provider": "openrouter"},
+                    },
+                    SimpleNamespace(_hidden_params={}),
+                )
+            finally:
+                request_log.reset_call_context(token)
+
+            with pytest.raises(BudgetExceededError):
+                await hooks.on_llm_end(child_ctx, MagicMock(name="sub"), MagicMock(usage=usage))
+    finally:
+        set_global_report_state(None)
+
+    # Native OpenAI root ($4 estimated) + OpenRouter child ($2 observed) = $6 (no double-counting).
+    assert state.get_total_llm_cost() == pytest.approx(6.0)
+    by_agent = {a["agent_id"]: a["cost"] for a in state.get_total_llm_usage()["agents"]}
+    assert by_agent == {"root": pytest.approx(4.0), "child": pytest.approx(2.0)}
+
+
+@pytest.mark.asyncio
+async def test_async_cost_callback_keeps_exact_model_and_agent_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(litellm, "success_callback", [])
+    monkeypatch.setattr(litellm, "_async_success_callback", [])
+    _register_litellm_cost_callback()
+    _register_litellm_cost_callback()
+    assert litellm.success_callback == []
+    assert litellm._async_success_callback == [async_litellm_cost_callback]
+
+    async def respond(*_args: Any, **_kwargs: Any) -> Any:
+        # LiteLLM strips the adapter and rewrites the model. The accounting
+        # callback must keep the original, independent route's identifier.
+        await litellm._async_success_callback[0](
+            {"response_cost": 2.0, "model": "gpt-5"}, SimpleNamespace(_hidden_params={})
+        )
+        return MagicMock()
+
+    wrapped = request_log.RequestLoggingModel(
+        MagicMock(get_response=AsyncMock(side_effect=respond)),
+        model_name="litellm/openai/gpt-5",
+        provider="openai",
+        base_url=None,
+        abandoned_only=True,
+    )
+    state = MagicMock()
+    token = request_log.bind_call_context("child", "sub")
+    try:
+        with patch("strix.report.state.get_global_report_state", return_value=state):
+            await wrapped.get_response(
+                None,
+                "hello",
+                MagicMock(),
+                [],
+                None,
+                [],
+                MagicMock(),
+                previous_response_id=None,
+                conversation_id=None,
+                prompt=None,
+            )
+        assert request_log.current_call_context().model is None
+    finally:
+        request_log.reset_call_context(token)
+    state.record_observed_llm_cost.assert_called_once_with(
+        2.0, agent_id="child", model="litellm/openai/gpt-5"
+    )
+
+
+def test_mixed_provider_model_only_callback_preserves_native_openai_estimate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STRIX_LLM", "openai/gpt-5")
+    state = ReportState()
+    usage = Usage(requests=1, input_tokens=1000, output_tokens=200, total_tokens=1200)
+
+    try:
+        set_global_report_state(state)
+        with patch("litellm.completion_cost", return_value=4.0):
+            state.record_sdk_usage(agent_id="root", usage=usage, model="openai/gpt-5")
+        state.record_sdk_usage(agent_id="child", usage=usage, model="openrouter/vendor/sub")
+
+        # Even without an agent call context, model-scoped LiteLLM cost stays on the child's model.
+        litellm_cost_callback(
+            {
+                "response_cost": 2.0,
+                "model": "vendor/sub",
+                "litellm_params": {"custom_llm_provider": "openrouter"},
+            },
+            SimpleNamespace(_hidden_params={}),
+        )
+    finally:
+        set_global_report_state(None)
+
+    assert state.get_total_llm_cost() == pytest.approx(6.0)
+    by_agent = {a["agent_id"]: a["cost"] for a in state.get_total_llm_usage()["agents"]}
+    assert by_agent == {"root": pytest.approx(4.0), "child": pytest.approx(2.0)}

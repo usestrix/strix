@@ -108,3 +108,73 @@ def test_a_record_saved_without_estimates_still_loads() -> None:
     resumed.hydrate(record)
 
     assert _costs(resumed) == pytest.approx(_costs(ledger))
+
+
+def test_mixed_observed_and_estimated_agents_survive_resume() -> None:
+    ledger = _ledger({"root": ("openai/pricey", 1000), "child": ("gateway/unpriced", 1000)})
+    ledger.record_observed_cost(2.0, agent_id="child", model="gateway/unpriced")
+
+    assert ledger.total_cost == pytest.approx(2.9)
+    assert _costs(ledger) == {"root": pytest.approx(0.9), "child": pytest.approx(2.0)}
+
+    resumed = LLMUsageLedger()
+    resumed.hydrate(ledger.to_record())
+    assert resumed.total_cost == pytest.approx(2.9)
+    assert _costs(resumed) == {"root": pytest.approx(0.9), "child": pytest.approx(2.0)}
+
+    resumed.record(
+        agent_id="root",
+        usage=Usage(requests=1, input_tokens=1000, total_tokens=1000),
+        model="openai/pricey",
+    )
+    resumed.record_observed_cost(0.5, agent_id="child", model="gateway/unpriced")
+    assert resumed.total_cost == pytest.approx(4.3)
+    assert _costs(resumed) == {"root": pytest.approx(1.8), "child": pytest.approx(2.5)}
+
+
+def test_different_model_observed_cost_under_native_agent_does_not_overwrite_estimate() -> None:
+    ledger = _ledger({"root": ("openai/pricey", 1000)})
+    ledger.record_observed_cost(0.05, agent_id="root", model="openrouter/vendor/judge")
+
+    assert ledger.total_cost == pytest.approx(0.95)
+    assert _costs(ledger) == {"root": pytest.approx(0.9)}
+
+
+def test_observed_cost_before_sdk_usage_survives_resume_without_claiming_other_models() -> None:
+    ledger = LLMUsageLedger()
+    ledger.record_observed_cost(0.05, agent_id="root", model="openrouter/vendor/judge")
+    resumed = LLMUsageLedger()
+    resumed.hydrate(ledger.to_record())
+    resumed.record(
+        agent_id="root",
+        usage=Usage(requests=1, input_tokens=1000, total_tokens=1000),
+        model="openai/pricey",
+    )
+    assert resumed.total_cost == pytest.approx(0.95)
+    assert _costs(resumed) == {"root": pytest.approx(0.9)}
+
+
+@pytest.mark.parametrize("model", ["openai/pricey", "litellm/openai/pricey"])
+def test_observed_model_route_does_not_replace_other_route_estimates(model: str) -> None:
+    ledger = _ledger({"native": ("openai/pricey", 1000), "other": ("litellm/openai/pricey", 1000)})
+    ledger.record_observed_cost(2.0, model=model)
+    expected = 2.0 if model == "openai/pricey" else 2.9
+    assert ledger.total_cost == pytest.approx(expected)
+    resumed = LLMUsageLedger()
+    resumed.hydrate(ledger.to_record())
+    assert resumed.total_cost == pytest.approx(expected)
+
+
+def test_observed_child_replaces_only_its_estimate_with_manual_root_prices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        usage_module, "_configured_prices", lambda: ("openai/cheap", (1.0, 1.0, None))
+    )
+    ledger = _ledger({"root": ("openai/cheap", 1000), "child": ("openai/pricey", 1000)})
+    ledger.record_observed_cost(2.0, agent_id="child", model="openai/pricey")
+    ledger.record_observed_cost(1.0, agent_id="root", model="openai/cheap")
+    assert ledger.total_cost == pytest.approx(2.001)
+    resumed = LLMUsageLedger()
+    resumed.hydrate(ledger.to_record())
+    assert resumed.total_cost == pytest.approx(2.001)
