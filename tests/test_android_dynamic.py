@@ -41,6 +41,10 @@ def commands(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
     def run(args: list[str], _env: dict[str, str], _timeout: int = 30) -> str:
         calls.append(args)
+        if args[1] == "run":
+            return (
+                "236 binder\n   7       0 loop0 0 0\n   7       1 loop1 0 0\n 252       0 dm-0 0 0"
+            )
         if args[1] == "inspect":
             return "sha256:" + "cd" * 32
         if args[1] == "port":
@@ -80,12 +84,28 @@ def test_redroid_lifetime_is_owned_and_persistent(
     info = session.start()
     assert info["sdk"] == "36"
     assert info["image"] == IMAGE and info["image_id"] == "sha256:" + "cd" * 32
-    assert commands[0] == [
+    assert (
+        commands[0][:4] == ["/fake/docker", "run", "--rm", "--pull=never"] and IMAGE in commands[0]
+    )
+    assert "--privileged" not in commands[1] and "--cap-drop=ALL" in commands[1]
+    assert "--security-opt=seccomp=unconfined" not in commands[1]
+    assert commands[1] == [
         "/fake/docker",
         "create",
         "--name",
         session.run_id,
-        "--privileged",
+        "--cap-drop=ALL",
+        *(f"--cap-add={capability}" for capability in redroid.CAPABILITIES),
+        "--security-opt=apparmor=unconfined",
+        "--cgroupns=private",
+        "--tmpfs=/sys/fs/cgroup",
+        "--volume=/sys/devices/virtual/block:/sys/devices/virtual/block",
+        "--device-cgroup-rule=c 236:* rwm",
+        "--device-cgroup-rule=b 7:* rwm",
+        "--device=/dev/kmsg",
+        "--device=/dev/loop-control",
+        "--device=/dev/loop0",
+        "--device=/dev/loop1",
         "--pull=never",
         "--publish",
         "127.0.0.1::5555",
@@ -340,7 +360,8 @@ async def test_real_stdio_mcp_starts_device_and_cleans_on_disconnect(
     docker.write_text(
         f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
         "args=sys.argv[1:]\n"
-        "if args[0] == 'inspect': print('sha256:fixture')\n"
+        "if args[0] == 'run': print('236 binder')\n"
+        "elif args[0] == 'inspect': print('sha256:fixture')\n"
         f"elif args[0] == 'port': print({SERIAL!r})\n"
         f"elif args[0] == 'rm': Path({str(removed)!r}).write_text(args[-1])\n"
     )

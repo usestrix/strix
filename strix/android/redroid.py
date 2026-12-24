@@ -14,6 +14,31 @@ if TYPE_CHECKING:
 
 
 DEFAULT_IMAGE = "redroid/redroid:16.0.0-latest"
+# Android's init and the services it starts keep these; a missing one stops the boot.
+# SYS_ADMIN is irreducible: init mounts /apex, binderfs and cgroups and labels its files.
+CAPABILITIES = (
+    "BLOCK_SUSPEND",
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "DAC_READ_SEARCH",
+    "FOWNER",
+    "FSETID",
+    "IPC_LOCK",
+    "KILL",
+    "MKNOD",
+    "NET_ADMIN",
+    "NET_BIND_SERVICE",
+    "NET_RAW",
+    "SETGID",
+    "SETPCAP",
+    "SETUID",
+    "SYS_ADMIN",
+    "SYS_CHROOT",
+    "SYS_NICE",
+    "SYS_RESOURCE",
+    "WAKE_ALARM",
+)
+LOOP_BLOCK = "/sys/devices/virtual/block"
 
 
 def run(args: list[str], env: dict[str, str], timeout: int = 30, detail_chars: int = 800) -> bytes:
@@ -66,6 +91,45 @@ def connect_device(
     raise ValueError(f"Timed out connecting to redroid at {serial}: {detail}")
 
 
+def device_access(docker: str, image: str, env: dict[str, str]) -> list[str]:
+    """Grant only the host devices Android needs: binder, loop devices for APEX, kernel log."""
+    # The image's bootstrap linker runs toybox before /apex exists, so the daemon's kernel
+    # is read without a helper image. Binder's major number is assigned per host.
+    listing = command(
+        [
+            docker,
+            "run",
+            "--rm",
+            "--pull=never",
+            "--network=none",
+            "--entrypoint=/system/bin/bootstrap/linker64",
+            "--env=LD_LIBRARY_PATH=/system/lib64/bootstrap",
+            "--",
+            image,
+            "/system/bin/toybox",
+            "grep",
+            "-hwE",
+            "binder|loop[0-9]+",
+            "/proc/devices",
+            "/proc/diskstats",
+        ],
+        env,
+        120,
+    )
+    binder = re.search(r"^\s*(\d+) binder$", listing, re.MULTILINE)
+    if not binder:
+        raise ValueError("The Docker daemon's kernel does not provide Android binder")
+    loops = re.findall(r"^\s*7\s+\d+ (loop\d+) ", listing, re.MULTILINE)
+    return [
+        f"--device-cgroup-rule=c {binder[1]}:* rwm",
+        # Idle loop devices are passed in; init creates nodes for any it has to add.
+        "--device-cgroup-rule=b 7:* rwm",
+        "--device=/dev/kmsg",
+        "--device=/dev/loop-control",
+        *(f"--device=/dev/{loop}" for loop in loops),
+    ]
+
+
 def start_device(
     docker: str,
     adb: str,
@@ -76,13 +140,22 @@ def start_device(
     options: Sequence[str] = (),
 ) -> str:
     """Boot one uniquely named redroid container; return its loopback-only ADB serial."""
+    access = device_access(docker, image, env)
     command(
         [
             docker,
             "create",
             "--name",
             name,
-            "--privileged",
+            "--cap-drop=ALL",
+            *(f"--cap-add={capability}" for capability in CAPABILITIES),
+            # Docker's default AppArmor profile denies every mount; seccomp stays on.
+            "--security-opt=apparmor=unconfined",
+            # Android mounts its own cgroup tree, scoped to this container.
+            "--cgroupns=private",
+            "--tmpfs=/sys/fs/cgroup",
+            f"--volume={LOOP_BLOCK}:{LOOP_BLOCK}",
+            *access,
             "--pull=never",
             "--publish",
             "127.0.0.1::5555",

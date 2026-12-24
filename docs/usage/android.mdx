@@ -54,10 +54,21 @@ daemon must provide Android binder and memfd; follow the
 Install Android platform-tools (`adb`) on the host that runs Strix, and pull an
 image matching the APK's native ABI, for example
 `docker pull redroid/redroid:16.0.0-latest`. The connector never pulls
-implicitly and records the image ID it booted. The device runs as a privileged
-container, so use a dedicated test host. It shares the Docker daemon with the
-Strix analysis sandbox; allocate resources for both. The default device
+implicitly and records the image ID it booted. It shares the Docker daemon with
+the Strix analysis sandbox; allocate resources for both. The default device
 allocation is 2 CPUs and 3072 MiB RAM, configurable in `device.json`.
+
+### Device isolation
+
+The device container is not `--privileged`. It keeps Docker's seccomp profile and
+gets only what Android's init needs: a fixed capability list, the host's binder
+and loop devices, the kernel log, a writable `/sys/devices/virtual/block`, and
+its own cgroup tree. It has no access to host disks and cannot load kernel
+modules.
+
+That list still includes `CAP_SYS_ADMIN` with AppArmor unconfined, because init
+mounts APEX images, binderfs, and cgroups itself. Root inside the device can
+therefore still reach the host kernel, so use a dedicated test host.
 
 ### Configure a scan workspace
 
