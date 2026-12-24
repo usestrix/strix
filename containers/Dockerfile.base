@@ -1,0 +1,225 @@
+# amberowl's own base for the sandbox image: Kali with the tools, without any layer of the
+# Strix image. Based on containers/Dockerfile of Strix, © 2025 OmniSecure Inc. (Apache-2.0),
+# modified for amberowl, © 2026 Jakob Kretz.
+#
+# Not used by a scan yet (ADR-0047). Build it, then the usual image on top of it:
+#   docker build -f containers/Dockerfile.base -t amberowl-base:local .
+#   docker build -f containers/Dockerfile.fork --build-arg BASE_IMAGE=amberowl-base:local \
+#       -t amberowl-sandbox:own-base .
+#
+# Everything outside the Kali archive has a fixed version, and what is downloaded as a file or
+# from git a checksum or a commit. Not fixed is what npm, pip and pipx load along with a package.
+# Kali is a rolling distribution: its packages are those of the day of the build. What Dockerfile.fork installs itself (trufflehog, the helper scripts, the
+# nuclei templates, the certificate authority) is not in here, and nmap is not either (ADR-0041).
+
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS gobuilder
+RUN apk add --no-cache git
+ENV GOBIN=/out/bin CGO_ENABLED=0 GOFLAGS=-trimpath
+RUN set -eux; \
+    go install github.com/projectdiscovery/httpx/cmd/httpx@v1.12.0; \
+    go install github.com/projectdiscovery/cvemap/cmd/vulnx@v1.0.0; \
+    go install github.com/jaeles-project/gospider@v1.1.6; \
+    go install github.com/projectdiscovery/interactsh/cmd/interactsh-client@v1.4.1; \
+    go install golang.org/x/vuln/cmd/govulncheck@v1.10.0; \
+    go install -ldflags "-X github.com/zricethezav/gitleaks/v8/version.Version=8.30.1" \
+        github.com/zricethezav/gitleaks/v8@v8.30.1
+# katana 1.8.0 with a newer pgx than it asks for, as in the Strix image.
+ARG KATANA_COMMIT=35267ac5c8ff1db9694a319d0eb466ed97b0969f
+RUN set -eux; \
+    git init -q /tmp/katana; \
+    cd /tmp/katana; \
+    git fetch -q --depth 1 https://github.com/projectdiscovery/katana.git "${KATANA_COMMIT}"; \
+    git checkout -q FETCH_HEAD; \
+    test "$(git rev-parse HEAD)" = "${KATANA_COMMIT}"; \
+    go get github.com/jackc/pgx/v5@v5.9.0; \
+    go mod tidy; \
+    go build -o /out/bin/katana ./cmd/katana
+
+FROM kalilinux/kali-rolling:latest@sha256:cfd1eff8ffa42665ba7f0d3aa34669f9d9e76cecddc8b01ab0c1117c8f6c6a30
+LABEL org.opencontainers.image.title="amberowl base" \
+      org.opencontainers.image.description="Kali Linux with the tools of amberowl's sandbox" \
+      org.opencontainers.image.source="https://github.com/jakobkretz/amberowl"
+
+# wapiti comes with what it recommends, everything else without.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends kali-archive-keyring; \
+    apt-get update; \
+    apt-get upgrade -y; \
+    apt-get install -y --no-install-recommends \
+        sudo wget curl git vim nano unzip tar ca-certificates gnupg lsb-release \
+        gcc libc6-dev golang-go gdb \
+        python3 python3-pip python3-venv python3-setuptools pipx nodejs npm \
+        net-tools dnsutils whois iproute2 iputils-ping netcat-traditional \
+        file xxd jq parallel ripgrep grep less procps htop \
+        sqlmap nuclei subfinder naabu ffuf \
+        libcap2-bin libnss3-tools chromium fonts-liberation \
+        libbrotli1 python3-brotli; \
+    apt-get install -y wapiti; \
+    # CVE-2026-111497, fixed in brotli 1.2.1: node, curl and python3 load this library.
+    for package in libbrotli1 python3-brotli; do \
+        dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 1.2.1; \
+    done; \
+    apt-get autoremove -y; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*; \
+    find /usr/share/locale -mindepth 1 -maxdepth 1 -type d \
+        ! -name en ! -name en_US ! -name C -exec rm -rf {} +; \
+    # The licence texts stay: whoever passes the image on has to include them.
+    find /usr/share/doc -type f ! -iname 'copyright*' ! -iname 'notice*' ! -iname 'licen[cs]e*' \
+        ! -iname 'copying*' ! -iname 'authors*' -delete; \
+    rm -rf /usr/share/man/*
+
+RUN set -eux; \
+    useradd -m -s /bin/bash pentester; \
+    usermod -aG sudo pentester; \
+    echo "pentester ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers; \
+    touch /home/pentester/.hushlogin; \
+    mkdir -p /home/pentester/tools /app/certs /workspace; \
+    chown -R pentester:pentester /home/pentester/tools /app /workspace
+
+ARG UV_VERSION=0.13.10
+ARG UV_SHA256_AMD64=bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c
+ARG UV_SHA256_ARM64=14590f644805a6234ffe071154340669e38137f38e60aa9629690119704107d2
+ARG TRIVY_VERSION=0.76.1
+ARG TRIVY_SHA256_AMD64=c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0
+ARG TRIVY_SHA256_ARM64=e174dff2a6dba5e3ae41f8d0537a6324405bd08132497340304c6b20e0f16a1f
+ARG OPENGREP_VERSION=1.31.0
+ARG OPENGREP_SHA256_AMD64=dbbe3c2058dbe600c449a8ba22ea79a1643a6660658400090d0323a8d0d31147
+ARG OPENGREP_SHA256_ARM64=2b713a29a00237f85408b83002fc111db5b94c7fa8d263f0a93184a960655d9d
+ARG TREE_SITTER_VERSION=0.27.2
+ARG TREE_SITTER_SHA256_AMD64=7ed56d152c52437397b9fcaa43cf341f49933cecc1ca291843f0d347c6e2cb3a
+ARG TREE_SITTER_SHA256_ARM64=34fcc5c4fa7bdd2058a2a45a03b6eb9a49b03a93b6d52ec750f99b1516d98d33
+RUN set -eux; \
+    case "$(uname -m)" in \
+        x86_64) uv=x86_64; trivy=64bit; opengrep=x86; sitter=x64; sitter_sum="${TREE_SITTER_SHA256_AMD64}"; \
+            uv_sum="${UV_SHA256_AMD64}"; trivy_sum="${TRIVY_SHA256_AMD64}"; opengrep_sum="${OPENGREP_SHA256_AMD64}" ;; \
+        aarch64|arm64) uv=aarch64; trivy=ARM64; opengrep=aarch64; sitter=arm64; sitter_sum="${TREE_SITTER_SHA256_ARM64}"; \
+            uv_sum="${UV_SHA256_ARM64}"; trivy_sum="${TRIVY_SHA256_ARM64}"; opengrep_sum="${OPENGREP_SHA256_ARM64}" ;; \
+        *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    new="$(mktemp -d)"; \
+    cd "${new}"; \
+    curl -fsSL -o uv.tgz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${uv}-unknown-linux-gnu.tar.gz"; \
+    curl -fsSL -o trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${trivy}.tar.gz"; \
+    curl -fsSL -o opengrep "https://github.com/opengrep/opengrep/releases/download/v${OPENGREP_VERSION}/opengrep_manylinux_${opengrep}"; \
+    curl -fsSL -o tree-sitter.gz "https://github.com/tree-sitter/tree-sitter/releases/download/v${TREE_SITTER_VERSION}/tree-sitter-linux-${sitter}.gz"; \
+    printf '%s  %s\n' "${sitter_sum}" tree-sitter.gz "${uv_sum}" uv.tgz "${trivy_sum}" trivy.tgz "${opengrep_sum}" opengrep | sha256sum -c -; \
+    tar -xzf uv.tgz --strip-components=1; \
+    tar -xzf trivy.tgz trivy; \
+    gunzip tree-sitter.gz; \
+    install -m 0755 uv uvx trivy opengrep tree-sitter /usr/local/bin/; \
+    cd /; \
+    rm -rf "${new}"
+
+# Rules of opengrep, which has none of its own. Those with a proprietary licence are dropped.
+ARG OPENGREP_RULES_REF=f1d2b562b414783763fd02a6ed2736eaed622efa
+RUN set -eux; \
+    rules=/opt/opengrep-rules; \
+    git init -q "${rules}"; \
+    cd "${rules}"; \
+    git fetch -q --depth 1 https://github.com/opengrep/opengrep-rules.git "${OPENGREP_RULES_REF}"; \
+    git checkout -q FETCH_HEAD; \
+    test "$(git rev-parse HEAD)" = "${OPENGREP_RULES_REF}"; \
+    rm -rf .git .github scripts stats; \
+    find . -maxdepth 1 -type f ! -name LICENSE -delete; \
+    find . -mindepth 2 -type f \( ! \( -name '*.yaml' -o -name '*.yml' \) -o -name '*.test.yaml' -o -name '*.test.yml' -o -name '.*' \) -delete; \
+    grep -rlZ 'license: proprietary' . | xargs -0 -r rm -f; \
+    find . -type d -empty -delete
+COPY containers/opengrep-rules/ /opt/opengrep-rules/strix/
+RUN chmod -R a+rX /opt/opengrep-rules
+
+COPY --from=gobuilder /out/bin/gitleaks /usr/local/bin/gitleaks
+COPY --from=gobuilder --chown=pentester:pentester /out/bin/ /home/pentester/go/bin/
+RUN rm /home/pentester/go/bin/gitleaks && chown pentester:pentester /home/pentester/go
+
+ENV NPM_CONFIG_PREFIX=/home/pentester/.npm-global \
+    AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium \
+    AGENT_BROWSER_USER_AGENT="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
+    AGENT_BROWSER_ARGS="--disable-blink-features=AutomationControlled,--no-first-run,--no-default-browser-check,--lang=en-US" \
+    AGENT_BROWSER_SCREENSHOT_DIR=/workspace/.agent-browser-screenshots \
+    AGENT_BROWSER_IDLE_TIMEOUT_MS=180000 \
+    VIRTUAL_ENV=/app/.venv \
+    REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    PYTHONPATH=/opt/strix-python \
+    PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/app/.venv/bin:$PATH"
+# A login shell starts without these settings, so its profile sets them again.
+RUN set -eu; \
+    for name in AGENT_BROWSER_EXECUTABLE_PATH AGENT_BROWSER_USER_AGENT AGENT_BROWSER_ARGS \
+        AGENT_BROWSER_SCREENSHOT_DIR AGENT_BROWSER_IDLE_TIMEOUT_MS; do \
+        eval "value=\${$name}"; \
+        printf 'export %s="${%s:-%s}"\n' "$name" "$name" "$value"; \
+    done > /etc/profile.d/agent-browser.sh; \
+    env -i bash -lc 'test "${AGENT_BROWSER_IDLE_TIMEOUT_MS}" = "180000"'
+
+USER pentester
+WORKDIR /home/pentester
+RUN set -eu; \
+    for file in .bashrc .profile; do \
+        echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/app/.venv/bin:$PATH"' >> "$file"; \
+    done
+
+RUN set -eux; \
+    pipx install arjun==2.2.7; \
+    pipx install dirsearch==0.5.0; \
+    pipx inject dirsearch setuptools==80.10.2; \
+    pipx install wafw00f==2.4.2; \
+    pipx install bandit==1.9.4; \
+    # No scripts of the packages: they would download programs without a checksum.
+    npm install -g --ignore-scripts retire@6.1.2 eslint@10.16.0 js-beautify@2.0.3 @ast-grep/cli@0.51.3 \
+        agent-browser@0.26.0 jshint@2.13.6; \
+    # Two identical programs of 50 MB.
+    ln -sf ast-grep .npm-global/lib/node_modules/@ast-grep/cli/sg; \
+    rm -rf .npm .cache; \
+    agent-browser doctor --offline --quick
+
+# aiohttp and websockets are for the scripts of the agents, whose instructions name them, gql
+# and pydantic for scripts that worked with today's image.
+# The packages of jwt_tool come with jwt_tool itself, in Dockerfile.fork.
+RUN set -eux; \
+    python3 -m venv /app/.venv; \
+    /app/.venv/bin/pip install --no-cache-dir requests==2.34.2 httpx==0.29.0 \
+        beautifulsoup4==4.15.0 lxml==6.2.0 PyJWT==2.15.1 cryptography==50.0.2 \
+        aiohttp==3.14.5 websockets==17.4 gql==4.4.0 pydantic==2.14.4; \
+    printf '%s\n' '#!/bin/bash' \
+        'exec /app/.venv/bin/python /home/pentester/tools/jwt_tool/jwt_tool.py "$@"' \
+        > .local/bin/jwt_tool; \
+    chmod +x .local/bin/jwt_tool
+
+# nuclei leaves out the rules in .nuclei-ignore, among them those that can stop a server.
+# Without the file it would use them. Dockerfile.fork adds the rules and their folder.
+ARG NUCLEI_TEMPLATES_COMMIT=e7a2f7f0267cc447568b0463bf398a85685e6793
+ARG NUCLEI_IGNORE_SHA256=699053f709b11e80d853b63ebdcfe7ea0b15464f7d9709379c71bb12a41c627b
+RUN set -eux; \
+    mkdir -p -m 700 .config/nuclei; \
+    curl -fsSL -o .config/nuclei/.nuclei-ignore \
+        "https://raw.githubusercontent.com/projectdiscovery/nuclei-templates/${NUCLEI_TEMPLATES_COMMIT}/.nuclei-ignore"; \
+    echo "${NUCLEI_IGNORE_SHA256}  .config/nuclei/.nuclei-ignore" | sha256sum -c -; \
+    echo '{}' > .config/nuclei/.templates-config.json
+
+RUN set -eux; \
+    parsers=/home/pentester/.tree-sitter/parsers; \
+    pin() { \
+        git init -q "${parsers}/$2"; \
+        git -C "${parsers}/$2" fetch -q --depth 1 "https://github.com/$1/$2.git" "$3"; \
+        git -C "${parsers}/$2" checkout -q FETCH_HEAD; \
+        test "$(git -C "${parsers}/$2" rev-parse HEAD)" = "$3"; \
+    }; \
+    pin tree-sitter tree-sitter-bash a06c2e4415e9bc0346c6b86d401879ffb44058f7; \
+    pin tree-sitter tree-sitter-go 2346a3ab1bb3857b48b29d779a1ef9799a248cd7; \
+    pin tree-sitter tree-sitter-java e10607b45ff745f5f876bfa3e94fbcc6b44bdc11; \
+    pin tree-sitter tree-sitter-javascript 58404d8cf191d69f2674a8fd507bd5776f46cb11; \
+    pin tree-sitter tree-sitter-json 254c42a6476413b776221e03982ac8ae159eeb72; \
+    pin tree-sitter tree-sitter-python 26855eabccb19c6abf499fbc5b8dc7cc9ab8bc64; \
+    pin tree-sitter tree-sitter-typescript 75b3874edb2dc714fb1fd77a32013d0f8699989f; \
+    pin tree-sitter-grammars tree-sitter-yaml a1c4812a73ec5e089de8e441fdea3a921e8d5079; \
+    ln -s "${parsers}/tree-sitter-typescript/typescript" "${parsers}/tree-sitter-typescript-typescript"; \
+    ln -s "${parsers}/tree-sitter-typescript/tsx" "${parsers}/tree-sitter-typescript-tsx"; \
+    mkdir -p .config/tree-sitter; \
+    printf '{"parser-directories": ["%s"]}\n' "${parsers}" > .config/tree-sitter/config.json; \
+    echo 'x = 1' > /tmp/a.py; \
+    tree-sitter parse /tmp/a.py | grep -q '^(module'; \
+    rm -rf /tmp/a.py .cache/tree-sitter
+
+WORKDIR /workspace

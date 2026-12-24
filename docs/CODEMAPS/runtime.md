@@ -45,6 +45,7 @@ Warden container: containers/scope-warden.sh (nftables + dnsmasq)
 | File | Purpose |
 |------|---------|
 | `Dockerfile` | Upstream-style sandbox image (multi-stage; Go tools built in a builder stage) |
+| `Dockerfile.base` | amberowl's own base: Kali and the tools without a layer of the Strix image. Only built for tests so far ([ADR-0047](../adr/0047-own-base-image.md)) |
 | `Dockerfile.fork` | Fork sandbox: adds nftables, dnsmasq-base, wordlists, cracking tools; builds `owlpellet` from `containers/proxy` into the image, makes a new certificate authority for each build, and copies `proxy_api.py` and the modules it imports for sandbox scripts |
 | `proxy/` | `owlpellet`, the recording proxy in Go (`main.go`, `proxy.go`, `recorder.go`, `session.go`, `http2.go`, `websocket.go`, `tls.go`, `certs.go`, `send.go`); it listens on `127.0.0.1:48080` and writes the history to SQLite |
 | `docker-entrypoint.sh` (search index) | After the proxy is ready, starts `proxy_api.py index` under `nice -n 19`, again within 5 seconds if it ends, so `history-index.db` is kept current |

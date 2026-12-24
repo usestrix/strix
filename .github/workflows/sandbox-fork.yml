@@ -8,7 +8,9 @@ name: Fork sandbox image
 on:
   pull_request:
     paths:
+      - containers/Dockerfile.base
       - containers/Dockerfile.fork
+      - containers/opengrep-rules/**
       - containers/fork-check.sh
       - containers/scope-warden.sh
       - containers/strix-scope-gate.sh
@@ -40,14 +42,17 @@ concurrency:
 
 jobs:
   check:
-    name: check (${{ matrix.arch }})
+    name: check (${{ matrix.arch }}, ${{ matrix.base }} base)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
+        arch: [amd64, arm64]
+        # Scans use the strix base. The own one is only tested so far (ADR-0047).
+        base: [strix, own]
         include:
           - arch: amd64
             runner: ubuntu-24.04
@@ -59,8 +64,14 @@ jobs:
           persist-credentials: false
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-      - name: Build
+      - name: Build on the strix base
+        if: matrix.base == 'strix'
         run: docker build -f containers/Dockerfile.fork -t strix-sandbox-fork:check .
+      - name: Build on the own base
+        if: matrix.base == 'own'
+        run: |
+          docker build -f containers/Dockerfile.base -t amberowl-base:check .
+          docker build -f containers/Dockerfile.fork --build-arg BASE_IMAGE=amberowl-base:check -t strix-sandbox-fork:check .
       - uses: ./.github/actions/setup-python-env
       - name: The proxy tools and the hard scope in the real image
         run: uv run --frozen pytest -q tests/test_sandbox_live.py

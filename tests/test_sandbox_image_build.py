@@ -132,6 +132,19 @@ def test_a_changed_image_gets_a_new_tag() -> None:
     assert (TAG, digest.hexdigest()[:16]) == ("1.4.2-fork.9", "7ca641426d80d69e")
 
 
+def test_the_own_base_leaves_out_the_rules_that_belong_to_the_templates() -> None:
+    """An older list would let nuclei use rules that can stop a server."""
+    commits = {
+        re.findall(
+            r"^ARG NUCLEI_TEMPLATES_COMMIT=(\w+)$",
+            (ROOT / "containers" / name).read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )[0]
+        for name in ("Dockerfile.base", "Dockerfile.fork")
+    }
+    assert len(commits) == 1
+
+
 def test_no_workflow_publishes_an_image() -> None:
     for workflow in (ROOT / ".github/workflows").glob("*.yml"):
         text = workflow.read_text(encoding="utf-8")

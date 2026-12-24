@@ -108,6 +108,7 @@ One agent action, from decision to result:
 - **All static checks**: `make check-all`
 - **Tests**: `uv run pytest`
 - **Build the sandbox image locally**: `docker build -f containers/Dockerfile.fork .`
+- **Build it on amberowl's own base** (not used by scans yet, [ADR-0047](adr/0047-own-base-image.md)): the two commands at the top of `containers/Dockerfile.base`
 - **A/B bench, plan only**: `uv run python -m benchmarks.run_bench --variants full,baseline --dry-run`
 
 ## Where to Look
