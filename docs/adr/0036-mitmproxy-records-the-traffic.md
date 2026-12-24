@@ -1,7 +1,7 @@
 # ADR-0036: mitmproxy records the traffic
 
 **Date**: 2026-12-23
-**Status**: accepted
+**Status**: superseded by ADR-0039
 **Deciders**: fork maintainer
 
 ## Context

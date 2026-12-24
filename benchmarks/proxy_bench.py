@@ -2,10 +2,11 @@
 
     python -m benchmarks.proxy_bench
 
-Compares a direct connection, mitmproxy without additions and mitmproxy with the
-recorder. Everything runs in one container of the sandbox image without a network
-(the target is in there too), and no model is asked, so it costs nothing. Run it
-before and after a change to the proxy and compare the two tables.
+Compares a direct connection, mitmproxy, which records nothing, and amberowl's own
+proxy (containers/proxy), which records everything. Everything runs in one container of
+the sandbox image without a network (the target is in there too), and no model is
+asked, so it costs nothing. Run it before and after a change to the proxy and compare
+the two tables. It needs Go to build the proxy.
 """
 
 from __future__ import annotations
@@ -362,20 +363,21 @@ def _websocket_echo(proxy: int) -> bytes:
             return connection.recv(100)[2:]
 
 
-def _http2_answer(proxy: int, files: tuple[str, str]) -> str:
-    """The answer of a target that only speaks HTTP/2, as one for gRPC does."""
+def _http2_answer(proxy: int, files: tuple[str, str] | None, *options: str) -> str:
+    """The answer of a target that only speaks HTTP/2, as one for gRPC does, to curl."""
     from h2.config import H2Configuration  # noqa: PLC0415  # comes with mitmproxy
     from h2.connection import H2Connection  # noqa: PLC0415
     from h2.events import StreamEnded  # noqa: PLC0415
 
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(*files)
-    context.set_alpn_protocols(["h2"])
+    if files:
+        context.load_cert_chain(*files)
+        context.set_alpn_protocols(["h2"])
     with socket.create_server(("127.0.0.1", 0)) as server:
 
         def answer() -> None:
             plain, _ = server.accept()
-            with context.wrap_socket(plain, server_side=True) as connection:
+            with context.wrap_socket(plain, server_side=True) if files else plain as connection:
                 speaker = H2Connection(H2Configuration(client_side=False))
                 speaker.initiate_connection()
                 connection.sendall(speaker.data_to_send())
@@ -387,9 +389,9 @@ def _http2_answer(proxy: int, files: tuple[str, str]) -> str:
                     connection.sendall(speaker.data_to_send())
 
         threading.Thread(target=answer, daemon=True).start()
-        address = f"https://localhost:{server.getsockname()[1]}/http2"
-        command = ["curl", "-sk", "-m", "5", "--http2-prior-knowledge"]
-        command += ["-x", f"http://127.0.0.1:{proxy}", address]
+        address = f"{'https' if files else 'http'}://localhost:{server.getsockname()[1]}/http2"
+        command = ["curl", "-sk", "-m", "5", *options]
+        command += ["-p", "-x", f"http://127.0.0.1:{proxy}", address]
         return subprocess.run(command, capture_output=True, text=True, check=False).stdout
 
 
@@ -398,12 +400,12 @@ def _http2_answer(proxy: int, files: tuple[str, str]) -> str:
 
 @contextlib.contextmanager
 def _proxy(kind: str, processes: int, folder: Path) -> Iterator[list[subprocess.Popen]]:
-    command = [sys.executable, "-c", PLAIN]
-    if kind == "recorder":
-        history = str(folder / "history.db")
-        command = [sys.executable, "-m", "strix.tools.proxy.recorder", history]
-    command += ["-q", "--listen-host", "127.0.0.1", "-p", str(PROXY)]
-    command += ["--ssl-insecure", "--set", f"confdir={folder}"]
+    if kind == "amberowl":
+        command = ["/built/amberowl-proxy", "-listen", f"127.0.0.1:{PROXY}"]
+        command += ["-history", str(folder / "history.db"), "-ca", str(folder)]
+    else:
+        command = [sys.executable, "-c", PLAIN, "-q", "--listen-host", "127.0.0.1"]
+        command += ["-p", str(PROXY), "--ssl-insecure", "--set", f"confdir={folder}"]
     running = []
     try:
         for number in range(processes):
@@ -449,9 +451,9 @@ def _memory(process: subprocess.Popen) -> int:
 
 
 def _robustness(folder: Path, files: tuple[str, str]) -> dict[str, bool]:
-    """What a hostile or endless answer and a crash do to the recorder."""
+    """What a hostile or endless answer and a crash do to the proxy."""
     found = {}
-    with _proxy("recorder", 1, folder) as [process]:
+    with _proxy("amberowl", 1, folder) as [process]:
         _get("/", PROXY)
         before = _memory(process)
         first, _ = _get("/stream", PROXY)
@@ -476,7 +478,13 @@ def _robustness(folder: Path, files: tuple[str, str]) -> dict[str, bool]:
             connection.sendall(b"hello")
             time.sleep(0.2)
         echoed = _websocket_echo(PROXY)
-        answered = _http2_answer(PROXY, files)
+        over_http2 = {
+            name: _http2_answer(PROXY, files if tls else None, *options)
+            for name, tls, options in (
+                ("a target with nothing but HTTP/2 answers a plain curl", True, ()),
+                ("and one that speaks HTTP/2 without TLS", False, ("--http2-prior-knowledge",)),
+            )
+        }
         waiting = _connect(TARGET, PROXY)
         waiting.sendall(b"GET /stream?open HTTP/1.1\r\nHost: localhost\r\n\r\n")
         waiting.recv(1000)
@@ -491,11 +499,10 @@ def _robustness(folder: Path, files: tuple[str, str]) -> dict[str, bool]:
     found["WebSocket messages arrive and are recorded"] = (
         echoed == b"hello" and _recorded(folder, messages) == 2
     )
-    over_http2 = "SELECT count(*) FROM exchanges WHERE protocol = 'http2' AND status = 200"
-    found["a target with nothing but HTTP/2 can be reached"] = (
-        answered == "over http2" and _recorded(folder, over_http2) == 1
-    )
-    with _proxy("recorder", 1, folder) as [process]:
+    found |= {name: answered == "over http2" for name, answered in over_http2.items()}
+    http2 = "SELECT count(*) FROM exchanges WHERE protocol = 'http2' AND status = 200"
+    found["both are recorded"] = _recorded(folder, http2) == len(over_http2)
+    with _proxy("amberowl", 1, folder) as [process]:
         threading.Timer(1, process.kill).start()
         _load(PROXY, keep=True, seconds=2)
     with contextlib.closing(sqlite3.connect(folder / "history.db")) as history:
@@ -521,7 +528,7 @@ def _measure(name: str, kind: str, processes: int, files: tuple[str, str]) -> di
             changed_plain = _changed(proxy, None)
         result = {"name": name, "reused": reused, "new": new, "plain": plain}
         result |= {"changed": changed, "changed_plain": changed_plain}
-        if kind == "recorder":
+        if kind == "amberowl":
             sql = "SELECT count(*) FROM exchanges WHERE path GLOB '/p[0-9]*'"
             stored = _recorded(folder, sql)
             result["lost"] = sum(part["requests"] for part in (warm, reused, new, plain)) - stored
@@ -546,12 +553,23 @@ def _inside() -> None:
             for name, kind, processes in (
                 ("direct", "direct", 0),
                 ("mitmproxy x4", "plain", 4),
-                ("with recorder x4", "recorder", 4),
+                ("amberowl", "amberowl", 1),
             )
         ]
         with tempfile.TemporaryDirectory() as folder:
             robust = _robustness(Path(folder), files)
     print(json.dumps({"results": results, "robust": robust}))
+
+
+def _build(image: str, folder: Path) -> None:
+    asked = ["docker", "image", "inspect", "-f", "{{.Architecture}}", image]
+    arch = subprocess.run(asked, capture_output=True, text=True, check=True).stdout.strip()
+    subprocess.run(
+        ["go", "build", "-trimpath", "-o", str(folder / "amberowl-proxy"), "."],
+        cwd=ROOT / "containers" / "proxy",
+        env={**os.environ, "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": arch},
+        check=True,
+    )
 
 
 def main() -> None:
@@ -568,17 +586,13 @@ def main() -> None:
         from strix.runtime.sandbox_image import DEFAULT_IMAGE  # noqa: PLC0415
 
         image = DEFAULT_IMAGE
-    command = ["docker", "run", "--rm", "--network", "none", "-v", f"{ROOT}:/bench:ro"]
-    command += [
-        "-w",
-        "/bench",
-        "-e",
-        "PYTHONDONTWRITEBYTECODE=1",
-        "--entrypoint",
-        "/usr/bin/python3",
-    ]
-    command += [image, "-m", "benchmarks.proxy_bench", "--inside"]
-    done = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=False)
+    with tempfile.TemporaryDirectory() as built:
+        _build(image, Path(built))
+        command = ["docker", "run", "--rm", "--network", "none", "-w", "/bench"]
+        command += ["-v", f"{ROOT}:/bench:ro", "-v", f"{built}:/built:ro"]
+        command += ["-e", "PYTHONDONTWRITEBYTECODE=1", "--entrypoint", "/usr/bin/python3"]
+        command += [image, "-m", "benchmarks.proxy_bench", "--inside"]
+        done = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=False)
     if done.returncode:
         sys.exit(done.stdout or done.returncode)
     found = json.loads(done.stdout.splitlines()[-1])

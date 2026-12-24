@@ -146,26 +146,32 @@ loopback (Docker Desktop does).
 
 ## proxy_bench (in this repo)
 
-`proxy_bench` checks the recording proxy: how exact, fast and robust it is,
-compared with a direct connection and with mitmproxy without the recorder.
+`proxy_bench` checks the recording proxy (`containers/proxy`): how exact, fast
+and robust it is, compared with a direct connection and with mitmproxy, which
+records nothing.
 
 ```bash
 python -m benchmarks.proxy_bench            # table; --json prints the raw numbers
 ```
 
-- Needs Docker and the local sandbox image (the default one amberowl uses, or
-  `--image`). It runs in one container with `--network none`, so the target
-  and the proxies are in there too. No model is asked and nothing leaves the
-  machine. It takes about a minute.
-- It reports, per proxy: how many of 19 odd requests reach the target
-  unchanged, the new and reused connections per second, the 99th percentile of
-  the request time, and the failed requests. It then lists what each proxy
-  changes. For the recorder it counts the requests missing from the history.
-- It measures HTTPS and plain HTTP. HTTP/2 and WebSocket are checked, not timed.
-- Robustness checks, each yes or NO, among them: an endless stream arrives at once, a
-  100 MB download arrives whole and stays under 60 MB of memory, a compressed
-  bomb is cut, and the history survives a crash. The script exits with 1 if
-  one of them fails.
+- Needs Go on the host, which builds `containers/proxy`, and Docker with the
+  local sandbox image (the default one amberowl uses, or `--image`). It runs in
+  one container with `--network none`, so the target and the proxies are in
+  there too. No model is asked and nothing leaves the machine. It takes about a
+  minute.
+- The rows are a direct connection, mitmproxy with 4 processes, and amberowl's
+  proxy with one process. The table shows, per row: how many of 19 odd requests
+  reach the target unchanged over HTTPS and over plain HTTP, the new
+  connections per second, the requests per second on reused connections, and
+  the failed requests. `--json` also gives the 99th percentile of the request
+  time and the raw numbers. The script then lists what each proxy changes. For
+  amberowl's proxy it counts the requests missing from the history.
+- It measures HTTPS and plain HTTP. HTTP/2 and WebSocket are checked, not
+  timed; this script does not measure gRPC or WebSocket throughput.
+- Robustness checks, each yes or NO, among them: an endless stream arrives at
+  once, a 100 MB download arrives whole and uses less than 60 MB more memory, a
+  compressed bomb is cut, an early answer does not cost the request body, and
+  the history survives a crash. The script exits with 1 if one of them fails.
 - Run it before and after a change to the proxy and compare the two tables.
 
 ## Full Details

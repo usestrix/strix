@@ -31,7 +31,7 @@ output_store.bound_and_store  bounds every long result before it returns
 | `proxy/caido_api.py` | Caido GraphQL client, used by `caido_backend.py` | `get_client`, `call_with_client`, `list_requests_with_client`, `build_raw_request` |
 | `proxy/history_filter.py` | Search language for recorded traffic (`field=value`, `OR`, `-`, parentheses), translated to SQL with bound values. **Not in use yet** | `compile_filter`, `register_functions`, `FilterError`, `Condition` |
 | `proxy/history_store.py` | Recorded traffic and scopes in one SQLite file (WAL, 0600). **Not in use yet** | `HistoryStore`, `Recording`, `Answer` |
-| `proxy/recorder.py` | mitmdump addon that records every exchange into the history file, run in the sandbox as `python3 -m strix.tools.proxy.recorder HISTORY_FILE`. **Not in use yet** | `Recorder`, `recording`, `main` |
+| `containers/proxy/` (Go, outside `strix/tools`) | amberowl's own recording proxy, run in the sandbox as `amberowl-proxy -listen 127.0.0.1:48080 -history FILE -ca FOLDER`. It passes the bytes on unchanged and writes a copy into the history file (`main.go`, `proxy.go`, `tls.go`, `session.go`, `recorder.go`, `http2.go`, `websocket.go`, `certs.go`). **Not in use yet** | none, a separate process |
 | `proxy/replay_transport.py` | Replay transport; hard-scope and vault hooks | `request_refusal` and `get_vault().substitute_request` call sites |
 | `reporting/tool.py` | Files, updates and deletes findings; CVSS and CWE checks | `create_vulnerability_report`, `update_vulnerability_report`, `delete_vulnerability_report`, `create_dependency_report`, `list_reports`, `get_report` |
 | `reporting/evidence_links.py` | Ties verified evidence to request ids and the coverage ledger | `with_replay_exchanges`, `link_coverage` |

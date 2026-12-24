@@ -1,6 +1,6 @@
 """The recorded traffic of a scan in one SQLite file.
 
-Several proxy processes write to the file while others search it. It holds
+The proxy (containers/proxy) writes to the file while others search it. It holds
 requests with their real credentials, so it stays inside the sandbox and only its
 owner may read it. Code in the sandbox can still change it: an entry shows what
 was recorded, it does not prove what happened.
@@ -17,7 +17,7 @@ import os
 import re
 import sqlite3
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from fnmatch import translate
@@ -38,7 +38,6 @@ from strix.tools.proxy.history_filter import compile_filter, register_functions
 
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
     from pathlib import Path
 
     from strix.tools.proxy.caido_api import SortBy, SortOrder
@@ -140,8 +139,8 @@ class HistoryStore:
             raise
 
     def _set_up(self) -> None:
-        # SQLite's own waiting does not cover the change to WAL, and the proxy
-        # processes all open a new file at the same moment.
+        # SQLite's own waiting does not cover the change to WAL, and several
+        # processes can open a new file at the same moment.
         deadline = time.monotonic() + _BUSY_SECONDS
         while True:
             try:
@@ -165,19 +164,6 @@ class HistoryStore:
 
     def close(self) -> None:
         self._db.close()
-
-    @contextmanager
-    def together(self) -> Generator[None]:
-        """Store everything recorded inside as one, which is much faster."""
-        self._db.execute("BEGIN IMMEDIATE")
-        try:
-            yield
-            self._db.execute("COMMIT")
-        except BaseException:
-            # Left open, it would lock out the other processes. SQLite may have ended it.
-            if self._db.in_transaction:
-                self._db.execute("ROLLBACK")
-            raise
 
     def record(self, entry: Recording) -> str:
         """Store ``entry`` and return its id."""
