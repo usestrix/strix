@@ -15,7 +15,7 @@ from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import Any
 
-from strix.fork_version import installed_version
+from strix.amberowl_version import installed_version
 
 
 _WINDOWS_AUTH_TIMEOUT = 10.0

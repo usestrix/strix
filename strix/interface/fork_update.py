@@ -5,7 +5,7 @@ version with PyPI and GitHub releases of usestrix/strix and would offer to
 replace the fork with upstream Strix. This module offers the same entry points
 for the fork instead:
 
-- the latest ``FORK_VERSION`` is read from ``strix/fork_version.py`` on the
+- the latest ``VERSION`` is read from ``strix/amberowl_version.py`` on the
   fork's ``main`` branch (one anonymous GET, at most once per 24 h, nothing
   about the machine or a scan is sent);
 - the result is cached in its own file, so an upstream install on the same
@@ -43,7 +43,7 @@ from rich.markup import escape
 from rich.prompt import Prompt
 
 import strix
-from strix.fork_version import FORK_VERSION, FORMER_PACKAGE, PACKAGE
+from strix.amberowl_version import FORMER_PACKAGE, PACKAGE, VERSION
 from strix.interface.branding import command as installed_command
 from strix.interface.update_check import (
     CHECK_INTERVAL_SECONDS,
@@ -59,9 +59,9 @@ logger = logging.getLogger(__name__)
 
 FORK_REPO = "jakobkretz/amberowl"
 FORK_GIT_URL = f"https://github.com/{FORK_REPO}.git"
-FORK_VERSION_URL = f"https://raw.githubusercontent.com/{FORK_REPO}/main/strix/fork_version.py"
+FORK_VERSION_URL = f"https://raw.githubusercontent.com/{FORK_REPO}/main/strix/amberowl_version.py"
 _MAX_BYTES = 8 * 1024
-_REMOTE_RE = re.compile(r'^FORK_VERSION = "(\d+\.\d+\.\d+)"\r?$', re.MULTILINE)
+_REMOTE_RE = re.compile(r'^VERSION = "(\d+\.\d+\.\d+)"\r?$', re.MULTILINE)
 _CACHE_PATH = Path.home() / ".strix" / "fork-update-check.json"
 _MAIN_BRANCH = "main"
 _SUFFIX_RE = re.compile(r"^[\w.-]*$")
@@ -75,7 +75,7 @@ _background_thread: threading.Thread | None = None
 
 
 def _fetch_latest_fork_version() -> str | None:
-    """The ``FORK_VERSION`` published on the fork's main branch, or None."""
+    """The ``VERSION`` published on the fork's main branch, or None."""
     try:
         with requests.get(
             FORK_VERSION_URL, timeout=REQUEST_TIMEOUT_SECONDS, stream=True
@@ -93,7 +93,7 @@ def _fetch_latest_fork_version() -> str | None:
     if match is None:
         # The file was fetched but no longer has the expected line: the check
         # stays broken until this module is updated, so say so.
-        logger.warning("no FORK_VERSION line found at %s", FORK_VERSION_URL)
+        logger.warning("no VERSION line found at %s", FORK_VERSION_URL)
         return None
     return match.group(1)
 
@@ -159,7 +159,7 @@ def get_available_update(*, respect_skip: bool = True) -> str | None:
         _background_thread.join(timeout=0.2)
     cache = _read_cache()
     latest = cache.get("latest_version")
-    if not isinstance(latest, str) or not _is_newer(latest, FORK_VERSION):
+    if not isinstance(latest, str) or not _is_newer(latest, VERSION):
         return None
     if respect_skip and cache.get("skipped_version") == latest:
         return None
@@ -350,7 +350,7 @@ def notify_update(console: Console) -> None:
         return
     console.print(
         f"[#eab308]A new version of amberowl is available:[/] "
-        f"[dim]{FORK_VERSION}[/] [dim]→[/] [bold #22c55e]{latest}[/]"
+        f"[dim]{VERSION}[/] [dim]→[/] [bold #22c55e]{latest}[/]"
         f"  [dim]·[/]  [#60a5fa]{escape(get_upgrade_command())}[/]",
         soft_wrap=True,
     )
@@ -376,9 +376,9 @@ def _installed_parts(root: Path) -> object:
 
 
 def _local_fork_version(root: Path) -> str | None:
-    """The FORK_VERSION in the checkout's files, as they are after a pull."""
+    """The VERSION in the checkout's files, as they are after a pull."""
     try:
-        text = (root / "strix" / "fork_version.py").read_text(encoding="utf-8")
+        text = (root / "strix" / "amberowl_version.py").read_text(encoding="utf-8")
     except OSError:
         return None
     match = _REMOTE_RE.search(text)
@@ -480,7 +480,7 @@ def run_checkout_update(console: Console, root: Path, latest: str | None = None)
 
 
 def _installed_fork_version() -> str | None:
-    """FORK_VERSION of the installed package, read in a fresh interpreter."""
+    """VERSION of the installed package, read in a fresh interpreter."""
     try:
         result = subprocess.run(  # nosec B603
             # -I: ignore the working directory, so a checkout there cannot answer.
@@ -488,7 +488,7 @@ def _installed_fork_version() -> str | None:
                 sys.executable,
                 "-I",
                 "-c",
-                "from strix.fork_version import FORK_VERSION as v; print(v)",
+                "from strix.amberowl_version import VERSION as v; print(v)",
             ],
             capture_output=True,
             text=True,
@@ -558,7 +558,7 @@ def prompt_update_if_available(console: Console) -> bool:
     console.print()
     console.print(
         f"[#eab308]A new version of amberowl is available:[/] "
-        f"[dim]{FORK_VERSION}[/] [dim]→[/] [bold #22c55e]{latest}[/]"
+        f"[dim]{VERSION}[/] [dim]→[/] [bold #22c55e]{latest}[/]"
     )
     console.print(
         "[dim]  y — update now    n — not now (ask again next run)    s — skip this version[/]"
@@ -591,10 +591,10 @@ def self_update(console: Console | None = None, version: str | None = None) -> b
         )
         return False
     _write_cache(latest_version=latest, checked_at=time.time())
-    if not _is_newer(latest, FORK_VERSION):
-        console.print(f"[#22c55e]amberowl {FORK_VERSION} is already the latest version.[/]")
+    if not _is_newer(latest, VERSION):
+        console.print(f"[#22c55e]amberowl {VERSION} is already the latest version.[/]")
         return True
     console.print(
-        f"[#eab308]Updating amberowl:[/] [dim]{FORK_VERSION}[/] [dim]→[/] [bold #22c55e]{latest}[/]"
+        f"[#eab308]Updating amberowl:[/] [dim]{VERSION}[/] [dim]→[/] [bold #22c55e]{latest}[/]"
     )
     return _apply_update(console, latest)

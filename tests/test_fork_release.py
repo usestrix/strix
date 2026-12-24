@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from strix.fork_version import FORK_VERSION
+from strix.amberowl_version import VERSION
 
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="runs a bash script")
@@ -45,9 +45,9 @@ def _run(
         "SHA": "abc123",
     }
     if version is not None:
-        vfile = tmp_path / "fork_version.py"
+        vfile = tmp_path / "amberowl_version.py"
         vfile.write_text(version)
-        env["FORK_VERSION_FILE"] = str(vfile)
+        env["VERSION_FILE"] = str(vfile)
     result = subprocess.run(  # noqa: S603
         ["bash", str(SCRIPT)],  # noqa: S607
         cwd=ROOT,
@@ -67,7 +67,7 @@ def test_first_release_uses_current_fork_version(tmp_path: Path) -> None:
     result, calls = _run(tmp_path)
     assert result.returncode == 0, result.stderr
     (create,) = _creates(calls)
-    expected = f"release create fork-v{FORK_VERSION} --repo owner/repo --target abc123"
+    expected = f"release create fork-v{VERSION} --repo owner/repo --target abc123"
     assert create.startswith(expected)
     assert "--generate-notes" not in create
 
@@ -81,7 +81,7 @@ def test_next_release_generates_notes_from_previous_tag(tmp_path: Path) -> None:
 
 def test_previous_release_is_the_highest_version(tmp_path: Path) -> None:
     result, calls = _run(
-        tmp_path, previous="fork-v1.17.9\nfork-v1.17.10", version='FORK_VERSION = "1.17.11"\n'
+        tmp_path, previous="fork-v1.17.9\nfork-v1.17.10", version='VERSION = "1.17.11"\n'
     )
     assert result.returncode == 0, result.stderr
     (create,) = _creates(calls)
@@ -101,16 +101,16 @@ def test_older_version_than_latest_release_fails(tmp_path: Path) -> None:
     assert _creates(calls) == []
 
 
-@pytest.mark.parametrize("text", ["", 'FORK_VERSION = "1.2"\n', 'VERSION = "1.2.3"\n'])
+@pytest.mark.parametrize("text", ["", 'VERSION = "1.2"\n', 'FORK_VERSION = "1.2.3"\n'])
 def test_missing_or_malformed_version_fails(tmp_path: Path, text: str) -> None:
     result, calls = _run(tmp_path, version=text)
     assert result.returncode == 1
-    assert "no FORK_VERSION line" in result.stdout
+    assert "no VERSION line" in result.stdout
     assert calls == []
 
 
 def test_crlf_version_file_is_accepted(tmp_path: Path) -> None:
-    result, calls = _run(tmp_path, version='FORK_VERSION = "2.3.4"\r\n')
+    result, calls = _run(tmp_path, version='VERSION = "2.3.4"\r\n')
     assert result.returncode == 0, result.stderr
     (create,) = _creates(calls)
     assert create.startswith("release create fork-v2.3.4 ")

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
-from strix.fork_version import installed_version
+from strix.amberowl_version import installed_version
 
 
 logger = logging.getLogger(__name__)

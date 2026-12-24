@@ -24,9 +24,9 @@ from typing import TYPE_CHECKING, Any
 
 from markdown_it import MarkdownIt
 
+from strix.amberowl_version import installed_version
 from strix.core.report_language import report_language_code
 from strix.core.retest import CHECK_STATUS_LABELS, as_list, as_mapping, reported_checks
-from strix.fork_version import installed_version
 from strix.report.compliance import map_finding, owasp_label
 from strix.report.cvss4 import format_cvss4
 from strix.report.cvss_rating import breakdown_vector, rationale_rows

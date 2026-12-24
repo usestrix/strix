@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any, cast
 
+from strix.amberowl_version import display_version
 from strix.config import apply_config_override
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.auth_profiles import load_auth_profiles, register_auth_profiles
@@ -19,7 +20,6 @@ from strix.core.retest import load_retest_source
 from strix.core.scope_policy import parse_rules
 from strix.core.secrets_vault import get_vault, register_secret_specs
 from strix.core.traffic import MAX_RATE_LIMIT, MIN_RATE_LIMIT
-from strix.fork_version import display_version
 from strix.interface.branding import APP_NAME, command
 from strix.interface.fork_update import self_update
 from strix.interface.scan_setup import (
@@ -45,7 +45,7 @@ FAIL_ON_SEVERITIES = ("critical", "high", "medium", "low", "info")
 
 def get_version() -> str:
     try:
-        from strix.fork_version import installed_version
+        from strix.amberowl_version import installed_version
 
         return installed_version()
     except Exception:

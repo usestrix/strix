@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Creates the GitHub release fork-v<FORK_VERSION> at $SHA unless it exists.
+# Creates the GitHub release fork-v<VERSION> at $SHA unless it exists.
 # Called by .github/workflows/fork-release.yml; needs GH_TOKEN, REPO and SHA.
 set -euo pipefail
 
 : "${REPO:?}" "${SHA:?}"
 
-version_file="${FORK_VERSION_FILE:-strix/fork_version.py}"
-version="$(sed -nE 's/^FORK_VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"\r?$/\1/p' "${version_file}")"
+version_file="${VERSION_FILE:-strix/amberowl_version.py}"
+version="$(sed -nE 's/^VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"\r?$/\1/p' "${version_file}")"
 if [[ -z "${version}" ]]; then
-  echo "::error::no FORK_VERSION line found in ${version_file}"
+  echo "::error::no VERSION line found in ${version_file}"
   exit 1
 fi
 tag="fork-v${version}"

@@ -15,6 +15,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
+from strix.amberowl_version import display_version
 from strix.config import load_settings, persist_current
 from strix.core.agents import AgentCoordinator
 from strix.core.auth_profiles import auth_profile_sandbox_files, summarize_auth_profiles
@@ -23,7 +24,6 @@ from strix.core.hooks import BudgetExceededError
 from strix.core.retest import retest_sandbox_files, retest_scan_config
 from strix.core.runner import run_strix_scan
 from strix.core.scope_policy import hard_scope_config
-from strix.fork_version import display_version
 from strix.interface.scan_setup import (
     build_targets_info,
     preflight_model_connection,

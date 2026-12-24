@@ -4,6 +4,8 @@
 **Status**: accepted
 **Deciders**: fork maintainer
 
+> The version file is now `strix/amberowl_version.py` with `VERSION`, see [ADR-0042](0042-the-version-file-can-be-renamed.md).
+
 ## Context
 
 The fork has its own version number in `strix/fork_version.py`, and `strix --update` follows `main`. Users who want a known state had no named point to install: they had to pick a commit by hand. Upstream publishes `v*` tags, and its binary workflow `build-release.yml` runs on those tags, so a fork tag with the same prefix would start upstream's build and could clash with upstream version numbers.

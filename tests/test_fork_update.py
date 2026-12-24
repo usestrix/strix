@@ -1,6 +1,7 @@
 import ast
 import importlib
 import json
+import re
 import subprocess
 import sys
 import time
@@ -12,8 +13,8 @@ import pytest
 import requests
 from rich.console import Console
 
-from strix import fork_version
-from strix.fork_version import FORK_VERSION as REAL_FORK_VERSION
+from strix import amberowl_version
+from strix.amberowl_version import VERSION as REAL_VERSION
 from strix.interface import cli_args, fork_update, update_check
 
 
@@ -33,7 +34,7 @@ def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fork_update, "_CACHE_PATH", tmp_path / "fork-update-check.json")
     monkeypatch.setattr(update_check, "_CACHE_PATH", tmp_path / "update-check.json")
     monkeypatch.setattr(fork_update, "_background_thread", None)
-    monkeypatch.setattr(fork_update, "FORK_VERSION", "1.16.3")
+    monkeypatch.setattr(fork_update, "VERSION", "1.16.3")
     monkeypatch.delenv("STRIX_NO_UPDATE_CHECK", raising=False)
     for key in ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "BUILDKITE", "CIRCLECI"):
         monkeypatch.delenv(key, raising=False)
@@ -85,23 +86,32 @@ def _serve(monkeypatch: pytest.MonkeyPatch, body: bytes, status: int = 200) -> l
 def test_fetch_reads_fork_version_from_the_fork_main_branch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    body = b'"""Doc."""\n\nFORK_VERSION = "1.17.0"\n\n\ndef display_version(x): ...\n'
+    body = b'"""Doc."""\n\nVERSION = "1.17.0"\n\n\ndef display_version(x): ...\n'
     urls = _serve(monkeypatch, body)
     assert fork_update._fetch_latest_fork_version() == "1.17.0"
     assert urls == [
-        "https://raw.githubusercontent.com/jakobkretz/amberowl/main/strix/fork_version.py"
+        "https://raw.githubusercontent.com/jakobkretz/amberowl/main/strix/amberowl_version.py"
     ]
 
 
-def test_the_real_fork_version_file_matches_what_the_check_reads() -> None:
+def test_installations_up_to_1_49_0_still_hear_of_updates() -> None:
+    """They look for exactly this line in this file, and import it after an update."""
     text = (REPO_ROOT / "strix" / "fork_version.py").read_text(encoding="utf-8")
+    assert re.findall(r'^FORK_VERSION = "(\d+\.\d+\.\d+)"\r?$', text, re.MULTILINE) == [
+        REAL_VERSION
+    ]
+    assert importlib.import_module("strix.fork_version").FORK_VERSION == REAL_VERSION
+
+
+def test_the_real_fork_version_file_matches_what_the_check_reads() -> None:
+    text = (REPO_ROOT / "strix" / "amberowl_version.py").read_text(encoding="utf-8")
     match = fork_update._REMOTE_RE.search(text)
     assert match is not None
-    assert match.group(1) == REAL_FORK_VERSION
+    assert match.group(1) == REAL_VERSION
 
 
 def test_fetch_accepts_crlf_line_endings(monkeypatch: pytest.MonkeyPatch) -> None:
-    _serve(monkeypatch, b'"""Doc."""\r\nFORK_VERSION = "1.17.0"\r\n')
+    _serve(monkeypatch, b'"""Doc."""\r\nVERSION = "1.17.0"\r\n')
     assert fork_update._fetch_latest_fork_version() == "1.17.0"
 
 
@@ -109,9 +119,9 @@ def test_fetch_accepts_crlf_line_endings(monkeypatch: pytest.MonkeyPatch) -> Non
     "body",
     [
         b"nothing here",
-        b'FORK_VERSION = "1.17"\n',
-        b'FORK_VERSION = "1.17.0; rm -rf /"\n',
-        b'FORK_VERSION = "1.17.0-rc.1"\n',
+        b'VERSION = "1.17"\n',
+        b'VERSION = "1.17.0; rm -rf /"\n',
+        b'VERSION = "1.17.0-rc.1"\n',
     ],
 )
 def test_fetch_rejects_missing_or_malformed_versions(
@@ -123,14 +133,14 @@ def test_fetch_rejects_missing_or_malformed_versions(
 
 def test_fetch_reads_at_most_the_size_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     padding = b"#" * (fork_update._MAX_BYTES + 10) + b"\n"
-    _serve(monkeypatch, padding + b'FORK_VERSION = "9.0.0"\n')
+    _serve(monkeypatch, padding + b'VERSION = "9.0.0"\n')
     assert fork_update._fetch_latest_fork_version() is None
 
 
 def test_fetch_returns_none_on_http_error_and_exceptions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _serve(monkeypatch, b'FORK_VERSION = "1.17.0"\n', status=404)
+    _serve(monkeypatch, b'VERSION = "1.17.0"\n', status=404)
     assert fork_update._fetch_latest_fork_version() is None
 
     def boom(*_: Any, **__: Any) -> Any:
@@ -228,8 +238,8 @@ def test_refresh_writes_the_fork_cache(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _set_version(root: Path, version: str) -> None:
     (root / "strix").mkdir(exist_ok=True)
-    (root / "strix" / "fork_version.py").write_text(
-        f'FORK_VERSION = "{version}"\n', encoding="utf-8"
+    (root / "strix" / "amberowl_version.py").write_text(
+        f'VERSION = "{version}"\n', encoding="utf-8"
     )
 
 
@@ -1003,8 +1013,8 @@ def test_the_version_is_found_under_the_former_name(monkeypatch: pytest.MonkeyPa
             raise PackageNotFoundError(name)
         return "1.8.1"
 
-    monkeypatch.setattr(fork_version, "version", lookup)
-    assert fork_version.installed_version() == "1.8.1"
+    monkeypatch.setattr(amberowl_version, "version", lookup)
+    assert amberowl_version.installed_version() == "1.8.1"
 
 
 @pytest.mark.parametrize(

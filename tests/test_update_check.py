@@ -13,7 +13,7 @@ import pytest
 import requests
 from rich.console import Console
 
-from strix.fork_version import FORK_VERSION, display_version
+from strix.amberowl_version import VERSION, display_version
 from strix.interface import cli_args, update_check
 
 
@@ -383,10 +383,10 @@ def test_version_with_trailing_newline_is_rejected(monkeypatch: pytest.MonkeyPat
 def test_version_flag_shows_fork_version_but_update_check_compares_upstream(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert display_version("1.8.1") == f"{FORK_VERSION} (upstream 1.8.1)"
+    assert display_version("1.8.1") == f"{VERSION} (upstream 1.8.1)"
     monkeypatch.setattr(cli_args, "get_version", lambda: "1.8.1")
     monkeypatch.setattr(sys, "argv", ["strix", "--version"])
     with pytest.raises(SystemExit):
         cli_args.parse_arguments()
-    assert capsys.readouterr().out.strip() == f"amberowl {FORK_VERSION} (upstream 1.8.1)"
+    assert capsys.readouterr().out.strip() == f"amberowl {VERSION} (upstream 1.8.1)"
     assert "fork" not in update_check.get_version()

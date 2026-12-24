@@ -13,12 +13,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, cast
 from uuid import uuid4
 
+from strix.amberowl_version import installed_version
 from strix.config import codex
 from strix.config.loader import load_settings
 from strix.core.own_runs import remember_run
 from strix.core.paths import create_run_dir, run_dir_for, runtime_state_dir
 from strix.core.secrets_vault import get_vault
-from strix.fork_version import installed_version
 from strix.report.coverage import write_coverage
 from strix.report.pricing import resolve_litellm_model
 from strix.report.sarif import write_sarif

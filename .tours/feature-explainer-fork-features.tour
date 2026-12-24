@@ -4,8 +4,8 @@
   "description": "A walkthrough of the fork's features for a new contributor: secrets, hard scope, coverage, testing tools, reporting, prompts and the sandbox image.",
   "steps": [
     {
-      "file": "strix/fork_version.py",
-      "pattern": "FORK_VERSION = ",
+      "file": "strix/amberowl_version.py",
+      "pattern": "VERSION = ",
       "title": "Fork version",
       "description": "The fork carries its own SemVer next to the upstream version, shown by `amberowl --version`. Each release bumps it, so a user can tell which fork features an install has."
     },

@@ -37,7 +37,7 @@ CLI (strix/interface)          parses flags, builds the scan config
 - **Sandbox start**: `strix/runtime/docker_client.py`, hard-scope warden in `strix/runtime/scope_warden.py`
 - **Reporting**: `strix/tools/reporting/tool.py` (what agents file), `strix/report/` (what gets written)
 - **Settings and env vars**: `strix/config/settings.py`
-- **Fork version**: `strix/fork_version.py`
+- **Version**: `strix/amberowl_version.py`, with a copy in `strix/fork_version.py` for installations of 1.49.0 and older ([ADR-0042](adr/0042-the-version-file-can-be-renamed.md))
 - **Name shown to users** (amberowl; packages and variables keep `strix`): `strix/interface/branding.py`
 
 ## Directory Map
@@ -93,8 +93,8 @@ One agent action, from decision to result:
 - **Errors**: tools answer with refusals the agent can read rather than raising; setup problems that would weaken a guarantee stop the scan (fail closed, for example a warden that does not start).
 - **Tests**: pytest; `tests/test_branding.py` checks that no server address is back in the code and that nothing is sent. `tests/test_web_page.py` drives the built page in an installed Chrome (skipped without one).
 - **Commits**: Conventional Commits (`feat(scope): ...`, `fix(report): ...`, `chore: ...`) with a plain-language subject.
-- **Branches and PRs**: one feature per branch and PR; upstream syncs land as merge commits so upstream stays an ancestor. Every PR updates README and docs for new flags and env vars, but leaves `FORK_VERSION` alone.
-- **Releases**: a release bundles several merged changes and is one bump of `FORK_VERSION`; the merge to `main` publishes `fork-v<version>` automatically ([ADR-0011](adr/0011-fork-releases-tagged-fork-v.md)). Patch for fixes, minor for features, major for breaking changes to reports or the CLI. Tests, CI and docs alone get no release; security fixes and serious bugs are released at once. `amberowl --update` compares versions, so package installs hear of a change only with its release.
+- **Branches and PRs**: one feature per branch and PR; upstream syncs land as merge commits so upstream stays an ancestor. Every PR updates README and docs for new flags and env vars, but leaves `VERSION` alone.
+- **Releases**: a release bundles several merged changes and is one bump of `VERSION` and its copy; the merge to `main` publishes `fork-v<version>` automatically ([ADR-0011](adr/0011-fork-releases-tagged-fork-v.md)). Patch for fixes, minor for features, major for breaking changes to reports or the CLI. Tests, CI and docs alone get no release; security fixes and serious bugs are released at once. `amberowl --update` compares versions, so package installs hear of a change only with its release.
 - **Before pushing**: ruff, mypy, bandit, pyright on changed files, targeted tests and the full suite.
 - **Changed upstream files**: `python scripts/file_notices.py` puts the licence notice into every source file of upstream that the fork changed (needs `git fetch upstream main`); `tests/test_file_notices.py` finds missing ones.
 - **README**: the top of `README.md` is the fork's own part (highlights, changed areas, quick install, first steps, feature details, license notice); the upstream README follows verbatim below "Upstream Strix README". New features go into the fork part, and into `NOTICE` when they change a new area; the upstream block changes only through upstream syncs. The banner is `docs/images/fork-banner-{dark,light}.svg`; earlier designs are in `docs/images/banner-archive/` under the same file names, so copying a pair back restores it.

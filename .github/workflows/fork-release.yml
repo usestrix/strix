@@ -1,6 +1,6 @@
 name: Fork release
 
-# Publishes a GitHub release fork-v<FORK_VERSION> for every new FORK_VERSION
+# Publishes a GitHub release fork-v<VERSION> for every new VERSION
 # that lands on main. Source only: the fork is installed from the repository.
 # Tags are fork-v*, never v*, so upstream's binary build (build-release.yml)
 # does not run. The fork-release-tags ruleset keeps these tags from being
@@ -11,7 +11,7 @@ on:
     branches:
       - main
     paths:
-      - strix/fork_version.py
+      - strix/amberowl_version.py
   workflow_dispatch:
 
 permissions:
@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           persist-credentials: false
-      - name: Publish the release for a new FORK_VERSION
+      - name: Publish the release for a new VERSION
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
