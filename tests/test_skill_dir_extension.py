@@ -2,7 +2,10 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from jinja2 import DictLoader
 
+import strix.agents.prompt as prompt_mod
+import strix.i18n as i18n_mod
 import strix.skills as skills_mod
 from strix.agents.prompt import _resolve_skills, render_system_prompt
 from strix.skills import (
@@ -193,6 +196,35 @@ def test_system_prompt_omits_empty_skill_description(tmp_path: Path) -> None:
 
     assert "- extra/widget\n" in prompt
     assert "- extra/widget: " not in prompt
+
+
+def test_system_prompt_renders_skill_named_language_directive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = "Custom skill body."
+    requested = ["custom/language_directive"]
+    _write_skill(tmp_path, "custom", "language_directive", body)
+    register_skill_dir(tmp_path)
+    monkeypatch.setattr(i18n_mod, "_language", "es")
+
+    assert validate_requested_skills(requested) is None
+    assert load_skills(requested) == {"language_directive": body}
+    directive = i18n_mod.get_language_directive()
+    assert directive
+
+    prompt = render_system_prompt(skills=requested, scan_mode="quick")
+
+    assert body in prompt
+    assert directive in prompt
+
+
+def test_system_prompt_rejects_whitespace_only_render(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        prompt_mod, "FileSystemLoader", lambda _: DictLoader({"system_prompt.jinja": " \n\t "})
+    )
+
+    with pytest.raises(ValueError, match="Rendered system prompt is empty"):
+        render_system_prompt(scan_mode="quick")
 
 
 def test_registered_root_skill_is_discoverable_and_valid(tmp_path: Path) -> None:
