@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 from agents.sandbox.errors import ExposedPortUnavailableError
 from agents.sandbox.manifest import Environment, Manifest
-from agents.sandbox.sandboxes.docker import DockerSandboxClientOptions, DockerSandboxSession
+from agents.sandbox.sandboxes.docker import DockerSandboxClientOptions
 from agents.sandbox.types import ExposedPortEndpoint
 from docker import errors as docker_errors
 
@@ -190,7 +190,8 @@ async def test_unset_network_keeps_sdk_published_port_resolver(
     kwargs = _created_kwargs(docker)
     assert "network" not in kwargs
     assert kwargs["ports"] == {f"{_CAIDO_PORT}/tcp": ("127.0.0.1", None)}
-    assert type(session._inner) is DockerSandboxSession
+    assert isinstance(session._inner, StrixDockerSandboxSession)
+    assert not session._inner.sandbox_network
     container.attrs = {
         "NetworkSettings": {
             "Ports": {f"{_CAIDO_PORT}/tcp": [{"HostIp": "127.0.0.1", "HostPort": "35123"}]},
