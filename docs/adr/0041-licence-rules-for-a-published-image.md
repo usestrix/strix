@@ -29,16 +29,23 @@ What amberowl does not pass on, the user can load:
 
 Nmap leaves the image. amberowl gets a small port scan of its own that makes plain TCP connections. It replaces the choice of Nmap in ADR-0035; the rules of that check stay. It uses no data files of Nmap, so the list of the most common ports has to come from another source. The names and versions of services become simpler or are lost. A user can still install Nmap for the agents.
 
+Lists of ports taken from Nmap leave the image as well, but not the tools that contain them. On 2026-12-24 the programs in the local image were searched for Nmap's list of the 1000 most common ports:
+
+- **naabu** contains it, character for character, although naabu itself is under MIT. The published image therefore gets an own build of naabu, in which amberowl's list of common ports (`strix/core/checks/common_ports.py`, ADR-0043) replaces Nmap's. naabu stays, because without Nmap it is the agents' tool for ports in internal networks.
+- **SecLists** has `Discovery/Infrastructure/nmap-ports-top1000.txt`. It differs from the current list, but its name says where it comes from. The file is removed.
+- nuclei, subfinder, ffuf, trivy, httpx, katana, vulnx, gospider, govulncheck and interactsh-client do not contain the list.
+
 ### What may be in the image
 
 | Group | Tools | Condition |
 |-------|-------|-----------|
-| Permissive (MIT, BSD, Apache-2.0) | nuclei and its templates, httpx, katana, subfinder, naabu, interactsh, vulnx, gospider, ffuf, gitleaks, trivy, retire.js, wafw00f, bandit, hashcat, mitmproxy, agent-browser, JS-Snooper | Ship the licence texts, also those of the libraries compiled into the Go programs |
+| Permissive (MIT, BSD, Apache-2.0) | nuclei and its templates, httpx, katana, subfinder, interactsh, vulnx, gospider, ffuf, gitleaks, trivy, retire.js, wafw00f, bandit, hashcat, mitmproxy, agent-browser, JS-Snooper | Ship the licence texts, also those of the libraries compiled into the Go programs |
 | Copyleft (GPL, AGPL, LGPL) | sqlmap, wapiti, testssl.sh, dirsearch, jwt_tool, john, arjun, trufflehog, opengrep, many system packages | Ship the licence texts and offer the source of the exact version |
 | opengrep rules (LGPL-2.1 with Commons Clause) | `/opt/opengrep-rules` | Only free of charge. The clause forbids selling, which can include paid hosting and consulting |
-| SecLists | `/usr/share/seclists` | Name the authors. Upstream states MIT, the Kali package CC BY-SA 3.0 |
+| SecLists | `/usr/share/seclists` | Name the authors, say that the collection is shortened, and leave out Nmap's port list. Upstream states MIT, the Kali package CC BY-SA 3.0 |
 | Database of trivy (ADR-0037) | `/opt/amberowl-rules/trivy` | Only after a review: it collects advisories from many sources, each with its own terms. Otherwise trivy loads it on the user's computer |
 | Not allowed | Caido, `jsniper.sh`, rockyou, Nmap with ncat and ndiff | In this order: no permission; no licence; a leaked password list with unclear rights; a licence (NPSL 0.95) that counts software designed to run Nmap and parse its results as a derivative work, while amberowl is under Apache-2.0 |
+| Only as an own build | naabu | MIT, but the released program contains a port list from Nmap. The build replaces it, and its licence text is shipped |
 
 A tool that is not listed here is checked before it goes into the image.
 
@@ -47,7 +54,10 @@ A tool that is not listed here is checked before it goes into the image.
 - [ ] Caido and its SDK are gone, and the image does not use the Strix image as its base.
 - [ ] `jsniper.sh` is removed, or its author has added a licence.
 - [ ] rockyou is removed, and amberowl asks whether to load it.
-- [ ] `strix/core/checks/ports.py` uses amberowl's own port scan. nmap, ncat and ndiff are removed, also from the prompts, the skills and `containers/fork-check.sh`.
+- [x] `strix/core/checks/ports.py` uses amberowl's own port scan (ADR-0043).
+- [ ] nmap, ncat and ndiff are removed, also from the prompts and the skills.
+- [ ] naabu is built from source without Nmap's port lists. The build fails if its source no longer looks as expected, so that a new version cannot bring the list back.
+- [ ] Nmap's port list is removed from SecLists, and a search of the finished image finds no other copy.
 - [ ] The terms of the sources in the trivy database are reviewed, or the user downloads it.
 - [ ] The build keeps `/usr/share/doc/*/copyright` and collects the licence texts of the Go, Python, npm and directly downloaded programs.
 - [ ] Every release has a list of all components with version and licence (SBOM). The build fails on an unknown or forbidden licence.
@@ -86,6 +96,11 @@ A tool that is not listed here is checked before it goes into the image.
 - **Cons**: needs a waiver from the Nmap project. If Nmap is loaded automatically instead, its licence still counts that as included for a proprietary installer, which could matter in a paid version.
 - **Why not**: the port scan only needs plain connections, and those also tell a closed port from a silent one.
 
+### Alternative 5: Leave naabu out
+- **Pros**: no own build that has to follow every release.
+- **Cons**: amberowl's own port scan (ADR-0043) serves the fixed checks. It does not cover ranges of hosts, UDP or host discovery.
+- **Why not**: together with Nmap, the agents would lose their last tool for internal networks.
+
 ## Consequences
 
 ### Positive
@@ -96,6 +111,8 @@ A tool that is not listed here is checked before it goes into the image.
 - Every release needs storage for the source archive and a licence check in the build.
 - New tools need a licence check first.
 - The port scan says less about the service behind a port.
+- The own build of naabu has to follow its releases.
+- Without Nmap, the replacements for UDP scans, password tests and Active Directory in internal networks still have to be proven. Tests of websites hardly notice it.
 - Users answer one more question before their first scan.
 
 ### Risks
