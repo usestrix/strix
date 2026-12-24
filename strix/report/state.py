@@ -837,11 +837,21 @@ class ReportState:
             }
         )
 
+    def reopen_completed_run(self) -> None:
+        """Reopen a completed run when a resumed agent starts working again."""
+        if self.run_record.get("status") != "completed":
+            return
+        self.save_run_data(status="running")
+
     def save_run_data(self, mark_complete: bool = False, status: str | None = None) -> None:
         if mark_complete:
             self.end_time = datetime.now(UTC).isoformat()
             self.run_record["end_time"] = self.end_time
             self.run_record["status"] = "completed"
+        elif status == "running":
+            self.end_time = None
+            self.run_record["end_time"] = None
+            self.run_record["status"] = "running"
         elif status and self.run_record.get("status") != "completed":
             current_status = self.run_record.get("status")
             if status == "stopped" and current_status in {"failed", "interrupted"}:
