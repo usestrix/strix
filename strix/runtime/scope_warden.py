@@ -167,18 +167,18 @@ def build_plan(
             if not rule.wildcard:
                 # A name that points to the cloud's metadata address does not open it.
                 plan.passage_static.extend(
-                    address
-                    for address in resolved.get(rule.host, [])
-                    if not _is_link_local(address)
+                    address for address in resolved.get(rule.host, []) if not _is_metadata(address)
                 )
     plan.allow_domains = sorted(set(plan.allow_domains))
     plan.passage_domains = sorted(set(plan.passage_domains))
     return plan
 
 
-def _is_link_local(address: str) -> bool:
+def _is_metadata(address: str) -> bool:
+    """Where clouds hand out credentials: link-local, except at AWS over IPv6 and at Alibaba."""
     ip = ipaddress.ip_address(address)
-    return (getattr(ip, "ipv4_mapped", None) or ip).is_link_local
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return ip.is_link_local or str(ip) in {"fd00:ec2::254", "100.100.100.200"}
 
 
 def render_nft(plan: WardenPlan) -> str:

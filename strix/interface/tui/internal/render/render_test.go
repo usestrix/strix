@@ -208,6 +208,13 @@ func TestToolDispatchCoversKnownTools(t *testing.T) {
 			[]string{"host=example.com"},
 		},
 		{
+			"list_sitemap",
+			tool("list_sitemap", nil, map[string]any{"total_count": 1, "entries": []any{
+				map[string]any{"kind": "endpoint", "label": "GET /admin", "status_codes": []any{200, 403}},
+			}}, "completed"),
+			[]string{"end GET /admin 200 403"},
+		},
+		{
 			"unknown tool falls back to generic",
 			tool("brand_new_tool", map[string]any{"alpha": "1"}, "done", "completed"),
 			[]string{"brand_new_tool", "alpha", "Done"},

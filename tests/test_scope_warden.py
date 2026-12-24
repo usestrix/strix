@@ -51,7 +51,13 @@ def test_plan_splits_static_addresses_domains_and_passage(policy: ScopePolicy) -
 
 
 def test_a_sign_in_host_does_not_open_the_metadata_address(policy: ScopePolicy) -> None:
-    for address in ("169.254.169.254", "fe80::1", "::ffff:169.254.169.254"):
+    for address in (
+        "169.254.169.254",
+        "fe80::1",
+        "::ffff:169.254.169.254",
+        "fd00:ec2::254",
+        "100.100.100.200",
+    ):
         plan = scope_warden.build_plan(
             policy, resolvers=[], resolved={"sso.idp.test": [address, "10.1.2.3"]}, environ={}
         )

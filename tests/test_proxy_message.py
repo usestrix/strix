@@ -12,6 +12,7 @@ from strix.core import secrets_vault
 from strix.core.secrets_vault import SecretVault
 from strix.tools.proxy.backend import ProxyError, RequestInfo, Target
 from strix.tools.proxy.message import (
+    address,
     built,
     modified,
     parse_request,
@@ -187,6 +188,22 @@ def test_a_vault_fills_only_what_it_changes() -> None:
         b"POST /1 HTTP/1.1\r\nHost: real.test\r\nCookie: sid=1; lang=en\r\nX-Two:a\r\n"
         b"X-Two:  b \r\nA: secret\r\nContent-Length: 9\r\n\r\nlong body"
     )
+
+
+def test_framing_that_was_asked_for_stays_with_a_secret_in_the_body() -> None:
+    changes = {
+        "headers": {"Content-Length": "4", "Transfer-Encoding": "chunked"},
+        "body": "0\r\n\r\n{{secret:p}}",
+    }
+    draft = modified(_INFO, _RAW, changes)
+    sent = draft.filled(draft.url, draft.request.headers, "0\r\n\r\npw").request.encode()
+    assert b"Content-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\npw" in sent
+
+
+def test_a_recorded_path_never_changes_the_host() -> None:
+    target = Target("shop.test", 443, is_tls=True)
+    assert address(target, "/x") == "https://shop.test/x"
+    assert built("GET", address(target, "@evil.test/x"), {}, "").target == target
 
 
 def test_a_request_from_its_parts() -> None:

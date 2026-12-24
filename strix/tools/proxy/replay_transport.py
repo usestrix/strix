@@ -15,7 +15,7 @@ from strix.core.replay import CapturedRequest, SentResponse
 from strix.core.scope_policy import request_refusal
 from strix.core.secrets_vault import UnknownPlaceholderError, get_vault
 from strix.tools.proxy.backend import ProxyError
-from strix.tools.proxy.message import built, origin, parse_request, parse_response
+from strix.tools.proxy.message import address, built, parse_request, parse_response
 
 
 if TYPE_CHECKING:
@@ -51,7 +51,7 @@ class ProxyTransport:
         request = parse_request(result.request_raw)
         # A byte that is no text would break the files the results are written to.
         path = _NO_TEXT.sub(lambda byte: f"%{ord(byte[0]) - 0xDC00:02X}", request.path)
-        url = origin(result.request) + path
+        url = address(result.request, path)
         return CapturedRequest(request_id, request.method, url, request.headers, request.content)
 
     async def send(self, method: str, url: str, headers: dict[str, str], body: str) -> SentResponse:

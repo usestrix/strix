@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
-from agents import RunContextWrapper, function_tool
+from agents import FunctionTool, RunContextWrapper, function_tool
 from agents.tool import default_tool_timeout_error_message
 
 from strix.core.action_approvals import check_action
@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 
 
 if TYPE_CHECKING:
+    from agents.tool_context import ToolContext
+
     from strix.tools.proxy.backend import (
         Exchange,
         HistoryRow,
@@ -266,6 +268,27 @@ async def list_requests(
         )
     except Exception as exc:  # noqa: BLE001
         return _err("list_requests", exc)
+
+
+def _refuse_unknown_arguments(tool: FunctionTool) -> None:
+    """An argument of an older version would be dropped: a filter that filters nothing."""
+    invoke_tool, known = tool.on_invoke_tool, tool.params_json_schema["properties"]
+
+    async def invoke(ctx: ToolContext[Any], raw_input: str) -> Any:
+        try:
+            given = json.loads(raw_input or "{}")
+        except ValueError:
+            given = {}
+        unknown = [name for name in given if name not in known] if isinstance(given, dict) else []
+        if unknown:
+            message = f"no argument {unknown[0]!r}. There are: {', '.join(known)}"
+            return _err(tool.name, ProxyError(message))
+        return await invoke_tool(ctx, raw_input)
+
+    tool.on_invoke_tool = invoke
+
+
+_refuse_unknown_arguments(list_requests)
 
 
 @function_tool(timeout=60)

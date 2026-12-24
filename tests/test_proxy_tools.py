@@ -154,6 +154,13 @@ async def test_a_filter_that_cannot_be_read_says_how_to_write_it(
     assert help_ in answer["error"]
 
 
+async def test_an_argument_that_does_not_exist_is_no_empty_filter(backend: StoreBackend) -> None:
+    answer = await _say(backend, tools.list_requests, old_filter="path=/nothing")
+    assert answer["success"] is False
+    assert "no argument 'old_filter'" in answer["error"]
+    assert "search" in answer["error"]
+
+
 def test_the_tool_explains_every_field_of_the_language() -> None:
     explained = tools.list_requests.description
     assert [name for name in describe_fields() if f"``{name}``" not in explained] == []

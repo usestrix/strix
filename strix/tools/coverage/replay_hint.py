@@ -27,7 +27,7 @@ from strix.tools.diff_replay.tools import get_authz_matrix
 from strix.tools.probe_anomalies.tools import get_anomalies
 from strix.tools.proxy import tools as proxy_tools
 from strix.tools.proxy.backend import Target
-from strix.tools.proxy.message import origin, parse_request
+from strix.tools.proxy.message import address, parse_request
 
 
 if TYPE_CHECKING:
@@ -235,7 +235,7 @@ async def _successful_gets(client: ProxyBackend, condition: str) -> list[_Row]:
     rows: list[_Row] = []
     for found in await client.list_raw_requests(code, first=_ROWS):
         request = parse_request(found.raw)
-        url = origin(Target(found.host, found.port, found.is_tls)) + request.path
+        url = address(Target(found.host, found.port, found.is_tls), request.path)
         captured = CapturedRequest(found.id, request.method, url, request.headers, request.content)
         rows.append(_Row(found.host, found.port, captured))
     return rows

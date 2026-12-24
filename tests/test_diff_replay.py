@@ -21,6 +21,7 @@ from strix.core.http_diff import (
     looks_denied,
     volatile_paths,
 )
+from strix.core.replay import Budget, Replayer
 from strix.report.state import ReportState
 from strix.tools.coverage.tools import get_coverage_entries, hydrate_coverage_from_disk
 from strix.tools.diff_replay import engine
@@ -881,3 +882,19 @@ async def test_a_failing_session_check_makes_the_identity_unusable() -> None:
     result = await run_diff_replay(_Scripted(reply, requests), ["r"], ["bob"])
     assert result["identities"][0]["usable"] is False
     assert result["targets"][0]["verdict"] == "skipped"
+
+
+async def test_the_action_check_can_read_a_body_that_is_no_text() -> None:
+    seen: list[dict[str, Any]] = []
+
+    async def refuse(arguments: dict[str, Any]) -> str | None:
+        seen.append(arguments)
+        return "no"
+
+    replayer = Replayer(
+        transport=cast("Any", None), approve=refuse, budget=Budget(1, 1), allow_unsafe=True
+    )
+    await replayer.send(
+        method="POST", url="http://t.test/", headers={}, body="a\udcff", as_identity="", purpose=""
+    )
+    assert seen[0]["body"] == "a\ufffd"

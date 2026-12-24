@@ -129,7 +129,7 @@ def test_a_changed_image_gets_a_new_tag() -> None:
     for name in sorted(used):
         digest.update(name.encode() + b"\0" + files[name] + b"\0")
 
-    assert (TAG, digest.hexdigest()[:16]) == ("1.4.2-fork.6", "54fdfa71013b8189")
+    assert (TAG, digest.hexdigest()[:16]) == ("1.4.2-fork.7", "24bddeab28dd3f5c")
 
 
 def test_no_workflow_publishes_an_image() -> None:

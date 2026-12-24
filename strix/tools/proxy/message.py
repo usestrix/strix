@@ -149,12 +149,18 @@ def origin(info: RequestInfo | Target) -> str:
     return f"{scheme}://{host}{port}"
 
 
+def address(info: RequestInfo | Target, path: str) -> str:
+    """The URL of a recorded request. Its path never changes the host, like ``@other.test/``."""
+    return origin(info) + (path if path.startswith("/") else f"/{path}")
+
+
 @dataclass(frozen=True)
 class Draft:
     """A changed request before it is sent. ``url`` and headers may hold placeholders."""
 
     url: str
     request: RequestText
+    given: frozenset[str] = frozenset()  # headers that were asked for, in lower case
 
     @property
     def target(self) -> Target:
@@ -167,13 +173,13 @@ class Draft:
         if changed:
             request = request.with_headers(changed)
         if body != request.body:
-            request = _with_body(request, body, keep=())
+            request = _with_body(request, body, keep=self.given)
         if url != self.url:
             named = any(name.lower() == "host" for name in request.headers)
             if named and _netloc(url) != _netloc(self.url):
                 request = request.with_headers({"Host": _netloc(url)})
             request = replace(request, path=_path(url))
-        return Draft(url, request)
+        return Draft(url, request, self.given)
 
 
 def modified(info: RequestInfo, raw: bytes, modifications: dict[str, Any]) -> Draft:
@@ -184,8 +190,7 @@ def modified(info: RequestInfo, raw: bytes, modifications: dict[str, Any]) -> Dr
             f"Unknown modification {unknown[0]!r}. There are: {', '.join(MODIFICATIONS)}"
         )
     request = parse_request(raw)
-    path = request.path if request.path.startswith("/") else f"/{request.path}"
-    url = recorded_url = origin(info) + path
+    url = recorded_url = address(info, request.path)
     if "url" in modifications:
         url = str(modifications["url"])
         _target(url)
@@ -204,7 +209,7 @@ def modified(info: RequestInfo, raw: bytes, modifications: dict[str, Any]) -> Dr
         headers["Cookie"] = _with_cookies(old, modifications["cookies"])
     if "body" in modifications:
         request = _with_body(request, str(modifications["body"]), keep=given)
-    return Draft(url, request.with_headers(headers) if headers else request)
+    return Draft(url, request.with_headers(headers) if headers else request, frozenset(given))
 
 
 def built(method: str, url: str, headers: dict[str, str], body: str) -> Draft:

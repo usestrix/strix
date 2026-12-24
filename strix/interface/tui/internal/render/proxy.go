@@ -359,7 +359,7 @@ func renderListSitemap(args map[string]any, result any, status string) string {
 }
 
 var sitemapKindColors = map[string]lipgloss.Color{
-	"DOMAIN": AmberY, "DIRECTORY": Blue, "REQUEST": Green,
+	"host": AmberY, "folder": Blue, "endpoint": Green,
 }
 
 func renderSitemapEntries(b *strings.Builder, entries []any) {
@@ -394,11 +394,9 @@ func renderSitemapEntries(b *strings.Builder, entries []any) {
 			abbr = abbr[:3]
 		}
 		b.WriteString("  " + style.Render(fmt.Sprintf("%-3s", abbr)) + Dim().Render(" "+ptrunc(label, 150)))
-		if req, ok := entry["request"].(map[string]any); ok {
-			if method := StringValue(req["method"]); method != "" {
-				b.WriteString(Col(Lavender).Render(" " + method))
-			}
-			if code, ok := NumericValue(req["status_code"]); ok && code != 0 {
+		codes, _ := entry["status_codes"].([]any)
+		for _, value := range codes {
+			if code, ok := NumericValue(value); ok && code != 0 {
 				b.WriteString(proxyStatusStyle(int(code)).Render(fmt.Sprintf(" %d", int(code))))
 			}
 		}

@@ -24,6 +24,11 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _CHECKED_BODY_CHARS = 64 * 1024
 
 
+def _printable(body: str) -> str:
+    """Bytes that are no text cannot be handed on as JSON. What is sent keeps them."""
+    return body.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
 @dataclass(frozen=True)
 class CapturedRequest:
     id: str
@@ -111,7 +116,7 @@ class Replayer:
                     "host": urlsplit(url).hostname or "",
                     "as_identity": as_identity,
                     "header_names": list(headers),
-                    "body": body[:_CHECKED_BODY_CHARS],
+                    "body": _printable(body[:_CHECKED_BODY_CHARS]),
                     "body_truncated": len(body) > _CHECKED_BODY_CHARS,
                     "purpose": f"{self.tool_name}: {purpose}",
                 }

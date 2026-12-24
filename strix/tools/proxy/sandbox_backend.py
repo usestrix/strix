@@ -48,7 +48,7 @@ _SEARCH_SECONDS = 60
 _START_SECONDS = 50
 _REPLAY_SECONDS = 75  # connecting, TLS and 30 seconds for the answer
 _GRACE_SECONDS = 5  # in which the process should have ended itself
-_MAX_ANSWER = 512 << 20
+_MAX_ANSWER = 128 << 20
 _MAX_IDLE = 8
 _MAX_CALLS = 64  # at the same time; more wait
 
