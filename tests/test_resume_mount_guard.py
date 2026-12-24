@@ -38,14 +38,20 @@ def _start(*targets: dict[str, Any], workspace: Path | None = None) -> None:
     _persist_run_record(args)
 
 
-def _resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **record: Any) -> argparse.Namespace:
+def _resume(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    override: list[dict[str, str]] | None = None,
+    **record: Any,
+) -> argparse.Namespace:
     monkeypatch.chdir(tmp_path)
     run_dir = tmp_path / "strix_runs" / "run_1"
     (run_dir / ".state").mkdir(parents=True, exist_ok=True)
     (run_dir / ".state" / "agents.json").write_text("{}", encoding="utf-8")
     (run_dir / "run.json").write_text(json.dumps(record), encoding="utf-8")
     args = argparse.Namespace(
-        resume="run_1", instruction=None, skills=None, scan_mode=None, workspace_files=None
+        resume="run_1", instruction=None, skills=None, scan_mode=None, workspace_files=override
     )
     load_resume_state(args)
     return args
@@ -180,7 +186,7 @@ def test_resume_binds_local_paths_and_access_to_the_original_run(
 def test_legacy_mount_requires_one_interactive_approval(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    record = {"workspace_mount": str(tmp_path)}
+    record: dict[str, Any] = {"workspace_mount": str(tmp_path)}
     with pytest.raises(ResumeError, match="interactively"):
         _resume(tmp_path, monkeypatch, **record)
     monkeypatch.setattr("strix.interface.cli_args.terminal_attached", lambda: True)
@@ -191,6 +197,46 @@ def test_legacy_mount_requires_one_interactive_approval(
     _resume(tmp_path, monkeypatch, **record)
     monkeypatch.setattr("strix.interface.cli_args.terminal_attached", lambda: False)
     assert _resume(tmp_path, monkeypatch, **record).workspace_mount == str(tmp_path)
+
+
+def test_legacy_override_defers_approval_of_original_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = tmp_path / "original.txt"
+    original.write_text("original", encoding="utf-8")
+    replacement = tmp_path / "other.txt"
+    replacement.write_text("replacement", encoding="utf-8")
+    saved = [{"source_path": str(original), "workspace_path": "/workspace/info.txt"}]
+    override = [{"source_path": str(replacement), "workspace_path": "/workspace/info.txt"}]
+    record: dict[str, Any] = {"workspace_mount": str(tmp_path), "workspace_files": saved}
+    monkeypatch.setattr("strix.interface.cli_args.terminal_attached", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "yes")
+    assert _resume(tmp_path, monkeypatch, override=override, **record).workspace_files == override
+    monkeypatch.setattr("strix.interface.cli_args.terminal_attached", lambda: False)
+    with pytest.raises(ResumeError, match="interactively"):
+        _resume(tmp_path, monkeypatch, **record)
+    monkeypatch.setattr("strix.interface.cli_args.terminal_attached", lambda: True)
+    assert _resume(tmp_path, monkeypatch, **record).workspace_files == saved
+    monkeypatch.setattr("strix.interface.cli_args.terminal_attached", lambda: False)
+    assert _resume(tmp_path, monkeypatch, **record).workspace_files == saved
+    with pytest.raises(ResumeError, match="differ"):
+        _resume(tmp_path, monkeypatch, workspace_mount=str(tmp_path), workspace_files=override)
+
+
+def test_read_only_home_allows_fresh_scan_but_requires_resume_confirmation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def read_only(_path: Path, _payload: str) -> None:
+        raise PermissionError("read-only home")
+
+    monkeypatch.setattr("strix.interface.mount_approvals.atomic_write_text", read_only)
+    _start(workspace=tmp_path)
+    assert (tmp_path / "strix_runs" / "run_1" / "run.json").is_file()
+    with pytest.raises(ResumeError, match="interactively"):
+        _resume(tmp_path, monkeypatch, workspace_mount=str(tmp_path))
+    monkeypatch.setattr("strix.interface.cli_args.terminal_attached", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "yes")
+    assert _resume(tmp_path, monkeypatch, workspace_mount=str(tmp_path)).local_sources
 
 
 def test_check_mountable_dir_rejects_runtime_state() -> None:

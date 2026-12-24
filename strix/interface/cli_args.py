@@ -577,8 +577,8 @@ def load_resume_state(args: argparse.Namespace) -> None:
     # edited run.json cannot widen what a resume places. A file deleted between
     # runs is dropped rather than fatal: it is context for the agent, not scope.
     restore_files = not getattr(args, "workspace_files", None)
+    stored_files: list[Any] = state.get("workspace_files") or []
     if restore_files:
-        stored_files: list[Any] = state.get("workspace_files") or []
         restored = [
             f"{source_path}:{workspace_path}"
             for workspace_file in stored_files
@@ -623,11 +623,12 @@ def load_resume_state(args: argparse.Namespace) -> None:
             f"or remove --resume to start over with the same targets."
         )
     try:
-        entries = mount_entries(args.local_sources, args.workspace_files if restore_files else [])
+        restored_files = args.workspace_files if restore_files else []
         verify_mounts(
             run_dir,
-            entries,
+            mount_entries(args.local_sources, restored_files),
             interactive=not getattr(args, "non_interactive", False) and terminal_attached(),
+            pending_files=len(restored_files) < len(stored_files),
         )
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         raise ResumeError(f"--resume {args.resume}: {exc}") from exc

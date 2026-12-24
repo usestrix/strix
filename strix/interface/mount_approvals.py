@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from rich.console import Console
 
 from strix.report.writer import atomic_write_text
 
 
+logger = logging.getLogger(__name__)
 APPROVAL_DIR = Path.home() / ".strix" / "resume-mounts"
 
 
@@ -30,39 +32,53 @@ def mount_entries(
     ]
 
 
-def save_mounts(run_dir: Path, entries: list[dict[str, Any]]) -> None:
+def save_mounts(
+    run_dir: Path, entries: list[dict[str, Any]], *, pending_files: bool = False
+) -> None:
+    record = {"entries": entries, "pending_files": pending_files}
     try:
-        atomic_write_text(_approval_path(run_dir), json.dumps(entries))
+        atomic_write_text(_approval_path(run_dir), json.dumps(record))
     except OSError as exc:
-        raise ValueError(f"Could not save mount approvals for {run_dir.name}: {exc}") from exc
+        # A read-only home must not prevent a fresh or explicitly confirmed scan.
+        logger.warning("Could not save mount approvals for %s: %s", run_dir.name, exc)
 
 
-def verify_mounts(run_dir: Path, entries: list[dict[str, Any]], *, interactive: bool) -> None:
+def verify_mounts(
+    run_dir: Path, entries: list[dict[str, Any]], *, interactive: bool, pending_files: bool
+) -> None:
     if not entries:
         return
     try:
-        approved = json.loads(_approval_path(run_dir).read_text(encoding="utf-8"))
+        data = json.loads(_approval_path(run_dir).read_text(encoding="utf-8"))
     except FileNotFoundError:
-        # Runs created before host-side approvals need a one-time decision.
-        if interactive and _confirm_mounts(entries):
-            save_mounts(run_dir, entries)
+        approved: list[dict[str, Any]] = []
+        unverified = entries
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot read mount approvals: {exc}") from exc
+    else:
+        record = cast("dict[str, Any]", data) if isinstance(data, dict) else {}
+        if not isinstance(record.get("entries"), list):
+            raise TypeError("Cannot read mount approvals: invalid record")
+        approved = record["entries"]
+        unverified = [entry for entry in entries if entry not in approved]
+        if not unverified:
             return
+        # A legacy run may have restored its directories with --workspace-file,
+        # or with a missing file. Only the deferred copies need a new decision.
+        if not record.get("pending_files") or any("workspace_path" not in e for e in unverified):
+            raise ValueError("refusing to mount paths that differ from the original run.")
+
+    if not interactive or not _confirm_mounts(unverified):
         raise ValueError(
             "refusing to mount unverified host paths. Resume interactively to approve "
             "the paths or start a fresh run."
-        ) from None
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"Cannot read mount approvals: {exc}") from exc
-
-    # Deleted workspace files can drop out, but no source, destination or access
-    # mode may be added by changing run.json.
-    if not isinstance(approved, list) or any(entry not in approved for entry in entries):
-        raise ValueError("refusing to mount paths that differ from the original run.")
+        )
+    save_mounts(run_dir, [*approved, *unverified], pending_files=pending_files)
 
 
 def _confirm_mounts(entries: list[dict[str, Any]]) -> bool:
     console = Console(markup=False, highlight=False)
-    console.print("This run has no saved mount approvals. Check each host path before resuming:")
+    console.print("Check these unverified host paths before resuming:")
     for entry in entries:
         dest = entry.get("workspace_path") or f"/workspace/{entry['workspace_subdir']}"
         mode = "read-only" if entry.get("read_only") else "read-write"
