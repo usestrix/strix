@@ -20,7 +20,7 @@ Get the findings from wherever the scan ran:
   - `vulnerabilities.json` — the same findings as JSON (ids, severity, CWE/CVE, `code_locations` with `fix_before`/`fix_after` suggestions when available).
 - **Cloud (app.strix.ai)** — pull findings with the CLI: `strix cloud vulns list --scan-id <scan-id> --json` (or `strix cloud scans get <scan-id> --json | jq '.vulnerabilities'`, or `strix cloud vulns list --severity critical` org-wide). Each finding carries `severity, cwe, endpoint, method, impact, technical_analysis, poc_description, poc_script_code` and, for code findings, `code_file`/`code_diff`/`code_before`/`code_after`. After a fix is verified, mark it with `strix cloud vulns update <id> --status fixed`. See the **managed-pentesting-with-strix** skill for `strix cloud login` and scopes.
 
-Order work by severity: critical → high → medium → low. Every Strix finding was validated with a working proof-of-concept, so do not dismiss findings as false positives without re-testing the PoC yourself.
+Order work by severity: critical → high → medium → low. Not every finding has an executed PoC: `medium` and `low` confidence findings carry a `confidence_rationale` that names the gap, `high` can rest on a complete reachable source-to-sink trace, and dependency findings (`finding_class: dependency_cve`) rest on an advisory and an installed version. Treat a finding as unconfirmed until its exploit has been reproduced, and do not dismiss any finding as a false positive without testing it yourself.
 
 ## 2. Fix
 
@@ -74,4 +74,4 @@ Or, if the cloud scan came from a repo/PR, trigger a fresh PR review on the fix 
 
 ## 4. Report
 
-Summarize per finding: severity, root cause, fix applied (file:line), verification result (re-scan clean / PoC no longer reproduces). Never include live secrets in the report; if a secret leaked, state that rotation is required.
+Summarize per finding: severity, whether the exploit was reproduced or remains unconfirmed, root cause, fix applied (file:line), verification result (re-scan clean / PoC no longer reproduces). Never include live secrets in the report; if a secret leaked, state that rotation is required.
