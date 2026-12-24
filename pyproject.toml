@@ -250,6 +250,7 @@ ignore = [
 # Hatchling loads the build hook by path, not as an importable package.
 "scripts/tui_sidecar_hook.py" = ["INP001"]
 "scripts/nuclei_lists.py" = ["INP001", "T201"]
+"scripts/common_ports.py" = ["INP001", "T201"]
 "benchmarks/proxy_bench.py" = ["S603", "S607", "T201"]
 # Standalone CLI copied into the sandbox: it reports on stdout.
 "strix/core/race_helper.py" = ["T201"]

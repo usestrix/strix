@@ -270,7 +270,7 @@ async def test_slow_source_code_does_not_hold_up_the_website(tmp_path: Path) -> 
     checks.start()
     await asyncio.wait_for(checks.brief(5), 5)
     for _ in range(200):
-        if any("nmap" in call for call in session.calls):
+        if any("port_probe" in call for call in session.calls):
             break
         await asyncio.sleep(0.01)
     await asyncio.sleep(0.05)

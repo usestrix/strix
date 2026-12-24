@@ -1,8 +1,10 @@
 # ADR-0035: The fixed checks scan the ports of the hosts the user named
 
 **Date**: 2026-12-23
-**Status**: accepted
+**Status**: accepted; its choice of nmap superseded by ADR-0043
 **Deciders**: fork maintainer
+
+> The rules of this check still hold. Since ADR-0043 a helper of amberowl makes the connections instead of nmap, and a service is no longer asked for its name and version.
 
 ## Context
 

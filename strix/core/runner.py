@@ -248,13 +248,14 @@ def _with_builtin_helpers(
     fresh_rules: FreshRules | None = None,
 ) -> list[dict[str, Any]] | Awaitable[list[dict[str, Any]] | None]:
     """Add the helpers every scan gets (OAST, race, fixed checks) to ``extra_files``."""
+    from strix.core.checks.port_probe import port_probe_files
     from strix.core.checks.probe import probe_sandbox_files
     from strix.core.checks.source_probe import source_probe_files
     from strix.core.oast import oast_sandbox_files
     from strix.core.race import race_sandbox_files
 
     helpers = [*oast_sandbox_files(), *race_sandbox_files(), *probe_sandbox_files()]
-    helpers += source_probe_files()
+    helpers += [*source_probe_files(), *port_probe_files()]
     if fresh_rules is not None:
         helpers += fresh_rules.sandbox_files()
     if not inspect.isawaitable(extra_files):

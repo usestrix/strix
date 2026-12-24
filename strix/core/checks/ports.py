@@ -1,4 +1,4 @@
-"""Open TCP ports of a target host, measured with nmap. No finding: an agent confirms.
+"""Open TCP ports of a target host. No finding: an agent confirms.
 
 A port that does not answer proves little: a firewall can drop the scan and still serve the
 site. So a second small run asks for the target's own port and for the ports an earlier
@@ -11,11 +11,14 @@ import asyncio
 import contextlib
 import hashlib
 import ipaddress
+import json
 import re
 import socket
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from strix.core.checks.common_ports import COMMON, NAMES
+from strix.core.checks.port_probe import CLOSED_MARK, OPEN_MARK, PORT_PROBE_PATH, SILENT_MARK
 from strix.core.checks.web import CheckResult, CheckSpec, clean
 
 
@@ -29,25 +32,19 @@ OPEN, CLOSED, FILTERED = "open", "closed", "filtered"
 WEBSITE = "website"
 SCANNED, ADDRESS = "scanned", "address"
 _EVERY = "all"
-# The program itself: the wrapper of Kali asks for raw sockets, which a hard scope takes away.
-_NMAP = ("/usr/lib/nmap/nmap", "-sT", "-Pn", "-n", "--unprivileged", "-T4", "-v", "-oG", "-")
 # Ports per second without a rate limit, and the most seconds a run may take, by its size.
 _RATE = {100: 100, 1000: 100, ALL_PORTS: 500}
 _SECONDS = {100: 600, 1000: 1200, ALL_PORTS: 3600}
 _PARALLEL = {100: 20, 1000: 50, ALL_PORTS: 200}
-_SERVICE_SECONDS = 180
 # So many ports of the earlier scan are asked for again. The rest is not compared.
 _MAX_AGAIN = 100
-_MAX_SERVICES = 50
+# Of so many open ports the greeting is read.
+_MAX_GREETINGS = 50
 # More than this share of open ports is a device that accepts every connection.
 _TOO_MANY = 0.3
 _MAX_LISTED = 20
 _USUAL = {80, 443}
 _HOST = re.compile(r"(?=.*[a-z])[a-z0-9_]([a-z0-9._-]{0,251}[a-z0-9_])?", re.I)
-_LIST = re.compile(r"^# Ports scanned: TCP\((\d+);([\d,-]*)\)", re.M)
-_ANSWER = re.compile(r"^Host: \S+ \([^)\n]*\)\tPorts: ([^\t\n]*)(?:\tIgnored State: (\w+))?", re.M)
-# nmap writes "|" for a "/" in the text of a service.
-_PORT = re.compile(r"(\d+)/([a-z|]+)/tcp/[^/]*/([^/]*)/[^/]*/([^/]*)/")
 # In the sandbox: the addresses of the host, then those of the computer it runs on.
 _LOOKUP = """\
 [ -z "$1" ] || getent ahosts "$1"
@@ -55,37 +52,33 @@ echo --
 getent ahosts host.docker.internal
 """
 _NAMES = ("localhost", "host.docker.internal", "gateway.docker.internal")
+_MARKS = {OPEN_MARK: OPEN, CLOSED_MARK: CLOSED, SILENT_MARK: FILTERED}
 
 
 @dataclass
 class Scan:
-    """What one run of nmap saw. ``scanned`` is empty if it did not come to its end."""
+    """What one run of the helper saw. ``states`` is empty if it did not come to its end."""
 
-    scanned: str = ""
-    size: int = 0
     states: dict[int, str] = field(default_factory=dict[int, str])
-    services: dict[int, str] = field(default_factory=dict[int, str])
-    others: str = ""
+    # What a service said by itself.
+    greetings: dict[int, str] = field(default_factory=dict[int, str])
 
-    def state(self, port: int) -> str:
-        state = self.states.get(port, self.others)
-        return state if state in {OPEN, CLOSED} else FILTERED
+    @property
+    def opened(self) -> list[int]:
+        return sorted(port for port, state in self.states.items() if state == OPEN)
 
 
-def read_scan(output: str) -> Scan:
-    listed, answer = _LIST.search(output), _ANSWER.search(output)
-    if (
-        listed is None
-        or answer is None
-        or not re.search(r"^# Nmap done .*\(1 host up\)", output, re.M)
-    ):
+def read_scan(output: str, asked: Sequence[int]) -> Scan:
+    """The answer of the helper, which has one letter for each port in ``asked``."""
+    try:
+        answer = json.loads(output)
+        states = [_MARKS[mark] for mark in answer["states"]]
+        said = {int(port): clean(str(text), 100) for port, text in answer["greetings"].items()}
+    except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
         return Scan()
-    scan = Scan(listed[2], int(listed[1]), others=answer[2] or "")
-    for port, state, service, version in _PORT.findall(answer[1]):
-        scan.states[int(port)] = state
-        if state == OPEN:
-            scan.services[int(port)] = clean(f"{service} {version}", 100)
-    return scan
+    if len(states) != len(asked):
+        return Scan()
+    return Scan(dict(zip(asked, states, strict=True)), said)
 
 
 def is_this_computer(host: str) -> bool:
@@ -116,9 +109,9 @@ def _is_own(address: str) -> bool:
 async def _address(host: str, execute: Execute, known: str) -> tuple[str, str]:
     """The one address of ``host`` to scan, or "" and why there is none.
 
-    Every run of nmap gets this address and never the name, which could lead each run to
+    Every run gets this address and never the name, which could lead each run to
     another server. ``known`` is the address of the earlier scan, taken again if it is
-    still one of them. nmap would also read ``10.0.0.1-9`` as nine hosts.
+    still one of them.
     """
     try:
         found = {str(ipaddress.ip_address(host))}
@@ -157,14 +150,14 @@ def _wanted(mode: str, *, all_ports: bool) -> int:
 def _size(wanted: int, rate: float | None) -> int:
     """How many ports to scan, 0 if even the smallest set takes too long at this rate."""
     for size in (ALL_PORTS, 1000, 100):
-        # A silent port is asked twice.
-        if size <= wanted and (rate is None or 2 * size / rate <= _SECONDS[size]):
+        # A silent port is asked twice. A tenth of the time is left for the waiting.
+        if size <= wanted and (rate is None or 2 * size / rate <= 0.9 * _SECONDS[size]):
             return size
     return 0
 
 
-def _which(size: int) -> list[str]:
-    return ["-p", "1-65535"] if size == ALL_PORTS else ["--top-ports", str(size)]
+def _which(size: int) -> Sequence[int]:
+    return range(1, ALL_PORTS + 1) if size == ALL_PORTS else COMMON[size]
 
 
 async def run(
@@ -192,71 +185,70 @@ async def run(
     if not address:
         result.status, result.reason = "skipped", reason
         return result
-    target = ["-6", address] if ":" in address else [address]
 
-    async def scan(which: list[str], retries: int, speed: float, seconds: int) -> Scan:
-        options = ["--max-retries", str(retries), "--max-rate", f"{speed:g}", *which]
-        command = ["timeout", "-k", "5", str(seconds), *_NMAP, *options, *target]
-        output, _code = await execute(command, seconds + 15)
-        return read_scan(output)
+    async def scan(which: Sequence[int], attempts: int, speed: float, seconds: int) -> Scan:
+        listed = f"1-{ALL_PORTS}" if len(which) == ALL_PORTS else ",".join(map(str, which))
+        limits = [f"{speed:g}", str(_PARALLEL[size]), str(attempts), str(_MAX_GREETINGS)]
+        command = ["timeout", "-k", "5", str(seconds), "python3", PORT_PROBE_PATH, address]
+        output, _code = await execute([*command, listed, *limits], seconds + 15)
+        return read_scan(output, which)
 
-    found = await scan(
-        [*_which(size), *([] if rate else ["--min-parallelism", str(_PARALLEL[size])])],
-        1,
-        min(rate or _RATE[size], _RATE[size]),
-        _SECONDS[size],
-    )
-    if not found.scanned:
-        result.status, result.reason = "failed", "nmap did not finish"
+    speed = min(rate or _RATE[size], _RATE[size])
+    found = await scan(_which(size), 2, speed, _SECONDS[size])
+    if not found.states:
+        result.status, result.reason = "failed", "the port scan did not finish"
         return result
     before = open_ports(earlier)[:_MAX_AGAIN]
     asked = sorted({*own, *before})
     speed = min(rate or 100, 100)
     # Up to four attempts per port.
     seconds = 60 + int(4 * len(asked) / speed)
-    again = await scan(["-p", ",".join(map(str, asked))], 3, speed, seconds)
-    if not any(again.state(port) == OPEN for port in own):
+    again = await scan(asked, 4, speed, seconds)
+    if not any(again.states.get(port) == OPEN for port in own):
         result.status = "failed"
         result.reason = "the port of the target itself did not answer the port scan"
         return result
-    states = {port: found.state(port) for port in found.states} | {
-        port: again.state(port) for port in asked
-    }
-    opened = sorted(port for port, state in states.items() if state == OPEN)
+    opened = Scan(found.states | again.states).opened
     result.observations["scanned"] = f"{_label(size)} on {address}"
     if all_ports and mode != "deep":
         result.observations["scanned"] += ", all ports need a deep scan"
     elif size < wanted:
         result.observations["scanned"] += ", fewer because of the rate limit"
     result.data[ADDRESS] = address
-    if len(opened) > found.size * _TOO_MANY:
+    if len(opened) > len(found.states) * _TOO_MANY:
         result.status = "partial"
-        result.reason = f"{len(opened)} of {found.size} ports accept a connection, like a firewall"
+        count = f"{len(opened)} of {len(found.states)}"
+        result.reason = f"{count} ports accept a connection, like a firewall"
         return result
-    result.data[SCANNED] = _EVERY if size == ALL_PORTS else _digest(found.scanned)
+    result.data[SCANNED] = _EVERY if size == ALL_PORTS else _digest(_which(size))
     expected = {*own, *_USUAL}
     others = [port for port in opened if port not in expected]
-    result.data |= {f"{port}/tcp": states[port] for port in {*others, *before}}
+    result.data |= {f"{port}/tcp": again.states.get(port, OPEN) for port in {*others, *before}}
     result.data |= {f"{port}/tcp": WEBSITE for port in {*opened} & expected}
-    services = found.services
-    if mode != "quick" and rate is None:
-        # Asks more than --max-rate counts, so never with a rate limit.
-        listed = ",".join(map(str, opened[:_MAX_SERVICES]))
-        named = await scan(["-sV", "--version-light", "-p", listed], 1, 100, _SERVICE_SECONDS)
-        services = services | named.services
+    services = {port: _service(port, found, again) for port in opened}
     for port in opened:
-        result.observations[f"{port}/tcp"] = services.get(port) or "open"
+        result.observations[f"{port}/tcp"] = services[port] or "open"
     if others:
         result.leads.append(_lead(others, services))
     return result
 
 
-def _digest(scanned: str) -> str:
-    return hashlib.sha256(scanned.encode()).hexdigest()[:16]
+def _service(port: int, *scans: Scan) -> str:
+    """What the service said, else what the number of the port suggests."""
+    said = next((scan.greetings[port] for scan in scans if port in scan.greetings), "")
+    if said:
+        # In quotes, so that a target cannot add ports to the list or pose as our guess.
+        return 'says "{}"'.format(said.replace('"', "'"))
+    return f"usually {NAMES[port]}" if port in NAMES else ""
+
+
+def _digest(ports: Sequence[int]) -> str:
+    """Marks the ports of a scan. Those of nmap, before ADR-0043, never have the same mark."""
+    return hashlib.sha256(f"own {','.join(map(str, ports))}".encode()).hexdigest()[:16]
 
 
 def _lead(others: list[int], services: Mapping[int, str]) -> str:
-    names = [f"{port}/tcp {services.get(port, '')}".strip() for port in others[:_MAX_LISTED]]
+    names = [f"{port}/tcp {services[port]}".strip() for port in others[:_MAX_LISTED]]
     more = f" and {len(others) - _MAX_LISTED} more" if len(others) > _MAX_LISTED else ""
     return f"other open ports, should they be reachable: {', '.join(names)}{more}"
 

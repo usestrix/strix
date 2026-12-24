@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from strix.agents.prompt import render_system_prompt
+from strix.core.checks.port_probe import PORT_PROBE_PATH
 from strix.core.checks.probe import PROBE_SANDBOX_PATH
 from strix.core.checks.source_probe import SOURCE_PROBE_PATH
 from strix.core.oast import (
@@ -190,6 +191,7 @@ async def test_runner_adds_helper_to_plain_and_awaitable_extra_files() -> None:
         RACE_HELPER_SANDBOX_PATH,
         PROBE_SANDBOX_PATH,
         SOURCE_PROBE_PATH,
+        PORT_PROBE_PATH,
     ]
 
     async def _later() -> list[dict[str, Any]] | None:
@@ -204,6 +206,7 @@ async def test_runner_adds_helper_to_plain_and_awaitable_extra_files() -> None:
         RACE_HELPER_SANDBOX_PATH,
         PROBE_SANDBOX_PATH,
         SOURCE_PROBE_PATH,
+        PORT_PROBE_PATH,
     ]
 
     none = _with_builtin_helpers(None)
@@ -213,6 +216,7 @@ async def test_runner_adds_helper_to_plain_and_awaitable_extra_files() -> None:
         RACE_HELPER_SANDBOX_PATH,
         PROBE_SANDBOX_PATH,
         SOURCE_PROBE_PATH,
+        PORT_PROBE_PATH,
     ]
 
 

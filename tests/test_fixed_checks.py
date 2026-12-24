@@ -27,6 +27,7 @@ from strix.core.checks import (
     web,
 )
 from strix.core.checks.findings import LANGUAGES, TEMPLATES, build
+from strix.core.checks.port_probe import PORT_PROBE_PATH
 from strix.core.checks.probe import probe_sandbox_files
 from strix.core.checks.source_probe import SOURCE_PROBE_PATH
 from strix.core.nuclei_config import _MARK, configure_nuclei, nuclei_settings
@@ -39,7 +40,7 @@ from tests.test_cvss4 import _resumable_run, cli_main
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
 
 SITE = "https://shop.example.com"
 SAFE = [
@@ -317,16 +318,22 @@ def nuclei_line(name: str, *, hit: bool = False, error: str = "", **changed: Any
 LOOKUP = "192.0.2.7       STREAM shop.example.com\n--\n192.168.65.254  STREAM\n"
 
 
-def nmap_output(
-    states: dict[int, str], *, others: str = "closed", size: int = 100, address: str = "192.0.2.7"
+def asked_ports(argv: Sequence[str]) -> list[int]:
+    """The ports a call of the port scan asks for."""
+    parts = argv[argv.index(PORT_PROBE_PATH) + 2].split(",")
+    pairs = [part.partition("-") for part in parts]
+    return [port for low, _, high in pairs for port in range(int(low), int(high or low) + 1)]
+
+
+def port_answer(
+    argv: Sequence[str], states: dict[int, str], *, others: str = "closed", says: str = ""
 ) -> str:
-    named = ", ".join(f"{port}/{state}/tcp//http//demo 1.0/" for port, state in states.items())
-    return (
-        f"# Nmap 7.99 scan initiated\n# Ports scanned: TCP({size};1-{size}) UDP(0;)\n"
-        f"Host: {address} (shop)\tStatus: Up\n"
-        f"Host: {address} (shop)\tPorts: {named}\tIgnored State: {others} (9)\n"
-        "# Nmap done at today -- 1 IP address (1 host up) scanned in 1.02 seconds\n"
-    )
+    """What the helper of the port scan prints, with ``says`` as the greeting of open ports."""
+    asked = asked_ports(argv)
+    marks = {"open": "o", "closed": "c", "filtered": "s"}
+    greetings = {port: says for port in asked if says and states.get(port) == "open"}
+    text = "".join(marks[states.get(port, others)] for port in asked)
+    return json.dumps({"states": text, "greetings": greetings})
 
 
 class Session:
@@ -343,8 +350,6 @@ class Session:
     libraries: Any = ()
     # What the helper prints for source code, by kind.
     source: Any = ()
-    # What each run of nmap prints, the last one again for all that follow.
-    nmap: tuple[str, ...] = (nmap_output({80: "open", 443: "open"}),)
 
     def __init__(self, probe: Callable[[], str], scan: str = "", *, hang: bool = False) -> None:
         self.probe, self.scan, self.hang, self.calls = probe, scan, hang, list[str]()
@@ -366,10 +371,8 @@ class Session:
             return self._output(json.dumps(dict(self.source)[argv[2]]))
         if "lookup" in argv:
             return self._output(LOOKUP)
-        if "/usr/lib/nmap/nmap" in argv:
-            [output, *later] = self.nmap
-            self.nmap = tuple(later) or (output,)
-            return self._output(output)
+        if PORT_PROBE_PATH in argv:
+            return self._output(port_answer(argv, {80: "open", 443: "open"}))
         if "nuclei" in argv:
             paths = argv[argv.index("-t") + 1].split(",")
             known = {entry["path"]: name for name, entry in nuclei.templates_for("deep").items()}

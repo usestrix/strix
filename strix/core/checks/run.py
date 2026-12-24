@@ -580,7 +580,7 @@ class FixedChecks:
         if self._refused(host, min(own)):
             reason = "outside the scope"
         elif self._upstream_proxy:
-            # nmap would connect from this computer's own address.
+            # The port scan would connect from this computer's own address.
             reason = "an upstream proxy is set"
         elif await asyncio.to_thread(ports.is_this_computer, host):
             reason = ports.THIS_COMPUTER

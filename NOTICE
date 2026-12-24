@@ -23,6 +23,11 @@ Modifications in this fork include:
 - an update notice and `amberowl --update` that follow this fork instead of
   upstream releases.
 
+The list of common ports in strix/core/checks/common_ports.py uses port numbers taken
+from the module metadata of the Metasploit Framework (Copyright 2006-2026 Rapid7, Inc.,
+BSD-3-Clause), the nuclei templates (Copyright ProjectDiscovery, Inc., MIT) and the port
+registry of IANA (CC0). No text or code of these projects is included.
+
 Changed source files say so in a comment at the top; documents, skills, JSON
 files and served pages are covered by this notice. All changes are recorded
 in the git history of the repository above (git log --stat upstream/main..main).

@@ -140,7 +140,9 @@ strix (--target <target> | --target-list <path>) [options]
   easy to notice, so use it only where you may scan every port. Needs `--scan-mode deep` and
   the new checks. A `--rate-limit` that is too low for so many ports leaves it at the smaller
   set, and the result says so. Without this option, `quick` asks for the 100 most common
-  ports, `standard` and `deep` for 1000. Ports are scanned only on the host of a web address
+  ports, `standard` and `deep` for 1000. The scan makes plain connections and sends no
+  data: a service is named by what it says by itself (`says "SSH-2.0-..."`), otherwise by what usually listens on
+  that port ("usually redis"). Ports are scanned only on the host of a web address
   you gave: not on your own computer, not with an upstream proxy, and not for a target given
   as a bare IP address. `--resume` keeps the option, a new scan does not.
 </ParamField>
