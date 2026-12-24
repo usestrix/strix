@@ -46,6 +46,23 @@ We recommend these models for the best balance of reasoning and tool use:
 - **DeepSeek V3.1** (`ollama pull deepseek-v3.1`)
 - **Devstral 2** (`ollama pull devstral-2`)
 
+## Rapid-MLX (Apple Silicon)
+
+[Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) is an MLX inference server for Apple Silicon with an OpenAI-compatible API. It parses tool calls on the server (it auto-detects the parser for the model), so Strix receives structured `tool_calls` without extra flags.
+
+```bash
+rapid-mlx --no-telemetry serve <model> --port 8000
+```
+
+Then configure Strix with a model id from `http://localhost:8000/v1/models`:
+
+```bash
+export STRIX_LLM="openai/<model id from /v1/models>"
+export LLM_API_BASE="http://localhost:8000/v1"
+```
+
+Official builds send anonymous usage telemetry by default; `--no-telemetry` keeps the run local, matching the privacy promise of this page.
+
 ## LM Studio / OpenAI Compatible
 
 If you use LM Studio, vLLM, or other runners:
@@ -115,6 +132,9 @@ The fix belongs on the inference server: it must be configured to parse the mode
 
 **vLLM**
 - Start with `--enable-auto-tool-choice`, a matching `--tool-call-parser` (`hermes`, `qwen3_xml`, or `llama3_json`), and a matching `--reasoning-parser` for reasoning models.
+
+**Rapid-MLX**
+- The server auto-detects the tool-call parser for the model, so structured calls work without extra flags. Keep the server and model current if calls come back as text.
 
 A low sampling temperature (roughly 0.2–0.6, depending on the family) also measurably reduces malformed tool calls on open-weight models. Set it on the server or in your model's parameters.
 
