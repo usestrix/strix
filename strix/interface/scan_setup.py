@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from strix.config import Settings, codex, load_settings
 from strix.core.paths import run_dir_for
+from strix.interface.mount_approvals import mount_entries, save_mounts
 from strix.interface.utils import (
     assign_workspace_subdirs,
     clone_repository,
@@ -367,4 +368,7 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "scope_mode": args.scope_mode,
         "diff_base": args.diff_base,
     }
+    if args.local_sources or run_record["workspace_files"]:
+        entries = mount_entries(args.local_sources, getattr(args, "workspace_files", []))
+        save_mounts(run_dir, entries)
     write_run_record(run_dir, run_record)
