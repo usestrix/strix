@@ -87,6 +87,30 @@ Strix reads this file at the start of each run. There is no default file, so no 
   as a description of the connection.
 </ParamField>
 
+## Example: newer dependency advisories from cve.now
+
+[cve.now](https://cve.now) is a hosted vulnerability feed. It also reads the advisories that maintainers publish on their own GitHub repositories. Those advisories can appear in cve.now before they reach the databases that Trivy uses.
+
+cve.now does not need a login. Add this entry to `~/.strix/mcp-servers.json`:
+
+```json
+[
+  {
+    "name": "cve_now",
+    "transport": "http",
+    "url": "https://mcp.cve.now/mcp",
+    "allowed_tools": ["search", "execute"],
+    "notes": "Vulnerability feed. Use the stack.check operation to check dependency versions."
+  }
+]
+```
+
+When cve.now is connected, dependency scans instruct the agent to check package versions against it in addition to Trivy.
+
+<Note>
+  This connection sends the names and versions of your dependencies to cve.now, a third-party service. Its content is free with credit for personal, research, non-commercial, and internal security use. Other commercial use needs a paid plan. See the [cve.now terms](https://cve.now/commercial).
+</Note>
+
 ## Choosing connections per run
 
 By default every connection in the file is used on each run. To narrow it for a

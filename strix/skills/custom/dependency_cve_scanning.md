@@ -63,6 +63,31 @@ If trivy returns zero vulnerabilities on a repo with dependencies, treat it as
 suspicious: confirm the vuln DB is present (`trivy-version.json`) and that
 lockfiles exist.
 
+### Second source: cve.now, when connected
+
+Trivy, OSV and npm audit take npm advisories from GitHub's reviewed database.
+That database can lag a maintainer's own advisory by a week or more. cve.now
+also reads the advisories that maintainers publish on their own repositories.
+
+If `list_mcps` shows a cve.now connection (for example, `cve_now`), do these
+steps after the trivy scan:
+
+1. Collect the name and version of every package from `.Results[].Packages[]`
+   in `trivy-sca.json`. Leave out private and workspace packages.
+2. Call the `execute` tool of the connection with `name` set to `stack.check`
+   and `arguments` set to `{"packages": [{"ecosystem": "npm", "name": "next",
+   "version": "16.4.5"}]}`. Send direct dependencies first, in batches of up to
+   200 packages. Use registry names for `ecosystem` (`go`, not `gomod`). Do not
+   upload the lockfile.
+3. Send the packages in `not_checked` again. Name every package that stays in
+   `not_checked` or `unsupported` in the scan summary. An empty `affected` list
+   says nothing about those packages.
+4. Merge `affected[]` with the trivy matches by CVE or GHSA id. If only cve.now
+   has a match, open the advisory and confirm that its affected range includes
+   the installed version before you file it.
+
+If there is no connection, or if the call fails, continue with trivy only.
+
 ## Interpreting results
 
 For each entry under `.Results[].Vulnerabilities[]` in `trivy-sca.json`, collect:
