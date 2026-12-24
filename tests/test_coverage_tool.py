@@ -147,10 +147,33 @@ def test_update_moves_outcome_and_keeps_history() -> None:
             "outcome": "needs_follow_up",
             "recorded_at": entry["created_at"],
             "evidence": "No credentials to test.",
+            "agent_id": "agent-1",
             "agent_name": "authz-tester",
         }
     ]
     assert outcome_counts() == {"reported": 1}
+
+
+def test_updates_by_multiple_agents_keep_each_previous_agent_id() -> None:
+    recorded = _record(outcome="needs_follow_up", evidence="No credentials to test.")
+    entry_id = str(recorded["entry_id"])
+
+    _update(entry_id, outcome="no_issue_found", evidence="Authz check at auth.py:10.")
+    _update(
+        entry_id,
+        outcome="reported",
+        evidence="The guard is skipped on the /v2 alias.",
+        agent_id="agent-3",
+        agent_name="third-tester",
+    )
+
+    entry = get_coverage_entries()[0]
+    assert entry["agent_id"] == "agent-3"
+    assert [previous["agent_id"] for previous in entry["history"]] == ["agent-1", "agent-2"]
+    assert [previous["agent_name"] for previous in entry["history"]] == [
+        "authz-tester",
+        "followup-tester",
+    ]
 
 
 def test_update_can_reopen_a_closed_entry() -> None:
@@ -192,6 +215,7 @@ def test_update_persists_to_disk(coverage_store: Path) -> None:
     entry = get_coverage_entries()[0]
     assert entry["outcome"] == "reported"
     assert len(entry["history"]) == 1
+    assert entry["history"][0]["agent_id"] == "agent-1"
 
 
 def test_recording_a_duplicate_surface_is_refused_with_the_existing_id() -> None:
