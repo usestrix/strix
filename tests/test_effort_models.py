@@ -8,9 +8,15 @@ from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
-from agents import OpenAIChatCompletionsModel, OpenAIResponsesModel, RunConfig
+from agents import (
+    OpenAIChatCompletionsModel,
+    OpenAIResponsesModel,
+    RunConfig,
+    set_default_openai_client,
+)
 from agents.tool_context import ToolContext
 from agents.usage import Usage
+from openai import AsyncOpenAI
 
 from strix.agents import factory
 from strix.config import loader
@@ -83,6 +89,104 @@ def test_an_effort_model_on_another_provider_is_refused() -> None:
         resolve_effort_models(MAIN, _settings(names))
     # One LLM_API_BASE serves every model.
     assert resolve_effort_models(MAIN, _settings(names, api_base="https://gw.example/v1")) == names
+
+
+def test_explicit_connections_do_not_inherit_main_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = "anthropic/claude-sonnet-4-5"
+    connections = {
+        LOW: {"api_key": "child-key", "api_base": "https://child.example/v1"},
+        other: {"api_key": "anthropic-key", "api_base": "https://api.anthropic.com"},
+    }
+    monkeypatch.setenv("STRIX_MODEL_CONNECTIONS", json.dumps(connections))
+    settings = _settings([LOW, other])
+    assert resolve_effort_models(MAIN, settings) == [LOW, other]
+    client = AsyncOpenAI(api_key="main-key", base_url="https://main.example/v1")
+    set_default_openai_client(client, use_for_tracing=False)
+    try:
+        for name, connection in connections.items():
+            model: Any = provider_for_model(name, settings).get_model(name)
+            while hasattr(model, "_inner"):
+                model = model._inner
+            if name == LOW:
+                assert model._client.api_key == connection["api_key"]
+                assert str(model._client.base_url) == connection["api_base"] + "/"
+            else:
+                assert model.api_key == connection["api_key"]
+                assert model.base_url == connection["api_base"]
+    finally:
+        set_default_openai_client(None, use_for_tracing=False)  # type: ignore[arg-type]
+
+
+def test_invalid_connection_does_not_expose_secrets() -> None:
+    with pytest.raises(ValueError) as error:
+        LlmSettings(STRIX_MODEL_CONNECTIONS={LOW: {"api_key": "secret-child-key"}})
+    assert "secret-child-key" not in str(error.value)
+    llm = LlmSettings(
+        STRIX_MODEL_CONNECTIONS={
+            LOW: {
+                "api_key": "secret-child-key",
+                "api_base": "https://child.example/v1",
+            }
+        }
+    )
+    assert "secret-child-key" not in repr(llm)
+
+
+def test_main_model_connection_is_not_ambiguous() -> None:
+    settings = Settings(
+        llm=LlmSettings(
+            STRIX_LLM=MAIN,
+            STRIX_MODEL_CONNECTIONS={
+                MAIN: {
+                    "api_key": "other-key",
+                    "api_base": "https://other.example/v1",
+                }
+            },
+        )
+    )
+    with pytest.raises(ValueError, match="Configure the main model"):
+        resolve_effort_models(MAIN, settings)
+
+
+@pytest.mark.asyncio
+async def test_preflight_uses_each_connections_request_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(
+        llm=LlmSettings(
+            STRIX_LLM=MAIN,
+            LLM_API_KEY="main-key",
+            LLM_EXTRA_HEADERS={"X-Tenant": "main-secret"},
+            LLM_EXTRA_BODY={"main_only": True},
+            STRIX_API_TYPE="responses",
+            STRIX_EFFORT_LLMS=[LOW],
+            STRIX_MODEL_CONNECTIONS={
+                LOW: {
+                    "api_key": "child-key",
+                    "api_base": "https://child.example/v1",
+                    "api_type": "chat_completions",
+                    "extra_headers": {"X-Tenant": "child-secret"},
+                    "extra_body": {"child_only": True},
+                }
+            },
+        )
+    )
+    seen: dict[str, Any] = {}
+
+    async def request(_model: Any, **kwargs: Any) -> None:
+        seen[kwargs["model_name"]] = kwargs
+
+    monkeypatch.setattr(scan_setup, "preflight_request", request)
+    with patch("strix.config.models.configure_sdk_model_defaults"):
+        monkeypatch.setenv("OPENAI_API_KEY", "main-key")
+        await scan_setup.preflight_model_connection(MAIN, settings=settings)
+    assert seen[LOW]["extra_headers"] == {"X-Tenant": "child-secret"}
+    assert seen[LOW]["extra_body"] == {"child_only": True}
+    assert seen[MAIN]["extra_headers"] == {"X-Tenant": "main-secret"}
+    assert resolve_api_type(LOW, settings) == "chat_completions"
+    assert resolve_api_type(MAIN, settings) == "responses"
 
 
 @pytest.mark.parametrize(
@@ -414,10 +518,13 @@ def test_a_resumed_scan_keeps_charging_an_unpriced_effort_model(
     resumed.hydrate(ledger.to_record())
     assert resumed.total_cost == ledger.total_cost
 
-    ledger.record_observed_cost(4.0)
-    resumed.record_observed_cost(4.0)
+    for current in (ledger, resumed):
+        # The additional charge belongs to calls made after the resume boundary.
+        current.record(agent_id="root", usage=_USAGE, model=MAIN)
+        current.record(agent_id="child", usage=_USAGE, model=_UNPRICED)
+        current.record_observed_cost(4.0)
 
-    assert resumed.total_cost == ledger.total_cost == pytest.approx(3.002)
+    assert resumed.total_cost == ledger.total_cost == pytest.approx(3.004)
 
 
 # --- preflight -------------------------------------------------------------------

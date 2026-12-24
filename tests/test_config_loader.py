@@ -281,6 +281,9 @@ def test_linked_llm_model_change_drops_stored_key_and_base(
                 "env": {
                     "STRIX_LLM": "file-model",
                     "STRIX_EFFORT_LLMS": "low,high",
+                    "STRIX_MODEL_CONNECTIONS": {
+                        "low": {"api_key": "low-key", "api_base": "https://low.example/v1"},
+                    },
                     "LLM_API_KEY": "file-key",
                     "LLM_API_BASE": "http://file-base",
                     "PERPLEXITY_API_KEY": "pplx",
@@ -297,6 +300,7 @@ def test_linked_llm_model_change_drops_stored_key_and_base(
     assert llm.api_key is None
     assert llm.api_base is None
     assert llm.effort_models == []
+    assert llm.model_connections == {}
 
     loader.persist_current()
 
