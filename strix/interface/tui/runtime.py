@@ -18,6 +18,7 @@ from strix.core.agents import AgentCoordinator
 from strix.core.hooks import BudgetExceededError
 from strix.core.runner import run_strix_scan
 from strix.interface.scan_setup import (
+    build_scan_config,
     build_targets_info,
     preflight_model_connection,
     prepare_run,
@@ -106,19 +107,7 @@ class GoTuiRuntime:
 
     def init_run_state(self) -> None:
         self.scan_config = {
-            "scan_id": self.args.run_name,
-            "targets": self.args.targets_info,
-            "user_instructions": self.args.instruction or "",
-            "run_name": self.args.run_name,
-            "diff_scope": self.args.diff_scope,
-            "scan_mode": self.args.scan_mode,
-            "non_interactive": False,
-            "local_sources": self.args.local_sources or [],
-            "workspace_files": getattr(self.args, "workspace_files", None) or [],
-            "scope_mode": self.args.scope_mode,
-            "skills": list(getattr(self.args, "skills", None) or []),
-            "diff_base": self.args.diff_base,
-            "resume_instruction": self.args.user_explicit_instruction or "",
+            **build_scan_config(self.args),
             "workspace_mount": getattr(self.args, "workspace_mount", None) or "",
             "workspace_subdir": getattr(self.args, "workspace_subdir", None) or "",
         }
