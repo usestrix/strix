@@ -39,6 +39,11 @@ def test_cloud_leaf_flag_candidates_come_from_command_spec() -> None:
 
 
 def test_boolean_completion_includes_positive_and_negative_flags() -> None:
+    domain_flags = completion_candidates(["cloud", "domains", "update", "--"])
+    assert {"--include-subdomains", "--no-include-subdomains"} <= set(domain_flags)
+    add_flags = completion_candidates(["cloud", "domains", "add", "--"])
+    assert "--include-subdomains" not in add_flags
+    assert "--no-include-subdomains" not in add_flags
     candidates = completion_candidates(["cloud", "billing", "auto-topup", "update", "--"])
     assert "--enabled" in candidates
     assert "--no-enabled" in candidates
