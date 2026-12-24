@@ -182,7 +182,9 @@ def matching_test_objects(text: str) -> list[dict[str, str]]:
         entries = list(_objects.items())
     matches = []
     for identifier, entry in entries:
-        if re.search(rf"(?<![\w@.-]){re.escape(identifier)}(?![\w@-])", text):
+        # A dot may end a sentence, but not continue the identifier into a
+        # longer domain (``...@example.com.evil.net``) or a decimal (``3007.5``).
+        if re.search(rf"(?<![\w@.-]){re.escape(identifier)}(?![\w@-]|\.[\w-])", text):
             matches.append(
                 {"identifier": identifier, "kind": entry["kind"], "source": entry["source"]}
             )
