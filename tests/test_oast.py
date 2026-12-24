@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from strix.agents.prompt import render_system_prompt
-from strix.core.checks.port_probe import PORT_PROBE_PATH
+from strix.core.checks.port_probe import PORT_LIST_PATH, PORT_PROBE_PATH
 from strix.core.checks.probe import PROBE_SANDBOX_PATH
 from strix.core.checks.source_probe import SOURCE_PROBE_PATH
 from strix.core.oast import (
@@ -180,6 +180,9 @@ def test_sandbox_files_carry_helper_and_optional_config() -> None:
     assert json.loads(config["content"]) == {"server": "oast.internal.test", "token": "t"}
 
 
+_PORT_LISTS = [PORT_LIST_PATH.format(count=count) for count in (100, 1000)]
+
+
 async def test_runner_adds_helper_to_plain_and_awaitable_extra_files() -> None:
     user_file = {"workspace_path": "/workspace/notes.txt", "content": b"x"}
 
@@ -192,6 +195,7 @@ async def test_runner_adds_helper_to_plain_and_awaitable_extra_files() -> None:
         PROBE_SANDBOX_PATH,
         SOURCE_PROBE_PATH,
         PORT_PROBE_PATH,
+        *_PORT_LISTS,
     ]
 
     async def _later() -> list[dict[str, Any]] | None:
@@ -207,6 +211,7 @@ async def test_runner_adds_helper_to_plain_and_awaitable_extra_files() -> None:
         PROBE_SANDBOX_PATH,
         SOURCE_PROBE_PATH,
         PORT_PROBE_PATH,
+        *_PORT_LISTS,
     ]
 
     none = _with_builtin_helpers(None)
@@ -217,6 +222,7 @@ async def test_runner_adds_helper_to_plain_and_awaitable_extra_files() -> None:
         PROBE_SANDBOX_PATH,
         SOURCE_PROBE_PATH,
         PORT_PROBE_PATH,
+        *_PORT_LISTS,
     ]
 
 

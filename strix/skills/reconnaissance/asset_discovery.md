@@ -58,7 +58,7 @@ These tools are available in the sandbox and are pipeline-friendly with JSON out
 
 - **`subfinder`** — passive subdomain aggregation across many sources incl. CT: `subfinder -d example.com -all -recursive -silent -oJ -o subs.jsonl`
 - **`httpx`** — live probing plus cert/SAN grab in one pass: `httpx -l hosts.txt -tls-grab -json` (see methodology).
-- **`naabu`** — port sweep for non-HTTP services: `naabu -list hosts.txt -top-ports 100 -verify -silent`
+- **`naabu`** — port sweep for non-HTTP services: `naabu -list hosts.txt -pf /workspace/.strix/checks/ports-100.txt -s c -verify -silent`
 - **`curl` + `jq`** — direct **crt.sh** JSON queries for CT (no key needed) and other index APIs.
 - **`openssl s_client`** — active read of a live host's cert to extract SANs/CN.
 - **`dig`** / **`nslookup`** — forward/reverse (PTR) resolution and CNAME chains.

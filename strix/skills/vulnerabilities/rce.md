@@ -243,8 +243,8 @@ pop graphic-context
 
 ## Tooling
 
-- Reverse-shell listener: `ncat -lvnp 4444` (in the sandbox; `ncat` is the
-  netcat variant that ships in the image). Pair with a one-shot shell
+- Reverse-shell listener: `nc -lvnp 4444` (in the sandbox; `nc` is
+  netcat-traditional). Pair with a one-shot shell
   payload only when OAST + selective reads are insufficient — never
   drop a persistent shell when a single targeted command will prove it.
 

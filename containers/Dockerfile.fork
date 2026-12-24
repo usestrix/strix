@@ -1,7 +1,7 @@
 # Fork sandbox image: the upstream Strix sandbox plus a thin layer of extra tools.
 #
-# Everything in the upstream image but its proxy stays (FROM it, pinned by digest), and
-# containers/fork-check.sh fails the build if any upstream tool goes missing.
+# Everything in the upstream image but its proxy and nmap stays (FROM it, pinned by digest),
+# and containers/fork-check.sh fails the build if any other upstream tool goes missing.
 # Every addition comes from the signed Kali archive, a release verified by
 # SHA256, or a fixed git commit. The one exception is the database of trivy, which
 # has no fixed releases: the build takes the one of the day and notes its state.
@@ -19,8 +19,8 @@ COPY containers/proxy/*.go ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /amberowl-proxy .
 
 FROM ${BASE_IMAGE}
-LABEL org.opencontainers.image.source="https://github.com/jakobkretz/strix-fork" \
-      org.opencontainers.image.description="Strix sandbox (fork): upstream image plus wordlists, cracking and metadata tools"
+LABEL org.opencontainers.image.source="https://github.com/jakobkretz/amberowl" \
+      org.opencontainers.image.description="amberowl sandbox: the Strix image with amberowl's proxy, wordlists, cracking and metadata tools"
 
 USER root
 
@@ -59,8 +59,10 @@ RUN set -eux; \
     echo "libnvidia-opencl.so.1" > /etc/OpenCL/vendors/nvidia.icd; \
     # Debian ships the testssl.sh script as "testssl"; keep the upstream name too.
     if ! command -v testssl.sh >/dev/null; then ln -s "$(command -v testssl)" /usr/local/bin/testssl.sh; fi; \
-    # apt may have upgraded nmap as a dependency; restore upstream's raw-socket caps.
-    setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip "$(command -v nmap)"; \
+    # The licence of nmap does not fit amberowl's (ADR-0041). SecLists has a list of its ports.
+    # The layers of the upstream image still hold the packages.
+    apt-get purge -y nmap nmap-common ncat ndiff; \
+    find /usr/share/seclists -name nmap-ports-top1000.txt -delete; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/*
 

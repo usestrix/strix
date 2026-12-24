@@ -331,13 +331,13 @@ def _exec(container: Any, command: list[str], *, user: str = "root") -> tuple[in
     return int(result.exit_code or 0), output
 
 
-# Binaries with raw-socket file capabilities (nmap's real binary sits behind a
-# wrapper script) would refuse to start once the bounding set lacks them.
+# Binaries with raw-socket file capabilities would refuse to start once the bounding set
+# lacks them. The image has no nmap, but a user may add it.
 _STRIP_NET_CAPS = (
     "getcap -r /usr/bin /usr/sbin /usr/lib/nmap /usr/local/bin 2>/dev/null "
     "| grep -E 'cap_net_(raw|admin)' | cut -d' ' -f1 "
     '| while read -r f; do setcap -r "$f"; done; '
-    # sudo resets the environment; keep nmap's connect-scan default for root too.
+    # sudo resets the environment; keep the connect scans of such an nmap for root too.
     "echo 'Defaults env_keep += \"NMAP_UNPRIVILEGED\"' > /etc/sudoers.d/strix-hard-scope; "
     "chmod 0440 /etc/sudoers.d/strix-hard-scope; true"
 )
@@ -345,8 +345,8 @@ _STRIP_NET_CAPS = (
 
 def prepare_sandbox(sandbox: Any, policy: ScopePolicy) -> tuple[list[str], dict[str, list[str]]]:
     """Resolvers and start-time addresses of the exact hosts, read in the
-    sandbox; also strips nmap's file capabilities, which the sandbox's reduced
-    capability set could no longer grant (nmap would not start at all)."""
+    sandbox; also strips raw-socket file capabilities, which the sandbox's reduced
+    capability set could no longer grant (the program would not start at all)."""
     _, resolv = _exec(sandbox, ["cat", "/etc/resolv.conf"])
     resolved = {
         host: parse_getent(_exec(sandbox, ["getent", "ahosts", host])[1])

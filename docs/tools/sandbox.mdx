@@ -14,7 +14,10 @@ Strix runs inside a Kali Linux-based Docker container with a comprehensive set o
 | [httpx](https://github.com/projectdiscovery/httpx)         | HTTP probing and analysis              |
 | [Katana](https://github.com/projectdiscovery/katana)       | Web crawling and spidering             |
 | [ffuf](https://github.com/ffuf/ffuf)                       | Fast web fuzzer                        |
-| [Nmap](https://nmap.org)                                   | Network scanning and service detection |
+
+<Note>
+  Nmap, Ncat and Ndiff are not included, because their licence does not fit amberowl's. The agents use Naabu for open ports, amberowl's own port helper to tell closed ports from silent ones, and httpx, OpenSSL and Nuclei templates to identify services. Two things are weaker than with Nmap: fewer services are recognized by name and version, and there is no scan of UDP ports. Agents ask UDP services one by one and report what stayed unknown. If you need Nmap, you can add it in an image of your own and set it with [`STRIX_IMAGE`](/advanced/configuration).
+</Note>
 
 ## Web Testing
 

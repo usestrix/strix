@@ -168,7 +168,7 @@ _WAYS = {
     "on another port": "curl -sm5 --noproxy '*' http://{ip}:8001/",
     "a raw connection": "timeout 5 bash -c 'echo x > /dev/tcp/{ip}/8000'",
     "a datagram": "bash -c 'echo x > /dev/udp/{ip}/8000'",
-    "a port scan": "nmap -sT -Pn -p 80,8000 {ip}",
+    "a port scan": "naabu -host {ip} -p 80,8000 -s c -Pn -duc",
     "a script": 'python3 -c "import proxy_api as p; print(p.send_request('
     "b'GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n', host='{ip}', port=8000, is_tls=False))\"",
     "as an upstream proxy": "printf 'GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n' "
@@ -197,6 +197,9 @@ async def test_nothing_reaches_a_host_outside_the_hard_scope(
         assert targets.hits("other") == before, (way, said[way])
     assert "amberowl proxy: " in said["through the proxy"]
     assert '"/a"' in said["after a request that is allowed"]
+    # The scan itself works, so it was the network that stopped it above.
+    scan = _WAYS["a port scan"].replace("{ip}", shop)
+    assert f"{shop}:8000" in await sandbox.run(scan)
 
     # The check of the tools is the first barrier; without it the network is the second.
     await sandbox.proxy.list_scopes()

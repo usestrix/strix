@@ -9,8 +9,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from strix.core.checks.common_ports import COMMON
+
 
 PORT_PROBE_PATH = "/workspace/.strix/checks/port_probe.py"
+# The most common ports for scans of the agents, for example naabu -pf.
+PORT_LIST_PATH = "/workspace/.strix/checks/ports-{count}.txt"
 # One letter per port in the order asked.
 OPEN_MARK, CLOSED_MARK, SILENT_MARK = "o", "c", "s"
 
@@ -117,5 +121,12 @@ asyncio.run(main())
 
 
 def port_probe_files() -> list[dict[str, Any]]:
-    """The helper as an entry for the sandbox."""
-    return [{"workspace_path": PORT_PROBE_PATH, "content": _PROBE.encode("utf-8")}]
+    """The helper and the lists of common ports as entries for the sandbox."""
+    lists = [
+        {
+            "workspace_path": PORT_LIST_PATH.format(count=count),
+            "content": ",".join(map(str, ports)).encode(),
+        }
+        for count, ports in COMMON.items()
+    ]
+    return [{"workspace_path": PORT_PROBE_PATH, "content": _PROBE.encode("utf-8")}, *lists]

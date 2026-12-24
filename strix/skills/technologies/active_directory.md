@@ -30,9 +30,9 @@ Active Directory compromise usually comes from misconfiguration, not memory-corr
 **Anonymous / pre-auth (no creds)**
 ```
 # Domain + naming context from LDAP rootDSE
-nmap -Pn -p 389 --script ldap-rootdse <DC>
+ldapsearch -LLL -x -H ldap://<DC> -b '' -s base '(objectClass=*)' defaultNamingContext dnsHostName supportedLDAPVersion
 # SMB null session / signing / OS
-nmap -Pn -p445 --script "smb-os-discovery,smb2-security-mode" <DC>
+nxc smb <DC>                                            # name, domain, signing, SMBv1, null session
 enum4linux-ng -A <DC>
 # Username-less user enum via Kerberos pre-auth
 kerbrute userenum -d <DOMAIN> --dc <DC> users.txt
@@ -205,16 +205,17 @@ Confirm with a version/patch check before firing — these are destructive.
 4. Fix clock skew before Kerberos work: `sudo ntpdate <DC>` (or `faketime`) — `KRB_AP_ERR_SKEW` kills ticket ops.
 5. Use FQDNs and set `/etc/resolv.conf` to the DC (or `--dns-server`); Kerberos and LDAP referrals break on bare IPs.
 6. `nxc` (NetExec) is the CrackMapExec successor — CME is unmaintained; use `nxc` and its `--gen-relay-list`, `--bloodhound`, `-M` modules.
-7. Pair with `nmap` (service/port discovery) and `authentication_jwt` skills where the domain fronts web SSO (ADFS/SAML).
+7. Pair with `naabu` (port discovery and service identification) and `authentication_jwt` skills where the domain fronts web SSO (ADFS/SAML).
 
 ## Tooling
 
-**None of the AD tools below ship in the sandbox by default** (the image is Kali-rolling but installs only web-focused tooling). Install what the task needs — the sandbox has `pipx`, `pip`, `go`, `git`, and Kali's apt repos. AD testing also requires **network reachability to the target DC/subnet**, which the default web-target sandbox usually lacks; confirm connectivity first.
+**None of the AD tools below ship in the sandbox by default** (the image is Kali-rolling but installs only web-focused tooling). Install what the task needs — the sandbox has `pipx`, `pip`, `go`, `git`, and Kali's apt repos. AD testing also requires **network reachability to the target DC/subnet**, which the default web-target sandbox usually lacks; confirm connectivity first. If a tool cannot be installed, for example under hard scope, report what it would have checked (SMB signing, LDAP rootDSE) as not checked.
 
 ```
 # Python identity toolkit (impacket = GetUserSPNs/GetNPUsers/secretsdump/ntlmrelayx/getST/addcomputer/rbcd)
 pipx install impacket
-pipx install netexec            # nxc — CME successor: ldap/smb/winrm enum, roasting, bloodhound, ntds
+sudo apt-get update && sudo apt-get install -y python3-dev cargo  # NetExec builds two libraries
+pipx install git+https://github.com/Pennyw0rth/NetExec@v1.5.1  # nxc — CME successor: ldap/smb/winrm enum, roasting, bloodhound, ntds
 pipx install certipy-ad         # AD CS enum + ESC1-ESC17 abuse, shadow credentials
 pipx install bloodhound-ce      # bloodhound-ce-python collector (BloodHound CE ingestor)
 pipx install coercer            # multi-protocol coercion (MS-EFSR/RPRN/DFSNM/FSRVP)
@@ -223,7 +224,7 @@ pipx install ldapdomaindump     # LDAP dumper (bloodhound.py author)
 go install github.com/ropnop/kerbrute@latest   # kerbrute (Go) — user enum / pre-auth brute
 
 # Kali apt packages
-sudo apt-get install -y smbclient ldap-utils krb5-user enum4linux-ng responder hashcat john
+sudo apt-get update && sudo apt-get install -y smbclient ldap-utils krb5-user enum4linux-ng responder hashcat john
 ```
 
 - **NetExec (`nxc`)** — swiss-army enum/exec across smb/ldap/winrm/mssql; use for creds validation, share hunting, `--kerberoasting`, `--bloodhound`, `--ntds`.

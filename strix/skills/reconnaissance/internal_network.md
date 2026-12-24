@@ -7,7 +7,7 @@ description: Internal corporate network penetration testing — host and service
 
 Corporate networks connect employee workstations, domain controllers, file servers, business applications, and management infrastructure. The useful attack paths often cross these roles: a printer exposes a service account, a readable deployment share contains credentials, or a database link reaches a restricted server. Discover the services, identify the principal behind each connection, and prove the access that follows.
 
-Use this skill from an authorized office LAN, corporate VPN, jump host, or internal foothold. Pair with `active_directory` for Kerberos, AD CS, relay, and domain privilege escalation, and `weak_password_detection` for scoped credential testing with lockout controls. Use `nmap`, `naabu`, `httpx`, and `nuclei` for tool details while retaining the scope and coverage constraints below.
+Use this skill from an authorized office LAN, corporate VPN, jump host, or internal foothold. Pair with `active_directory` for Kerberos, AD CS, relay, and domain privilege escalation, and `weak_password_detection` for scoped credential testing with lockout controls. Use `naabu`, `httpx`, and `nuclei` for tool details while retaining the scope and coverage constraints below.
 
 ## Attack Surface
 
@@ -30,13 +30,12 @@ ip -br address
 ip route
 ip -6 route
 cat /etc/resolv.conf
-nmap --iflist
 ip route get <authorized-target-ip>
 ```
 
 - Check one known service before interpreting empty results. Docker subnet overlap, split DNS, VPN routing, NAT, and return paths can make the sandbox see a different network from the operator.
 - `NET_RAW`/`NET_ADMIN` do not create reachability. `STRIX_DOCKER_SANDBOX_NETWORK` selects an existing Docker network; Docker Desktop host networking does not provide physical-LAN ARP/ND visibility.
-- A TCP SOCKS proxy does not provide UDP, ICMP, broadcast, or arbitrary secondary RPC connections. Nmap's `--proxies` does not proxy port discovery. A relayed SMB session is not a general-purpose tunnel.
+- A TCP SOCKS proxy does not provide UDP, ICMP, broadcast, or arbitrary secondary RPC connections. A relayed SMB session is not a general-purpose tunnel.
 - Keep the authorized address ranges, exclusions, source zones, identities, and operational limits with every delegated job. Newly discovered names, referrals, or networks require a scope check before testing.
 - Group printers, storage controllers, voice systems, and OT separately from ordinary servers. Use device-specific probes and limits rather than applying server-wide version/script sweeps.
 
@@ -50,58 +49,72 @@ ip route get <authorized-target-ip>
 
 ### Staged Port Discovery
 
-Prepare numeric target and exclusion files, create a restricted `recon/` directory, and use a separate output prefix per phase and source vantage. These example rates are starting points for ordinary IT hosts; account for aggregate traffic across parallel jobs.
+Prepare numeric target and exclusion files, create a restricted `recon/` directory, and use a separate output prefix per phase and source vantage. These example rates are starting points for ordinary IT hosts; account for aggregate traffic across parallel jobs. nmap is not in the sandbox; the `naabu` skill describes what replaces it and where that is weaker.
 
 ```bash
-# Offline expansion: numeric inputs and -n prevent DNS lookups.
-nmap -sL -n -iL scope-v4.txt --excludefile excluded-v4.txt -oN recon/targets-v4.txt
+# Offline expansion: numeric inputs only, no DNS lookups, no packets.
+python3 - scope-v4.txt excluded-v4.txt > recon/targets-v4.txt <<'EOF'
+import ipaddress, sys
+nets = [[ipaddress.ip_network(l.strip(), strict=False) for l in open(f) if l.strip()] for f in sys.argv[1:]]
+for net in nets[0]:
+    for ip in net:
+        if not any(ip in out for out in nets[1]):
+            print(ip)
+EOF
 
-# Routed discovery; local Ethernet normally uses ARP instead.
-sudo nmap -sn -n -PE -PS22,80,443,445,3389 -PA80,443 \
-  -iL scope-v4.txt --excludefile excluded-v4.txt \
-  --max-rate 100 --host-timeout 60s --reason -oA recon/discovery-v4
+# Routed discovery with raw packets; not available under hard scope. With -sn, naabu leaves
+# the file of -o empty. It can list other neighbours too: keep only addresses of the target file.
+sudo naabu -sn -l recon/targets-v4.txt -rate 100 -silent -duc | grep -Fxf recon/targets-v4.txt > recon/discovery-v4.txt
 
 # TCP coverage, including selected assets that did not answer discovery.
-nmap -sT -Pn -n --top-ports 1000 \
-  -iL selected-v4.txt --excludefile excluded-v4.txt \
-  --max-rate 100 --host-timeout 3m --reason -oA recon/tcp-initial-v4
+naabu -l selected-v4.txt -ef excluded-v4.txt -iv 4 -s c -Pn -verify -duc \
+  -pf /workspace/.strix/checks/ports-1000.txt \
+  -rate 100 -j -o recon/tcp-initial-v4.jsonl
 
-# UDP gets its own pass; select ports by host role.
-sudo nmap -sU -Pn -n -p 53,111,123,161,500,623,1434,4500 \
-  -iL selected-v4.txt --excludefile excluded-v4.txt \
-  --max-rate 20 --host-timeout 3m --reason -oA recon/udp-selected-v4
+# Closed or silent, per host: keep the exit status with the output.
+timeout 60 python3 /workspace/.strix/checks/port_probe.py <authorized-ip> \
+  22,80,135,139,443,445,3389,5985,5986 50 20 2 10 \
+  > recon/states-<authorized-ip>.json; echo "exit $?"
 
 # Explicit IPv6 targets, independently of IPv4 results.
-nmap -6 -sT -Pn -n --top-ports 100 \
-  -iL selected-v6.txt --excludefile excluded-v6.txt \
-  --max-rate 50 --host-timeout 3m --reason -oA recon/tcp-initial-v6
+naabu -l selected-v6.txt -ef excluded-v6.txt -iv 6 -s c -Pn -verify -duc \
+  -pf /workspace/.strix/checks/ports-100.txt -rate 50 -j -o recon/tcp-initial-v6.jsonl
 ```
 
-Use `-sS` where raw-packet scanning is supported. Custom discovery probes replace defaults. `-Pn` assumes hosts are up; that host-up count is not a response. UDP `open|filtered` needs a protocol query or selected version probe before claiming a listener.
+The files `ports-100.txt` and `ports-1000.txt` hold amberowl's own choice of the most common ports. Say in the report which ports were asked for; the others are not covered.
 
-For full TCP coverage, replace `--top-ports` with `-p 1-65535` **and recalculate deadlines or split into completed port batches**. At 100 probes/second, one host needs at least 656 seconds before retries; the three-minute example cannot finish. Investigate early results while the remaining coverage runs.
+Naabu's positive-only output is not a record of completed negative checks; an interrupted empty file proves nothing. Where a closed port has to be told from a filtered one, as in a segmentation test, use `port_probe.py`: it prints a state for every port, or nothing at all if it did not finish. Its silent ports are filtered or lost, not closed.
 
-For larger TCP inventories:
+For full TCP coverage, use `-p -` **and calculate the time first, or split into completed port batches**. At 100 probes/second, one host needs at least 656 seconds, and naabu asks silent and closed ports again (`-retries`, 3 by default). Investigate early results while the remaining coverage runs. Verify installed timeout/retry controls; streaming mode disables verification/retry features, and passive InternetDB results do not establish internal coverage.
 
-```bash
-naabu -l selected-v4.txt -ef excluded-v4.txt -iv 4 -s c \
-  -p 22,80,443,445,3389,5985,5986 -rate 100 -j -o recon/naabu-v4.jsonl
-```
-
-Choose ports deliberately. Naabu's positive-only output is not a record of completed negative checks; an interrupted empty file proves nothing. Verify installed timeout/retry controls; streaming mode disables verification/retry features, and passive InternetDB results do not establish internal coverage.
+UDP has no equivalent of an nmap scan here, so cover it by host role and say in the report that it was not swept. Ask each candidate with its own protocol: DNS (`dig`), NTP and IPMI (a request in Python), SNMP (`snmpget`), RPC (`rpcinfo`), SQL Server Browser on 1434 (a one-byte `0x02` request in Python). An answer proves the service; `ConnectionRefusedError` on a connected socket means closed; silence means open or filtered and stays an open question.
 
 ### Service Identification
 
+No single command names services and versions here as `nmap -sV` did. Work through the open ports by kind, and record what stayed unidentified:
+
 ```bash
-nmap -sT -Pn -n -sV --version-light -p <observed-ports-for-this-host> \
-  --host-timeout 3m --reason -oA recon/services-host <authorized-ip>
+# Services that speak first (SSH, FTP, SMTP, MySQL): already in "greetings" of port_probe.py, or
+timeout 5 nc -nv <authorized-ip> <port>
+
+# TLS on any port: certificate names, protocol, issuer.
+timeout 10 openssl s_client -connect <authorized-ip>:<port> </dev/null
+
+# HTTP on any port, including unusual ones.
+jq -r '"\(.ip):\(.port)"' recon/tcp-initial-v4.jsonl > recon/open-host-ports.txt
+httpx -l recon/open-host-ports.txt -probe -title -server -td -tls-grab -duc -j -o recon/http.jsonl
+
+# A named product: choose the matching templates, not the whole folder.
+ls /opt/amberowl-rules/nuclei-templates/network/detection
+nuclei -u <authorized-ip>:22 -duc -ni \
+  -t /opt/amberowl-rules/nuclei-templates/network/detection/openssh-detect.yaml
 ```
 
 - Preserve `(address, transport, port, hostname, source vantage, time)`. Do not merge all hosts' discovered ports into an unexplained cross-product or lose nonstandard ports in an IP-only list.
-- Inspect unmatched fingerprints before dropping an `unknown` service; a light probe may capture HTTP without recognizing it. Nmap `service method="table"` is a port-number guess, not protocol identification.
-- Parse Nmap XML and Naabu/httpx JSONL. Account for `scaninfo` and grouped `extraports` states as well as individual ports. Preserve closed/filtered evidence; `--open` hides it and changes Nmap's rate-limit handling.
-- Nmap host timeouts can discard the host's port table. Check exit status, XML completion, per-host `timedout` attributes/results, and stderr; process success alone does not prove every host completed.
-- Choose named NSE scripts after checking their behavior. `-A`, `-sC`, `--script vuln`, and a broad `safe` category are not substitutes for selecting the relevant checks. Version/NSE activity is not fully bounded by the port-scan rate cap.
+- Try HTTP, TLS, and a greeting on each unidentified port before dropping it. A port number is a guess, not protocol identification.
+- Parse Naabu/httpx JSONL. Preserve closed and silent evidence from `port_probe.py`.
+- Check exit status and stderr for every host; process success alone does not prove that every host completed.
+- A template folder run against one port opens many connections at once. SSH servers then refuse, and nuclei still reports "No results found".
 
 ## Key Vulnerabilities and Trust Paths
 
@@ -109,8 +122,7 @@ nmap -sT -Pn -n -sV --version-light -p <observed-ports-for-this-host> \
 
 ```bash
 # Protocol and signing negotiation on one server.
-nmap -sT -Pn -n -p 445 --script smb-protocols,smb2-security-mode \
-  --script-timeout 30s --host-timeout 2m -oA recon/smb-host <authorized-ip>
+timeout 60 nxc smb <authorized-ip>
 
 # Supplied identity; password prompt, bounded runtime, pinned destination.
 timeout 30s smbclient -L <server-fqdn> -I <authorized-ip> -U 'DOMAIN/user' -t 5
@@ -223,7 +235,7 @@ Record **source zone/vantage, destination address, transport/port, expected poli
 
 ## Validation
 
-- Preserve target/exclusion lists, exact commands, versions, timestamps, source vantage, identities, raw XML/JSONL, relevant responses, process exits, and host timeouts. Protect credential artifacts and redact report examples.
+- Preserve target/exclusion lists, exact commands, versions, timestamps, source vantage, identities, raw JSON/JSONL, relevant responses, process exits, and host timeouts. Protect credential artifacts and redact report examples.
 - Distinguish confirmed vulnerability, exposed service, unvalidated hypothesis, completed negative check, and incomplete/unassessed coverage.
 - For a CVE, establish affected build/configuration and reachable functionality, accounting for vendor backports. A banner match is not exploitation evidence.
 - For a finding, show the exact action/data/privilege obtained and the control that breaks the path. Group shared root causes without losing per-host evidence.
@@ -231,8 +243,8 @@ Record **source zone/vantage, destination address, transport/port, expected poli
 ## False Positives
 
 - Ping failure or an empty interrupted scan interpreted as no hosts/services.
-- Nmap `-Pn` host-up counts interpreted as responses; successful process exit interpreted as complete per-host coverage.
-- UDP `open|filtered` interpreted as a confirmed service.
+- An address listed because of `-Pn` interpreted as a response; successful process exit interpreted as complete per-host coverage.
+- UDP silence interpreted as a closed port or as a confirmed service.
 - Share/export names interpreted as file access, or authentication success interpreted as administrative rights.
 - Anonymous LDAP RootDSE interpreted as anonymous directory access.
 - Signing support interpreted as enforcement; an unchecked relay prerequisite interpreted as a working chain.
@@ -241,11 +253,11 @@ Record **source zone/vantage, destination address, transport/port, expected poli
 
 ## Tooling
 
-- **Nmap / Naabu:** host, port, service, and selected protocol checks. Keep address families, scan type, rate, retries, and completion explicit.
+- **Naabu / `port_probe.py`:** open ports across hosts, and open/closed/silent per host. Keep address families, scan type, rate, retries, and completion explicit.
 - **ProjectDiscovery httpx / curl / OpenSSL / Nuclei:** HTTP/TLS and selected product checks. Verify which `httpx` executable is running; the Python CLI is a different tool.
-- **dig / ip / ncat / tcpdump:** internal DNS, routing, connection controls, and bounded packet observation.
+- **dig / ip / nc / tcpdump:** internal DNS, routing, connection controls, and bounded packet observation.
 - **smbclient / ldapsearch / NetExec:** Windows service and identity-aware enumeration; inspect module side effects before broad use.
 - **snmpget / rpcinfo / showmount / rsync:** network devices and Unix file/service exposure.
 - **Impacket / BloodHound CE / Certipy:** follow confirmed identity leads with `active_directory`.
 
-Check tools in the actual sandbox and install only what the selected branch needs. Kali packages include `smbclient`, `ldap-utils`, `netexec`, `snmp`, `nfs-common`, `rpcbind`, `rsync`, and `tcpdump`. Use `exec_command` for scans, retain running session IDs, and collect completion through `write_stdin`.
+Check tools in the actual sandbox and install only what the selected branch needs. Kali packages include `smbclient`, `ldap-utils`, `snmp`, `nfs-common`, `rpcbind`, `rsync`, and `tcpdump`. `active_directory` shows how to install NetExec. Use `exec_command` for scans, retain running session IDs, and collect completion through `write_stdin`.

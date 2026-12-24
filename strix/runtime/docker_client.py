@@ -11,8 +11,8 @@ deltas:
    "/dev/null"]`` as ``command`` instead. This lets our image's
    ``docker-entrypoint.sh`` actually run — without it, the recording
    proxy never starts and nothing in the sandbox reaches the network.
-2. Append NET_ADMIN/NET_RAW to ``cap_add`` (required by ``nmap -sS`` and
-   other raw-socket tools).
+2. Append NET_ADMIN/NET_RAW to ``cap_add`` (required by SYN scans
+   and other raw-socket tools).
 3. Add ``host.docker.internal`` → host-gateway to ``extra_hosts`` so the
    agent can reach host-served apps.
 
@@ -135,8 +135,8 @@ def _apply_hard_scope(create_kwargs: dict[str, Any]) -> None:
     create_kwargs["cap_drop"] = sorted(_NET_CAPS)
     environment = dict(create_kwargs.get("environment") or {})
     environment["STRIX_HARD_SCOPE"] = "1"
-    # nmap's raw-socket file capabilities are stripped at start; this makes it
-    # pick connect scans instead of failing on raw sockets when run as root.
+    # For an nmap that a user added to the image: its raw-socket file capabilities are
+    # stripped at start, and as root it would fail instead of picking connect scans.
     environment["NMAP_UNPRIVILEGED"] = "1"
     create_kwargs["environment"] = environment
     # The ready marker lives on a tmpfs, so a restarted container (new network

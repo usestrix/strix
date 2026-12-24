@@ -1,6 +1,6 @@
 ---
 name: weak-password-detection
-description: Weak password detection, credential stuffing, and brute-force testing using common passwords, system-generated credentials, and HTTP fuzzing / NSE brute-force tooling
+description: Weak password detection, credential stuffing, and brute-force testing using common passwords, system-generated credentials, and HTTP fuzzing / hydra brute-force tooling
 ---
 
 # Weak Password Detection / Credential Brute-Force
@@ -126,8 +126,8 @@ NIST SP 800-63B-4 recommends allowing a maximum of at least 64 characters and re
 ### Service-Level Brute-Force
 
 - HTTP login endpoints: `ffuf` or custom scripts (see Tooling)
-- SSH/FTP/SMB/Telnet and other services: `nmap` NSE `*-brute` scripts, e.g. `nmap -p 22 --script ssh-brute --script-args userdb=users.txt,passdb=passwords.txt target.com`
-- Databases (MySQL, PostgreSQL, MongoDB, Redis): weak/default credentials via the matching NSE brute script (`mysql-brute`, `pgsql-brute`, `mongodb-brute`, `redis-brute`) or a custom client script
+- SSH/FTP/Telnet and other services: `hydra`, e.g. `hydra -L users.txt -P passwords.txt -t 2 -W 1 -f ssh://target.com` (see Tooling)
+- Databases (MySQL, PostgreSQL, MongoDB, Redis): weak/default credentials via `hydra` (`mysql`, `postgres`, `mongodb`, `redis`) or a custom client script
 - Any protocol lacking a ready script: custom Python
 
 ## Tooling
@@ -139,11 +139,14 @@ NIST SP 800-63B-4 recommends allowing a maximum of at least 64 characters and re
 - JSON body / custom headers via `-H` and a JSON `-d` payload
 - Filter by response size, status code, or regex to identify successes
 
-### nmap NSE (service brute-force)
+### hydra (service brute-force)
 
-- `*-brute` scripts cover many non-HTTP services:
-  `nmap -p 22 --script ssh-brute --script-args userdb=users.txt,passdb=passwords.txt target.com`
-- Available scripts include `ssh-brute`, `ftp-brute`, `smb-brute`, `telnet-brute`, `mysql-brute`, `pgsql-brute`, `mongodb-brute`, `redis-brute`, `http-brute`, `http-form-brute`.
+- Not in the sandbox: `sudo apt-get update && sudo apt-get install -y --no-install-recommends hydra`. If that is not possible, for example under hard scope, use a small client script.
+- Low parallelism first, stop at the first valid pair:
+  `hydra -L users.txt -P passwords.txt -t 2 -W 1 -f ssh://target.com`
+- One password for many users (spraying): `-p '<password>'` instead of `-P`; add `-u` to loop over the users first.
+- Services include `ssh`, `ftp`, `telnet`, `smb2`, `mysql`, `postgres`, `mongodb`, `redis`, `rdp`, `vnc`, `snmp`, `ldap3`. `hydra -U <service>` shows the options of one.
+- SSH servers can block a source after several failures. A run that ends with connection errors has not tested the remaining passwords.
 
 ### Custom Python Scripts
 
@@ -194,7 +197,7 @@ No password wordlists ship in the sandbox by default — download what you need 
 6. Check for concurrent session limits; successful logins may kick out legitimate users
 7. GraphQL batching can test multiple credentials in a single request, bypassing per-request limits
 8. Document the password policy and recommend minimum standards (length appropriate to single-factor/MFA use, breach checking, and resistance to online guessing)
-9. For web logins prefer `ffuf`; for other services use `nmap` NSE `*-brute` scripts or custom scripts with equivalent logic
+9. For web logins prefer `ffuf`; for other services use `hydra` or custom scripts with equivalent logic
 10. Combine with MFA testing: weak passwords plus missing MFA is a critical finding
 
 ## Summary

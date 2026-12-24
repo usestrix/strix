@@ -22,6 +22,7 @@ from strix.core import own_runs, traffic
 from strix.core.run_lock import release_runs
 from strix.interface.tui import approval_history
 from strix.report import cvss_rating
+from strix.report.state import set_global_report_state
 from tests.proxy_sandbox import build_proxy
 
 
@@ -45,6 +46,13 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     chosen = set(sorted(item.nodeid for item in items)[int(number) - 1 :: int(total)])
     config.hook.pytest_deselected(items=[item for item in items if item.nodeid not in chosen])
     items[:] = [item for item in items if item.nodeid in chosen]
+
+
+@pytest.fixture(autouse=True)
+def _forget_the_scan() -> Iterator[None]:
+    """A scan that a test leaves behind would have its targets guarded in the next one."""
+    yield
+    set_global_report_state(None)
 
 
 @pytest.fixture(autouse=True)

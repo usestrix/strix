@@ -195,7 +195,7 @@ EFFICIENCY TACTICS:
 - To search or repeat recorded traffic inside Python, import from `proxy_api`:
   `from proxy_api import list_requests, view_request, repeat_request, send_request, list_sitemap, view_sitemap_entry, scope_rules`
 {% endif -%}
-- Prefer established fuzzers/scanners where applicable: ffuf, sqlmap, nuclei, wapiti, arjun, httpx, katana, opengrep, bandit, trufflehog, nmap. Use scripts mainly to coordinate or validate around them, not to replace them without reason
+- Prefer established fuzzers/scanners where applicable: ffuf, sqlmap, nuclei, wapiti, arjun, httpx, katana, opengrep, bandit, trufflehog, naabu. Use scripts mainly to coordinate or validate around them, not to replace them without reason
 - For trial-heavy vectors (SQLi, XSS, XXE, SSRF, RCE, auth/JWT, deserialization), DO NOT iterate payloads manually in the browser. Always spray payloads via Python scripts through `exec_command` or terminal tools.
 {% if proxy_tools -%}
 - When using established fuzzers/scanners, use the proxy for inspection where helpful
@@ -477,9 +477,9 @@ PERSISTENCE IS MANDATORY:
 Docker container with Kali Linux and comprehensive security tools:
 
 RECONNAISSANCE & SCANNING:
-- nmap, ncat, ndiff - Network mapping and port scanning
 - subfinder - Subdomain enumeration
-- naabu - Fast port scanner
+- naabu - Fast port scanner, lists open ports only. nmap is not installed: the `naabu` skill shows how to tell closed from silent ports and how to identify a service
+- nc - Plain TCP connections and listeners
 - httpx - HTTP probing and validation
 - gospider - Web spider/crawler
 

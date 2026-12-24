@@ -12,12 +12,13 @@ need() {
     fi
 }
 
-# Upstream sandbox tools (containers/Dockerfile): the fork must keep all but the proxy.
-for tool in nmap ncat sqlmap nuclei subfinder naabu ffuf httpx katana gospider \
+# Upstream sandbox tools (containers/Dockerfile): the fork must keep all but the proxy
+# and nmap with ncat and ndiff.
+for tool in sqlmap nuclei subfinder naabu ffuf httpx katana gospider \
     interactsh-client vulnx govulncheck gitleaks trufflehog trivy opengrep bandit \
     retire eslint jshint js-beautify ast-grep tree-sitter wapiti arjun dirsearch \
     wafw00f jwt_tool amberowl-proxy chromium agent-browser jq rg python3 node uv \
-    ndiff dig whois gdb sg pipx curl git; do
+    nc dig whois gdb sg pipx curl git; do
     need "$tool"
 done
 for path in /home/pentester/tools/JS-Snooper/js_snooper.sh \
@@ -28,11 +29,6 @@ for path in /opt/opengrep-rules /home/pentester/.tree-sitter/parsers \
     /app/certs/ca.crt /app/certs/ca.key; do
     [ -e "$path" ] || { echo "MISSING: $path" >&2; missing=1; }
 done
-
-getcap "$(command -v nmap)" | grep -q cap_net_raw || {
-    echo "nmap lost its raw-socket capabilities" >&2
-    missing=1
-}
 
 # Fork additions.
 for tool in exiftool john zip2john keepass2john pdf2john hashcat testssl.sh; do
@@ -94,7 +90,15 @@ if command -v caido-cli >/dev/null 2>&1 || python3 -c 'import caido_sdk_client' 
     missing=1
 fi
 
-for banned in /usr/share/seclists/Web-Shells /usr/share/seclists/Payloads/Zip-Bombs; do
+for tool in nmap ncat ndiff; do
+    if command -v "$tool" >/dev/null 2>&1; then echo "$tool must not ship (ADR-0041)" >&2; missing=1; fi
+done
+if [ -n "$(find /usr/share/seclists -name nmap-ports-top1000.txt)" ]; then
+    echo "SecLists' list of nmap's ports must not ship (ADR-0041)" >&2
+    missing=1
+fi
+for banned in /usr/share/seclists/Web-Shells /usr/share/seclists/Payloads/Zip-Bombs \
+    /usr/share/nmap /usr/lib/nmap /usr/share/ncat /usr/share/wordlists/nmap.lst; do
     if [ -e "$banned" ]; then echo "$banned must not ship" >&2; missing=1; fi
 done
 

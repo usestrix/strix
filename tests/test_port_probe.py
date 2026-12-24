@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from strix.core.checks.common_ports import COMMON
 from strix.core.checks.port_probe import port_probe_files
 from strix.core.checks.ports import Scan, read_scan
 
@@ -31,10 +32,18 @@ _RUN = "import runpy, sys; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0])"
 
 @pytest.fixture
 def probe(tmp_path: Path) -> Path:
-    [file] = port_probe_files()
+    file, *_lists = port_probe_files()
     path = tmp_path / "port_probe.py"
     path.write_bytes(file["content"])
     return path
+
+
+def test_the_agents_get_the_lists_of_common_ports() -> None:
+    _probe, short, long = port_probe_files()
+    assert short["workspace_path"] == "/workspace/.strix/checks/ports-100.txt"
+    assert long["workspace_path"] == "/workspace/.strix/checks/ports-1000.txt"
+    asked = [[int(port) for port in file["content"].split(b",")] for file in (short, long)]
+    assert asked == [COMMON[100], COMMON[1000]]
 
 
 def command(probe: Path, asked: list[int], **options: str) -> list[str]:

@@ -55,9 +55,10 @@ A tool that is not listed here is checked before it goes into the image.
 - [ ] `jsniper.sh` is removed, or its author has added a licence.
 - [ ] rockyou is removed, and amberowl asks whether to load it.
 - [x] `strix/core/checks/ports.py` uses amberowl's own port scan (ADR-0043).
-- [ ] nmap, ncat and ndiff are removed, also from the prompts and the skills.
+- [x] nmap, ncat and ndiff are removed, also from the prompts and the skills.
 - [ ] naabu is built from source without Nmap's port lists. The build fails if its source no longer looks as expected, so that a new version cannot bring the list back.
-- [ ] Nmap's port list is removed from SecLists, and a search of the finished image finds no other copy.
+- [x] Nmap's port list is removed from SecLists.
+- [ ] A search of the finished image finds no other copy of that list, and no lower layer still holds the removed packages.
 - [ ] The terms of the sources in the trivy database are reviewed, or the user downloads it.
 - [ ] The build keeps `/usr/share/doc/*/copyright` and collects the licence texts of the Go, Python, npm and directly downloaded programs.
 - [ ] Every release has a list of all components with version and licence (SBOM). The build fails on an unknown or forbidden licence.
