@@ -591,3 +591,35 @@ def test_a_source_inside_the_run_records_is_read_only(
     mounts = build_bind_mounts([_source("prior_run", str(prior_run), protect_metadata=True)])
 
     assert [(m["target"], m["read_only"]) for m in mounts] == [("/workspace/prior_run", True)]
+
+
+def test_other_projects_records_are_protected_through_every_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "other"
+    run = project / "strix_runs" / "prior"
+    run.mkdir(parents=True)
+    (project / "sub" / "strix_runs").mkdir(parents=True)
+    (project / "link").symlink_to(tmp_path, target_is_directory=True)
+    mounts = build_bind_mounts(
+        [_source("other", str(project), protect_metadata=True), _source("prior", str(run))]
+    )
+    assert {(m["target"], m["read_only"]) for m in mounts} == {
+        ("/workspace/other", False),
+        ("/workspace/other/strix_runs", True),
+        ("/workspace/other/sub/strix_runs", True),
+        ("/workspace/prior", True),
+    }
+
+
+def test_user_settings_stay_read_only_in_a_home_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    (tmp_path / ".strix" / "resume-mounts").mkdir(parents=True)
+    mounts = build_bind_mounts([_source("home", str(tmp_path), protect_metadata=True)])
+    assert [(m["target"], m["read_only"]) for m in mounts] == [
+        ("/workspace/home", False),
+        ("/workspace/home/.strix", True),
+    ]

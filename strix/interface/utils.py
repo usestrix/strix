@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
-from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -1355,7 +1354,6 @@ _FORBIDDEN_MOUNT_TREES = frozenset(
         "/lib",
         "/lib64",
         "/nix/store",
-        "/run",
         "/run/current-system/sw",
         "/Applications",
         "/Library",
@@ -1410,6 +1408,18 @@ def _is_within(path: Path, ancestor: Path) -> bool:
     return path_parts[: len(ancestor_parts)] == ancestor_parts
 
 
+def _is_runtime_state(path: Path) -> bool:
+    # Linux desktops expose removable volumes and user filesystems under /run.
+    # Keep runtime sockets and credentials outside the set of mountable trees.
+    if not path.is_relative_to("/run"):
+        return False
+    match path.relative_to("/run").parts:
+        case ("media", _, *_) | ("user", _, "gvfs" | "doc", _, *_):
+            return False
+        case _:
+            return True
+
+
 def check_mountable_dir(path: Path) -> None:
     resolved = path.resolve()
     if not resolved.is_dir():
@@ -1429,6 +1439,7 @@ def check_mountable_dir(path: Path) -> None:
     if (
         str(resolved).casefold() in exact
         or resolved.parent == resolved
+        or _is_runtime_state(resolved)
         or any(_is_within(resolved, tree) for tree in trees)
     ):
         raise ValueError(
@@ -1557,19 +1568,6 @@ def stage_api_specs(targets_info: list[dict[str, Any]], run_name: str) -> list[d
             "protect_metadata": False,
         }
     ]
-
-
-def is_run_clone_path(path: Path, run_name: str) -> bool:
-    """True when ``path`` resolves to a directory inside this run's clone root.
-
-    The root is matched by its ``strix_repos/<run_name>`` name, so a run stays resumable
-    after TMPDIR changes, or by the current temp location, so a symlinked cache works.
-    """
-    resolved = path.resolve()
-    if any(pair == ("strix_repos", run_name) for pair in pairwise(resolved.parts[:-1])):
-        return True
-    root = (Path(tempfile.gettempdir()) / "strix_repos" / run_name).resolve()
-    return resolved != root and resolved.is_relative_to(root)
 
 
 def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None) -> str:

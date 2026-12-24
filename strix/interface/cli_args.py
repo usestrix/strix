@@ -6,17 +6,17 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import cast
+from typing import Any, TypeGuard, cast
 
 from strix.config import apply_config_override
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
+from strix.interface.mount_approvals import mount_entries, verify_mounts
 from strix.interface.scan_setup import attach_workspace_mount, build_targets_info
 from strix.interface.update_check import self_update
 from strix.interface.utils import (
     check_mountable_dir,
     collect_local_sources,
-    is_run_clone_path,
     resolve_workspace_files,
     validate_config_file,
 )
@@ -492,6 +492,10 @@ def parse_skill_names(raw: str | None) -> list[str]:
     return names
 
 
+def _is_record(value: object) -> TypeGuard[dict[str, Any]]:
+    return isinstance(value, dict)
+
+
 def load_resume_state(args: argparse.Namespace) -> None:
     """Populate ``args.targets_info`` and friends from a prior run's run.json.
 
@@ -500,6 +504,8 @@ def load_resume_state(args: argparse.Namespace) -> None:
     """
     from strix.report.writer import read_run_record
 
+    if Path(args.resume).name != args.resume or args.resume in {".", ".."}:
+        raise ResumeError("--resume needs a run name, not a path.")
     run_dir = run_dir_for(args.resume)
     state_path = run_dir / "run.json"
     if not state_path.exists():
@@ -512,7 +518,8 @@ def load_resume_state(args: argparse.Namespace) -> None:
     except (RuntimeError, TypeError) as exc:
         raise ResumeError(f"--resume {args.resume}: run.json unreadable: {exc}") from exc
 
-    args.targets_info = state.get("targets_info") or []
+    targets: list[Any] = state.get("targets_info") or []
+    args.targets_info = targets
     # A target-less run has no targets_info at all. It is driven by its
     # instruction, over a mounted working directory or over nothing when the
     # mount was declined, so either of those is enough to resume it.
@@ -521,35 +528,37 @@ def load_resume_state(args: argparse.Namespace) -> None:
         raise ResumeError(f"--resume {args.resume}: run.json has no targets_info")
 
     for target in args.targets_info:
-        if not isinstance(target, dict):
+        if not _is_record(target) or not isinstance(target.get("type"), str):
+            raise ResumeError(f"--resume {args.resume}: invalid target in run.json")
+        details = target.setdefault("details", {})
+        if not _is_record(details):
+            raise ResumeError(f"--resume {args.resume}: invalid target details in run.json")
+        kind = target.get("type")
+        if kind not in ("local_code", "repository"):
             continue
-        details = target.get("details") or {}
-        if target.get("type") == "local_code" and details.get("target_path"):
-            try:
-                check_mountable_dir(Path(details["target_path"]).expanduser())
-            except ValueError as exc:
-                raise ResumeError(f"--resume {args.resume}: {exc}") from exc
-            continue
-        if target.get("type") != "repository":
-            continue
-        cloned = details.get("cloned_repo_path")
-        if not cloned:
-            continue
-        cloned_path = Path(cloned).expanduser()
-        if not cloned_path.exists():
+        key = "target_path" if kind == "local_code" else "cloned_repo_path"
+        path = details.get(key)
+        subdir = details.get("workspace_subdir")
+        if not isinstance(path, str) or not path or not isinstance(subdir, str) or not subdir:
+            raise ResumeError(f"--resume {args.resume}: invalid local source in run.json")
+        if subdir in {".", ".."} or "/" in subdir or "\\" in subdir:
+            raise ResumeError(f"--resume {args.resume}: invalid workspace directory")
+        try:
+            resolved = Path(path).expanduser().resolve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ResumeError(f"--resume {args.resume}: invalid local path: {exc}") from exc
+        if kind == "repository" and not resolved.is_dir():
             raise ResumeError(
-                f"--resume {args.resume}: cloned repo at {cloned} is missing. "
+                f"--resume {args.resume}: cloned repo at {path} is missing. "
                 f"It was deleted between runs. Pick a fresh --run-name to "
                 f"re-clone, or restore the directory before resuming."
             )
-        # A sandbox may have rewritten run.json; a real clone only lives in the
-        # run's own clone directory.
-        if not is_run_clone_path(cloned_path, args.resume):
-            raise ResumeError(
-                f"--resume {args.resume}: refusing to mount {cloned} — it is "
-                f"not in this run's clone directory. The run record may have "
-                f"been tampered with; start a fresh run."
-            )
+        if kind == "local_code":
+            try:
+                check_mountable_dir(resolved)
+            except ValueError as exc:
+                raise ResumeError(f"--resume {args.resume}: {exc}") from exc
+        details[key] = str(resolved)
 
     if args.instruction is None:
         args.instruction = state.get("instruction")
@@ -567,11 +576,13 @@ def load_resume_state(args: argparse.Namespace) -> None:
     # its own. The persisted record is revalidated like a fresh flag, so an
     # edited run.json cannot widen what a resume places. A file deleted between
     # runs is dropped rather than fatal: it is context for the agent, not scope.
-    if not getattr(args, "workspace_files", None):
+    restore_files = not getattr(args, "workspace_files", None)
+    if restore_files:
+        stored_files: list[Any] = state.get("workspace_files") or []
         restored = [
             f"{source_path}:{workspace_path}"
-            for workspace_file in state.get("workspace_files") or []
-            if isinstance(workspace_file, dict)
+            for workspace_file in stored_files
+            if _is_record(workspace_file)
             and (source_path := Path(str(workspace_file.get("source_path") or ""))).is_file()
             and (workspace_path := str(workspace_file.get("workspace_path") or ""))
         ]
@@ -580,6 +591,8 @@ def load_resume_state(args: argparse.Namespace) -> None:
         except ValueError as error:
             raise ResumeError(f"--resume {args.resume}: invalid workspace file: {error}") from error
     if workspace_mount:
+        if not isinstance(workspace_mount, str):
+            raise ResumeError(f"--resume {args.resume}: invalid working directory")
         mount_path = Path(workspace_mount).expanduser()
         if not mount_path.is_dir():
             raise ResumeError(
@@ -594,6 +607,7 @@ def load_resume_state(args: argparse.Namespace) -> None:
                 f"it is not the directory this run was started in. The run record "
                 f"may have been tampered with; start a fresh run."
             )
+        args.workspace_mount = str(Path.cwd())
         attach_workspace_mount(args)
     if state.get("diff_scope"):
         args.diff_scope = state.get("diff_scope")
@@ -608,3 +622,12 @@ def load_resume_state(args: argparse.Namespace) -> None:
             f"there's nothing to resume from. Pick a fresh --run-name "
             f"or remove --resume to start over with the same targets."
         )
+    try:
+        entries = mount_entries(args.local_sources, args.workspace_files if restore_files else [])
+        verify_mounts(
+            run_dir,
+            entries,
+            interactive=not getattr(args, "non_interactive", False) and terminal_attached(),
+        )
+    except ValueError as exc:
+        raise ResumeError(f"--resume {args.resume}: {exc}") from exc

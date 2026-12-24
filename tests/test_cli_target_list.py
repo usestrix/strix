@@ -102,9 +102,12 @@ def test_resume_restores_a_target_less_workspace_mount(
     """A run that only mounted a working directory is resumable."""
     work = tmp_path / "project"
     work.mkdir()
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.chdir(work)
+    monkeypatch.setattr("strix.interface.mount_approvals.APPROVAL_DIR", tmp_path / "approvals")
+    monkeypatch.setattr("strix.interface.cli_args.terminal_attached", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "yes")
     _write_run_record(
-        tmp_path / "strix_runs",
+        work / "strix_runs",
         "pentest_abcd",
         {
             "run_name": "pentest_abcd",
@@ -136,9 +139,12 @@ def test_resume_revalidates_persisted_workspace_files(
     work.mkdir()
     kept = tmp_path / "wordlist.txt"
     kept.write_text("admin\n", encoding="utf-8")
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.chdir(work)
+    monkeypatch.setattr("strix.interface.mount_approvals.APPROVAL_DIR", tmp_path / "approvals")
+    monkeypatch.setattr("strix.interface.cli_args.terminal_attached", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "yes")
     _write_run_record(
-        tmp_path / "strix_runs",
+        work / "strix_runs",
         "pentest_abcd",
         {
             "run_name": "pentest_abcd",

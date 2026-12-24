@@ -18,7 +18,7 @@ from agents.sandbox.entries import BaseEntry, LocalDir
 from agents.sandbox.manifest import Environment, Manifest
 
 from strix.config import load_settings
-from strix.core.paths import runs_base_dir
+from strix.core.paths import RUNS_DIR_NAME, runs_base_dir
 from strix.runtime.backends import backend_supports_bind_mounts, get_backend
 from strix.runtime.caido_bootstrap import bootstrap_caido, start_proxy_fallback
 from strix.runtime.caido_handle import CaidoBootstrapHandle
@@ -47,6 +47,7 @@ _SESSION_CACHE: dict[str, dict[str, Any]] = {}
 _WORKSPACE_ROOT = "/workspace"
 
 _PROTECTED_METADATA_NAMES = (".git", ".agents", ".codex")
+
 # Extra files travel as one tar archive: a single upload plus one extraction
 # inside the sandbox, instead of several round trips per file.
 _EXTRA_FILE_ARCHIVE_REL = ".strix-extra-files.tar"
@@ -80,6 +81,8 @@ def _proxy_env(caido_url: str, *, enabled: bool) -> dict[str, str]:
 
 def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     bind_mounts: list[dict[str, Any]] = []
+    # Protect the host's approvals even for an explicitly mounted home directory.
+    protected = (runs_base_dir().resolve(), (Path.home() / ".strix").resolve())
     for src in local_sources:
         ws_subdir = src.get("workspace_subdir") or ""
         host_path = src.get("source_path") or ""
@@ -87,11 +90,20 @@ def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any
             continue
         resolved = Path(host_path).expanduser().resolve()
         target = f"{_WORKSPACE_ROOT}/{ws_subdir}"
-        # A source inside the run records must not let the sandbox edit them.
-        in_run_records = resolved.is_relative_to(runs_base_dir().resolve())
-        read_only = bool(src.get("read_only")) or in_run_records
+        read_only = (
+            bool(src.get("read_only"))
+            or RUNS_DIR_NAME in resolved.parts
+            or any(resolved.is_relative_to(root) for root in protected)
+        )
         bind_mounts.append({"source": str(resolved), "target": target, "read_only": read_only})
-        if src.get("protect_metadata") and not read_only:
+        if read_only:
+            continue
+        for directory in _protected_run_dirs(resolved, protected):
+            relative = directory.relative_to(resolved).as_posix()
+            bind_mounts.append(
+                {"source": str(directory), "target": f"{target}/{relative}", "read_only": True}
+            )
+        if src.get("protect_metadata"):
             bind_mounts.extend(_metadata_mounts(resolved, target))
     return bind_mounts
 
@@ -241,15 +253,21 @@ async def stage_extra_files(session: BaseSandboxSession, archive: bytes) -> None
         )
 
 
+def _protected_run_dirs(tree: Path, protected: tuple[Path, ...]) -> list[Path]:
+    # A mounted parent can contain records from many other launch directories.
+    # Path.walk skips symlinks. Prune each protected tree after mounting its root.
+    roots = {root for root in protected if root.is_relative_to(tree) and root.is_dir()}
+    for parent, dirs, _ in tree.walk():
+        for name in dirs.copy():
+            child = parent / name
+            if name == RUNS_DIR_NAME or child in roots:
+                roots.add(child)
+                dirs.remove(name)
+    return sorted(roots)
+
+
 def _metadata_mounts(tree: Path, target: str) -> list[dict[str, Any]]:
     mounts: list[dict[str, Any]] = []
-    # Run records decide what --resume mounts, so the sandbox must not edit them.
-    runs_dir = runs_base_dir().resolve()
-    if runs_dir.is_dir() and runs_dir.is_relative_to(tree):
-        relative = runs_dir.relative_to(tree).as_posix()
-        mounts.append(
-            {"source": str(runs_dir), "target": f"{target}/{relative}", "read_only": True}
-        )
     for name in _PROTECTED_METADATA_NAMES:
         metadata = tree / name
         if not metadata.is_dir() and not metadata.is_file():
@@ -356,7 +374,7 @@ async def create_or_reuse(
     backend = get_backend(backend_name)
 
     if backend_supports_bind_mounts(backend_name):
-        bind_mounts = build_bind_mounts(local_sources)
+        bind_mounts = await asyncio.to_thread(build_bind_mounts, local_sources)
         entries: dict[str | Path, BaseEntry] = {}
     else:
         bind_mounts = []

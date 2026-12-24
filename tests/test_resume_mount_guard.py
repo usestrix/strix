@@ -11,13 +11,37 @@ from typing import Any
 import pytest
 
 from strix.interface.cli_args import ResumeError, load_resume_state
-from strix.interface.utils import check_mountable_dir
+from strix.interface.scan_setup import _persist_run_record, attach_workspace_mount
+from strix.interface.utils import check_mountable_dir, collect_local_sources
+
+
+@pytest.fixture(autouse=True)
+def _isolate_approvals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("strix.interface.mount_approvals.APPROVAL_DIR", tmp_path / "approvals")
+    monkeypatch.setattr("strix.interface.cli_args.terminal_attached", lambda: False)
+    monkeypatch.chdir(tmp_path)
+
+
+def _start(*targets: dict[str, Any], workspace: Path | None = None) -> None:
+    args = argparse.Namespace(
+        run_name="run_1",
+        targets_info=list(targets),
+        local_sources=collect_local_sources(list(targets)),
+        workspace_mount=str(workspace) if workspace else None,
+        instruction=None,
+        scan_mode="deep",
+        non_interactive=True,
+        scope_mode="full",
+        diff_base=None,
+    )
+    attach_workspace_mount(args)
+    _persist_run_record(args)
 
 
 def _resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **record: Any) -> argparse.Namespace:
     monkeypatch.chdir(tmp_path)
     run_dir = tmp_path / "strix_runs" / "run_1"
-    (run_dir / ".state").mkdir(parents=True)
+    (run_dir / ".state").mkdir(parents=True, exist_ok=True)
     (run_dir / ".state" / "agents.json").write_text("{}", encoding="utf-8")
     (run_dir / "run.json").write_text(json.dumps(record), encoding="utf-8")
     args = argparse.Namespace(
@@ -71,6 +95,7 @@ def test_resume_remounts_a_clone_after_the_temp_dir_changes(
 ) -> None:
     clone = tmp_path / "old_tmp" / "strix_repos" / "run_1" / "repo"
     clone.mkdir(parents=True)
+    _start(_repository(clone))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "new_tmp"))
 
     args = _resume(tmp_path, monkeypatch, targets_info=[_repository(clone)])
@@ -87,14 +112,13 @@ def test_resume_remounts_a_clone_in_a_symlinked_cache(
     temp.mkdir()
     (temp / "strix_repos").symlink_to(tmp_path / "cache", target_is_directory=True)
     monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    _start(_repository(temp / "strix_repos" / "run_1" / "repo"))
 
     args = _resume(
         tmp_path, monkeypatch, targets_info=[_repository(temp / "strix_repos" / "run_1" / "repo")]
     )
 
-    assert args.targets_info[0]["details"]["cloned_repo_path"] == str(
-        temp / "strix_repos" / "run_1" / "repo"
-    )
+    assert args.local_sources[0]["source_path"] == str(clone)
 
 
 def test_resume_rejects_a_workspace_mount_other_than_the_run_directory(
@@ -111,10 +135,62 @@ def test_resume_remounts_the_directory_the_run_was_started_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    _start(workspace=tmp_path)
 
     args = _resume(tmp_path, monkeypatch, workspace_mount=str(tmp_path), user_instruction="x")
 
     assert [source["source_path"] for source in args.local_sources] == [str(tmp_path)]
+
+
+def test_resume_checks_the_approved_clone_even_when_ancestor_names_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = tmp_path / "cache" / "strix_repos" / "run_1" / "repo"
+    replacement = tmp_path / "other" / "strix_repos" / "run_1" / "repo"
+    original.mkdir(parents=True)
+    replacement.mkdir(parents=True)
+    _start(_repository(original))
+    with pytest.raises(ResumeError, match="refusing to mount"):
+        _resume(tmp_path, monkeypatch, targets_info=[_repository(replacement)])
+
+
+def test_resume_binds_local_paths_and_access_to_the_original_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    details = {"target_path": str(project), "workspace_subdir": "project", "read_only": True}
+    target = {"type": "local_code", "details": details}
+    _start(target)
+    args = _resume(tmp_path, monkeypatch, targets_info=[target])
+    assert args.local_sources[0]["read_only"]
+    details["read_only"] = False
+    with pytest.raises(ResumeError, match="refusing to mount"):
+        _resume(tmp_path, monkeypatch, targets_info=[target])
+    details.update(read_only=True, target_path=str(tmp_path))
+    with pytest.raises(ResumeError, match="refusing to mount"):
+        _resume(
+            tmp_path,
+            monkeypatch,
+            targets_info=[target],
+            local_sources=collect_local_sources([target]),
+        )
+
+
+def test_legacy_mount_requires_one_interactive_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = {"workspace_mount": str(tmp_path)}
+    with pytest.raises(ResumeError, match="interactively"):
+        _resume(tmp_path, monkeypatch, **record)
+    monkeypatch.setattr("strix.interface.cli_args.terminal_attached", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "no")
+    with pytest.raises(ResumeError, match="refusing to mount"):
+        _resume(tmp_path, monkeypatch, **record)
+    monkeypatch.setattr("builtins.input", lambda _: "yes")
+    _resume(tmp_path, monkeypatch, **record)
+    monkeypatch.setattr("strix.interface.cli_args.terminal_attached", lambda: False)
+    assert _resume(tmp_path, monkeypatch, **record).workspace_mount == str(tmp_path)
 
 
 def test_check_mountable_dir_rejects_runtime_state() -> None:
@@ -123,3 +199,16 @@ def test_check_mountable_dir_rejects_runtime_state() -> None:
         pytest.skip("no /run on this platform")
     with pytest.raises(ValueError, match="system"):
         check_mountable_dir(runtime_dir)
+
+
+@pytest.mark.parametrize("path", ["/run/media/user/disk/project", "/run/user/1000/gvfs/drive/repo"])
+def test_desktop_mounts_are_allowed(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "is_dir", lambda _: True)
+    check_mountable_dir(Path(path))
+
+
+@pytest.mark.parametrize("path", ["/run/secrets", "/run/user/1000", "/run/credentials/app"])
+def test_runtime_state_stays_protected(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "is_dir", lambda _: True)
+    with pytest.raises(ValueError, match="system"):
+        check_mountable_dir(Path(path))
