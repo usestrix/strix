@@ -24,12 +24,12 @@ else
 
 PROXY_ADDRESS=127.0.0.1:48080
 PROXY_LOG=/tmp/owlpellet.log
-PROXY_FOLDER=/home/pentester/.amberowl-proxy
+PROXY_FOLDER="$(dirname "$OWLPELLET_HISTORY")"
 
 mkdir -p -m 700 "$PROXY_FOLDER"
-PROXY_ARGS=(-listen "$PROXY_ADDRESS" -history "$PROXY_FOLDER/history.db" -ca /app/certs)
-if [ -n "${STRIX_PROXY_UPSTREAM:-}" ]; then
-  PROXY_ARGS+=(-upstream "$STRIX_PROXY_UPSTREAM")
+PROXY_ARGS=(-listen "$PROXY_ADDRESS" -history "$OWLPELLET_HISTORY" -ca /app/certs)
+if [ -n "${OWLPELLET_UPSTREAM:-}" ]; then
+  PROXY_ARGS+=(-upstream "$OWLPELLET_UPSTREAM")
 fi
 # Without the proxy nothing in here has a network, so it is started again if it ever ends.
 (while true; do owlpellet "${PROXY_ARGS[@]}" >>"$PROXY_LOG" 2>&1 || true; sleep 0.5; done) &
@@ -50,7 +50,8 @@ fi
 echo "The proxy is ready."
 
 # The index makes searches fast. It must not slow the traffic, so everything else goes first.
-(while true; do nice -n 19 /usr/bin/python3 /opt/strix-python/proxy_api.py index >>"$PROXY_LOG" 2>&1 || true; sleep 5; done) &
+# sudo above has removed PYTHONPATH, if the user number was changed.
+(while true; do PYTHONPATH=/opt/strix-python nice -n 19 /usr/bin/python3 -P -m owlpellet index >>"$PROXY_LOG" 2>&1 || true; sleep 5; done) &
 
 echo "Configuring system-wide proxy settings..."
 

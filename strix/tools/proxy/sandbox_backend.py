@@ -1,12 +1,13 @@
 """``ProxyBackend`` on the proxy and the history in the sandbox.
 
-``proxy_api.py serve`` runs in the sandbox and answers calls on its input and output. So
+``python3 -m owlpellet serve`` runs in the sandbox and answers calls on its input and output. So
 the proxy needs no port and no password that a hostile page in the sandbox's browser
 could try. Each process works on one call at a time, and one that hangs is ended, so a
 call cannot hold up another.
 
 What comes back is data of the sandbox: it is read as JSON and put into the types here,
-nothing in it is run.
+nothing in it is run. ``-P`` keeps Python from importing modules out of the current folder,
+which can hold files of the target.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
-from strix.tools.proxy.backend import (
+from owlpellet.backend import (
     Exchange,
     HistoryPage,
     HistoryRow,
@@ -38,12 +39,12 @@ from strix.tools.proxy.backend import (
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
-    from strix.tools.proxy.backend import SitemapDepth, SortBy, SortOrder
+    from owlpellet.backend import SitemapDepth, SortBy, SortOrder
 
 
 logger = logging.getLogger(__name__)
 
-_COMMAND = ("/usr/bin/python3", "/opt/strix-python/proxy_api.py", "serve")
+_COMMAND = ("/usr/bin/python3", "-P", "-m", "owlpellet", "serve")
 _SEARCH_SECONDS = 60
 _START_SECONDS = 50
 _REPLAY_SECONDS = 75  # connecting, TLS and 30 seconds for the answer

@@ -4,6 +4,8 @@
 **Status**: accepted
 **Deciders**: fork maintainer
 
+**Note (2026-12-24)**: steps (b) and (c) are done. amberowl uses [owlpellet](https://github.com/jakobkretz/owlpellet) v0.1.0. `containers/Dockerfile.fork` takes the program and the Python package for the sandbox from the same Go module, `pyproject.toml` names the same version for the host, and a test compares the two. The setting `STRIX_PROXY_UPSTREAM` is now `OWLPELLET_UPSTREAM`, and `OWLPELLET_HISTORY` in the image names the history. Sandbox scripts import `owlpellet` instead of `proxy_api`, and the benchmark of the proxy is in owlpellet.
+
 ## Context
 
 The recording proxy, its SQLite history and its search language are useful without amberowl. The Go part is about 2,950 lines without tests. The Python part that would move, the search modules, is about 2,200 lines. `strix/tools/proxy/message.py` was tied to amberowl's secret vault, so the proxy code could not be used without it.

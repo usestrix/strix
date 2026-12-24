@@ -22,6 +22,8 @@ from agents.items import ModelResponse
 from agents.models.interface import Model
 from agents.tool import FunctionTool
 from agents.usage import Usage
+from owlpellet.backend import RequestInfo
+from owlpellet.message import modified
 
 from strix.agents import factory
 from strix.config.models import _TurnGuardModel
@@ -34,8 +36,6 @@ from strix.core.secrets_vault import (
 )
 from strix.report import sarif, writer
 from strix.telemetry import logging as strix_logging
-from strix.tools.proxy.backend import RequestInfo
-from strix.tools.proxy.message import modified
 
 
 if TYPE_CHECKING:

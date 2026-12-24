@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import owlpellet
 import pytest
 
 
@@ -22,7 +23,13 @@ if TYPE_CHECKING:
 
 
 ROOT = Path(__file__).resolve().parent.parent
-_COPY = re.compile(r"^COPY ((?:strix/\S+ )+)/opt/strix-python/(\S*)$", re.MULTILINE)
+_VERSION = re.compile(r"^ARG OWLPELLET_VERSION=(\S+)$", re.MULTILINE)
+
+
+def owlpellet_version() -> str:
+    """The version that Dockerfile.fork builds into the image."""
+    [version] = _VERSION.findall((ROOT / "containers/Dockerfile.fork").read_text(encoding="utf-8"))
+    return str(version)
 
 
 def build_proxy(folder: Path) -> Path:
@@ -33,26 +40,19 @@ def build_proxy(folder: Path) -> Path:
         if os.environ.get("CI"):
             pytest.fail("Go is missing, so nothing here tests the proxy")
         pytest.skip("needs Go")
-    program = folder / "owlpellet"
+    module = f"github.com/jakobkretz/owlpellet/cmd/owlpellet@{owlpellet_version()}"
     subprocess.run(  # noqa: S603
-        [go, "build", "-o", str(program), "."],
-        cwd=ROOT / "containers" / "proxy",
-        env={**os.environ, "CGO_ENABLED": "0"},
+        [go, "install", module],
+        cwd=folder,
+        env={**os.environ, "CGO_ENABLED": "0", "GOBIN": str(folder)},
         check=True,
     )
-    return program
+    return folder / "owlpellet"
 
 
 def copy_sandbox_modules(folder: Path) -> None:
-    """The files that Dockerfile.fork puts into /opt/strix-python, and no others."""
-    dockerfile = (ROOT / "containers" / "Dockerfile.fork").read_text(encoding="utf-8")
-    copies = _COPY.findall(dockerfile)
-    assert copies
-    for sources, target in copies:
-        for source in sources.split():
-            name = target if target.endswith(".py") else target + Path(source).name
-            (folder / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(ROOT / source, folder / name)
+    """What Dockerfile.fork puts into /opt/strix-python: the package, and nothing else."""
+    shutil.copytree(Path(owlpellet.__file__).parent, folder / "owlpellet", dirs_exist_ok=True)
 
 
 class LocalChannel:
@@ -94,19 +94,19 @@ class LocalSandbox:
         """A command that runs ``code`` as the sandbox would, and its environment."""
         # -I -S: neither the repository nor an installed package can be imported.
         start = (
-            f"import sys; sys.path.insert(0, {str(self.modules)!r}); import proxy_api; "
-            f"proxy_api.PROXY = ('127.0.0.1', {self.port}); "
+            f"import sys; sys.path.insert(0, {str(self.modules)!r}); from owlpellet import api; "
         )
         environment = {
             **os.environ,
             "OWLPELLET_HISTORY": str(self.history),
             "OWLPELLET_PROXY": str(self.program),
-            "STRIX_PROXY_UPSTREAM": self.upstream,
+            "OWLPELLET_ADDRESS": f"127.0.0.1:{self.port}",
+            "OWLPELLET_UPSTREAM": self.upstream,
         }
         return [sys.executable, "-I", "-S", "-c", start + code, *arguments], environment
 
     def run(self, code: str) -> str:
-        command, environment = self.python(f"from proxy_api import *\n{code}")
+        command, environment = self.python(f"from owlpellet import *\n{code}")
         done = subprocess.run(  # noqa: S603
             command, env=environment, capture_output=True, text=True, check=False, timeout=60
         )
@@ -114,8 +114,8 @@ class LocalSandbox:
         return done.stdout
 
     def start(self, *arguments: str) -> subprocess.Popen[bytes]:
-        """``proxy_api.py`` with these arguments, as the image would run it."""
-        started, environment = self.python("sys.exit(proxy_api.main(sys.argv[1:]))", *arguments)
+        """``python3 -m owlpellet`` with these arguments, as the image would run it."""
+        started, environment = self.python("sys.exit(api.main(sys.argv[1:]))", *arguments)
         process = subprocess.Popen(  # noqa: S603
             started,
             env=environment,
@@ -128,7 +128,7 @@ class LocalSandbox:
         return process
 
     async def open_channel(self, *command: str) -> LocalChannel:
-        assert command == ("/usr/bin/python3", "/opt/strix-python/proxy_api.py", "serve")
+        assert command == ("/usr/bin/python3", "-P", "-m", "owlpellet", "serve")
         number = len(self.programs)
         return LocalChannel(self.start("serve"), self.modules.parent / f"errors-{number}")
 

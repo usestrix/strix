@@ -20,13 +20,13 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from agents.tool_context import ToolContext
+from owlpellet.backend import ProxyError, Target
 
 from strix.agents.factory import _masked
 from strix.core import secrets_vault
 from strix.core.secrets_vault import SecretVault
 from strix.tools.diff_replay.tools import diff_replay
 from strix.tools.proxy import tools
-from strix.tools.proxy.backend import ProxyError, Target
 from strix.tools.proxy.sandbox_backend import SandboxBackend
 from tests.proxy_sandbox import LocalSandbox, copy_sandbox_modules, running_proxy
 
@@ -261,7 +261,7 @@ async def test_a_proxy_that_is_down_is_named(
     sandbox.port = _dead_port()
     real = sandbox.python
     monkeypatch.setattr(
-        sandbox, "python", lambda code, *a: real("proxy_api._START_SECONDS = 0.2; " + code, *a)
+        sandbox, "python", lambda code, *a: real("api._START_SECONDS = 0.2; " + code, *a)
     )
     with pytest.raises(ProxyError, match="did not start"):
         await SandboxBackend(sandbox.open_channel).list_scopes()
@@ -282,7 +282,7 @@ async def test_a_restarted_proxy_continues_the_history(
 def test_the_modules_of_the_image_need_nothing_else(tmp_path: Path) -> None:
     copy_sandbox_modules(tmp_path)
     # -I -S: neither the repository nor any installed package is importable.
-    code = f"import sys; sys.path.insert(0, {str(tmp_path)!r}); import proxy_api"
+    code = f"import sys; sys.path.insert(0, {str(tmp_path)!r}); import owlpellet.api"
     done = subprocess.run(  # noqa: S603
         [sys.executable, "-I", "-S", "-c", code], capture_output=True, text=True, check=False
     )
@@ -298,10 +298,10 @@ async def test_a_call_starts_no_program(sandbox: LocalSandbox, shop: int) -> Non
 
 
 async def test_the_first_call_may_come_before_the_proxy(sandbox: LocalSandbox) -> None:
-    sandbox.history = sandbox.history.parent / "not-yet" / "history.db"
+    history, sandbox.history = sandbox.history, sandbox.history.parent / "not-yet" / "history.db"
     backend = SandboxBackend(sandbox.open_channel)
     await backend._run("wait", {}, 10)
-    sandbox.history.parent.mkdir()
+    sandbox.history = history
     assert await backend.list_scopes() == []
 
 
@@ -404,7 +404,7 @@ async def test_a_sender_that_fails_is_no_answer(
     sandbox.program = broken
     real = sandbox.python
     monkeypatch.setattr(
-        sandbox, "python", lambda code, *a: real("proxy_api._SENDER_SECONDS = 0.5; " + code, *a)
+        sandbox, "python", lambda code, *a: real("api._SENDER_SECONDS = 0.5; " + code, *a)
     )
     with pytest.raises(ProxyError, match=problem):
         await SandboxBackend(sandbox.open_channel).replay(b"GET /", Target("a", 80, is_tls=False))

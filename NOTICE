@@ -47,11 +47,6 @@ Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0):
 - strix/interface/viewer/static/logo.png (replaced)
 - uv.lock
 
-These new files contain modified code of Strix. The other ones say so at the top;
-this one is part of the sandbox image, whose version depends on its content:
-
-- strix/tools/proxy/backend.py
-
 The built pages in strix/interface/viewer/static and strix/interface/web/static are
 compiled from modified Strix code and from new code of amberowl.
 

@@ -22,17 +22,6 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_IMAGE: str = RuntimeSettings.model_fields["image"].default
 
-# Files of this package that Dockerfile.fork copies into the image.
-SHARED_MODULES = (
-    "tools/proxy/backend.py",
-    "tools/proxy/history_filter.py",
-    "tools/proxy/history_index.py",
-    "tools/proxy/history_store.py",
-    "tools/proxy/message.py",
-    "tools/proxy/proxy_api.py",
-    "tools/proxy/sitemap.py",
-)
-
 _PACKAGE = Path(__file__).resolve().parents[1]
 
 
@@ -48,11 +37,6 @@ def build_files() -> dict[str, bytes]:
     if not (containers / "Dockerfile.fork").is_file():
         raise SandboxImageError(f"Dockerfile.fork is missing in {containers}")
     files = {f"containers/{path.name}": path for path in containers.iterdir() if path.is_file()}
-    # The tests stay out: a change to them must not ask for a new image.
-    proxy = [containers / "proxy" / name for name in ("go.mod", "go.sum")]
-    proxy += [path for path in (containers / "proxy").glob("*.go") if "_test" not in path.name]
-    files |= {f"containers/proxy/{path.name}": path for path in proxy}
-    files |= {f"strix/{module}": _PACKAGE / module for module in SHARED_MODULES}
     # git on Windows may have written CRLF, which breaks the scripts in the image.
     return {name: path.read_bytes().replace(b"\r\n", b"\n") for name, path in sorted(files.items())}
 

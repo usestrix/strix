@@ -23,14 +23,7 @@ on:
       - strix/runtime/session_manager.py
       - strix/tools/proxy/sandbox_backend.py
       - tests/test_sandbox_live.py
-      - containers/proxy/**
-      - strix/tools/proxy/backend.py
-      - strix/tools/proxy/history_filter.py
-      - strix/tools/proxy/history_index.py
-      - strix/tools/proxy/history_store.py
-      - strix/tools/proxy/message.py
-      - strix/tools/proxy/proxy_api.py
-      - strix/tools/proxy/sitemap.py
+      - pyproject.toml  # names the version of owlpellet
   workflow_dispatch:
 
 permissions:

@@ -329,7 +329,7 @@ async def test_without_the_proxy_nothing_points_to_it(backend: _Backend, defer: 
         assert bundle["proxy"] is None
         env = backend.kwargs["manifest"].environment.value
         assert env["STRIX_DISABLE_PROXY"] == "1"
-        assert not {"http_proxy", "https_proxy", "ALL_PROXY", "STRIX_PROXY_UPSTREAM"} & set(env)
+        assert not {"http_proxy", "https_proxy", "ALL_PROXY", "OWLPELLET_UPSTREAM"} & set(env)
     finally:
         await session_manager.cleanup(scan_id)
 
@@ -350,7 +350,7 @@ async def test_the_sandbox_goes_through_its_proxy(
         assert isinstance(bundle["proxy"], SandboxBackend)
         env = backend.kwargs["manifest"].environment.value
         assert env["http_proxy"] == env["https_proxy"] == "http://127.0.0.1:48080"
-        assert env.get("STRIX_PROXY_UPSTREAM") == upstream
+        assert env.get("OWLPELLET_UPSTREAM") == upstream
         assert "STRIX_DISABLE_PROXY" not in env
         # Nobody outside the sandbox can reach the proxy.
         assert backend.kwargs["exposed_ports"] == ()

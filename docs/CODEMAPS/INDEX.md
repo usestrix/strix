@@ -11,7 +11,7 @@ Module maps for amberowl's Python code (a fork of Strix). Each page lists purpos
 | [agents.md](agents.md) | `strix/agents` | Agent factory, system prompt, per-tool wrappers |
 | [core.md](core.md) | `strix/core` | Scan runner, agent loop, scope policy, secret vault, found secrets, auth profiles, retest, OAST, traffic limits, action approval |
 | [tools.md](tools.md) | `strix/tools` | Agent-facing tool families, output bounding, MCP client |
-| [runtime.md](runtime.md) | `strix/runtime`, `containers/` | Docker sandbox, proxy environment, scope warden, sandbox image, the recording proxy (`containers/proxy`) and in-container scripts |
+| [runtime.md](runtime.md) | `strix/runtime`, `containers/` | Docker sandbox, proxy environment, scope warden, sandbox image and in-container scripts |
 | [report.md](report.md) | `strix/report` | Report state, writers, HTML/SARIF/DOCX, CVSS 4.0, OWASP/CWE, dedupe, attack chains, usage ledger |
 | [interface.md](interface.md) | `strix/interface` (Python) | CLI, scan setup, TUI launcher and backend, `report`, `view`, `auth`, completions, the name shown (`branding.py`) |
 

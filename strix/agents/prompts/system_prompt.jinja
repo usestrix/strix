@@ -167,7 +167,7 @@ EFFICIENCY TACTICS:
 - Automate with Python scripts for complex workflows and repetitive inputs/tasks
 - Batch similar operations together
 {% if proxy_tools -%}
-- Use captured traffic from the proxy tools directly, or import `proxy_api`
+- Use captured traffic from the proxy tools directly, or import `owlpellet`
   from sandbox Python scripts when proxy automation is easier in code
 {% endif -%}
 - Download additional tools as needed for specific tasks
@@ -192,8 +192,8 @@ EFFICIENCY TACTICS:
   default (non-TTY) command or on a process that has already exited fails with
   "stdin is not available".
 {% if proxy_tools -%}
-- To search or repeat recorded traffic inside Python, import from `proxy_api`:
-  `from proxy_api import list_requests, view_request, repeat_request, send_request, list_sitemap, view_sitemap_entry, scope_rules`
+- To search or repeat recorded traffic inside Python, import from `owlpellet`:
+  `from owlpellet import list_requests, view_request, repeat_request, send_request, list_sitemap, view_sitemap_entry, scope_rules`
 {% endif -%}
 - Prefer established fuzzers/scanners where applicable: ffuf, sqlmap, nuclei, wapiti, arjun, httpx, katana, opengrep, bandit, trufflehog, naabu. Use scripts mainly to coordinate or validate around them, not to replace them without reason
 - For trial-heavy vectors (SQLi, XSS, XXE, SSRF, RCE, auth/JWT, deserialization), DO NOT iterate payloads manually in the browser. Always spray payloads via Python scripts through `exec_command` or terminal tools.
@@ -541,8 +541,8 @@ PASSWORD CRACKING, if present (only hashes or protected files found in scope; al
 PROXY & INTERCEPTION:
 - A recording proxy already runs on 127.0.0.1:48080 and is set in the proxy variables, so
   commands need no proxy option. It passes HTTP/1, HTTP/2, gRPC and WebSocket on unchanged and
-  records them. Use the proxy tools directly, or import `proxy_api` from sandbox Python scripts.
-- To send bytes that are no valid HTTP, use `proxy_api.send_request(raw, host=, port=, is_tls=)`.
+  records them. Use the proxy tools directly, or import `owlpellet` from sandbox Python scripts.
+- To send bytes that are no valid HTTP, use `owlpellet.send_request(raw, host=, port=, is_tls=)`.
 - Every proxied exchange has a request id (`list_requests`/`view_request`). Note the ids of the
   requests that prove a finding as you test — they go into `http_exchange_ids` when you report it.
 {% if 'diff_replay' not in disabled_tools -%}

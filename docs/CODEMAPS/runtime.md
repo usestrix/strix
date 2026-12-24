@@ -18,7 +18,7 @@ core/runner.py
                  _start_scope_warden  ->   scope_warden.prepare_sandbox
                                            scope_warden.start_warden   (2nd container, NET_ADMIN)
                                            scope_warden.lock_sandbox
-       -> SandboxBackend (proxy calls over a ProgramChannel of one Docker exec stream; proxy_api.py serve runs in the sandbox; owlpellet runs there too; no port published)
+       -> SandboxBackend (proxy calls over a ProgramChannel of one Docker exec stream; python3 -m owlpellet serve runs in the sandbox; owlpellet runs there too; no port published)
   -> ... scan runs ...
   -> session_manager.cleanup(scan_id)
 
@@ -35,7 +35,7 @@ Warden container: containers/scope-warden.sh (nftables + dnsmasq)
 | `backends.py` | Registry of sandbox backends (Docker is the only one wired) | `get_backend`, `register_backend`, `supported_backends`, `backend_supports_bind_mounts`, `_docker_backend` |
 | `docker_client.py` | Docker-specific sandbox session and create-time options; starts programs in the sandbox with one exec stream each for the proxy calls | `StrixDockerSandboxClient`, `StrixDockerSandboxSession`, `ProgramChannel`, `open_channel`, `start_program`, `_apply_hard_scope`, `_start_scope_warden`, `_apply_sandbox_devices`, `_apply_run_labels` |
 | `docker_connection.py` | Finds the Docker endpoint and connects | `connect_docker`, `resolve_docker_endpoint`, `DockerEndpoint`, `DockerConnectionError` |
-| `sandbox_image.py` | Builds the default sandbox image on this computer from `containers/Dockerfile.fork` ([ADR-0031](../adr/0031-sandbox-image-built-on-the-users-computer.md)) | `DEFAULT_IMAGE`, `find_former_image`, `build_files`, `build_sandbox_image`, `SandboxImageError` |
+| `sandbox_image.py` | Builds the default sandbox image on this computer from `containers/Dockerfile.fork` ([ADR-0031](../adr/0031-sandbox-image-built-on-the-users-computer.md)) | `DEFAULT_IMAGE`, `build_files`, `build_sandbox_image`, `SandboxImageError` |
 | `scope_warden.py` | Builds and runs the network warden for hard scope | `WardenPlan`, `build_plan`, `render_nft`, `render_dnsmasq`, `prepare_sandbox`, `start_warden`, `lock_sandbox`, `stop_warden`, `blocked_connections`, `active_blocked`, `exact_hosts`, `oast_domains` |
 | `deferred_session.py` | Sandbox session created lazily, after config is known | `DeferredSandboxClient`, `DeferredSandboxSession` |
 | `status.py` | Type alias for a status-line callback | `StatusSink` |
@@ -44,15 +44,13 @@ Warden container: containers/scope-warden.sh (nftables + dnsmasq)
 
 | File | Purpose |
 |------|---------|
-| `Dockerfile` | Upstream-style sandbox image (multi-stage; Go tools built in a builder stage) |
 | `Dockerfile.base` | amberowl's own base: Kali and the tools without a layer of the Strix image. Only built for tests so far ([ADR-0047](../adr/0047-own-base-image.md)) |
-| `Dockerfile.fork` | Fork sandbox: adds nftables, dnsmasq-base, wordlists, cracking tools; builds `owlpellet` from `containers/proxy` into the image, makes a new certificate authority for each build, and copies `proxy_api.py` and the modules it imports for sandbox scripts |
-| `proxy/` | `owlpellet`, the recording proxy in Go (`main.go`, `proxy.go`, `recorder.go`, `session.go`, `http2.go`, `websocket.go`, `tls.go`, `certs.go`, `send.go`); it listens on `127.0.0.1:48080` and writes the history to SQLite |
-| `docker-entrypoint.sh` (search index) | After the proxy is ready, starts `proxy_api.py index` under `nice -n 19`, again within 5 seconds if it ends, so `history-index.db` is kept current |
+| `Dockerfile.fork` | Fork sandbox: adds nftables, dnsmasq-base, wordlists, cracking tools; puts a fixed version of [owlpellet](https://github.com/jakobkretz/owlpellet) into the image, the program and its Python package for the host's calls and for sandbox scripts, and makes a new certificate authority for each build |
+| `docker-entrypoint.sh` (search index) | After the proxy is ready, starts `python3 -m owlpellet index` under `nice -n 19`, again within 5 seconds if it ends, so `history-index.db` is kept current |
 | `scope-warden.sh` | Warden: reads `STRIX_NFT_RULES` and `STRIX_DNSMASQ_CONF` (base64) and applies them |
 | `strix-scope-gate.sh` | Entrypoint wrapper: under `STRIX_HARD_SCOPE=1` waits for `/run/strix-scope/ready` (written once the warden is up), then execs `docker-entrypoint.sh` |
 | `docker-entrypoint.sh` | Remaps the `pentester` UID/GID to `STRIX_HOST_UID`/`STRIX_HOST_GID`; starts `owlpellet` on `127.0.0.1:48080` (started again if it ends); sets the proxy environment and adds the proxy's certificate authority to the browser trust store; then runs the command in `/workspace`. `STRIX_DISABLE_PROXY=1` skips the proxy part |
-| `fork-check.sh` | Build-time check that upstream tools exist and fork additions are present, that `proxy_api` imports, and that the upstream image's proxy is gone |
+| `fork-check.sh` | Build-time check that upstream tools exist and fork additions are present, that the Python package `owlpellet` imports, and that the upstream image's proxy is gone |
 | `opengrep-rules/` | Local opengrep rule set (for example `github-owned-action-not-pinned-to-commit-sha.yaml`) |
 
 ## Data Flow
@@ -71,13 +69,13 @@ Warden container: containers/scope-warden.sh (nftables + dnsmasq)
 - **Sandbox GPU and devices:** `_apply_sandbox_gpu` (`STRIX_SANDBOX_GPU`), `_apply_sandbox_devices` (`STRIX_DOCKER_SANDBOX_DEVICES`), `_apply_sandbox_network` (`STRIX_DOCKER_SANDBOX_NETWORK`).
 - **Resource limits and log caps:** `_apply_resource_limits` (`STRIX_SANDBOX_MEM_LIMIT`, `STRIX_SANDBOX_CPUS`, `STRIX_SANDBOX_PIDS_LIMIT`, `STRIX_SANDBOX_SHM_SIZE`), `_apply_log_limits` (`STRIX_SANDBOX_LOG_MAX_SIZE`, `STRIX_SANDBOX_LOG_MAX_FILE`).
 - **Run labels:** `_apply_run_labels` (`STRIX_RUN_ID`, `STRIX_RUN_TYPE`).
-- **Recording proxy:** `_proxy_env` in `session_manager.py` (proxy environment of the sandbox), `SandboxBackend` in `strix/tools/proxy/sandbox_backend.py` (proxy calls), `open_channel` in `docker_client.py` (their exec stream), `containers/proxy/` (the proxy), `containers/docker-entrypoint.sh` (starts it and the search index). No port is published (`exposed_ports=()`).
+- **Recording proxy:** `_proxy_env` in `session_manager.py` (proxy environment of the sandbox), `SandboxBackend` in `strix/tools/proxy/sandbox_backend.py` (proxy calls), `open_channel` in `docker_client.py` (their exec stream), `OWLPELLET_VERSION` in `containers/Dockerfile.fork` (the proxy), `containers/docker-entrypoint.sh` (starts it and the search index). No port is published (`exposed_ports=()`).
 
 ## External Dependencies
 
 - `docker` (Python SDK) - container create, exec and logs
 - `openai-agents` sandbox module (`agents.sandbox`) - `DockerSandboxClient` and `DockerSandboxSession` base classes
-- Container tools in the sandbox image: nftables, dnsmasq (`nftset` support needs dnsmasq >= 2.87), `owlpellet` (built from `containers/proxy`, Go)
+- Container tools in the sandbox image: nftables, dnsmasq (`nftset` support needs dnsmasq >= 2.87), `owlpellet` (Go, at the version in `Dockerfile.fork`)
 
 ## Related Areas
 

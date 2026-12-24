@@ -203,6 +203,7 @@ dependencies = [
     { name = "markdown-it-py" },
     { name = "openai" },
     { name = "openai-agents", extra = ["litellm"] },
+    { name = "owlpellet" },
     { name = "pydantic", version = "2.13.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
     { name = "pydantic", version = "2.14.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
     { name = "pydantic-settings" },
@@ -241,6 +242,7 @@ requires-dist = [
     { name = "markdown-it-py", specifier = ">=3.0.0" },
     { name = "openai", specifier = ">=2.45.0,<3" },
     { name = "openai-agents", extras = ["litellm"], specifier = ">=0.19.0,<0.20" },
+    { name = "owlpellet", git = "https://github.com/jakobkretz/owlpellet.git?rev=v0.1.0" },
     { name = "pydantic", specifier = ">=2.11.3" },
     { name = "pydantic-settings", specifier = ">=2.13.0" },
     { name = "pypdf", specifier = ">=7.2.0" },
@@ -1773,6 +1775,11 @@ wheels = [
 litellm = [
     { name = "litellm" },
 ]
+
+[[package]]
+name = "owlpellet"
+version = "0.1.0"
+source = { git = "https://github.com/jakobkretz/owlpellet.git?rev=v0.1.0#08ab695fbdb11b32833db613645024e7baf0d58b" }
 
 [[package]]
 name = "packaging"

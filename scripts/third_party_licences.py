@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Write THIRD_PARTY_LICENSES.txt: the licences of the libraries built into amberowl.
 
-The served pages contain npm libraries, the terminal interface and the recording proxy
-contain Go modules. Their licences ask to pass the text on with every copy. Python
-packages are not in here, pip installs each with its own licence.
+The served pages contain npm libraries, the terminal interface contains Go modules. Their
+licences ask to pass the text on with every copy. Python packages are not in here, pip
+installs each with its own licence. owlpellet, the recording proxy, brings its own list.
 
 Run it after a library was added: ``npm ci`` in strix/interface/viewer/frontend, then
 ``python3 scripts/third_party_licences.py``. tests/test_third_party_licences.py notices a
@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "strix/interface/viewer/frontend"
-GO_MODULES = (ROOT / "strix/interface/tui", ROOT / "containers/proxy")
+GO_MODULES = (ROOT / "strix/interface/tui",)
 TARGET = ROOT / "THIRD_PARTY_LICENSES.txt"
 _TEXTS = re.compile(r"(un)?licen[cs]e|copying|copyright|notice|patents|.*-licen[cs]e", re.I)
 # Has no such file, only these words in its README.

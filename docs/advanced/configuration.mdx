@@ -372,7 +372,7 @@ Action approvals check shell commands, patches, MCP calls, and request replays b
 
 ## Docker Configuration
 
-<ParamField path="STRIX_IMAGE" default="amberowl-sandbox:1.4.2-fork.9" type="string">
+<ParamField path="STRIX_IMAGE" default="amberowl-sandbox:1.4.2-fork.10" type="string">
   Docker image to use for the sandbox container. The default is built on your computer by the first scan: Docker downloads the upstream `ghcr.io/usestrix/strix-sandbox:1.4.2` (pinned by digest in `containers/Dockerfile.fork`) and adds SecLists, rockyou, exiftool, John the Ripper (jumbo), hashcat and testssl.sh, with trufflehog pinned to a verified release that never verifies found secrets online. The build needs BuildKit (`docker buildx`) and takes a while. A local image with this name is used as it is. Set your own value to use another image; a value in the form `image:tag@sha256:…` is pulled by digest and gets its tag locally after the pull.
 </ParamField>
 

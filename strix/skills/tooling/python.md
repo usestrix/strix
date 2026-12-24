@@ -1,7 +1,7 @@
 ---
 # Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 name: python
-description: Run Python through exec_command in the SDK sandbox. Use the image-baked proxy_api module to search and repeat recorded traffic from Python scripts.
+description: Run Python through exec_command in the SDK sandbox. Use the image-baked owlpellet module to search and repeat recorded traffic from Python scripts.
 ---
 
 # Python In The Sandbox
@@ -22,11 +22,11 @@ take `-e` not `-c` so they fail even with `login=False`.
 
 ## Proxy Automation From Python
 
-The sandbox image includes a `proxy_api` module. Import it explicitly when
+The sandbox image includes a `owlpellet` module. Import it explicitly when
 Python code needs the recorded traffic or has to send requests again:
 
 ```python
-from proxy_api import (
+from owlpellet import (
     list_requests,
     list_sitemap,
     repeat_request,
@@ -42,7 +42,7 @@ These are plain functions, not async. They may run in several threads at once:
 ```python
 from concurrent.futures import ThreadPoolExecutor
 
-from proxy_api import list_requests, repeat_request, view_request
+from owlpellet import list_requests, repeat_request, view_request
 
 page = list_requests("method=POST path:/api/", first=50)
 candidates = []

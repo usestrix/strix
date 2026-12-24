@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from agents.tool_context import ToolContext
+from owlpellet.backend import Exchange, HistoryPage, HistoryRow, RequestInfo, ResponseInfo
 
 from strix.agents.prompt import render_scope_prompt
 from strix.core import traffic
@@ -24,13 +25,6 @@ from strix.core.traffic import (
 )
 from strix.interface.cli_args import parse_arguments
 from strix.tools.proxy import tools as proxy_tools
-from strix.tools.proxy.backend import (
-    Exchange,
-    HistoryPage,
-    HistoryRow,
-    RequestInfo,
-    ResponseInfo,
-)
 
 
 if TYPE_CHECKING:

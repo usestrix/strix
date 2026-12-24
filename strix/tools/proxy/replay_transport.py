@@ -10,12 +10,13 @@ import asyncio
 import re
 from typing import TYPE_CHECKING
 
+from owlpellet.backend import ProxyError
+from owlpellet.message import address, built, parse_request, parse_response
+
 from strix.core.http_diff import HttpResponse
 from strix.core.replay import CapturedRequest, SentResponse
 from strix.core.scope_policy import request_refusal
 from strix.core.secrets_vault import UnknownPlaceholderError, get_vault
-from strix.tools.proxy.backend import ProxyError
-from strix.tools.proxy.message import address, built, parse_request, parse_response
 
 
 if TYPE_CHECKING:

@@ -6,7 +6,7 @@ description: "owlpellet, the recording proxy: what it records, how to search it 
 
 Processes in the sandbox send their HTTP and HTTPS traffic through owlpellet, the proxy. It passes the bytes on unchanged and writes a copy into a history file in the sandbox. The agent searches that history, sends recorded requests again with changes, and browses it as a tree of hosts, folders and endpoints.
 
-The proxy is a program called `owlpellet`, written in Go. Its source is still in `containers/proxy`; it is planned to move to a repository of its own (ADR-0046). It listens on `127.0.0.1:48080` inside the sandbox. No port is published to your computer, and no token or login is needed. The history file is `~/.amberowl-proxy/history.db` for the sandbox user.
+The proxy is a program called `owlpellet`, written in Go, from the repository [owlpellet](https://github.com/jakobkretz/owlpellet). amberowl uses a fixed version of it (ADR-0046). It listens on `127.0.0.1:48080` inside the sandbox. No port is published to your computer, and no token or login is needed. The history file is `~/.amberowl-proxy/history.db` for the sandbox user.
 
 ## Capabilities
 
@@ -36,7 +36,7 @@ The history holds the real values of credentials. It stays in the sandbox. Nothi
 
 ## How the Agent Reaches the History
 
-The host starts `proxy_api.py serve` in the sandbox and keeps its input and output open over one Docker exec stream. Each call is one line of JSON, and the answer is one line of JSON. A process works on one call at a time. Up to 8 idle processes are kept for the next calls, and up to 64 calls can run at once; the others wait. A process that hangs ends itself when the time of its call is up (60 seconds for most calls, 75 for a replay, 50 for the first start). An idle process that was ended is replaced by another for the next call. Requests, including the values of filled-in secrets, are not put on a command line or into a file in the sandbox (ADR-0044).
+The host starts `python3 -m owlpellet serve` in the sandbox and keeps its input and output open over one Docker exec stream. Each call is one line of JSON, and the answer is one line of JSON. A process works on one call at a time. Up to 8 idle processes are kept for the next calls, and up to 64 calls can run at once; the others wait. A process that hangs ends itself when the time of its call is up (60 seconds for most calls, 75 for a replay, 50 for the first start). An idle process that was ended is replaced by another for the next call. Requests, including the values of filled-in secrets, are not put on a command line or into a file in the sandbox (ADR-0044).
 
 ## Limits
 
@@ -49,7 +49,7 @@ The host starts `proxy_api.py serve` in the sandbox and keeps its input and outp
 - If the target answers before it has taken the whole request or body, the `note` says how many bytes were sent.
 - A request whose body was cut in the record is not sent again, unless `modifications` holds a new `body`. A recorded WebSocket message cannot be repeated.
 - A request that gets no answer within 30 seconds ends with an error that says so.
-- The proxy does not check scope. Under `--hard-scope`, the request tools (`repeat_request`, `diff_replay` and anomaly probing) refuse hosts outside the scope before they send. The functions of `proxy_api` that a sandbox script calls (`repeat_request`, `send_request`) do not check it, so there the network warden is the only check, and it drops connections to hosts outside the scope (see [hard scope](/usage/cli)).
+- The proxy does not check scope. Under `--hard-scope`, the request tools (`repeat_request`, `diff_replay` and anomaly probing) refuse hosts outside the scope before they send. The functions of `owlpellet` that a sandbox script calls (`repeat_request`, `send_request`) do not check it, so there the network warden is the only check, and it drops connections to hosts outside the scope (see [hard scope](/usage/cli)).
 - A search that takes longer than 60 seconds is stopped, and the answer says how to narrow it.
 
 ## Searching with `list_requests`
@@ -100,7 +100,7 @@ Put a value with spaces, parentheses or quotes into double quotes. Inside double
 
 - `time>=-30m` means the last 30 minutes. The units are s, m, h, d and w.
 - An ISO time without a zone is UTC.
-- A date alone, such as `time=2026-01-31`, means that whole day.
+- A date alone, such as `time=2026-01-31`, means that whole day. `time<=2026-01-31` includes the day, `time>2026-01-31` starts after it, and `time>=2026-01-31` starts at its beginning.
 - `=` and `!=` do not work with a time counted back from now. Use `>=` or `<=`.
 
 ### Paging and Sorting
@@ -121,12 +121,12 @@ Each entry in the answer has a `cursor`, the `request` (`id`, `host`, `port`, `m
 
 ## The Search Index
 
-A background process in the sandbox, `proxy_api.py index`, fills `history-index.db` beside `history.db` (`~/.amberowl-proxy/`). It runs with the lowest CPU priority (`nice -n 19`). It is started with the proxy and started again within 5 seconds if it stops. The index holds:
+A background process in the sandbox, `python3 -m owlpellet index`, fills `history-index.db` beside `history.db` (`~/.amberowl-proxy/`). It runs with the lowest CPU priority (`nice -n 19`). It is started with the proxy and started again within 5 seconds if it stops. The index holds:
 
 - a trigram index (FTS5) of the host, path, query, request and response text of each entry;
 - a table of endpoints (host, port, scheme, method, path, status, count, newest) that `list_sitemap` uses for its overview.
 
-The index only narrows a search. Every hit is compared with the entry itself, and entries that are not indexed yet are read as before. The results are the same with a current index, an old one or none. `tests/test_history_index.py` checks this, and `tests/test_sandbox_live.py` checks the index in the real sandbox image.
+The index only narrows a search. Every hit is compared with the entry itself, and entries that are not indexed yet are read as before. The results are the same with a current index, an old one or none. The tests of owlpellet check this, and `tests/test_sandbox_live.py` checks the index in the real sandbox image.
 
 Always read, never indexed: entries over 2 MB, and entries with NUL bytes.
 
@@ -203,16 +203,16 @@ Reads the newest responses (20 to 1000, per host if `host` is given), counts 429
 Filters for the views only. They never change what a scan may attack.
 
 - `action` is `list`, `get`, `create`, `update` or `delete`.
-- Patterns use glob wildcards: `*`, `?`, `[abc]`, `[a-z]` and `[^abc]`.
+- Patterns use glob wildcards: `*`, `?`, `[abc]`, `[a-z]` and `[!abc]`.
 - A pattern with a slash is compared with host and path. Any other pattern is compared with the host. The denylist also compares the file name, so `*.gif` hides images.
 - An empty allowlist allows everything. The denylist always overrides the allowlist.
 
 ## Scripts in the Sandbox
 
-Sandbox scripts import the same functions from the module `proxy_api`. They are plain functions, not `async`.
+Sandbox scripts import the same functions from the module `owlpellet`. They are plain functions, not `async`.
 
 ```python
-from proxy_api import list_requests, repeat_request, view_request
+from owlpellet import list_requests, repeat_request, view_request
 ```
 
 | Function | Returns |
@@ -230,7 +230,7 @@ When the proxy refuses a call, the function raises an error with the reason. The
 ### Example: Send a Recorded Request with a Changed Body
 
 ```python
-from proxy_api import list_requests, repeat_request
+from owlpellet import list_requests, repeat_request
 
 page = list_requests("host=shop.test method=POST", first=20)
 for row in page.rows:
@@ -241,7 +241,7 @@ for row in page.rows:
 ### Example: Test Object IDs in a Path
 
 ```python
-from proxy_api import list_requests, repeat_request
+from owlpellet import list_requests, repeat_request
 
 page = list_requests("path~^/users/[0-9]+$ method=GET", first=20)
 for row in page.rows:
@@ -252,7 +252,7 @@ for row in page.rows:
         print(row.request.id, test_id, outcome.ok)
 ```
 
-Placeholders such as `{{secret:name}}` are replaced in the text of a shell command that the agent runs, and by `repeat_request` in the tools. The functions in `proxy_api` do not replace them, so do not put a placeholder into a script file.
+Placeholders such as `{{secret:name}}` are replaced in the text of a shell command that the agent runs, and by `repeat_request` in the tools. The functions in `owlpellet` do not replace them, so do not put a placeholder into a script file.
 
 ## Multi-Identity Authorization Testing
 

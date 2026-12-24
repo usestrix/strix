@@ -8,6 +8,7 @@ import io
 import re
 import subprocess
 import tarfile
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -17,6 +18,7 @@ import pytest
 from strix.interface import environment
 from strix.runtime import sandbox_image
 from strix.runtime.sandbox_image import DEFAULT_IMAGE, SandboxImageError
+from tests.proxy_sandbox import owlpellet_version
 from tests.test_sandbox_image_tag import _Docker, _prepare
 
 
@@ -88,10 +90,6 @@ def test_the_build_gets_every_file_the_dockerfile_copies(
     with tarfile.open(fileobj=io.BytesIO(kwargs["input"])) as archive:
         modes = {entry.name: entry.mode for entry in archive}
     assert _copied(modes) <= modes.keys()
-    # Go code that is missing would only be noticed by a user's first scan.
-    proxy = {path.name for path in (ROOT / "containers/proxy").iterdir() if path.suffix != ".md"}
-    sent = {Path(name).name for name in modes if name.startswith("containers/proxy/")}
-    assert sent == {name for name in proxy if not name.endswith("_test.go")}
     assert command[command.index("-f") + 1] in modes
     assert modes["containers/fork-check.sh"] == 0o755
 
@@ -108,9 +106,8 @@ def test_windows_line_endings_do_not_reach_the_image(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     package = tmp_path / "strix"
-    proxy = ("containers/proxy/go.mod", "containers/proxy/go.sum", "containers/proxy/main.go")
     scripts = ("containers/Dockerfile.fork", "containers/a.sh")
-    for name in (*scripts, *proxy, *sandbox_image.SHARED_MODULES):
+    for name in scripts:
         (package / name).parent.mkdir(parents=True, exist_ok=True)
         (package / name).write_bytes(b"one\r\ntwo\r\n")
     monkeypatch.setattr(sandbox_image, "_PACKAGE", package)
@@ -129,7 +126,14 @@ def test_a_changed_image_gets_a_new_tag() -> None:
     for name in sorted(used):
         digest.update(name.encode() + b"\0" + files[name] + b"\0")
 
-    assert (TAG, digest.hexdigest()[:16]) == ("1.4.2-fork.9", "7ca641426d80d69e")
+    assert (TAG, digest.hexdigest()[:16]) == ("1.4.2-fork.10", "2d2b3526fdb39fe8")
+
+
+def test_the_host_and_the_image_have_the_same_owlpellet() -> None:
+    """They talk to each other, so one version has to fit both."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    [used] = [name for name in project["dependencies"] if name.startswith("owlpellet")]
+    assert used.rpartition("@")[2] == owlpellet_version()
 
 
 def test_the_own_base_leaves_out_the_rules_that_belong_to_the_templates() -> None:

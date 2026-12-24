@@ -11,11 +11,11 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from owlpellet.backend import ProxyError, Target
 
 from strix.runtime.docker_client import ProgramChannel, StrixDockerSandboxSession
 from strix.runtime.session_manager import _channels
 from strix.tools.proxy import sandbox_backend
-from strix.tools.proxy.backend import ProxyError, Target
 from strix.tools.proxy.sandbox_backend import SandboxBackend
 
 
@@ -81,7 +81,7 @@ class _Sandbox:
         self.channels: list[_Channel] = []
 
     async def open_channel(self, *command: str) -> _Channel:
-        assert command == ("/usr/bin/python3", "/opt/strix-python/proxy_api.py", "serve")
+        assert command == ("/usr/bin/python3", "-P", "-m", "owlpellet", "serve")
         self.channels.append(_Channel(self))
         return self.channels[-1]
 

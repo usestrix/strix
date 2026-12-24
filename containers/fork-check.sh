@@ -80,9 +80,9 @@ done
     missing=1
 }
 
-# Sandbox scripts import the fork's proxy helpers.
-python3 -c 'import proxy_api' || {
-    echo "proxy_api is missing or does not import" >&2
+# Sandbox scripts import owlpellet to search and repeat the recorded traffic.
+python3 -c 'import owlpellet' || {
+    echo "the Python package owlpellet is missing or does not import" >&2
     missing=1
 }
 if command -v caido-cli >/dev/null 2>&1 || python3 -c 'import caido_sdk_client' 2>/dev/null; then

@@ -12,10 +12,10 @@ from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 import pytest
+from owlpellet.backend import RequestInfo
+from owlpellet.message import modified
 
 from strix.core.secrets_vault import PLACEHOLDER_RE, SecretVault, UnknownPlaceholderError
-from strix.tools.proxy.backend import RequestInfo
-from strix.tools.proxy.message import modified
 
 
 if TYPE_CHECKING:

@@ -115,25 +115,6 @@ jobs:
       - run: CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/strix-tui
       - run: go test -race ./...
 
-  proxy:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: containers/proxy
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00  # v6.0.0
-        with:
-          go-version-file: containers/proxy/go.mod
-          cache-dependency-path: containers/proxy/go.sum
-      - run: test -z "$(gofmt -l .)"
-      - run: go vet ./...
-      - run: CGO_ENABLED=0 go build -trimpath -o /dev/null .
-      - run: go test -race ./...
-
   viewer:
     runs-on: ubuntu-latest
     timeout-minutes: 15

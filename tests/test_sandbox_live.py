@@ -15,12 +15,12 @@ from typing import TYPE_CHECKING, Any
 import docker
 import pytest
 from agents.tool_context import ToolContext
+from owlpellet.backend import ProxyError, Target
 
 from strix.core import scope_policy
 from strix.core.scope_policy import ScopePolicy
 from strix.runtime import scope_warden, session_manager
 from strix.tools.proxy import tools
-from strix.tools.proxy.backend import ProxyError, Target
 
 
 if TYPE_CHECKING:
@@ -147,7 +147,7 @@ async def test_the_tools_work_in_the_real_sandbox(sandbox: Any, targets: _Contai
     assert "x" * 1000 in str((await sandbox.proxy.get_exchange(whole["request_id"])).request_raw)
     tree = await _say(sandbox, tools.list_sitemap)
     assert [entry["id"] for entry in tree["entries"]] == [f"{shop}/"]
-    script = "from proxy_api import *; print(list_requests('source=replay path=/api/a').total)"
+    script = "from owlpellet import *; print(list_requests('source=replay path=/api/a').total)"
     assert (await sandbox.run(f'python3 -c "{script}"')).strip() == "2"
 
 
@@ -169,7 +169,7 @@ _WAYS = {
     "a raw connection": "timeout 5 bash -c 'echo x > /dev/tcp/{ip}/8000'",
     "a datagram": "bash -c 'echo x > /dev/udp/{ip}/8000'",
     "a port scan": "naabu -host {ip} -p 80,8000 -s c -Pn -duc",
-    "a script": 'python3 -c "import proxy_api as p; print(p.send_request('
+    "a script": 'python3 -c "import owlpellet as p; print(p.send_request('
     "b'GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n', host='{ip}', port=8000, is_tls=False))\"",
     "as an upstream proxy": "printf 'GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n' "
     "| owlpellet send -history /tmp/h.db -limit 5s "

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from agents.tool_context import ToolContext
+from owlpellet.history_store import HistoryStore
 
 from strix.tools.coverage import replay_hint
 from strix.tools.coverage.tools import (
@@ -20,14 +21,13 @@ from strix.tools.coverage.tools import (
     record_coverage,
     update_coverage,
 )
-from strix.tools.proxy.history_store import HistoryStore
 from tests.proxy_fakes import StoreBackend
 
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from strix.tools.proxy.backend import RawRequest
+    from owlpellet.backend import RawRequest
 
 
 def _jwt(**claims: Any) -> str:

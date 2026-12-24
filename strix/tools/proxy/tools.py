@@ -15,14 +15,8 @@ from urllib.parse import urlsplit
 
 from agents import FunctionTool, RunContextWrapper, function_tool
 from agents.tool import default_tool_timeout_error_message
-
-from strix.core.action_approvals import check_action
-from strix.core.scope_policy import connection_refusal
-from strix.core.secrets_vault import PLACEHOLDER_RE, get_vault
-from strix.core.traffic import block_codes, detect_waf, is_block_page, retry_after, tally, verdict
-from strix.tools.nullish import clean_optional
-from strix.tools.proxy.backend import ProxyError
-from strix.tools.proxy.message import (
+from owlpellet.backend import ProxyError
+from owlpellet.message import (
     RequestText,
     modified,
     parse_request,
@@ -30,17 +24,21 @@ from strix.tools.proxy.message import (
     response_summary,
 )
 
+from strix.core.action_approvals import check_action
+from strix.core.scope_policy import connection_refusal
+from strix.core.secrets_vault import PLACEHOLDER_RE, get_vault
+from strix.core.traffic import block_codes, detect_waf, is_block_page, retry_after, tally, verdict
+from strix.tools.nullish import clean_optional
+
 
 logger = logging.getLogger(__name__)
 
 
 if TYPE_CHECKING:
     from agents.tool_context import ToolContext
-
-    from strix.tools.proxy.backend import (
+    from owlpellet.backend import (
         Exchange,
         HistoryRow,
-        ProxyBackend,
         ReplayOutcome,
         RequestPart,
         SitemapDepth,
@@ -48,13 +46,10 @@ if TYPE_CHECKING:
         SortOrder,
         Target,
     )
+
+    from strix.tools.proxy.backend import ProxyBackend
 else:
-    from strix.tools.proxy.backend import (
-        RequestPart,
-        SitemapDepth,
-        SortBy,
-        SortOrder,
-    )
+    from owlpellet.backend import RequestPart, SitemapDepth, SortBy, SortOrder
 
 
 ScopeAction = Literal["get", "list", "create", "update", "delete"]
@@ -698,7 +693,7 @@ async def scope_rules(
     Pattern semantics:
 
     - Glob wildcards: ``*`` (any), ``?`` (single), ``[abc]`` (one of),
-      ``[a-z]`` (range), ``[^abc]`` (none of).
+      ``[a-z]`` (range), ``[!abc]`` (none of).
     - A pattern with a slash is compared with host and path
       (``shop.test/api/*``), any other with the host. The denylist also
       compares the file name, so ``*.gif`` hides images.

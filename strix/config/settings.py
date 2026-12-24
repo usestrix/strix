@@ -212,7 +212,7 @@ class RuntimeSettings(BaseSettings):
 
     # Built on this computer from containers/Dockerfile.fork, see strix/runtime/sandbox_image.py.
     # A change to the image needs a new tag here: an image that has this name is not built again.
-    image: str = Field(default="amberowl-sandbox:1.4.2-fork.9", alias="STRIX_IMAGE")
+    image: str = Field(default="amberowl-sandbox:1.4.2-fork.10", alias="STRIX_IMAGE")
     backend: str = Field(default="docker", alias="STRIX_RUNTIME_BACKEND")
     # Max screenshot/image tool outputs kept live per agent context (0 = none).
     max_context_images: int = Field(default=3, ge=0, alias="STRIX_MAX_CONTEXT_IMAGES")

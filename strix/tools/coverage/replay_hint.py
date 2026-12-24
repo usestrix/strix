@@ -16,6 +16,9 @@ import re
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from urllib.parse import urlsplit
 
+from owlpellet.backend import Target
+from owlpellet.message import address, parse_request
+
 from strix.core.replay import CapturedRequest
 from strix.tools.diff_replay.engine import (
     OPEN_WITHOUT_A_SECOND_USER,
@@ -26,8 +29,6 @@ from strix.tools.diff_replay.engine import (
 from strix.tools.diff_replay.tools import get_authz_matrix
 from strix.tools.probe_anomalies.tools import get_anomalies
 from strix.tools.proxy import tools as proxy_tools
-from strix.tools.proxy.backend import Target
-from strix.tools.proxy.message import address, parse_request
 
 
 if TYPE_CHECKING:

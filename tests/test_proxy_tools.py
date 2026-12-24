@@ -9,13 +9,13 @@ from typing import TYPE_CHECKING, Any, cast, get_args
 
 import pytest
 from agents.tool_context import ToolContext
+from owlpellet.backend import ProxyError, ReplayOutcome, SortBy, Target
+from owlpellet.history_filter import describe_fields
 
 from strix.core import scope_policy, secrets_vault
 from strix.core.scope_policy import ScopePolicy
 from strix.core.secrets_vault import SecretVault
 from strix.tools.proxy import tools
-from strix.tools.proxy.backend import ProxyError, ReplayOutcome, SortBy, Target
-from strix.tools.proxy.history_filter import describe_fields
 from strix.tools.proxy.replay_transport import ProxyTransport
 from strix.tools.proxy.tools import existing_request_ids
 from tests.proxy_fakes import StoreBackend

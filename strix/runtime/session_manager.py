@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 # Where the image's entrypoint starts owlpellet. Only the sandbox can reach it.
 _PROXY_URL = "http://127.0.0.1:48080"
 _DISABLE_PROXY_ENV = "STRIX_DISABLE_PROXY"
-_PROXY_UPSTREAM_ENV = "STRIX_PROXY_UPSTREAM"
+_PROXY_UPSTREAM_ENV = "OWLPELLET_UPSTREAM"
 _UPSTREAM_RE = re.compile(r"[A-Za-z0-9.-]+:\d{1,5}")
 
 

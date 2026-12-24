@@ -10,13 +10,17 @@
 
 ARG BASE_IMAGE=ghcr.io/usestrix/strix-sandbox:1.4.2@sha256:3f1bf575830745935d8102aadcf70de66e4c3df174ecc375c715c51bf81ca719
 
-# amberowl's recording proxy, from the source in containers/proxy. go.sum pins its modules.
+# owlpellet, the recording proxy: the program and its Python package from one Go module,
+# which Go checks against its public checksum database. pyproject.toml names the same version.
 FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS proxy
-WORKDIR /src
-COPY containers/proxy/go.mod containers/proxy/go.sum ./
-RUN go mod download
-COPY containers/proxy/*.go ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /owlpellet .
+ARG OWLPELLET_VERSION=v0.1.0
+RUN set -eux; \
+    CGO_ENABLED=0 go install -trimpath -ldflags="-s -w" "github.com/jakobkretz/owlpellet/cmd/owlpellet@$OWLPELLET_VERSION"; \
+    source="$(go env GOMODCACHE)/github.com/jakobkretz/owlpellet@$OWLPELLET_VERSION"; \
+    mkdir -p /python /licences; \
+    cp -r "$source/python/owlpellet" /python/; \
+    cp "$source/LICENSE" "$source/NOTICE" "$source/THIRD_PARTY_LICENSES.txt" /licences/; \
+    chmod -R u+w,a+rX /python /licences
 
 FROM ${BASE_IMAGE}
 LABEL org.opencontainers.image.source="https://github.com/jakobkretz/amberowl" \
@@ -186,11 +190,13 @@ RUN set -eux; \
     chmod 600 ca.key; \
     cp ca.crt /usr/local/share/ca-certificates/ca.crt; \
     update-ca-certificates --fresh
-COPY --from=proxy /owlpellet /usr/local/bin/owlpellet
+COPY --from=proxy /go/bin/owlpellet /usr/local/bin/owlpellet
+COPY --from=proxy /licences /usr/share/doc/owlpellet
 COPY --chmod=0755 containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-# What proxy_api.py, for the host and for sandbox scripts, needs (standard library only).
-COPY strix/tools/proxy/proxy_api.py /opt/strix-python/proxy_api.py
-COPY strix/tools/proxy/backend.py strix/tools/proxy/history_filter.py strix/tools/proxy/history_index.py strix/tools/proxy/history_store.py strix/tools/proxy/message.py strix/tools/proxy/sitemap.py /opt/strix-python/strix/tools/proxy/
+# For the host, which starts "python3 -m owlpellet serve", and for sandbox scripts.
+COPY --from=proxy /python /opt/strix-python
+ENV OWLPELLET_HISTORY=/home/pentester/.amberowl-proxy/history.db \
+    OWLPELLET_PROXY=/usr/local/bin/owlpellet
 # Python may not write its bytecode there itself, so each start would compile the modules.
 RUN /usr/bin/python3 -m compileall -q /opt/strix-python
 USER pentester

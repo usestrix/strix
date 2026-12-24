@@ -42,7 +42,7 @@ from tests.test_runner_root_prompt import _patch_engine_scaffold
 
 
 if TYPE_CHECKING:
-    from strix.tools.proxy.backend import Target
+    from owlpellet.backend import Target
 
 
 def _verdict(risky: bool = True) -> tuple[bool, str, str | None]:
