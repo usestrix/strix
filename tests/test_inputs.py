@@ -38,6 +38,12 @@ def test_child_initial_input_single_message_without_history() -> None:
     assert "Inherited context" not in content
 
 
+def test_child_initial_input_names_the_finish_tool() -> None:
+    assert "Call agent_finish" in child_initial_input(**_child_kwargs([]))[0]["content"]
+    content = child_initial_input(**_child_kwargs([]), finish_tool="validator_finish")[0]["content"]
+    assert "Call validator_finish" in content
+
+
 def test_child_initial_input_single_message_with_history() -> None:
     history = [{"role": "assistant", "content": "previous work"}]
     result = child_initial_input(**_child_kwargs(history))
@@ -470,8 +476,13 @@ def test_openrouter_attribution_rides_on_the_request_headers() -> None:
     assert headers == {
         "HTTP-Referer": "https://strix.ai",
         "X-Title": "Strix",
-        "X-OpenRouter-Categories": "cli-agent",
+        "X-OpenRouter-Categories": "security,agent-framework",
     }
+
+
+def test_vercel_ai_gateway_attribution_rides_on_the_request_headers() -> None:
+    headers = make_model_settings(None, model_name="vercel_ai_gateway/zai/glm-5.3").extra_headers
+    assert headers == {"HTTP-Referer": "https://strix.ai", "X-Title": "Strix"}
 
 
 def test_openrouter_attribution_absent_for_other_providers() -> None:
@@ -495,3 +506,18 @@ def test_reasoning_effort_sent_as_configured_and_none_omitted() -> None:
     settings = make_model_settings("high", model_name="gpt-daybreak-blue-latest")
     assert settings.reasoning is not None
     assert settings.reasoning.effort == "high"
+
+
+@pytest.mark.parametrize(
+    ("model_name", "sent"),
+    [
+        ("openrouter/vendor/brand-new", True),  # no catalog entry, LiteLLM route
+        ("brand-new", False),  # no catalog entry, served by the SDK's own client
+        ("openrouter/openai/gpt-4o", False),  # catalog entry without reasoning
+    ],
+)
+def test_make_model_settings_sends_effort_to_uncatalogued_litellm_models(
+    model_name: str, sent: bool
+) -> None:
+    settings = make_model_settings("high", model_name=model_name)
+    assert (settings.reasoning is not None) is sent

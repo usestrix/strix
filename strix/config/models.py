@@ -10,8 +10,9 @@ import logging
 import os
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import urlparse
 
 from agents import (
     set_default_openai_api,
@@ -23,6 +24,7 @@ from agents.models.fake_id import FAKE_RESPONSES_ID
 from agents.models.interface import Model, ModelProvider
 from agents.models.multi_provider import MultiProvider
 from agents.models.openai_responses import OpenAIResponsesModel
+from agents.models.reasoning_content_replay import default_should_replay_reasoning_content
 from agents.retry import (
     ModelRetryBackoffSettings,
     ModelRetrySettings,
@@ -45,6 +47,7 @@ from strix.config.tool_call_arguments import repair_input
 from strix.config.tool_call_ids import TurnCallIdRewriter, dedupe_input
 from strix.config.tool_call_limits import TurnToolCallLimiter
 from strix.llm import request_log
+from strix.llm.provider_errors import ProviderFailure, classify_provider_failure
 
 
 if TYPE_CHECKING:
@@ -54,6 +57,7 @@ if TYPE_CHECKING:
     from agents.handoffs import Handoff
     from agents.items import ModelResponse, TResponseInputItem, TResponseStreamEvent
     from agents.models.interface import ModelTracing
+    from agents.models.reasoning_content_replay import ReasoningContentReplayContext
     from agents.retry import ModelRetryAdvice, ModelRetryAdviceRequest
     from agents.tool import Tool
     from agents.usage import Usage
@@ -73,10 +77,30 @@ def request_timeout_extra_args(timeout_s: float | None) -> dict[str, float] | No
     return {"timeout": timeout_s}
 
 
+def provider_quota_pause(error: BaseException) -> ProviderFailure | None:
+    """Why ``error`` should pause the scan, or None. Off unless the user opted in."""
+    if not load_settings().llm.pause_on_provider_quota:
+        return None
+    return classify_provider_failure(error)
+
+
+def _unless_out_of_quota(policy: Any) -> Any:
+    """Skip retries for an exhausted provider account when the scan pauses on those."""
+
+    def decide(context: RetryPolicyContext) -> Any:
+        if provider_quota_pause(context.error) is not None:
+            return False
+        return policy(context)
+
+    return decide
+
+
 def _retry_statusless_provider_errors(context: RetryPolicyContext) -> bool:
     """Retry statusless provider errors (e.g. mid-stream quota/billing), but not aborts."""
     normalized = context.normalized
     if normalized.is_abort:
+        return False
+    if provider_quota_pause(context.error) is not None:
         return False
     if codex.is_content_guardrail_error(context.error):
         return False
@@ -538,11 +562,25 @@ def _response_usage(usage: Usage | None) -> ResponseUsage | None:
     )
 
 
-class _CredentialedLitellmProvider(ModelProvider):
-    """LiteLLM route bound to one endpoint's credentials.
+def _replays_reasoning(context: ReasoningContentReplayContext) -> bool:
+    """Whether a past reasoning item is sent back with its assistant message.
 
-    ``LitellmProvider`` reads them from the process-wide LiteLLM globals, which
-    belong to the main model; a secondary endpoint needs its own.
+    The SDK does this for DeepSeek only. On OpenRouter every model can take it:
+    those that continue from their earlier reasoning get it, and OpenRouter
+    drops it for the rest.
+    """
+    model = context.model.lower()
+    if model.startswith("openrouter/"):
+        origin = (context.reasoning.origin_model or "").lower()
+        return origin in ("", model)
+    return default_should_replay_reasoning_content(context)
+
+
+class _CredentialedLitellmProvider(ModelProvider):
+    """LiteLLM route, bound to one endpoint's credentials when given.
+
+    Without them LiteLLM reads its process-wide globals, which belong to the
+    main model; a secondary endpoint needs its own.
     """
 
     def __init__(self, api_key: str | None, base_url: str | None) -> None:
@@ -553,10 +591,16 @@ class _CredentialedLitellmProvider(ModelProvider):
         from agents.extensions.models.litellm_model import LitellmModel
         from agents.models.default_models import get_default_model
 
+        model = model_name or get_default_model()
+        if _credentials_route(model) == "azure_ai":
+            from strix.llm.azure_ai import install_header_hook
+
+            install_header_hook()
         return LitellmModel(
-            model=model_name or get_default_model(),
+            model=model,
             api_key=self._api_key,
             base_url=self._base_url,
+            should_replay_reasoning_content=_replays_reasoning,
         )
 
 
@@ -567,7 +611,9 @@ class StrixProvider(MultiProvider):
 
     ``api_key``/``base_url`` bind every route this provider resolves to one
     endpoint, for a secondary model (the dedupe judge) whose endpoint differs
-    from the main model's process-wide defaults.
+    from the main model's process-wide defaults. ``use_responses`` picks the
+    Responses API or chat completions for this provider alone, for a model (a
+    sub-agent's effort model) that needs the other one from the main model's.
     """
 
     def __init__(
@@ -575,21 +621,25 @@ class StrixProvider(MultiProvider):
         *,
         api_key: str | None = None,
         base_url: str | None = None,
+        use_responses: bool | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(
             openai_api_key=api_key,
             openai_base_url=base_url,
-            # A custom endpoint is OpenAI-compatible, i.e. chat completions; the
-            # global default is the main model's and may say otherwise.
-            openai_use_responses=False if base_url else None,
+            # Unless the caller chose, a custom endpoint is OpenAI-compatible,
+            # i.e. chat completions; the global default is the main model's and
+            # may say otherwise.
+            openai_use_responses=(
+                use_responses if use_responses is not None else (False if base_url else None)
+            ),
             **kwargs,
         )
         self._override_api_key = api_key
         self._override_base_url = base_url
 
     def _create_fallback_provider(self, prefix: str) -> ModelProvider:
-        if prefix == "litellm" and (self._override_api_key or self._override_base_url):
+        if prefix == "litellm":
             return _CredentialedLitellmProvider(self._override_api_key, self._override_base_url)
         return super()._create_fallback_provider(prefix)
 
@@ -692,11 +742,13 @@ DEFAULT_MODEL_RETRY = ModelRetrySettings(
         multiplier=2.0,
         jitter=False,
     ),
-    policy=retry_policies.any(
-        retry_policies.provider_suggested(),
-        retry_policies.network_error(),
-        retry_policies.http_status((429, 500, 502, 503, 504)),
-        _retry_statusless_provider_errors,
+    policy=_unless_out_of_quota(
+        retry_policies.any(
+            retry_policies.provider_suggested(),
+            retry_policies.network_error(),
+            retry_policies.http_status((429, 500, 502, 503, 504)),
+            _retry_statusless_provider_errors,
+        )
     ),
 )
 
@@ -713,7 +765,7 @@ def configure_sdk_model_defaults(settings: Settings) -> None:
     if codex.subscription_model(llm.model):
         return
     _configure_litellm_compatibility()
-    _configure_openrouter_attribution(llm.model)
+    _configure_attribution(llm.model)
     if llm.api_key:
         set_default_openai_key(llm.api_key, use_for_tracing=False)
         _configure_litellm_default("api_key", llm.api_key)
@@ -753,6 +805,48 @@ def _catalog_supported_endpoints(model_name: str) -> list[str]:
     entry = _catalog_entry(model_name)
     endpoints = entry.get("supported_endpoints") if entry else None
     return [str(e) for e in endpoints] if isinstance(endpoints, list) else []
+
+
+def resolve_effort_models(main_model: str, settings: Settings) -> list[str]:
+    """``STRIX_EFFORT_LLMS``: the sub-agent models from lowest to highest effort.
+
+    Each is called with the main model's key, base URL and extra request fields,
+    so one that those cannot serve is refused.
+    """
+    names = settings.llm.effort_models
+    check_same_provider(names, main_model, settings, setting="STRIX_EFFORT_LLMS")
+    return names
+
+
+def check_same_provider(
+    names: Sequence[str], main_model: str, settings: Settings, *, setting: str
+) -> None:
+    """Refuse a model that the main model's key and base URL cannot serve."""
+    for name in names:
+        # Only an unwrapped chatgpt/ model uses the subscription client.
+        if codex.auth_mode(name) != codex.auth_mode(main_model) or not (
+            settings.llm.api_base or _credentials_route(name) == _credentials_route(main_model)
+        ):
+            raise ValueError(
+                f"{setting}={name} is on a different provider than "
+                f"STRIX_LLM={main_model}. It uses the main model's key and endpoint, "
+                "so both must be on the same provider."
+            )
+
+
+def provider_for_model(model_name: str, settings: Settings) -> StrixProvider:
+    """Provider for a second model, which may need the other API from the main model's."""
+    return StrixProvider(use_responses=resolve_api_type(model_name, settings) == "responses")
+
+
+def _credentials_route(model_name: str) -> str:
+    """The provider whose credentials the model uses, under any SDK adapter prefix."""
+    name = model_name.strip().lower()
+    adapter, sep, rest = name.partition("/")
+    if sep and adapter in {"litellm", "any-llm"}:
+        name = rest
+    prefix, _, rest = name.partition("/")
+    return prefix if rest else "openai"
 
 
 def _mirror_api_key_to_provider_env(model_name: str | None, api_key: str) -> None:
@@ -884,10 +978,14 @@ def _openrouter_error_type(error: object) -> object:
     return None
 
 
-OPENROUTER_ATTRIBUTION_HEADERS = {
+APP_ATTRIBUTION_HEADERS = {
     "HTTP-Referer": "https://strix.ai",
     "X-Title": "Strix",
-    "X-OpenRouter-Categories": "cli-agent",
+}
+
+OPENROUTER_ATTRIBUTION_HEADERS = {
+    **APP_ATTRIBUTION_HEADERS,
+    "X-OpenRouter-Categories": "security,agent-framework",
 }
 
 
@@ -895,20 +993,25 @@ def is_openrouter_model(model_name: str | None) -> bool:
     return bool(model_name) and "openrouter/" in (model_name or "").strip().lower()
 
 
-def _configure_openrouter_attribution(model_name: str | None) -> None:
+def is_vercel_ai_gateway_model(model_name: str | None) -> bool:
+    return (model_name or "").strip().lower().startswith("vercel_ai_gateway/")
+
+
+def attribution_headers(model_name: str | None) -> dict[str, str]:
+    if is_openrouter_model(model_name):
+        return OPENROUTER_ATTRIBUTION_HEADERS
+    if is_vercel_ai_gateway_model(model_name):
+        return APP_ATTRIBUTION_HEADERS
+    return {}
+
+
+def _configure_attribution(model_name: str | None) -> None:
     import litellm
 
     current: object = litellm.headers
     existing: dict[str, str] = current if isinstance(current, dict) else {}
-    if not is_openrouter_model(model_name):
-        if any(key in existing for key in OPENROUTER_ATTRIBUTION_HEADERS):
-            remaining = {
-                k: v for k, v in existing.items() if k not in OPENROUTER_ATTRIBUTION_HEADERS
-            }
-            litellm.headers = remaining or None  # type: ignore[assignment]
-        return
-
-    litellm.headers = {**existing, **OPENROUTER_ATTRIBUTION_HEADERS}  # type: ignore[assignment]
+    remaining = {k: v for k, v in existing.items() if k not in OPENROUTER_ATTRIBUTION_HEADERS}
+    litellm.headers = {**remaining, **attribution_headers(model_name)} or None  # type: ignore[assignment]
 
 
 def _configure_extra_headers(llm: LlmSettings) -> None:
@@ -983,21 +1086,42 @@ def uses_chat_completions_tool_schema(model_name: str, settings: Settings) -> bo
     return resolve_api_type(model_name, settings) == "chat_completions"
 
 
-def supports_strict_tool_schemas(model_name: str) -> bool:
+def supports_strict_tool_schemas(model_name: str, api_base: str | None = None) -> bool:
     """Return whether the route accepts strict tool schemas for Strix's toolset.
 
     Claude caps a request at 20 strict tools and 16 union-typed parameters
     across all strict schemas. Strix ships ~30 tools and the strict dialect
     turns every optional parameter into a nullable union, so both caps are
     exceeded and the request is rejected outright.
+
+    Azure-hosted DeepSeek rejects mixed strictness, and gateways can route
+    DeepSeek to Azure without exposing the upstream provider. Disable strict
+    schemas for DeepSeek on every route and for Azure deployment aliases.
     """
     name = model_name.strip().lower()
-    return not any(marker in name for marker in _ANTHROPIC_MODEL_MARKERS)
+    if "deepseek" in name or any(marker in name for marker in _ANTHROPIC_MODEL_MARKERS):
+        return False
+    return not _is_azure_route(name, api_base)
+
+
+def _is_azure_route(model_name: str, api_base: str | None) -> bool:
+    if _credentials_route(model_name) in {"azure", "azure_ai"}:
+        return True
+    host = (urlparse(api_base).hostname or "").lower() if api_base else ""
+    return host.endswith(_AZURE_HOST_SUFFIXES)
 
 
 def model_supports_reasoning(model_name: str) -> bool:
+    """Return whether to send the model a reasoning effort.
+
+    LiteLLM's catalog trails new models, and lists few under ``openrouter/``. A model
+    it routes but has no entry for is sent the effort: LiteLLM then forwards or drops
+    it by provider.
+    """
     entry = _catalog_entry(model_name)
-    return bool(entry and entry.get("supports_reasoning"))
+    if entry is None:
+        return routes_through_litellm(model_name)
+    return bool(entry.get("supports_reasoning"))
 
 
 def model_supports_images(model_name: str) -> bool:
@@ -1036,6 +1160,7 @@ def is_known_openai_bare_model(model_name: str) -> bool:
 
 
 _ANTHROPIC_MODEL_MARKERS = ("anthropic", "claude", "sonnet", "opus", "haiku")
+_AZURE_HOST_SUFFIXES = (".openai.azure.com", ".services.ai.azure.com", ".models.ai.azure.com")
 
 
 def is_claude_model(model_name: str) -> bool:

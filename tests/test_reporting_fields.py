@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from typing import TYPE_CHECKING, Any, cast
@@ -138,6 +139,66 @@ async def test_create_report_persists_new_fields(report_state: ReportState) -> N
     assert report["confidence"] == "high"
     assert report["severity_change_conditions"] == "A strict CSP would lower the severity."
     assert report["http_exchange_ids"] == ["1042", "1088"]
+
+
+async def test_concurrent_identical_reports_file_once(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _slow_check(_candidate: dict[str, Any], existing: list[dict[str, Any]]) -> Any:
+        await asyncio.sleep(0)
+        return {
+            "is_duplicate": bool(existing),
+            "duplicate_id": existing[0]["id"] if existing else "",
+        }
+
+    monkeypatch.setattr("strix.report.dedupe.check_duplicate", _slow_check)
+
+    def _file(title: str = "Reflected XSS in search") -> Any:
+        return _do_create(
+            title=title,
+            description="q reflects unencoded input.",
+            impact="Session theft.",
+            target="https://app.example.com",
+            technical_analysis="Input interpolated into HTML.",
+            poc_description="1. open /search?q=<payload>",
+            poc_script_code="GET /search?q=<script>alert(1)</script>",
+            remediation_steps="Context-encode output.",
+            evidence="Response echoes the payload verbatim.",
+            assumptions="Assumes a victim opens a crafted link.",
+            counterevidence="No output encoding or CSP observed on this response.",
+            confidence="HIGH",
+            severity_change_conditions="A strict CSP would lower the severity.",
+            fix_effort="LOW",
+            cvss_breakdown=_CVSS,
+            endpoint="/search",
+            method="GET",
+            cve=None,
+            cwe="CWE-79",
+            code_locations=None,
+        )
+
+    results = await asyncio.gather(_file(), _file())
+
+    assert sorted(r["success"] for r in results) == [False, True]
+    assert len(report_state.vulnerability_reports) == 1
+
+    # Two more filings check at the same time instead of queueing.
+    checking = 0
+    most_checking = 0
+
+    async def _counting_check(_candidate: dict[str, Any], _existing: list[dict[str, Any]]) -> Any:
+        nonlocal checking, most_checking
+        checking += 1
+        most_checking = max(most_checking, checking)
+        await asyncio.sleep(0)
+        checking -= 1
+        return {"is_duplicate": False, "duplicate_id": ""}
+
+    monkeypatch.setattr("strix.report.dedupe.check_duplicate", _counting_check)
+    await asyncio.gather(_file("SQL injection in login"), _file("IDOR on invoices"))
+
+    assert most_checking == 2
+    assert len(report_state.vulnerability_reports) == 3
 
 
 def test_create_report_does_not_commit_when_callback_fails(
@@ -336,7 +397,7 @@ async def test_dependency_report_sets_class_and_metadata(report_state: ReportSta
         advisory_cvss=7.2,
         technical_analysis=None,
         fix_effort="trivial",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -357,7 +418,7 @@ async def test_dependency_report_sets_class_and_metadata(report_state: ReportSta
         "package_ecosystem": "npm",
         "manifest_path": "package-lock.json",
         "fixed_version": "4.17.21",
-        "reachability": "imported",
+        "reachability": "not_reachable",
         "reachability_evidence": _DEP_EVIDENCE,
         "contextual_cvss_breakdown": _DEP_CONTEXT,
         "contextual_cvss_score": pytest.approx(7.5, abs=0.05),
@@ -386,7 +447,7 @@ async def test_dependency_report_records_transitive_chain(report_state: ReportSt
         fix_effort="trivial",
         introduced_by="express@4.18.1",
         dependency_path="express@4.18.1 > body-parser@1.20.0 > qs@6.10.2",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -427,7 +488,7 @@ async def test_dependency_report_persists_code_locations(report_state: ReportSta
         advisory_cvss=7.2,
         technical_analysis=None,
         fix_effort="trivial",
-        reachability="vulnerable_symbol_used",
+        reachability="reachable",
         reachability_evidence=_DEP_EVIDENCE,
         code_locations=[
             {
@@ -468,7 +529,7 @@ async def test_dependency_report_fix_locations_require_verification(
         advisory_cvss=7.2,
         technical_analysis=None,
         fix_effort="trivial",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         code_locations=[
             {
@@ -509,7 +570,7 @@ async def test_dependency_report_fix_locations_persist_with_verification(
         advisory_cvss=7.2,
         technical_analysis=None,
         fix_effort="trivial",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         code_locations=[
             {
@@ -556,7 +617,7 @@ async def test_dependency_report_rejects_unusable_locations(
         advisory_cvss=7.2,
         technical_analysis=None,
         fix_effort="trivial",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         code_locations=[{"file": "/abs/path.ts", "snippet": "require('lodash')"}],
         contextual_cvss_breakdown=_DEP_CONTEXT,
@@ -587,7 +648,7 @@ async def test_dependency_report_omits_blank_chain_fields(report_state: ReportSt
         fix_effort="trivial",
         introduced_by="  ",
         dependency_path=None,
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -618,7 +679,7 @@ async def test_dependency_report_with_no_contextual_impact_is_info(
         advisory_cvss=0.0,
         technical_analysis=None,
         fix_effort="low",
-        reachability="not_imported",
+        reachability="not_applicable",
         reachability_evidence="No file imports the package.",
         contextual_cvss_breakdown={**_DEP_CONTEXT, "availability": "N"},
         contextual_cvss_reasoning="No application code imports the package.",
@@ -649,7 +710,7 @@ async def test_dependency_report_records_reachability(report_state: ReportState)
         advisory_cvss=7.2,
         technical_analysis=None,
         fix_effort="low",
-        reachability="vulnerable_symbol_used",
+        reachability="reachable",
         reachability_evidence="src/render.ts:14 calls `_.template()`.",
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -657,7 +718,7 @@ async def test_dependency_report_records_reachability(report_state: ReportState)
 
     assert result["success"] is True
     report = report_state.vulnerability_reports[0]
-    assert report["dependency_metadata"]["reachability"] == "vulnerable_symbol_used"
+    assert report["dependency_metadata"]["reachability"] == "reachable"
     assert (
         report["dependency_metadata"]["reachability_evidence"]
         == "src/render.ts:14 calls `_.template()`."
@@ -688,7 +749,7 @@ async def test_dependency_report_rejects_reachability_without_evidence(
         advisory_cvss=5.0,
         technical_analysis=None,
         fix_effort="low",
-        reachability="not_imported",
+        reachability="not_applicable",
     )
 
     assert result["success"] is False
@@ -725,7 +786,7 @@ async def test_dependency_report_rejects_unknown_reachability_level(
     assert not report_state.vulnerability_reports
 
 
-async def test_dependency_report_records_unknown_reachability(report_state: ReportState) -> None:
+async def test_dependency_report_requires_a_reachability_verdict(report_state: ReportState) -> None:
     result = await _do_create_dependency(
         title="CVE-2024-0001 in sample 1.0.0",
         description="Published advisory affects the pinned version.",
@@ -748,10 +809,9 @@ async def test_dependency_report_records_unknown_reachability(report_state: Repo
         contextual_cvss_reasoning=_DEP_REASONING,
     )
 
-    assert result["success"] is True, result
-    metadata = report_state.vulnerability_reports[0]["dependency_metadata"]
-    assert metadata["reachability"] == "unknown"
-    assert metadata["reachability_evidence"] == "Grep for the package found no import."
+    assert result["success"] is False, result
+    assert any("reachability is required" in e for e in result["errors"])
+    assert not report_state.vulnerability_reports
 
 
 async def test_dependency_report_requires_advisory_cvss(report_state: ReportState) -> None:
@@ -828,7 +888,7 @@ async def test_dependency_report_dedupe_candidate_includes_dependency_metadata(
         advisory_cvss=0.0,
         technical_analysis=None,
         fix_effort="low",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
         contextual_cvss_breakdown=_DEP_CONTEXT,
         contextual_cvss_reasoning=_DEP_REASONING,
@@ -847,7 +907,7 @@ async def test_dependency_report_dedupe_candidate_includes_dependency_metadata(
             "package_ecosystem": "npm",
             "manifest_path": "package-lock.json",
             "fixed_version": "1.0.1",
-            "reachability": "imported",
+            "reachability": "not_reachable",
             "reachability_evidence": _DEP_EVIDENCE,
             "contextual_cvss_breakdown": _DEP_CONTEXT,
             "contextual_cvss_score": pytest.approx(7.5, abs=0.05),
@@ -1381,7 +1441,7 @@ async def test_dependency_report_computes_contextual_cvss(
         cwe="CWE-94",
         fix_effort="trivial",
         manifest_path="package-lock.json",
-        reachability="vulnerable_symbol_used",
+        reachability="reachable",
         reachability_evidence="scripts/import.py:88 calls `_.template()`.",
         contextual_cvss_breakdown=_CONTEXTUAL_BREAKDOWN,
         contextual_cvss_reasoning="Only scripts/import.py reaches the sink.",
@@ -1421,7 +1481,7 @@ async def test_dependency_report_requires_contextual_breakdown(
         cwe="CWE-94",
         fix_effort="trivial",
         manifest_path="package-lock.json",
-        reachability="imported",
+        reachability="not_reachable",
         reachability_evidence=_DEP_EVIDENCE,
     )
     assert result["success"] is False
