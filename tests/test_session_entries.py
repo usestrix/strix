@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import io
 import tarfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 from agents.sandbox.entries import LocalDir
+from agents.sandbox.errors import WorkspaceArchiveWriteError
 from agents.sandbox.manifest import Manifest
 
 from strix.runtime import session_manager
@@ -339,9 +341,32 @@ class _ExecResult:
         return self.exit_code == 0
 
 
+def _is_writability_probe(argv: tuple[str, ...]) -> bool:
+    return argv[:2] == ("sh", "-c") and "test -w" in argv[2]
+
+
 class _Session:
-    def __init__(self, exit_code: int = 0) -> None:
+    """Fake sandbox session for the extra-file staging path.
+
+    In the real container ``/workspace`` is briefly not writable by the sandbox
+    user while the image entrypoint re-points that user at the host uid, so the
+    fake models both the writability probe and a ``write`` that can still lose
+    the race against that fix-up.
+    """
+
+    def __init__(
+        self,
+        exit_code: int = 0,
+        *,
+        unwritable_probes: int = 0,
+        failed_writes: int = 0,
+    ) -> None:
         self.exit_code = exit_code
+        self.unwritable_probes = unwritable_probes
+        self.failed_writes = failed_writes
+        self.probes = 0
+        self.write_attempts = 0
+        self.events: list[str] = []
         self.writes: list[tuple[Path, bytes]] = []
         self.execs: list[tuple[str, ...]] = []
 
@@ -349,11 +374,22 @@ class _Session:
         return _Endpoint()
 
     async def write(self, path: Path, data: io.IOBase) -> None:
+        self.write_attempts += 1
+        if self.write_attempts <= self.failed_writes:
+            self.events.append("write-failed")
+            raise WorkspaceArchiveWriteError(path=path)
+        self.events.append("write")
         self.writes.append((path, data.read()))
 
     async def exec(self, *argv: str, timeout: float | None = None) -> _ExecResult:
         del timeout
         self.execs.append(argv)
+        if _is_writability_probe(argv):
+            self.probes += 1
+            writable = self.probes > self.unwritable_probes
+            self.events.append("probe-ok" if writable else "probe-denied")
+            return _ExecResult(exit_code=0 if writable else 1)
+        self.events.append("extract")
         return _ExecResult(exit_code=self.exit_code, stderr=b"tar: boom")
 
 
@@ -437,10 +473,104 @@ async def test_extra_files_reach_every_backend_as_one_unpacked_archive(
     [(archive_path, archive)] = fake_session.writes
     assert archive_path == Path("/workspace/.strix-extra-files.tar")
     assert _members(archive) == {".strix/knowledge/org/notes.md": b"hi"}
-    [argv] = fake_session.execs
+    _writability_probe, argv = fake_session.execs
     assert argv[:2] == ("sh", "-c")
     assert "--no-same-owner" in argv[2]
     assert argv[-2:] == ("/workspace/.strix-extra-files.tar", "/workspace")
+
+
+@pytest.mark.asyncio
+async def test_the_archive_is_written_only_after_the_workspace_is_writable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A scan with --workspace-file must not write into ``/workspace`` while the
+    image entrypoint still owns it for the previous uid, or the upload dies with
+    ``WorkspaceArchiveWriteError`` seconds after the container exists."""
+    monkeypatch.setattr(session_manager, "_EXTRA_FILE_WRITE_RETRY_S", 0.01)
+    fake_session = _Session(unwritable_probes=3)
+
+    await session_manager.stage_extra_files(fake_session, b"archive")
+
+    assert fake_session.events == [
+        "probe-denied",
+        "probe-denied",
+        "probe-denied",
+        "probe-ok",
+        "write",
+        "extract",
+    ]
+    assert fake_session.writes == [(Path("/workspace/.strix-extra-files.tar"), b"archive")]
+
+
+@pytest.mark.asyncio
+async def test_a_write_that_loses_the_race_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The probe and the copy are separate round trips, so a write can still
+    land after the entrypoint switched the uid; the upload is retried instead of
+    failing the scan."""
+    monkeypatch.setattr(session_manager, "_EXTRA_FILE_WRITE_RETRY_S", 0.01)
+    fake_session = _Session(failed_writes=2)
+
+    await session_manager.stage_extra_files(fake_session, b"archive")
+
+    assert fake_session.write_attempts == 3
+    assert fake_session.events.count("extract") == 1
+    assert fake_session.writes == [(Path("/workspace/.strix-extra-files.tar"), b"archive")]
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_that_never_accepts_writes_fails_with_a_bounded_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(session_manager, "_EXTRA_FILE_WRITE_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(session_manager, "_EXTRA_FILE_WRITE_RETRY_S", 0.01)
+    fake_session = _Session(unwritable_probes=10**6)
+
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="not writable"):
+        await asyncio.wait_for(
+            session_manager.stage_extra_files(fake_session, b"archive"), timeout=2
+        )
+
+    assert time.monotonic() - started < 2
+    assert fake_session.probes > 1
+    assert fake_session.write_attempts == 0
+
+
+@pytest.mark.asyncio
+async def test_a_persistent_write_failure_keeps_the_underlying_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(session_manager, "_EXTRA_FILE_WRITE_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(session_manager, "_EXTRA_FILE_WRITE_RETRY_S", 0.01)
+    fake_session = _Session(failed_writes=10**6)
+
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="could not write") as excinfo:
+        await session_manager.stage_extra_files(fake_session, b"archive")
+
+    assert time.monotonic() - started < 2
+    assert fake_session.write_attempts > 1
+    assert isinstance(excinfo.value.__cause__, WorkspaceArchiveWriteError)
+
+
+@pytest.mark.asyncio
+async def test_any_other_write_error_is_not_retried() -> None:
+    """Only the documented race is retried; a real write error keeps failing
+    loudly instead of being turned into a 60 s wait."""
+
+    class _BrokenSession(_Session):
+        async def write(self, path: Path, data: io.IOBase) -> None:
+            del path, data
+            self.write_attempts += 1
+            raise ValueError("disk full")
+
+    fake_session = _BrokenSession()
+
+    with pytest.raises(ValueError, match="disk full"):
+        await session_manager.stage_extra_files(fake_session, b"archive")
+
+    assert fake_session.write_attempts == 1
+    assert fake_session.probes == 1
 
 
 @pytest.mark.asyncio
@@ -503,7 +633,9 @@ async def test_a_cancelled_unpack_tears_the_session_down(monkeypatch: pytest.Mon
 
     class _HangingSession(_Session):
         async def exec(self, *argv: str, timeout: float | None = None) -> _ExecResult:
-            del argv, timeout
+            del timeout
+            if _is_writability_probe(argv):
+                return _ExecResult()
             await asyncio.Event().wait()
             raise AssertionError("unreachable")
 
