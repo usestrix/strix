@@ -170,7 +170,12 @@ strix (--target <target> | --target-list <path>) [options]
   their address and not requested. The library rules and templates ship with the sandbox
   image; an image without them skips these two checks. They look at the start page without a
   login (and at `https://` of the same host when an `http://` target leads there), keep to `--hard-scope`, use at most half of `--rate-limit` (TLS then runs its short
-  set only), and store their results in `checks.json`. For source code (a folder or a repository) trivy
+  set only), and store their results in `checks.json`. In `standard` and `deep` a search for hidden paths comes
+  last: about 7,000 or 35,000 common names from SecLists, at most ten per second, for up to 20
+  or 75 minutes shared by all targets. It learns how the site answers made-up names, so a site
+  that answers everything with 200 gives no false hits, and stops when the target blocks. If
+  the agents are done earlier, what was found so far is kept and the result says how many
+  names were asked. It is left out with an upstream proxy. For source code (a folder or a repository) trivy
   looks up known flaws in the dependencies named in lock files, and gitleaks looks for
   secrets: in the files, and in `standard` and `deep` also in the git history. Both work
   offline and ignore settings and exceptions in the repository. A result names rule, file and

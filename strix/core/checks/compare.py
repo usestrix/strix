@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from strix.core.checks import nuclei, ports, scripts, source, tls, web
+from strix.core.checks import nuclei, paths, ports, scripts, source, tls, web
 from strix.core.checks.findings import REPORTER, TEMPLATES
 
 
@@ -35,6 +35,7 @@ SPECS = {
         *scripts.SCRIPT_CHECKS,
         *source.SOURCE_CHECKS,
         nuclei.NUCLEI,
+        paths.PATHS,
         ports.PORTS,
         tls.TLS,
     )
@@ -125,6 +126,10 @@ def items_of(result: CheckResult) -> list[Item]:
     ]
     of_source = source.problems(result) if check in _OF_SOURCE else {}
     items += [Item(asset, check, name, f"{name}: {text}") for name, text in of_source.items()]
+    pages = paths.open_paths(result) if check == paths.PATHS.id else {}
+    items += [
+        Item(asset, check, path, f"{path} answers {status}") for path, status in pages.items()
+    ]
     if check == web.COOKIES.id:
         for cookie, seen in result.observations.items():
             items += [
@@ -305,11 +310,32 @@ def _secret(
     return "gone", "not there any more, whether it was revoked is not known"
 
 
+def _path(
+    item: Item, old: CheckResult | None, new: CheckResult | None, *, is_new: bool
+) -> tuple[str, str]:
+    if old is None or new is None:
+        return "not_compared", "the check did not run in one of the scans"
+    now = new.data.get(f"{paths.NOW}{item.key}", "")
+    status, reason = "not_compared", f"it answers {now} now" if now else "not measured this time"
+    if is_new and (old.status != "done" or old.data.get(paths.LIST) != new.data.get(paths.LIST)):
+        reason = "the earlier scan did not ask for the same names"
+    elif is_new and paths.was_there(item.key, old, new):
+        reason = "the earlier scan had it among many with the same answer"
+    elif is_new:
+        status, reason = "new", ""
+    elif now == paths.NOTHING:
+        status, reason = "gone", "nothing is there any more"
+    elif now in {"401", "403"}:
+        status = "gone"
+    return status, reason
+
+
 # These carry what they were measured with along, one by one.
 _BY_RULES = {
     scripts.LIBRARIES.id: _library,
     nuclei.NUCLEI.id: _template,
     ports.PORTS.id: _port,
+    paths.PATHS.id: _path,
     source.DEPENDENCIES.id: _dependency,
     source.SECRETS.id: _secret,
 }

@@ -13,13 +13,14 @@ import hashlib
 import json
 import logging
 import shlex
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from strix.core.agent_processes import reap_agent_processes, tag_command
-from strix.core.checks import nuclei, ports, scripts, source, tls, web
+from strix.core.checks import nuclei, paths, ports, scripts, source, tls, web
 from strix.core.checks.compare import (
     CHECKS_FILENAME,
     FINISHED,
@@ -177,6 +178,8 @@ class FixedChecks:
         # Only with the consent of the user, so never taken over from an earlier scan.
         self._all_ports = all_ports
         self._results: dict[tuple[str, str], dict[str, Any]] = {}
+        # What a check knew when the scan was stopped in the middle of it.
+        self._unfinished: dict[tuple[str, str], CheckResult] = {}
         self._filed: dict[str, dict[str, Any]] = {}
         self._task: asyncio.Task[None] | None = None
         self._web_done = asyncio.Event()
@@ -298,6 +301,16 @@ class FixedChecks:
                     self._save()
                     await self._flush()
                 await self._guarded(self._ports(asset, host, own), asset, (ports.PORTS,))
+        if self._mode in paths.MODES:
+            # The longest one, and a target can block it too. Nothing else waits for it.
+            await self._show()
+            end = time.monotonic() + paths.SECONDS[self._mode]
+            origins = list(dict.fromkeys(_place(url)[0] for url in self._urls))
+            for number, asset in enumerate(origins):
+                if self._is_open(asset, (paths.PATHS,)):
+                    seconds = (end - time.monotonic()) / (len(origins) - number)
+                    check = self._paths(asset, origins, seconds)
+                    await self._guarded(check, asset, (paths.PATHS,))
 
     async def _show(self) -> None:
         """File and save what is there, and let the root agent have it."""
@@ -312,7 +325,12 @@ class FixedChecks:
         except Exception:
             logger.exception("a fixed check failed")
             asset = url if source.is_source(url) else _place(url)[0]
-            self._note_all(asset, specs, "failed", "an error in the check")
+            for spec in specs:
+                if unfinished := self._unfinished.pop((asset, spec.id), None):
+                    self._note(unfinished)
+                elif not self._results.get((asset, spec.id), {}).get("data"):
+                    # What an earlier part of this scan found stays.
+                    self._note_all(asset, (spec,), "failed", "an error in the check")
 
     def _close(self, reason: str) -> None:
         """Give every check without a result one that says so, then file and save."""
@@ -322,10 +340,13 @@ class FixedChecks:
             asset = _place(url)[0]
             secure = [tls.TLS] if asset.startswith("https:") else []
             scan = [ports.PORTS] if asset in hosts else []
-            specs = [*_FIRST_CHECKS, nuclei.NUCLEI, *secure, *scan]
+            search = [paths.PATHS] if self._mode in paths.MODES else []
+            specs = [*_FIRST_CHECKS, nuclei.NUCLEI, *secure, *scan, *search]
             expected += [(asset, spec) for spec in specs]
         for asset, spec in expected:
-            if (asset, spec.id) not in self._results:
+            if unfinished := self._unfinished.pop((asset, spec.id), None):
+                self._note(unfinished)
+            elif (asset, spec.id) not in self._results:
                 self._note(web.CheckResult(spec, asset, status="failed", reason=reason))
         self._file(final=True)
         self._save()
@@ -579,6 +600,46 @@ class FixedChecks:
         )
         self._note(result)
 
+    async def _paths(self, asset: str, origins: list[str], seconds: float) -> None:
+        _, host, port = _place(asset)
+        # An http:// target often only leads to its HTTPS side: the same folders there.
+        sides = {asset, f"http://{web.bracketed(host)}" if asset == _https_origin(host) else asset}
+        folders = [urlsplit(url).path for url in self._urls if _place(url)[0] in sides]
+        secure = _https_origin(host) if asset.startswith("http:") else ""
+        if secure not in origins or self._refused(host, 443):
+            secure = ""
+        reason = ""
+        if self._refused(host, port):
+            reason = "outside the scope"
+        elif self._upstream_proxy:
+            # Thousands of requests would bury the traffic of the agents.
+            reason = "an upstream proxy is set"
+        if reason:
+            self._note_all(asset, (paths.PATHS,), "skipped", reason)
+            return
+        place = (asset, paths.PATHS.id)
+
+        def keep(result: CheckResult) -> None:
+            self._unfinished[place] = result
+
+        earlier = [result for result in self._before(paths.PATHS) if result.asset == asset]
+        result = await paths.run(
+            asset,
+            [folder.rpartition("/")[0] + "/" for folder in dict.fromkeys(folders)],
+            self._mode,
+            execute=self._exec,
+            fetch=self._fetch,
+            keep=keep,
+            pause=self._pause,
+            agent=_AGENT,
+            seconds=seconds,
+            before=stored_result(self._results.get(place)),
+            earlier=earlier[0] if earlier else None,
+            leads_to=secure,
+        )
+        self._unfinished.pop(place, None)
+        self._note(result)
+
     def _note_all(self, asset: str, specs: Iterable[CheckSpec], status: str, reason: str) -> None:
         for spec in specs:
             self._note(web.CheckResult(spec, asset, status=status, reason=reason))
@@ -637,6 +698,12 @@ class FixedChecks:
             # An agent would scan again, faster than allowed and at a target that blocks it.
             outcome = "not_applicable"
             parts.append(f"No usable result ({entry['reason']}). Do not repeat the port scan.")
+        elif entry["id"] == paths.PATHS.id and entry["status"] in {"failed", "partial"}:
+            outcome = "needs_follow_up"
+            parts.append(
+                f"Incomplete ({entry['reason']}). The rest is open: ask slowly for a short list "
+                "that fits the stack, and leave it if the target blocks."
+            )
         elif entry["status"] in {"failed", "partial"}:
             outcome = "needs_follow_up"
             parts.append(f"Did not run completely ({entry['reason']}): check it by hand.")

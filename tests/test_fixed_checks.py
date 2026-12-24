@@ -358,6 +358,8 @@ class Session:
                 await asyncio.sleep(60)
             return self._output(self.scan)
         argv = shlex.split(shlex.split(command)[-1])
+        if argv[0] == "cat" and "seclists" in argv[1]:
+            return self._output("")
         if argv[0] == "cat":
             return self._output(json.dumps(self.rules))
         if SOURCE_PROBE_PATH in argv:

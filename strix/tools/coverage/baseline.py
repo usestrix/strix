@@ -37,11 +37,23 @@ _MISCONFIGURATION_AFTER_CHECKS = (
     "reporting it."
 )
 
+_CONTENT = "baseline: content discovery"
+_CONTENT_AFTER_CHECKS = (
+    "Hidden files, backups, admin, debug and metrics endpoints. The fixed check `hidden paths` "
+    "asks for the common SecLists names at the root: its row lists what it found. Do other work "
+    "until it is there and do not repeat those lists. Request what looks useful once through "
+    "the proxy. Left to do: read robots.txt, sitemap.xml and /.well-known/, crawl with katana, "
+    "and look, at a polite rate and with small lists that fit the stack, where the check did "
+    "not: in the directories and API prefixes found, behind the login, and for backup names of "
+    "known files. If its row says that it was skipped, failed or incomplete, use dirsearch or "
+    "ffuf through the proxy at a polite rate, and stop when the target blocks."
+)
+
 # (risk_area, how to test). One row per target and check. Short risk areas keep
 # the rows easy to find and close with update_coverage.
 BASELINE_CHECKS: tuple[tuple[str, str], ...] = (
     (
-        "baseline: content discovery",
+        _CONTENT,
         "Hidden files, backups, admin, debug and metrics endpoints. Read robots.txt, "
         "sitemap.xml and /.well-known/, crawl with katana, then brute-force paths with "
         "dirsearch (built-in wordlist) or ffuf through the proxy at a polite rate. Follow up "
@@ -172,6 +184,8 @@ def seed_baseline_coverage(
         for risk_area, how in BASELINE_CHECKS:
             if fixed_checks and risk_area == _MISCONFIGURATION:
                 how = _MISCONFIGURATION_AFTER_CHECKS  # noqa: PLW2901
+            if fixed_checks and risk_area == _CONTENT:
+                how = _CONTENT_AFTER_CHECKS  # noqa: PLW2901
             result = record_coverage_entry(
                 surface=url,
                 risk_area=risk_area,
