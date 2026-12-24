@@ -160,14 +160,19 @@ def test_resume_checks_the_approved_clone_even_when_ancestor_names_match(
         _resume(tmp_path, monkeypatch, targets_info=[_repository(replacement)])
 
 
+@pytest.mark.parametrize("legacy_list", [False, True])
 def test_resume_binds_local_paths_and_access_to_the_original_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy_list: bool
 ) -> None:
     project = tmp_path / "project"
     project.mkdir()
     details = {"target_path": str(project), "workspace_subdir": "project", "read_only": True}
     target = {"type": "local_code", "details": details}
     _start(target)
+    if legacy_list:
+        approval = next((tmp_path / "approvals").glob("*.json"))
+        entries = json.loads(approval.read_text(encoding="utf-8"))["entries"]
+        approval.write_text(json.dumps(entries), encoding="utf-8")
     args = _resume(tmp_path, monkeypatch, targets_info=[target])
     assert args.local_sources[0]["read_only"]
     details["read_only"] = False

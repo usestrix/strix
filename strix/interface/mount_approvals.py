@@ -56,7 +56,10 @@ def verify_mounts(
     except (OSError, ValueError) as exc:
         raise ValueError(f"Cannot read mount approvals: {exc}") from exc
     else:
-        record = cast("dict[str, Any]", data) if isinstance(data, dict) else {}
+        # Early approval files stored just the entries, with no deferred copies.
+        record: dict[str, Any] = {"entries": data}
+        if isinstance(data, dict):
+            record = cast("dict[str, Any]", data)
         if not isinstance(record.get("entries"), list):
             raise TypeError("Cannot read mount approvals: invalid record")
         approved = record["entries"]
