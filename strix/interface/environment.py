@@ -14,6 +14,7 @@ from strix.interface.utils import (
     image_exists,
     process_pull_line,
 )
+from strix.llm import anthropic_wif
 from strix.telemetry import report_error
 
 
@@ -53,7 +54,9 @@ def validate_environment() -> None:
     if not settings.llm.model:
         missing_required_vars.append("STRIX_LLM")
 
-    if not settings.llm.api_key:
+    if not settings.llm.api_key and not (
+        anthropic_wif.is_anthropic_model(settings.llm.model) and anthropic_wif.is_configured()
+    ):
         missing_optional_vars.append("LLM_API_KEY")
 
     if not settings.llm.api_base:
