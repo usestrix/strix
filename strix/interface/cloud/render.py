@@ -446,7 +446,14 @@ _VIEW_COLUMNS: dict[str, tuple[str, ...]] = {
         "next_run_at",
         "id",
     ),
-    "GET /connectors": ("name", "last_status", "last_status_checked_at", "created_at", "id"),
+    "GET /connectors": (
+        "name",
+        "hostname",
+        "last_status",
+        "last_status_checked_at",
+        "created_at",
+        "id",
+    ),
     "GET /organization/members": (
         "email",
         "firstName",
@@ -612,6 +619,14 @@ def emit(  # noqa: PLR0911, PLR0912, PLR0915
     if view == "GET /chat/{chatId}/credentials" and _is_record(data):
         _print_chat_credentials(console, data)
         return
+    if view in {"POST /connectors", "GET /connectors/{connectorId}"} and _is_record(data):
+        connector = data.get("connector")
+        if _is_record(connector):
+            _print_detail(
+                console,
+                {**connector, **{key: value for key, value in data.items() if key != "connector"}},
+            )
+            return
     detail_key = _DETAIL_ENVELOPE_KEYS.get(view or "")
     if detail_key and _is_record(data):
         detail = data.get(detail_key)
