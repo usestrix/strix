@@ -596,6 +596,10 @@ class _CredentialedLitellmProvider(ModelProvider):
             from strix.llm.azure_ai import install_header_hook
 
             install_header_hook()
+        if _credentials_route(model) == "anthropic":
+            from strix.llm.anthropic_wif import install_wif_hook
+
+            install_wif_hook()
         return LitellmModel(
             model=model,
             api_key=self._api_key,
@@ -766,6 +770,10 @@ def configure_sdk_model_defaults(settings: Settings) -> None:
         return
     _configure_litellm_compatibility()
     _configure_attribution(llm.model)
+    if llm.model and _credentials_route(llm.model) == "anthropic":
+        from strix.llm.anthropic_wif import install_wif_hook
+
+        install_wif_hook()
     if llm.api_key:
         set_default_openai_key(llm.api_key, use_for_tracing=False)
         _configure_litellm_default("api_key", llm.api_key)
