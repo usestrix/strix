@@ -26,6 +26,8 @@ def _isolated_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         ("1.2.0", "1.1.0", True),
         ("1.1.0", "1.1.0", False),
         ("1.0.9", "1.1.0", False),
+        ("1.9.0", "1.9", False),
+        ("1.9", "1.9.0", False),
         ("2.0.0", "1.99.99", True),
         ("1.10.0", "1.9.0", True),
         ("v1.2.0", "1.1.0", True),
