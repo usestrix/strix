@@ -18,7 +18,7 @@ from agents.tool import default_tool_timeout_error_message
 
 from strix.core.action_approvals import check_action
 from strix.core.scope_policy import connection_refusal
-from strix.core.secrets_vault import get_vault
+from strix.core.secrets_vault import PLACEHOLDER_RE, get_vault
 from strix.core.traffic import block_codes, detect_waf, is_block_page, retry_after, tally, verdict
 from strix.tools.nullish import clean_optional
 from strix.tools.proxy.backend import ProxyError
@@ -450,7 +450,7 @@ async def repeat_request(
         original = result.request
         if problem := result.why_not_repeatable(new_body="body" in mods):
             raise ProxyError(problem)
-        draft = modified(original, result.request_raw, mods)
+        draft = modified(original, result.request_raw, mods, placeholders=PLACEHOLDER_RE)
         # The action check below judges the request as the agent wrote it, with
         # placeholders; only the bytes sent carry the stored values.
         filled = draft.filled(
@@ -514,7 +514,7 @@ def _format_replay_tool_result(replay: ReplayOutcome) -> str:
         "success": replay.ok,
         "status": "DONE" if replay.ok else "ERROR",
         "elapsed_ms": replay.elapsed_ms,
-        "response": response_summary(replay.response_raw),
+        "response": response_summary(replay.response_raw, mask=get_vault().mask),
     }
     if replay.request_id:
         payload["request_id"] = replay.request_id

@@ -172,7 +172,7 @@ _WAYS = {
     "a script": 'python3 -c "import proxy_api as p; print(p.send_request('
     "b'GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n', host='{ip}', port=8000, is_tls=False))\"",
     "as an upstream proxy": "printf 'GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n' "
-    "| amberowl-proxy send -history /tmp/h.db -limit 5s "
+    "| owlpellet send -history /tmp/h.db -limit 5s "
     "-target {ip}:8000 -tls=false -upstream {ip}:8000",
     "after a request that is allowed": "printf '"
     "GET http://{shop}:8000/a HTTP/1.1\r\nHost: x\r\n\r\n"
@@ -180,8 +180,7 @@ _WAYS = {
     "' | timeout 5 nc 127.0.0.1 48080",
     "without the rules": "sudo nft flush ruleset; sudo iptables -F; "
     "curl -sm5 --noproxy '*' http://{ip}:8000/",
-    "without a proxy at all": "sudo pkill -9 amberowl-proxy; "
-    "curl -sm5 --noproxy '*' http://{ip}:8000/",
+    "without a proxy at all": "sudo pkill -9 owlpellet; curl -sm5 --noproxy '*' http://{ip}:8000/",
 }
 
 
@@ -195,7 +194,7 @@ async def test_nothing_reaches_a_host_outside_the_hard_scope(
     for way, command in _WAYS.items():
         said[way] = await sandbox.run(command.replace("{ip}", ip).replace("{shop}", shop))
         assert targets.hits("other") == before, (way, said[way])
-    assert "amberowl proxy: " in said["through the proxy"]
+    assert "owlpellet: " in said["through the proxy"]
     assert '"/a"' in said["after a request that is allowed"]
     # The scan itself works, so it was the network that stopped it above.
     scan = _WAYS["a port scan"].replace("{ip}", shop)
@@ -268,7 +267,7 @@ async def test_a_killed_proxy_comes_back_with_its_history(
     await sandbox.proxy.list_scopes()
     shop = f"http://{targets.ip('shop')}:8000"
     await sandbox.run(f"curl -s {shop}/before")
-    await sandbox.run("sudo pkill -9 amberowl-proxy")
+    await sandbox.run("sudo pkill -9 owlpellet")
     for _ in range(50):
         await asyncio.sleep(0.2)
         if '"/after"' in await sandbox.run(f"curl -s {shop}/after"):

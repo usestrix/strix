@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 
-from strix.core import secrets_vault
 from strix.core.secrets_vault import SecretVault
 from strix.tools.proxy.backend import ProxyError, RequestInfo, Target
 from strix.tools.proxy.message import (
@@ -227,12 +226,11 @@ def test_a_response_is_shown_with_its_real_length() -> None:
     assert len(shown["body"]) == 8192
 
 
-def test_a_secret_at_the_cut_of_a_response_is_masked(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_secret_at_the_cut_of_a_response_is_masked() -> None:
     vault = SecretVault()
     vault.register("token", "tok-123456789")
-    monkeypatch.setattr(secrets_vault, "_VAULT", vault)
     raw = b"HTTP/1.1 200 OK\r\n\r\n" + b"x" * 8186 + b"tok-123456789"
-    shown = response_summary(raw)
+    shown = response_summary(raw, mask=vault.mask)
     assert shown is not None
     assert "tok-" not in shown["body"]
 

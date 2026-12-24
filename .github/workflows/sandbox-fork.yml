@@ -15,7 +15,6 @@ on:
       - .github/workflows/sandbox-fork.yml
       # Copied into the image. A change reaches sandbox scripts only with a new image tag.
       - strix/core/scope_policy.py
-      - strix/core/secrets_vault.py
       - containers/docker-entrypoint.sh
       - strix/runtime/docker_client.py
       - strix/runtime/scope_warden.py
@@ -25,6 +24,7 @@ on:
       - containers/proxy/**
       - strix/tools/proxy/backend.py
       - strix/tools/proxy/history_filter.py
+      - strix/tools/proxy/history_index.py
       - strix/tools/proxy/history_store.py
       - strix/tools/proxy/message.py
       - strix/tools/proxy/proxy_api.py

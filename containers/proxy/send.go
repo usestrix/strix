@@ -43,7 +43,7 @@ type outcome struct {
 	Response  []byte `json:"response,omitempty"`
 }
 
-// sendCommand is "amberowl-proxy send": it reads a request from stdin, sends exactly these
+// sendCommand is "owlpellet send": it reads a request from stdin, sends exactly these
 // bytes, records the exchange and prints the outcome as JSON.
 func sendCommand(args []string) error {
 	flags := flag.NewFlagSet("send", flag.ExitOnError)

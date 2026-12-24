@@ -263,7 +263,7 @@ func splitAddress(address string, port int) (string, int, error) {
 }
 
 func refuse(c net.Conn, status, problem string) {
-	body := "amberowl proxy: " + problem + "\n"
+	body := "owlpellet: " + problem + "\n"
 	fmt.Fprintf(c, "HTTP/1.1 %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", status, len(body), body)
 }
 

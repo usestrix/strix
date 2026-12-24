@@ -1,11 +1,11 @@
 ---
 title: "HTTP Proxy"
-description: "amberowl's recording proxy: what it records, how to search it and how to send requests again"
+description: "owlpellet, the recording proxy: what it records, how to search it and how to send requests again"
 ---
 
-Processes in the sandbox send their HTTP and HTTPS traffic through amberowl's proxy. The proxy passes the bytes on unchanged and writes a copy into a history file in the sandbox. The agent searches that history, sends recorded requests again with changes, and browses it as a tree of hosts, folders and endpoints.
+Processes in the sandbox send their HTTP and HTTPS traffic through owlpellet, the proxy. It passes the bytes on unchanged and writes a copy into a history file in the sandbox. The agent searches that history, sends recorded requests again with changes, and browses it as a tree of hosts, folders and endpoints.
 
-The proxy is a program written in Go (`containers/proxy`). It listens on `127.0.0.1:48080` inside the sandbox. No port is published to your computer, and no token or login is needed. The history file is `~/.amberowl-proxy/history.db` for the sandbox user.
+The proxy is a program called `owlpellet`, written in Go. Its source is still in `containers/proxy`; it is planned to move to a repository of its own (ADR-0046). It listens on `127.0.0.1:48080` inside the sandbox. No port is published to your computer, and no token or login is needed. The history file is `~/.amberowl-proxy/history.db` for the sandbox user.
 
 ## Capabilities
 

@@ -33,7 +33,7 @@ def build_proxy(folder: Path) -> Path:
         if os.environ.get("CI"):
             pytest.fail("Go is missing, so nothing here tests the proxy")
         pytest.skip("needs Go")
-    program = folder / "amberowl-proxy"
+    program = folder / "owlpellet"
     subprocess.run(  # noqa: S603
         [go, "build", "-o", str(program), "."],
         cwd=ROOT / "containers" / "proxy",
@@ -99,8 +99,8 @@ class LocalSandbox:
         )
         environment = {
             **os.environ,
-            "AMBEROWL_HISTORY": str(self.history),
-            "AMBEROWL_PROXY": str(self.program),
+            "OWLPELLET_HISTORY": str(self.history),
+            "OWLPELLET_PROXY": str(self.program),
             "STRIX_PROXY_UPSTREAM": self.upstream,
         }
         return [sys.executable, "-I", "-S", "-c", start + code, *arguments], environment

@@ -51,9 +51,8 @@ for asset in (project_root / 'containers').rglob('*'):
     if asset.is_file():
         datas.append((str(asset), str(Path('strix') / asset.relative_to(project_root).parent)))
 for module in (
-    *(f'tools/proxy/{name}.py' for name in ('backend', 'history_filter', 'history_store', 'message', 'proxy_api', 'sitemap')),
+    *(f'tools/proxy/{name}.py' for name in ('backend', 'history_filter', 'history_index', 'history_store', 'message', 'proxy_api', 'sitemap')),
     'core/scope_policy.py',
-    'core/secrets_vault.py',
 ):
     datas.append((str(strix_root / module), str(Path('strix', module).parent)))
 

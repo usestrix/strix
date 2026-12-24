@@ -172,7 +172,7 @@ async def test_a_dead_target_is_no_answer(sandbox: LocalSandbox) -> None:
     dead = _dead_port()
     answer = _through(sandbox, f"GET http://127.0.0.1:{dead}/ HTTP/1.1\r\nHost: x\r\n\r\n".encode())
     assert answer.startswith(b"HTTP/1.1 502 ")
-    assert b"amberowl proxy: " in answer
+    assert b"owlpellet: " in answer
     found = await _say(sandbox, tools.list_requests, search="-status:*")
     number = found["entries"][0]["request"]["id"]
     assert found["entries"][0]["response"] is None

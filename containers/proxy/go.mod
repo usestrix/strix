@@ -1,4 +1,4 @@
-module github.com/jakobkretz/amberowl/containers/proxy
+module github.com/jakobkretz/owlpellet
 
 go 1.26.0
 

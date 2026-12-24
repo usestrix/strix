@@ -10,10 +10,11 @@ from typing import TYPE_CHECKING, Any, cast, get_args
 import pytest
 from agents.tool_context import ToolContext
 
-from strix.core import scope_policy
+from strix.core import scope_policy, secrets_vault
 from strix.core.scope_policy import ScopePolicy
+from strix.core.secrets_vault import SecretVault
 from strix.tools.proxy import tools
-from strix.tools.proxy.backend import ProxyError, SortBy, Target
+from strix.tools.proxy.backend import ProxyError, ReplayOutcome, SortBy, Target
 from strix.tools.proxy.history_filter import describe_fields
 from strix.tools.proxy.replay_transport import ProxyTransport
 from strix.tools.proxy.tools import existing_request_ids
@@ -442,3 +443,13 @@ async def test_agents_can_use_it_at_the_same_time(backend: StoreBackend) -> None
     )
     assert all(answer["success"] for answer in answers)
     assert len({answer.get("request_id") for answer in answers}) == 11
+
+
+def test_a_replayed_answer_is_masked_before_it_is_cut(monkeypatch: pytest.MonkeyPatch) -> None:
+    vault = SecretVault()
+    vault.register("token", "tok-123456789")
+    monkeypatch.setattr(secrets_vault, "_VAULT", vault)
+    raw = b"HTTP/1.1 200 OK\r\n\r\n" + b"x" * 8186 + b"tok-123456789"
+    replay = ReplayOutcome(ok=True, request_id="2", error=None, elapsed_ms=1, response_raw=raw)
+
+    assert "tok-" not in tools._format_replay_tool_result(replay)

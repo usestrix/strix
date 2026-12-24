@@ -16,7 +16,7 @@ WORKDIR /src
 COPY containers/proxy/go.mod containers/proxy/go.sum ./
 RUN go mod download
 COPY containers/proxy/*.go ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /amberowl-proxy .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /owlpellet .
 
 FROM ${BASE_IMAGE}
 LABEL org.opencontainers.image.source="https://github.com/jakobkretz/amberowl" \
@@ -179,19 +179,18 @@ RUN set -eux; \
     cd /app/certs; \
     rm -f ca.*; \
     openssl ecparam -name prime256v1 -genkey -noout -out ca.key; \
-    openssl req -x509 -new -key ca.key -out ca.crt -days 3650 -subj "/O=amberowl/CN=amberowl proxy" \
+    openssl req -x509 -new -key ca.key -out ca.crt -days 3650 -subj "/O=amberowl/CN=owlpellet" \
         -addext "basicConstraints=critical,CA:TRUE" \
         -addext "keyUsage=critical,keyCertSign,cRLSign"; \
     chown pentester:pentester ca.key ca.crt; \
     chmod 600 ca.key; \
     cp ca.crt /usr/local/share/ca-certificates/ca.crt; \
     update-ca-certificates --fresh
-COPY --from=proxy /amberowl-proxy /usr/local/bin/amberowl-proxy
+COPY --from=proxy /owlpellet /usr/local/bin/owlpellet
 COPY --chmod=0755 containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 # What proxy_api.py, for the host and for sandbox scripts, needs (standard library only).
 COPY strix/tools/proxy/proxy_api.py /opt/strix-python/proxy_api.py
 COPY strix/tools/proxy/backend.py strix/tools/proxy/history_filter.py strix/tools/proxy/history_index.py strix/tools/proxy/history_store.py strix/tools/proxy/message.py strix/tools/proxy/sitemap.py /opt/strix-python/strix/tools/proxy/
-COPY strix/core/secrets_vault.py /opt/strix-python/strix/core/
 # Python may not write its bytecode there itself, so each start would compile the modules.
 RUN /usr/bin/python3 -m compileall -q /opt/strix-python
 USER pentester

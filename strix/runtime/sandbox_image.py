@@ -31,7 +31,6 @@ SHARED_MODULES = (
     "tools/proxy/message.py",
     "tools/proxy/proxy_api.py",
     "tools/proxy/sitemap.py",
-    "core/secrets_vault.py",
 )
 
 _PACKAGE = Path(__file__).resolve().parents[1]

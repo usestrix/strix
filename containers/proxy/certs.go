@@ -55,7 +55,7 @@ func makeAuthority(certFile, keyFile string) error {
 		return err
 	}
 	template := &x509.Certificate{
-		SerialNumber: serial(), Subject: pkix.Name{CommonName: "amberowl proxy"},
+		SerialNumber: serial(), Subject: pkix.Name{CommonName: "owlpellet"},
 		NotBefore: time.Now().Add(-48 * time.Hour), NotAfter: time.Now().AddDate(10, 0, 0),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}

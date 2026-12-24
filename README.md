@@ -92,7 +92,7 @@ export LLM_API_KEY="your-api-key"
 export EXA_API_KEY="your-exa-key"     # optional: lets agents look up CVEs and docs (or PERPLEXITY_API_KEY)
 ```
 
-The first scan builds the fork sandbox image `amberowl-sandbox:1.4.2-fork.8` on your computer. Docker downloads the upstream image `ghcr.io/usestrix/strix-sandbox` and adds the fork's tools. That is several GB and can take a while; it needs BuildKit (`docker buildx`), which current Docker has. A new version of the image is built once more, with the parts that are already there. Versions up to 1.49.0 can no longer download their image, so update amberowl first.
+The first scan builds the fork sandbox image `amberowl-sandbox:1.4.2-fork.9` on your computer. Docker downloads the upstream image `ghcr.io/usestrix/strix-sandbox` and adds the fork's tools. That is several GB and can take a while; it needs BuildKit (`docker buildx`), which current Docker has. A new version of the image is built once more, with the parts that are already there. Versions up to 1.49.0 can no longer download their image, so update amberowl first.
 
 > [!WARNING]
 > The upstream section below describes upstream's installer and upgrade commands (`curl -sSL https://strix.ai/install | bash`, `strix --update` for its binary, `pipx upgrade strix-agent`). They install **upstream** Strix, without the changes of this fork; for this fork use [Updating the fork](#updating-the-fork) below.

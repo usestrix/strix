@@ -51,3 +51,4 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0043](0043-own-port-scan.md) | The port scan is amberowl's own | accepted | 2026-12-24 |
 | [0044](0044-open-channel-and-search-index.md) | Calls go over an open channel, and a search index narrows the searches | accepted | 2026-12-24 |
 | [0045](0045-releases-tagged-amberowl-v.md) | Releases are tagged `amberowl-v` | accepted | 2026-12-24 |
+| [0046](0046-proxy-moves-to-its-own-repository.md) | The proxy moves to its own repository, named owlpellet, in steps | accepted | 2026-12-24 |

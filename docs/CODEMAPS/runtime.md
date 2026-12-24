@@ -18,7 +18,7 @@ core/runner.py
                  _start_scope_warden  ->   scope_warden.prepare_sandbox
                                            scope_warden.start_warden   (2nd container, NET_ADMIN)
                                            scope_warden.lock_sandbox
-       -> SandboxBackend (proxy calls over a ProgramChannel of one Docker exec stream; proxy_api.py serve runs in the sandbox; amberowl-proxy runs there too; no port published)
+       -> SandboxBackend (proxy calls over a ProgramChannel of one Docker exec stream; proxy_api.py serve runs in the sandbox; owlpellet runs there too; no port published)
   -> ... scan runs ...
   -> session_manager.cleanup(scan_id)
 
@@ -45,12 +45,12 @@ Warden container: containers/scope-warden.sh (nftables + dnsmasq)
 | File | Purpose |
 |------|---------|
 | `Dockerfile` | Upstream-style sandbox image (multi-stage; Go tools built in a builder stage) |
-| `Dockerfile.fork` | Fork sandbox: adds nftables, dnsmasq-base, wordlists, cracking tools; builds `amberowl-proxy` from `containers/proxy` into the image, makes a new certificate authority for each build, and copies `proxy_api.py` and the modules it imports for sandbox scripts |
-| `proxy/` | `amberowl-proxy`, the recording proxy in Go (`main.go`, `proxy.go`, `recorder.go`, `session.go`, `http2.go`, `websocket.go`, `tls.go`, `certs.go`, `send.go`); it listens on `127.0.0.1:48080` and writes the history to SQLite |
+| `Dockerfile.fork` | Fork sandbox: adds nftables, dnsmasq-base, wordlists, cracking tools; builds `owlpellet` from `containers/proxy` into the image, makes a new certificate authority for each build, and copies `proxy_api.py` and the modules it imports for sandbox scripts |
+| `proxy/` | `owlpellet`, the recording proxy in Go (`main.go`, `proxy.go`, `recorder.go`, `session.go`, `http2.go`, `websocket.go`, `tls.go`, `certs.go`, `send.go`); it listens on `127.0.0.1:48080` and writes the history to SQLite |
 | `docker-entrypoint.sh` (search index) | After the proxy is ready, starts `proxy_api.py index` under `nice -n 19`, again within 5 seconds if it ends, so `history-index.db` is kept current |
 | `scope-warden.sh` | Warden: reads `STRIX_NFT_RULES` and `STRIX_DNSMASQ_CONF` (base64) and applies them |
 | `strix-scope-gate.sh` | Entrypoint wrapper: under `STRIX_HARD_SCOPE=1` waits for `/run/strix-scope/ready` (written once the warden is up), then execs `docker-entrypoint.sh` |
-| `docker-entrypoint.sh` | Remaps the `pentester` UID/GID to `STRIX_HOST_UID`/`STRIX_HOST_GID`; starts `amberowl-proxy` on `127.0.0.1:48080` (started again if it ends); sets the proxy environment and adds the proxy's certificate authority to the browser trust store; then runs the command in `/workspace`. `STRIX_DISABLE_PROXY=1` skips the proxy part |
+| `docker-entrypoint.sh` | Remaps the `pentester` UID/GID to `STRIX_HOST_UID`/`STRIX_HOST_GID`; starts `owlpellet` on `127.0.0.1:48080` (started again if it ends); sets the proxy environment and adds the proxy's certificate authority to the browser trust store; then runs the command in `/workspace`. `STRIX_DISABLE_PROXY=1` skips the proxy part |
 | `fork-check.sh` | Build-time check that upstream tools exist and fork additions are present, that `proxy_api` imports, and that the upstream image's proxy is gone |
 | `opengrep-rules/` | Local opengrep rule set (for example `github-owned-action-not-pinned-to-commit-sha.yaml`) |
 
@@ -76,7 +76,7 @@ Warden container: containers/scope-warden.sh (nftables + dnsmasq)
 
 - `docker` (Python SDK) - container create, exec and logs
 - `openai-agents` sandbox module (`agents.sandbox`) - `DockerSandboxClient` and `DockerSandboxSession` base classes
-- Container tools in the sandbox image: nftables, dnsmasq (`nftset` support needs dnsmasq >= 2.87), `amberowl-proxy` (built from `containers/proxy`, Go)
+- Container tools in the sandbox image: nftables, dnsmasq (`nftset` support needs dnsmasq >= 2.87), `owlpellet` (built from `containers/proxy`, Go)
 
 ## Related Areas
 

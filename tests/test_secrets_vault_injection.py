@@ -13,7 +13,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 import pytest
 
-from strix.core.secrets_vault import SecretVault, UnknownPlaceholderError
+from strix.core.secrets_vault import PLACEHOLDER_RE, SecretVault, UnknownPlaceholderError
 from strix.tools.proxy.backend import RequestInfo
 from strix.tools.proxy.message import modified
 
@@ -342,6 +342,7 @@ def test_a_placeholder_already_in_the_url_survives_added_params() -> None:
         info,
         b"GET / HTTP/1.1\r\n\r\n",
         {"url": "https://t/x?t={{secret:x}}", "params": {"z": "1"}},
+        placeholders=PLACEHOLDER_RE,
     )
     url = _vault(_HARD).substitute_request(changed.url, {}, "")[0]
 

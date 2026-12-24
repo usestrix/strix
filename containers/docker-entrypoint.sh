@@ -23,7 +23,7 @@ if [ "${STRIX_DISABLE_PROXY:-}" = "1" ]; then
 else
 
 PROXY_ADDRESS=127.0.0.1:48080
-PROXY_LOG=/tmp/amberowl-proxy.log
+PROXY_LOG=/tmp/owlpellet.log
 PROXY_FOLDER=/home/pentester/.amberowl-proxy
 
 mkdir -p -m 700 "$PROXY_FOLDER"
@@ -32,7 +32,7 @@ if [ -n "${STRIX_PROXY_UPSTREAM:-}" ]; then
   PROXY_ARGS+=(-upstream "$STRIX_PROXY_UPSTREAM")
 fi
 # Without the proxy nothing in here has a network, so it is started again if it ever ends.
-(while true; do amberowl-proxy "${PROXY_ARGS[@]}" >>"$PROXY_LOG" 2>&1 || true; sleep 0.5; done) &
+(while true; do owlpellet "${PROXY_ARGS[@]}" >>"$PROXY_LOG" 2>&1 || true; sleep 0.5; done) &
 
 PROXY_READY=false
 for _ in {1..150}; do
@@ -93,7 +93,7 @@ echo "✅ System-wide proxy configuration complete"
 echo "Adding CA to browser trust store..."
 sudo -u pentester mkdir -p /home/pentester/.pki/nssdb
 sudo -u pentester certutil -N -d sql:/home/pentester/.pki/nssdb --empty-password
-sudo -u pentester certutil -A -n "amberowl proxy" -t "C,," -i /app/certs/ca.crt -d sql:/home/pentester/.pki/nssdb
+sudo -u pentester certutil -A -n "owlpellet" -t "C,," -i /app/certs/ca.crt -d sql:/home/pentester/.pki/nssdb
 echo "✅ CA added to browser trust store"
 
 fi

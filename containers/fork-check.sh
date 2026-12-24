@@ -17,7 +17,7 @@ need() {
 for tool in sqlmap nuclei subfinder naabu ffuf httpx katana gospider \
     interactsh-client vulnx govulncheck gitleaks trufflehog trivy opengrep bandit \
     retire eslint jshint js-beautify ast-grep tree-sitter wapiti arjun dirsearch \
-    wafw00f jwt_tool amberowl-proxy chromium agent-browser jq rg python3 node uv \
+    wafw00f jwt_tool owlpellet chromium agent-browser jq rg python3 node uv \
     nc dig whois gdb sg pipx curl git; do
     need "$tool"
 done

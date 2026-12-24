@@ -401,7 +401,7 @@ def _http2_answer(proxy: int, files: tuple[str, str] | None, *options: str) -> s
 @contextlib.contextmanager
 def _proxy(kind: str, processes: int, folder: Path) -> Iterator[list[subprocess.Popen]]:
     if kind == "amberowl":
-        command = ["/built/amberowl-proxy", "-listen", f"127.0.0.1:{PROXY}"]
+        command = ["/built/owlpellet", "-listen", f"127.0.0.1:{PROXY}"]
         command += ["-history", str(folder / "history.db"), "-ca", str(folder)]
     else:
         command = [sys.executable, "-c", PLAIN, "-q", "--listen-host", "127.0.0.1"]
@@ -565,7 +565,7 @@ def _build(image: str, folder: Path) -> None:
     asked = ["docker", "image", "inspect", "-f", "{{.Architecture}}", image]
     arch = subprocess.run(asked, capture_output=True, text=True, check=True).stdout.strip()
     subprocess.run(
-        ["go", "build", "-trimpath", "-o", str(folder / "amberowl-proxy"), "."],
+        ["go", "build", "-trimpath", "-o", str(folder / "owlpellet"), "."],
         cwd=ROOT / "containers" / "proxy",
         env={**os.environ, "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": arch},
         check=True,

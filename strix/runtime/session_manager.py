@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-# Where the image's entrypoint starts amberowl-proxy. Only the sandbox can reach it.
+# Where the image's entrypoint starts owlpellet. Only the sandbox can reach it.
 _PROXY_URL = "http://127.0.0.1:48080"
 _DISABLE_PROXY_ENV = "STRIX_DISABLE_PROXY"
 _PROXY_UPSTREAM_ENV = "STRIX_PROXY_UPSTREAM"

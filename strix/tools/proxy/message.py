@@ -4,8 +4,8 @@ A pentest has to know what it sends, so ``modified`` replaces only what it is to
 every other line and byte stays as it was recorded. Text is decoded with
 ``surrogateescape``, which gives the same bytes back; ``printable`` is for showing it.
 
-Only the standard library and the two modules below are used, so the module also works
-inside the sandbox.
+Only the standard library is used, so the module also works inside the sandbox. It knows
+no secrets: a caller that has some says what to keep and what to mask.
 """
 
 from __future__ import annotations
@@ -15,12 +15,11 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote_plus, unquote_plus, urlencode, urlsplit
 
-from strix.core.secrets_vault import PLACEHOLDER_RE, get_vault
 from strix.tools.proxy.backend import ProxyError, Target
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from strix.tools.proxy.backend import RequestInfo
 
@@ -182,8 +181,17 @@ class Draft:
         return Draft(url, request, self.given)
 
 
-def modified(info: RequestInfo, raw: bytes, modifications: dict[str, Any]) -> Draft:
-    """The recorded request with ``modifications``; without any it is the same bytes."""
+def modified(
+    info: RequestInfo,
+    raw: bytes,
+    modifications: dict[str, Any],
+    *,
+    placeholders: re.Pattern[str] | None = None,
+) -> Draft:
+    """The recorded request with ``modifications``; without any it is the same bytes.
+
+    What matches ``placeholders`` in ``params`` is not encoded, so it can be filled in later.
+    """
     unknown = [name for name in modifications if name not in MODIFICATIONS]
     if unknown:
         raise ProxyError(
@@ -195,7 +203,7 @@ def modified(info: RequestInfo, raw: bytes, modifications: dict[str, Any]) -> Dr
         url = str(modifications["url"])
         _target(url)
     if "params" in modifications:
-        url = _with_params(url, modifications["params"])
+        url = _with_params(url, modifications["params"], placeholders)
     headers = {str(k): str(v) for k, v in dict(modifications.get("headers") or {}).items()}
     given = {name.lower() for name in headers}
     if url != recorded_url:
@@ -256,7 +264,7 @@ def _path(url: str) -> str:
     return path if path.startswith("/") else f"/{path}"
 
 
-def _with_params(url: str, changes: dict[str, Any]) -> str:
+def _with_params(url: str, changes: dict[str, Any], placeholders: re.Pattern[str] | None) -> str:
     """Set the changed parameters in place; every other one stays as it was written."""
     address, _, query = url.partition("#")[0].partition("?")
     left = dict(changes)
@@ -268,11 +276,12 @@ def _with_params(url: str, changes: dict[str, Any]) -> str:
         elif name in left:
             parts.append(urlencode({name: left.pop(name)}))
     query = "&".join([*parts, *([urlencode(left)] if left else [])])
-    # A secret placeholder has to survive the encoding: it is filled in, and its value
-    # encoded, right before the request is sent.
-    for value in changes.values():
-        for placeholder in PLACEHOLDER_RE.finditer(str(value)):
-            query = query.replace(quote_plus(placeholder.group(0)), placeholder.group(0))
+    # A placeholder has to survive the encoding: it is filled in, and its value encoded,
+    # right before the request is sent.
+    if placeholders:
+        for value in changes.values():
+            for placeholder in placeholders.finditer(str(value)):
+                query = query.replace(quote_plus(placeholder.group(0)), placeholder.group(0))
     return f"{address}?{query}" if query else address
 
 
@@ -307,13 +316,19 @@ def parse_response(raw: bytes | None) -> ResponseText | None:
     return ResponseText(int(parts[1]), dict(filter(None, map(_header, lines))), body)
 
 
-def response_summary(raw: bytes | None) -> dict[str, Any] | None:
-    """A response as the tools show it, with the beginning of its body."""
+def response_summary(
+    raw: bytes | None, *, mask: Callable[[str], str] | None = None
+) -> dict[str, Any] | None:
+    """A response as the tools show it, with the beginning of its body.
+
+    ``mask`` takes secrets out of the body.
+    """
     response = parse_response(raw)
     if response is None:
         return None
-    # Masked before it is cut: half of a stored secret would not be recognized later.
-    body = get_vault().mask(response.body.decode("utf-8", "replace"))
+    body = response.body.decode("utf-8", "replace")
+    if mask:  # before it is cut: half of a secret would not be recognized later
+        body = mask(body)
     return {
         "status_code": response.status,
         "length": len(response.body),

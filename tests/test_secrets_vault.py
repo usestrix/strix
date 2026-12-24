@@ -26,6 +26,7 @@ from agents.usage import Usage
 from strix.agents import factory
 from strix.config.models import _TurnGuardModel
 from strix.core.secrets_vault import (
+    PLACEHOLDER_RE,
     SecretVault,
     UnknownPlaceholderError,
     get_vault,
@@ -562,6 +563,7 @@ def test_a_placeholder_in_replay_params_survives_the_query_encoding(vault: Secre
         info,
         b"GET /x?z=1 HTTP/1.1\r\n\r\n",
         {"params": {"p": "{{secret:alice.password}}", "q": "a b"}},
+        placeholders=PLACEHOLDER_RE,
     )
 
     url = vault.substitute_request(changed.url, {}, "")[0]

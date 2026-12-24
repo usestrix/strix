@@ -40,14 +40,14 @@ if TYPE_CHECKING:
 
 PROXY = ("127.0.0.1", 48080)
 HISTORY = Path("/home/pentester/.amberowl-proxy/history.db")
-_SENDER = "/usr/local/bin/amberowl-proxy"
+_SENDER = "/usr/local/bin/owlpellet"
 _ANSWER_SECONDS = 30
 _SENDER_SECONDS = 150  # connecting and TLS have limits of their own
 _START_SECONDS = 40.0
 
 
 def _store() -> HistoryStore:
-    return HistoryStore(Path(os.environ.get("AMBEROWL_HISTORY", HISTORY)))
+    return HistoryStore(Path(os.environ.get("OWLPELLET_HISTORY", HISTORY)))
 
 
 def list_requests(
@@ -105,8 +105,8 @@ def repeat_request(
 def send_request(raw: bytes, *, host: str, port: int, is_tls: bool) -> ReplayOutcome:
     """Send exactly these bytes, valid HTTP or not, and record the exchange."""
     target = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
-    history = os.environ.get("AMBEROWL_HISTORY", str(HISTORY))
-    command = [os.environ.get("AMBEROWL_PROXY", _SENDER), "send", "-history", history]
+    history = os.environ.get("OWLPELLET_HISTORY", str(HISTORY))
+    command = [os.environ.get("OWLPELLET_PROXY", _SENDER), "send", "-history", history]
     command += ["-target", target, "-limit", f"{_ANSWER_SECONDS}s", f"-tls={str(is_tls).lower()}"]
     if upstream := os.environ.get("STRIX_PROXY_UPSTREAM"):
         command += ["-upstream", upstream]

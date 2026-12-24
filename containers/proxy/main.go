@@ -1,7 +1,7 @@
-// Command amberowl-proxy passes a scan's HTTP traffic on, byte for byte, and records it.
+// Command owlpellet passes a scan's HTTP traffic on, byte for byte, and records it.
 //
-//	amberowl-proxy -listen 127.0.0.1:48080 -history FILE -ca FOLDER
-//	amberowl-proxy send -history FILE -target HOST:PORT [-tls] < REQUEST
+//	owlpellet -listen 127.0.0.1:48080 -history FILE -ca FOLDER
+//	owlpellet send -history FILE -target HOST:PORT [-tls] < REQUEST
 //
 // It runs inside the sandbox. The bytes go through unchanged; a copy of them is taken
 // apart and written to the history, a SQLite file that strix/tools/proxy/history_store.py
