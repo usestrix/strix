@@ -1,7 +1,7 @@
 # ADR-0011: Fork versions are published as fork-v releases
 
 **Date**: 2026-12-21
-**Status**: accepted
+**Status**: accepted; the tag name is superseded by [ADR-0045](0045-releases-tagged-amberowl-v.md)
 **Deciders**: fork maintainer
 
 > The version file is now `strix/amberowl_version.py` with `VERSION`, see [ADR-0042](0042-the-version-file-can-be-renamed.md).

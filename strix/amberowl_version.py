@@ -15,7 +15,7 @@ from __future__ import annotations
 from importlib.metadata import PackageNotFoundError, version
 
 
-VERSION = "1.49.0"
+VERSION = "1.50.0"
 
 
 # The package was named like upstream's before 1.39.1.

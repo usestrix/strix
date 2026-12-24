@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Creates the GitHub release fork-v<VERSION> at $SHA unless it exists.
+# Creates the GitHub release amberowl-v<VERSION> at $SHA unless it exists.
 # Called by .github/workflows/fork-release.yml; needs GH_TOKEN, REPO and SHA.
 set -euo pipefail
 
@@ -11,18 +11,19 @@ if [[ -z "${version}" ]]; then
   echo "::error::no VERSION line found in ${version_file}"
   exit 1
 fi
-tag="fork-v${version}"
+tag="amberowl-v${version}"
 
 if gh release view "${tag}" --repo "${REPO}" >/dev/null 2>&1; then
   echo "${tag} already released, nothing to do"
   exit 0
 fi
 
+# Up to 1.49.0 the tags were fork-v*, so the versions are compared without the prefix.
 previous="$(gh release list --repo "${REPO}" --limit 1000 --exclude-drafts --json tagName \
-  --jq '.[].tagName | select(startswith("fork-v"))' | sort -V | tail -n1)"
+  --jq '.[].tagName | select(test("^(fork|amberowl)-v"))' | sort -t- -k2V | tail -n1)"
 
 if [[ -n "${previous}" ]]; then
-  newest="$(printf '%s\n%s\n' "${previous#fork-v}" "${version}" | sort -V | tail -n1)"
+  newest="$(printf '%s\n%s\n' "${previous#*-v}" "${version}" | sort -V | tail -n1)"
   if [[ "${newest}" != "${version}" ]]; then
     echo "::error::${tag} is older than the latest release ${previous}"
     exit 1

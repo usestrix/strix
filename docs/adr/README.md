@@ -16,7 +16,7 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0008](0008-provided-accounts-protected-by-prompt-rule.md) | Provided test accounts are protected by a prompt rule | accepted | 2026-12-18 |
 | [0009](0009-measure-changes-with-an-interleaved-bench.md) | Measure scan changes with an interleaved A/B bench | accepted | 2026-12-14 |
 | [0010](0010-sandbox-image-pinned-by-digest.md) | The default sandbox image is pinned by digest | superseded by 0031 | 2026-12-21 |
-| [0011](0011-fork-releases-tagged-fork-v.md) | Fork versions are published as `fork-v` releases | accepted | 2026-12-21 |
+| [0011](0011-fork-releases-tagged-fork-v.md) | Fork versions are published as `fork-v` releases | accepted; tag name superseded by 0045 | 2026-12-21 |
 | [0012](0012-fork-named-amberowl.md) | The fork is named amberowl, internal names stay Strix | accepted | 2026-12-21 |
 | [0013](0013-local-web-gui-shares-the-tui-session.md) | The local web GUI shares the TUI's scan session | accepted | 2026-12-22 |
 | [0014](0014-model-connection-tried-in-a-child-process.md) | Model connections are tried in a child process and adopted once | accepted | 2026-12-22 |
@@ -50,3 +50,4 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0042](0042-the-version-file-can-be-renamed.md) | The version moves to a file of its own name | accepted | 2026-12-24 |
 | [0043](0043-own-port-scan.md) | The port scan is amberowl's own | accepted | 2026-12-24 |
 | [0044](0044-open-channel-and-search-index.md) | Calls go over an open channel, and a search index narrows the searches | accepted | 2026-12-24 |
+| [0045](0045-releases-tagged-amberowl-v.md) | Releases are tagged `amberowl-v` | accepted | 2026-12-24 |

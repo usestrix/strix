@@ -100,6 +100,8 @@ def test_warm_up_checks_the_dedupe_model_with_its_own_headers_and_the_preflight_
 ) -> None:
     monkeypatch.setenv("STRIX_LLM", "openai/gpt-4o")
     monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    # The SDK reads it here, because the setup that hands over the key is replaced below.
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("LLM_EXTRA_HEADERS", '{"X-Main": "1"}')
     monkeypatch.setenv("LLM_TIMEOUT", "600")
     monkeypatch.setenv("LLM_PREFLIGHT_TIMEOUT", "9")
@@ -140,6 +142,8 @@ def test_warm_up_checks_each_model_with_its_own_body_fields(
 ) -> None:
     monkeypatch.setenv("STRIX_LLM", "openai/gpt-4o")
     monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    # The SDK reads it here, because the setup that hands over the key is replaced below.
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("LLM_EXTRA_BODY", '{"safety_identifier": "main"}')
     monkeypatch.setenv("STRIX_DEDUPE_MODEL", "anthropic/claude-sonnet-4-5")
     monkeypatch.setenv("DEDUPE_LLM_EXTRA_BODY", '{"service_tier": "flex"}')

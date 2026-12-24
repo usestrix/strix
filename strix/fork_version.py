@@ -4,4 +4,4 @@ Nothing else reads it, the version is kept in ``amberowl_version.py``. Without t
 those installations no longer hear of updates and have to be installed again by hand.
 """
 
-FORK_VERSION = "1.49.0"
+FORK_VERSION = "1.50.0"

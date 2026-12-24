@@ -67,7 +67,7 @@ def test_first_release_uses_current_fork_version(tmp_path: Path) -> None:
     result, calls = _run(tmp_path)
     assert result.returncode == 0, result.stderr
     (create,) = _creates(calls)
-    expected = f"release create fork-v{VERSION} --repo owner/repo --target abc123"
+    expected = f"release create amberowl-v{VERSION} --repo owner/repo --target abc123"
     assert create.startswith(expected)
     assert "--generate-notes" not in create
 
@@ -86,6 +86,22 @@ def test_previous_release_is_the_highest_version(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     (create,) = _creates(calls)
     assert "--notes-start-tag fork-v1.17.10" in create
+
+
+def test_versions_are_compared_across_both_tag_names(tmp_path: Path) -> None:
+    tags = "fork-v1.9.0\namberowl-v1.50.0\nfork-v1.49.0"
+    result, calls = _run(tmp_path, previous=tags, version='VERSION = "1.50.1"\n')
+    assert result.returncode == 0, result.stderr
+    (create,) = _creates(calls)
+    assert "--notes-start-tag amberowl-v1.50.0" in create
+
+
+def test_the_first_new_tag_follows_the_last_old_one(tmp_path: Path) -> None:
+    tags = "fork-v1.9.0\nfork-v1.49.0"
+    result, calls = _run(tmp_path, previous=tags, version='VERSION = "1.50.0"\n')
+    assert result.returncode == 0, result.stderr
+    (create,) = _creates(calls)
+    assert "--notes-start-tag fork-v1.49.0" in create
 
 
 def test_existing_release_is_left_alone(tmp_path: Path) -> None:
@@ -113,4 +129,4 @@ def test_crlf_version_file_is_accepted(tmp_path: Path) -> None:
     result, calls = _run(tmp_path, version='VERSION = "2.3.4"\r\n')
     assert result.returncode == 0, result.stderr
     (create,) = _creates(calls)
-    assert create.startswith("release create fork-v2.3.4 ")
+    assert create.startswith("release create amberowl-v2.3.4 ")

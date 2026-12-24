@@ -1,8 +1,8 @@
 name: Fork release
 
-# Publishes a GitHub release fork-v<VERSION> for every new VERSION
+# Publishes a GitHub release amberowl-v<VERSION> for every new VERSION
 # that lands on main. Source only: the fork is installed from the repository.
-# Tags are fork-v*, never v*, so upstream's binary build (build-release.yml)
+# Tags are amberowl-v* (fork-v* up to 1.49.0), never v*, so upstream's binary build (build-release.yml)
 # does not run. The fork-release-tags ruleset keeps these tags from being
 # moved or deleted once created.
 

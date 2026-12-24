@@ -58,7 +58,7 @@ amberowl runs a team of AI agents that probe your application like a human pente
 | Sandbox | Image built on your own computer, not published: the upstream image plus wordlists, cracking and metadata tools and fixed rule sets, with pinned versions | [Sandbox image](#sandbox-image-and-password-cracking), [ADR-0031](docs/adr/0031-sandbox-image-built-on-the-users-computer.md) |
 | Bench tooling | A seeded test app, a scorer, an A/B runner and switchable tools (`STRIX_DISABLED_TOOLS`) | [Benchmark](#-benchmark) |
 | Names and servers | amberowl name in the terminal, help, reports and viewer; no Strix Cloud, no usage data, no e-mail or feedback in the viewer | [Names and servers](#names-and-servers), [ADR-0020](docs/adr/0020-no-strix-name-and-no-strix-servers.md) |
-| Updates | The update notice and `amberowl --update` follow this fork (`git pull --ff-only` on `main`), never upstream releases; each fork version has a `fork-v` release to pin to | [Updating the fork](#updating-the-fork) |
+| Updates | The update notice and `amberowl --update` follow this fork (`git pull --ff-only` on `main`), never upstream releases; each version has an `amberowl-v` release to pin to | [Updating the fork](#updating-the-fork) |
 
 ### Names and servers
 
@@ -101,7 +101,7 @@ The first scan builds the fork sandbox image `amberowl-sandbox:1.4.2-fork.8` on 
 
 amberowl tells you when a newer version is on `main` (it checks at most once a day; `STRIX_NO_UPDATE_CHECK=1` turns that off). At an interactive terminal, answer `y` at the prompt; `amberowl --update` works from any shell. In a checkout on `main` either one runs `git pull --ff-only`, which only moves forward and stops if the history has diverged or local changes are in the way; on another branch it only tells you what to run. If the dependencies or commands of amberowl changed, it prints the reinstall command (`pipx install --editable "<checkout>" --force`). An install made with pipx, `uv tool` or pip is reinstalled from this repository with the same tool, keeping a pipx `--suffix` you chose (on Windows it prints the command to run after closing strix). Standalone binaries are not replaced by this fork. The native window (`amberowl app`, 1.44 to 1.46) was removed in 1.47.0; `amberowl gui` replaces it, and the first start after the update removes its Qt packages (pipx and uv installs). The examples in `--help` use the name you started strix with.
 
-Every fork version also has a release on the [releases page](https://github.com/jakobkretz/amberowl/releases), tagged `fork-v<version>` (for example `fork-v1.18.0`). To stay on one version instead of following `main`, install its tag: `pipx install "git+https://github.com/jakobkretz/amberowl.git@fork-v1.18.0"`. `amberowl --update` keeps tracking `main`.
+Every version also has a release on the [releases page](https://github.com/jakobkretz/amberowl/releases), tagged `amberowl-v<version>` (for example `amberowl-v1.50.0`; up to 1.49.0 the tags are `fork-v<version>`). To stay on one version instead of following `main`, install its tag: `pipx install "git+https://github.com/jakobkretz/amberowl.git@amberowl-v1.50.0"`. `amberowl --update` keeps tracking `main`.
 
 Installed before 1.18.0, when the project was called strix-fork? Update once with `strix --update`; if it asks for a reinstall, run the command it prints, and the `amberowl` command is there. If you ran `git pull` yourself, run `pipx install --editable . --force` in the checkout (with your `--suffix`, if you use one). `strix` keeps working either way.
 
