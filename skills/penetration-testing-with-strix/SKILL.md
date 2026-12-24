@@ -119,7 +119,9 @@ Artifacts land in `strix_runs/<run-name>/`:
 | `vulnerabilities/*.md` | One file per validated finding, with PoC and remediation. |
 | `vulnerabilities.json` / `vulnerabilities.csv` | All findings as structured JSON / CSV index. |
 | `findings.sarif` | SARIF 2.1.0 for GitHub code scanning / ASPM ingestion. |
-| `run.json` | Run metadata, status, targets, usage/cost. |
+| `run.json` | Run metadata, status, targets, usage/cost, `exit_reason`, and `error_type`. |
+
+`run.json` records why a run ended in `exit_reason`: `finished_by_tool`, `agent_stopped`, `budget_exceeded`, `rate_limited`, `interrupted`, `user_exit`, or `error`. A run that ended in `error` also carries `error_type` with the exception class name.
 
 ---
 
