@@ -1226,6 +1226,21 @@ async def async_litellm_cost_callback(
     litellm_cost_callback(kwargs, completion_response, start_time, end_time)
 
 
+def sync_litellm_cost_callback(
+    kwargs: Any,
+    completion_response: Any,
+    start_time: Any = None,
+    end_time: Any = None,
+) -> None:
+    """Sync LiteLLM ``success_callback`` adapter.
+
+    LiteLLM can also run this bucket for async calls, which the async adapter counts.
+    """
+    call_type = kwargs.get("call_type") if isinstance(kwargs, dict) else None
+    if getattr(call_type, "value", call_type) in ("completion", "responses"):
+        litellm_cost_callback(kwargs, completion_response, start_time, end_time)
+
+
 def _callback_model_name(kwargs: Any, completion_response: Any) -> str | None:
     fields = cast("dict[str, Any]", kwargs) if isinstance(kwargs, dict) else {}
     model = fields.get("model")

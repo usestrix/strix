@@ -31,6 +31,7 @@ from strix.report.state import (
     record_llm_request,
     set_global_report_state,
     streamed_openrouter_costs,
+    sync_litellm_cost_callback,
 )
 from strix.report.usage import LLMUsageLedger
 
@@ -264,7 +265,7 @@ def test_openrouter_stream_handler_records_cost() -> None:
     )
     assert config is not None
     assert type(config).__name__ == "_StrixOpenrouterConfig"
-    handler = config.get_model_response_iterator(streaming_response=iter([]), sync_stream=True)
+    handler: Any = config.get_model_response_iterator(streaming_response=iter([]), sync_stream=True)
 
     chunk = {
         "id": "gen-stream",
@@ -286,7 +287,7 @@ def test_openrouter_tallies_provider() -> None:
         model="z-ai/glm-5.3", provider=LlmProviders.OPENROUTER
     )
     assert config is not None
-    handler = config.get_model_response_iterator(streaming_response=iter([]), sync_stream=True)
+    handler: Any = config.get_model_response_iterator(streaming_response=iter([]), sync_stream=True)
     report_state = MagicMock()
     usage = {
         "prompt_tokens": 1000,
@@ -595,15 +596,14 @@ async def test_async_cost_callback_keeps_exact_model_and_agent_context(
     monkeypatch.setattr(litellm, "_async_success_callback", [])
     _register_litellm_cost_callback()
     _register_litellm_cost_callback()
-    assert litellm.success_callback == []
+    assert litellm.success_callback == [sync_litellm_cost_callback]
     assert litellm._async_success_callback == [async_litellm_cost_callback]
 
     async def respond(*_args: Any, **_kwargs: Any) -> Any:
         # LiteLLM strips the adapter and rewrites the model. The accounting
         # callback must keep the original, independent route's identifier.
-        await litellm._async_success_callback[0](
-            {"response_cost": 2.0, "model": "gpt-5"}, SimpleNamespace(_hidden_params={})
-        )
+        callback: Any = litellm._async_success_callback[0]
+        await callback({"response_cost": 2.0, "model": "gpt-5"}, SimpleNamespace(_hidden_params={}))
         return MagicMock()
 
     wrapped = request_log.RequestLoggingModel(
@@ -635,6 +635,22 @@ async def test_async_cost_callback_keeps_exact_model_and_agent_context(
     state.record_observed_llm_cost.assert_called_once_with(
         2.0, agent_id="child", model="litellm/openai/gpt-5"
     )
+
+
+@pytest.mark.parametrize(
+    ("call_type", "recorded"),
+    [("completion", 1), ("responses", 1), ("acompletion", 0), ("aresponses", 0)],
+)
+def test_sync_cost_callback_leaves_async_calls_to_the_async_callback(
+    call_type: str, recorded: int
+) -> None:
+    state = MagicMock()
+    with patch("strix.report.state.get_global_report_state", return_value=state):
+        sync_litellm_cost_callback(
+            {"response_cost": 2.0, "model": "gpt-5", "call_type": call_type},
+            SimpleNamespace(_hidden_params={}),
+        )
+    assert state.record_observed_llm_cost.call_count == recorded
 
 
 def test_mixed_provider_model_only_callback_preserves_native_openai_estimate(
