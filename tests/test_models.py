@@ -456,3 +456,18 @@ async def test_azure_header_hook_is_installed_once_and_only_changes_azure_ai_cha
     assert await hook.async_pre_call_deployment_hook(kwargs, CallTypes.aembedding) is None
     kwargs["model"] = "azure/first"
     assert await hook.async_pre_call_deployment_hook(kwargs, CallTypes.acompletion) is None
+
+
+def test_a_provider_with_only_its_own_key_keeps_the_shared_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.example/v1")
+
+    model: Any = StrixProvider(api_key="dedupe-key").get_model("gpt-5")
+
+    while hasattr(model, "_inner"):
+        model = model._inner
+
+    client = model._client
+    assert client.api_key == "dedupe-key"
+    assert client.base_url.host == "gateway.example"

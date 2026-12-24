@@ -231,7 +231,6 @@ class ReportState:
         self._llm_usage = LLMUsageLedger()
         self._telemetry_llm_usage_baseline: dict[str, Any] = {}
         auth_mode = codex.auth_mode(load_settings().llm.model)
-        self._llm_usage.zero_cost = auth_mode == "subscription"
         self.run_record: dict[str, Any] = {
             "run_id": self.run_id,
             "run_name": self.run_name,
@@ -697,8 +696,15 @@ class ReportState:
         self._pending_usage_save = None
         self.save_run_data()
 
-    def record_observed_llm_cost(self, cost: float) -> None:
-        self._llm_usage.record_observed_cost(cost)
+    def record_observed_llm_cost(
+        self,
+        cost: float,
+        *,
+        agent_id: str | None = None,
+        model: str | None = None,
+    ) -> None:
+        self._llm_usage.record_observed_cost(cost, agent_id=agent_id, model=model)
+        self._llm_usage_record_stale = True
 
     def record_llm_provider(
         self,
@@ -1189,10 +1195,70 @@ def litellm_cost_callback(
     report_state = get_global_report_state()
     if report_state is None:
         return
+    # Deferred: request_log pulls in the agents SDK, which strix.report must not import.
+    from strix.llm.request_log import current_call_context
+
+    call_kwargs: dict[str, Any] = {}
+    context = current_call_context()
+    agent_id = context.agent_id
+    if agent_id:
+        call_kwargs["agent_id"] = agent_id
+    model = context.model or _callback_model_name(kwargs, completion_response)
+    if model:
+        call_kwargs["model"] = model
     try:
-        report_state.record_observed_llm_cost(cost)
+        report_state.record_observed_llm_cost(cost, **call_kwargs)
     except Exception:
         logger.exception("Failed to record observed LiteLLM cost")
+
+
+async def async_litellm_cost_callback(
+    kwargs: Any,
+    completion_response: Any,
+    start_time: Any = None,
+    end_time: Any = None,
+) -> None:
+    """Async LiteLLM ``_async_success_callback`` adapter.
+
+    Keeps the calling task's context when LiteLLM schedules the callback. The
+    synchronous thread-pool fallback loses it and can count the same call twice.
+    """
+    litellm_cost_callback(kwargs, completion_response, start_time, end_time)
+
+
+def sync_litellm_cost_callback(
+    kwargs: Any,
+    completion_response: Any,
+    start_time: Any = None,
+    end_time: Any = None,
+) -> None:
+    """Sync LiteLLM ``success_callback`` adapter.
+
+    LiteLLM can also run this bucket for async calls, which the async adapter counts.
+    """
+    call_type = kwargs.get("call_type") if isinstance(kwargs, dict) else None
+    if getattr(call_type, "value", call_type) in ("completion", "responses"):
+        litellm_cost_callback(kwargs, completion_response, start_time, end_time)
+
+
+def _callback_model_name(kwargs: Any, completion_response: Any) -> str | None:
+    fields = cast("dict[str, Any]", kwargs) if isinstance(kwargs, dict) else {}
+    model = fields.get("model")
+    if not isinstance(model, str) or not model:
+        if isinstance(completion_response, dict):
+            model = cast("dict[str, Any]", completion_response).get("model")
+        else:
+            model = getattr(completion_response, "model", None)
+    if not isinstance(model, str) or not model:
+        return None
+    litellm_params = fields.get("litellm_params")
+    litellm_params = (
+        cast("dict[str, Any]", litellm_params) if isinstance(litellm_params, dict) else {}
+    )
+    provider = litellm_params.get("custom_llm_provider")
+    if isinstance(provider, str) and provider and not model.startswith(f"{provider}/"):
+        return f"{provider}/{model}"
+    return model
 
 
 def _usage_reported_cost(completion_response: Any) -> float | None:
