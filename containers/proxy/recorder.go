@@ -47,8 +47,13 @@ CREATE TABLE IF NOT EXISTS exchanges (
     request_raw BLOB NOT NULL,
     response_raw BLOB
 );
-CREATE INDEX IF NOT EXISTS exchanges_by_time ON exchanges (created_at, id);
-CREATE INDEX IF NOT EXISTS exchanges_by_host ON exchanges (host COLLATE NOCASE, created_at, id);
+CREATE INDEX IF NOT EXISTS exchanges_by_time ON exchanges (
+    created_at, id, status, method, response_length, roundtrip_ms, source, protocol
+);
+CREATE INDEX IF NOT EXISTS exchanges_by_host ON exchanges (
+    host COLLATE NOCASE, created_at, id, status, method, response_length, roundtrip_ms,
+    source, protocol
+);
 CREATE TABLE IF NOT EXISTS scopes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -60,6 +65,29 @@ CREATE TABLE IF NOT EXISTS scopes (
 const insert = `INSERT INTO exchanges (created_at, source, protocol, host, port, is_tls, method,
 path, query, ext, error, status, answered_at, roundtrip_ms, response_length, request_raw, response_raw)
 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+
+// Places of columns in insert.
+const (
+	columnSource   = 1
+	columnError    = 10
+	columnResponse = 16
+)
+
+type querier interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+// insertRow stores one entry and returns its id.
+func insertRow(db querier, row []any) (int64, error) {
+	done, err := db.Exec(insert, row...)
+	for try := 1; try < busyTries && isBusy(err); try++ {
+		done, err = db.Exec(insert, row...)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return done.LastInsertId()
+}
 
 type finished struct {
 	host  string
@@ -81,7 +109,8 @@ type recorder struct {
 	stopped  bool
 }
 
-func openRecorder(path string) (*recorder, error) {
+// openHistory opens the file, and makes it and its tables when they are missing.
+func openHistory(path string) (*sql.DB, error) {
 	// It holds real credentials. SQLite gives its side files the rights of this one.
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -99,7 +128,23 @@ func openRecorder(path string) (*recorder, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err = db.Exec(schema); err != nil {
+	// SQLite does not wait when two processes set up a new file at once.
+	for range 50 {
+		if _, err = db.Exec(schema); !isBusy(err) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func openRecorder(path string) (*recorder, error) {
+	db, err := openHistory(path)
+	if err != nil {
 		return nil, err
 	}
 	r := &recorder{

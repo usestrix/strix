@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import io
 import re
@@ -9,7 +10,7 @@ import subprocess
 import tarfile
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -17,6 +18,10 @@ from strix.interface import environment
 from strix.runtime import sandbox_image
 from strix.runtime.sandbox_image import DEFAULT_IMAGE, SandboxImageError
 from tests.test_sandbox_image_tag import _Docker, _prepare
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 
 ROOT = Path(__file__).parents[1]
@@ -50,12 +55,20 @@ def test_a_scan_does_not_start_without_the_image(
     assert "FAILED TO BUILD IMAGE" in capsys.readouterr().out
 
 
+def _copied(files: Iterable[str]) -> set[str]:
+    """Those of ``files`` that Dockerfile.fork copies from the build context."""
+    dockerfile = (ROOT / "containers/Dockerfile.fork").read_text(encoding="utf-8")
+    copies = re.findall(r"^COPY ((?:--\S+ )*)(.+) \S+$", dockerfile, re.MULTILINE)
+    patterns = [name for flags, line in copies if "--from" not in flags for name in line.split()]
+    assert patterns
+    found = {pattern: fnmatch.filter(files, pattern) for pattern in patterns}
+    assert [pattern for pattern, names in found.items() if not names] == []
+    return {name for names in found.values() for name in names}
+
+
 def test_the_build_gets_every_file_the_dockerfile_copies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    dockerfile = (ROOT / "containers/Dockerfile.fork").read_text(encoding="utf-8")
-    copies = re.findall(r"^COPY (?:--\S+ )*(.+) \S+$", dockerfile, re.MULTILINE)
-    needed = {name for line in copies for name in line.split()}
     calls: list[tuple[list[str], dict[str, Any]]] = []
 
     def run(command: list[str], **kwargs: Any) -> Any:
@@ -74,8 +87,11 @@ def test_the_build_gets_every_file_the_dockerfile_copies(
     assert "DOCKER_CONTEXT" not in kwargs["env"]
     with tarfile.open(fileobj=io.BytesIO(kwargs["input"])) as archive:
         modes = {entry.name: entry.mode for entry in archive}
-    assert needed
-    assert needed <= modes.keys()
+    assert _copied(modes) <= modes.keys()
+    # Go code that is missing would only be noticed by a user's first scan.
+    proxy = {path.name for path in (ROOT / "containers/proxy").iterdir() if path.suffix != ".md"}
+    sent = {Path(name).name for name in modes if name.startswith("containers/proxy/")}
+    assert sent == {name for name in proxy if not name.endswith("_test.go")}
     assert command[command.index("-f") + 1] in modes
     assert modes["containers/fork-check.sh"] == 0o755
 
@@ -92,7 +108,9 @@ def test_windows_line_endings_do_not_reach_the_image(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     package = tmp_path / "strix"
-    for name in ("containers/Dockerfile.fork", "containers/a.sh", *sandbox_image.SHARED_MODULES):
+    proxy = ("containers/proxy/go.mod", "containers/proxy/go.sum", "containers/proxy/main.go")
+    scripts = ("containers/Dockerfile.fork", "containers/a.sh")
+    for name in (*scripts, *proxy, *sandbox_image.SHARED_MODULES):
         (package / name).parent.mkdir(parents=True, exist_ok=True)
         (package / name).write_bytes(b"one\r\ntwo\r\n")
     monkeypatch.setattr(sandbox_image, "_PACKAGE", package)
@@ -106,14 +124,12 @@ def test_a_changed_image_gets_a_new_tag() -> None:
     When this fails: raise the tag in strix/config/settings.py and enter both here.
     """
     files = sandbox_image.build_files()
-    dockerfile = files["containers/Dockerfile.fork"].decode()
-    copies = re.findall(r"^COPY (?:--\S+ )*(.+) \S+$", dockerfile, re.MULTILINE)
-    used = {"containers/Dockerfile.fork", *(name for line in copies for name in line.split())}
+    used = {"containers/Dockerfile.fork", *_copied(files)}
     digest = hashlib.sha256()
     for name in sorted(used):
         digest.update(name.encode() + b"\0" + files[name] + b"\0")
 
-    assert (TAG, digest.hexdigest()[:16]) == ("1.4.2-fork.5", "0c44f909c301807c")
+    assert (TAG, digest.hexdigest()[:16]) == ("1.4.2-fork.6", "54fdfa71013b8189")
 
 
 def test_no_workflow_publishes_an_image() -> None:

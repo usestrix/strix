@@ -7,7 +7,7 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock, call, patch
 from uuid import UUID
 
@@ -35,11 +35,14 @@ from strix.core.action_approvals import (
 from strix.core.agents import AgentCoordinator
 from strix.interface.tui.backend.projection import sanitize_terminal_text
 from strix.tools.mcp.agent_tools import call_mcp
-from strix.tools.proxy import caido_api
 from strix.tools.proxy import tools as proxy_tools
-from strix.tools.proxy.caido_backend import CaidoBackend
 from strix.tools.proxy.tools import repeat_request
+from tests.proxy_fakes import StoreBackend
 from tests.test_runner_root_prompt import _patch_engine_scaffold
+
+
+if TYPE_CHECKING:
+    from strix.tools.proxy.backend import Target
 
 
 def _verdict(risky: bool = True) -> tuple[bool, str, str | None]:
@@ -869,49 +872,17 @@ def test_the_wire_keeps_text_and_drops_control_characters(raw: str, clean: str) 
 
 
 def _replay_context(
-    monkeypatch: pytest.MonkeyPatch, guard: ActionApprovalGuard
-) -> tuple[ToolContext[Any], list[bytes]]:
-    sent: list[bytes] = []
-    backend = CaidoBackend(cast("Any", object()))
-
-    async def fetch(_client: Any, _request_id: str) -> Any:
-        assert backend._lock.locked()
-        return SimpleNamespace(
-            request=SimpleNamespace(
-                raw=(
-                    b"DELETE /users/123 HTTP/1.1\r\nHost: example.com\r\n"
-                    b"Authorization: Bearer fixture-value\r\nCookie: session=fixture-cookie\r\n\r\n"
-                ),
-                id="123",
-                host="example.com",
-                port=443,
-                method="DELETE",
-                path="/users/123",
-                query="",
-                is_tls=True,
-                created_at=None,
-            ),
-            response=None,
-        )
-
-    async def send(_client: Any, *, raw: bytes, connection: Any) -> dict[str, Any]:
-        assert connection.host == "example.com"
-        assert backend._lock.locked()
-        sent.append(raw)
-        return {
-            "status": "DONE",
-            "session_id": "replay",
-            "elapsed_ms": 1,
-            "request_id": None,
-            "error": None,
-            "response_raw": None,
-        }
-
-    monkeypatch.setattr(caido_api, "get_request_with_client", fetch)
-    monkeypatch.setattr(caido_api, "replay_send_raw", send)
+    guard: ActionApprovalGuard, folder: Path
+) -> tuple[ToolContext[Any], list[tuple[bytes, Target]]]:
+    backend = StoreBackend(folder)
+    backend.add(
+        "DELETE /users/123 HTTP/1.1\r\nHost: example.com\r\n"
+        "Authorization: Bearer fixture-value\r\nCookie: session=fixture-cookie\r\n\r\n",
+        host="example.com",
+    )
     ctx = _ctx(guard)
-    ctx.context["caido_client"] = backend
-    return ctx, sent
+    ctx.context["proxy"] = backend
+    return ctx, backend.sent
 
 
 @pytest.mark.asyncio
@@ -966,7 +937,7 @@ def _replay_context(
     ],
 )
 async def test_replay_check_is_told_when_captured_credentials_go_to_another_host(
-    monkeypatch: pytest.MonkeyPatch, modifications: dict[str, Any], carried: list[str] | None
+    tmp_path: Path, modifications: dict[str, Any], carried: list[str] | None
 ) -> None:
     requests: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
@@ -977,9 +948,9 @@ async def test_replay_check_is_told_when_captured_credentials_go_to_another_host
 
     with patch.object(LlmJudge, "evaluate", side_effect=evaluate):
         guard = ActionApprovalGuard(_settings(), event_sink=events.append)
-        ctx, _sent = _replay_context(monkeypatch, guard)
+        ctx, _sent = _replay_context(guard, tmp_path)
         await repeat_request.on_invoke_tool(
-            ctx, json.dumps({"request_id": "123", "modifications": modifications})
+            ctx, json.dumps({"request_id": "1", "modifications": modifications})
         )
         forwarded = requests[0].get("captured_credentials_sent_to_another_host")
         if carried is None:
@@ -1002,20 +973,19 @@ async def test_replay_check_is_told_when_captured_credentials_go_to_another_host
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body_length", [0, 4000, 65536])
 async def test_replay_judges_effective_delete_without_header_values(
-    monkeypatch: pytest.MonkeyPatch, body_length: int
+    tmp_path: Path, body_length: int
 ) -> None:
     requests: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
 
     def evaluate(state: dict[str, Any]) -> tuple[bool, str, str | None]:
-        assert not ctx.context["caido_client"]._lock.locked()
         requests.append(state)
         return _verdict()
 
     with patch.object(LlmJudge, "evaluate", side_effect=evaluate):
         guard = ActionApprovalGuard(_settings(), event_sink=events.append)
-        ctx, sent = _replay_context(monkeypatch, guard)
-        args: dict[str, Any] = {"request_id": "123"}
+        ctx, sent = _replay_context(guard, tmp_path)
+        args: dict[str, Any] = {"request_id": "1"}
         if body_length:
             args["modifications"] = {
                 "params": {"force": "true"},
@@ -1029,7 +999,7 @@ async def test_replay_judges_effective_delete_without_header_values(
         assert judged["method"] == "DELETE"
         url = "https://example.com/users/123" + ("?force=true" if body_length else "")
         assert judged["url"] == url
-        assert {"Host", "Authorization", "Cookie", "User-Agent"} <= set(judged["header_names"])
+        assert {"Host", "Authorization", "Cookie"} <= set(judged["header_names"])
         if body_length:
             assert {"X-Test", "Content-Length"} <= set(judged["header_names"])
         assert judged["body"] == "x" * body_length
@@ -1045,7 +1015,7 @@ async def test_replay_judges_effective_delete_without_header_values(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["auto", "ask"])
 async def test_a_replay_body_too_long_to_check_is_never_cleared_or_approved(
-    monkeypatch: pytest.MonkeyPatch, mode: str
+    tmp_path: Path, mode: str
 ) -> None:
     events: list[dict[str, Any]] = []
     with patch.object(LlmJudge, "evaluate", side_effect=AssertionError("not judged")):
@@ -1053,8 +1023,8 @@ async def test_a_replay_body_too_long_to_check_is_never_cleared_or_approved(
             _settings(mode=mode, timeout_seconds=0.2, on_timeout="allow"),
             event_sink=events.append,
         )
-        ctx, sent = _replay_context(monkeypatch, guard)
-        args = {"request_id": "123", "modifications": {"body": "x" * 65537}}
+        ctx, sent = _replay_context(guard, tmp_path)
+        args = {"request_id": "1", "modifications": {"body": "x" * 65537}}
         task = asyncio.create_task(
             invoke_function_tool(
                 function_tool=repeat_request, context=ctx, arguments=json.dumps(args)
@@ -1102,6 +1072,7 @@ async def test_a_refusal_after_the_deadline_still_blocks_when_timeouts_allow() -
 @pytest.mark.asyncio
 async def test_replay_approval_releases_lock_and_excludes_wait_from_timeout(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     monkeypatch.setattr(
         proxy_tools,
@@ -1113,22 +1084,21 @@ async def test_replay_approval_releases_lock_and_excludes_wait_from_timeout(
     )
     with patch.object(LlmJudge, "evaluate", return_value=_verdict()):
         guard = ActionApprovalGuard(_settings(mode="ask"))
-        ctx, sent = _replay_context(monkeypatch, guard)
+        ctx, sent = _replay_context(guard, tmp_path)
         task = asyncio.create_task(
             invoke_function_tool(
                 function_tool=repeat_request,
                 context=ctx,
-                arguments='{"request_id": "123"}',
+                arguments='{"request_id": "1"}',
             )
         )
         request = (await _pending(guard))[0]
         await asyncio.sleep(0.04)
         assert not task.done()
-        assert not ctx.context["caido_client"]._lock.locked()
         other = await asyncio.wait_for(
             proxy_tools.view_request.on_invoke_tool(
                 ctx,
-                '{"request_id": "456"}',
+                '{"request_id": "1"}',
             ),
             timeout=1,
         )
@@ -1137,31 +1107,31 @@ async def test_replay_approval_releases_lock_and_excludes_wait_from_timeout(
         assert guard.resolve(request["approval_id"], approved=True)
         assert json.loads(await task)["success"]
         assert len(sent) == 1
-        assert sent[0].startswith(b"DELETE /users/123 HTTP/1.1")
-        assert b"Authorization: Bearer fixture-value" in sent[0]
-        assert b"Cookie: session=fixture-cookie" in sent[0]
+        assert sent[0][0].startswith(b"DELETE /users/123 HTTP/1.1")
+        assert b"Authorization: Bearer fixture-value" in sent[0][0]
+        assert b"Cookie: session=fixture-cookie" in sent[0][0]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["missing", "error", "timeout"])
 async def test_replay_preparation_failure_does_not_judge_or_send(
-    monkeypatch: pytest.MonkeyPatch, failure: str
+    tmp_path: Path, failure: str
 ) -> None:
     def evaluate(_state: dict[str, Any]) -> tuple[bool, str, str | None]:
         raise AssertionError("Judge must not run without a prepared request")
 
     with patch.object(LlmJudge, "evaluate", side_effect=evaluate):
         guard = ActionApprovalGuard(_settings())
-        ctx, sent = _replay_context(monkeypatch, guard)
+        ctx, sent = _replay_context(guard, tmp_path)
 
-        async def fetch(_client: Any, _request_id: str) -> None:
+        async def fetch(_request_id: str) -> None:
             if failure == "error":
                 raise ValueError("Cannot fetch request")
             if failure == "timeout":
                 raise TimeoutError
 
-        monkeypatch.setattr(caido_api, "get_request_with_client", fetch)
-        result = await repeat_request.on_invoke_tool(ctx, '{"request_id": "123"}')
+        ctx.context["proxy"].get_exchange = fetch
+        result = await repeat_request.on_invoke_tool(ctx, '{"request_id": "1"}')
         assert not sent
         if failure == "timeout":
             assert result == "Tool 'repeat_request' timed out after 120 seconds."

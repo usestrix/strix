@@ -1741,7 +1741,7 @@ async def test_http_exchange_ids_are_kept_when_proxy_cannot_be_queried(
         _ctx: Any,
         _request_ids: list[str],
     ) -> set[str]:
-        raise RuntimeError("Caido client is not available")
+        raise RuntimeError("The proxy is not available")
 
     monkeypatch.setattr(reporting_tool, "existing_request_ids", existing_request_ids)
 
@@ -1783,7 +1783,7 @@ async def test_evidence_only_update_keeps_ids_when_proxy_cannot_be_queried(
         _ctx: Any,
         _request_ids: list[str],
     ) -> set[str]:
-        raise RuntimeError("Caido client is not available")
+        raise RuntimeError("The proxy is not available")
 
     monkeypatch.setattr(reporting_tool, "existing_request_ids", existing_request_ids)
 

@@ -212,7 +212,7 @@ func (h *http1) fromClient(p []byte, now time.Time) {
 		e.head = append(e.head, p...)
 		end := headEnd(e.head, before)
 		if end < 0 {
-			if len(e.head) <= bodyLimit {
+			if len(e.head) <= headLimit {
 				return
 			}
 			end = len(e.head) // no head of any use is this long
@@ -250,7 +250,7 @@ func (h *http1) requestEnded(now time.Time) {
 func (h *http1) fromTarget(p []byte, now time.Time) {
 	if !h.begun {
 		// An HTTP/2 target may speak first; only the client's bytes say which it is.
-		if len(h.early) < bodyLimit {
+		if len(h.early) < headLimit {
 			h.early = append(h.early, p...)
 		}
 		return
@@ -289,7 +289,7 @@ func (h *http1) fromTarget(p []byte, now time.Time) {
 		}
 		end := headEnd(h.partHead, before)
 		if end < 0 {
-			if len(h.partHead) <= bodyLimit {
+			if len(h.partHead) <= headLimit {
 				return
 			}
 			end = len(h.partHead)

@@ -14,8 +14,7 @@ import (
 
 // secure speaks TLS with the target as the client would. What Go cannot do, such as the
 // DHE key exchange of old servers, OpenSSL does.
-func (p *proxy) secure(target *net.TCPConn, hello *tls.ClientHelloInfo) (halfCloser, string, error) {
-	address := target.RemoteAddr().String()
+func (p *proxy) secure(target *net.TCPConn, address string, hello *tls.ClientHelloInfo) (halfCloser, string, error) {
 	var problem error
 	if _, old := p.old.Load(address); !old {
 		conn := tls.Client(target, &tls.Config{
@@ -35,7 +34,7 @@ func (p *proxy) secure(target *net.TCPConn, hello *tls.ClientHelloInfo) (halfClo
 		}
 	}
 	target.Close()
-	conn, protocol, err := openSSL(address, hello)
+	conn, protocol, err := p.openSSL(address, hello)
 	if err != nil {
 		return nil, "", fmt.Errorf("TLS with the target failed: %v; %w", problem, err)
 	}
@@ -49,7 +48,7 @@ type child struct {
 	process *exec.Cmd
 }
 
-func openSSL(address string, hello *tls.ClientHelloInfo) (halfCloser, string, error) {
+func (p *proxy) openSSL(address string, hello *tls.ClientHelloInfo) (halfCloser, string, error) {
 	args := []string{
 		"s_client", "-connect", address, "-quiet", "-brief", "-nocommands", "-min_protocol", "TLSv1",
 		"-cipher", "ALL:COMPLEMENTOFALL:@SECLEVEL=0", "-legacy_server_connect", "-legacy_renegotiation",
@@ -58,6 +57,9 @@ func openSSL(address string, hello *tls.ClientHelloInfo) (halfCloser, string, er
 		args = append(args, "-servername", hello.ServerName)
 	} else {
 		args = append(args, "-noservername")
+	}
+	if p.upstream != "" {
+		args = append(args, "-proxy", p.upstream)
 	}
 	protocol := ""
 	if slices.Contains(hello.SupportedProtos, "http/1.1") {

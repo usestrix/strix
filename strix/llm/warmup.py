@@ -1,7 +1,8 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Background pre-import of the heavy scan dependencies.
 
-The scan engine's import graph (the agents SDK, OpenAI client, LiteLLM, the
-Caido SDK) costs seconds to import cold, but none of it is needed until a scan
+The scan engine's import graph (the agents SDK, OpenAI client, LiteLLM)
+costs seconds to import cold, but none of it is needed until a scan
 actually starts. Importing it on a daemon thread at CLI entry overlaps that
 cost with the I/O-bound startup work that always precedes a scan (argument
 parsing, Docker checks, image pull, TUI setup). The Docker SDK is not on the
@@ -25,7 +26,6 @@ logger = logging.getLogger(__name__)
 WARMUP_MODULES = (
     "strix.core.runner",
     "litellm",
-    "caido_sdk_client",
 )
 
 _thread: threading.Thread | None = None

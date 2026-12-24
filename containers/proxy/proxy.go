@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -29,7 +30,8 @@ var errTooLong = errors.New("the head of the request is too long")
 type proxy struct {
 	ca       *authority
 	out      *recorder
-	port     int // its own
+	port     int    // its own
+	upstream string // address of an HTTP proxy that is the only way out, or nothing
 	linger   time.Duration
 	sessions tls.ClientSessionCache
 	buffers  sync.Pool
@@ -78,9 +80,17 @@ type peeked struct {
 func (p peeked) Read(b []byte) (int, error) { return p.r.Read(b) }
 
 func (p *proxy) dial(host string, port int) (*net.TCPConn, error) {
-	c, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), connectTime)
+	address := net.JoinHostPort(host, strconv.Itoa(port))
+	c, err := net.DialTimeout("tcp", cmp.Or(p.upstream, address), connectTime)
 	if err != nil {
 		return nil, err
+	}
+	if p.upstream != "" {
+		if err := askUpstream(c, address); err != nil {
+			c.Close()
+			return nil, err
+		}
+		return c.(*net.TCPConn), nil
 	}
 	conn := c.(*net.TCPConn)
 	to, from := conn.RemoteAddr().(*net.TCPAddr), conn.LocalAddr().(*net.TCPAddr)
@@ -89,6 +99,36 @@ func (p *proxy) dial(host string, port int) (*net.TCPConn, error) {
 		return nil, errors.New("the proxy does not connect to itself")
 	}
 	return conn, nil
+}
+
+// askUpstream has another proxy connect to the target.
+func askUpstream(c net.Conn, address string) error {
+	_ = c.SetDeadline(time.Now().Add(connectTime))
+	defer c.SetDeadline(time.Time{}) //nolint:errcheck // the next read fails as well
+	if _, err := fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", address, address); err != nil {
+		return err
+	}
+	var head []byte
+	for one := make([]byte, 1); headEnd(head, len(head)-1) < 0; head = append(head, one[0]) {
+		if len(head) > 64<<10 {
+			return errors.New("the upstream proxy sent no answer that can be read")
+		}
+		if _, err := io.ReadFull(c, one); err != nil {
+			return fmt.Errorf("the upstream proxy did not connect: %w", err)
+		}
+	}
+	if status := statusOf(head); status < 200 || status > 299 {
+		return fmt.Errorf("the upstream proxy refused to connect, with status %d", status)
+	}
+	return nil
+}
+
+// address is where a second connection to the same target goes.
+func (p *proxy) address(target net.Conn, host string, port int) string {
+	if p.upstream != "" {
+		return net.JoinHostPort(host, strconv.Itoa(port))
+	}
+	return target.RemoteAddr().String()
 }
 
 func (p *proxy) serve(c *net.TCPConn) {
@@ -156,7 +196,7 @@ func readHead(client peeked) (head []byte, whole bool, err error) {
 			continue
 		}
 		head = append(head, line...)
-		if len(head) > bodyLimit {
+		if len(head) > headLimit {
 			return nil, false, errTooLong
 		}
 		if err == nil && (len(line) == 1 || len(line) == 2 && line[0] == '\r') && head[len(head)-len(line)-1] == '\n' {
@@ -442,7 +482,7 @@ func (p *proxy) intercept(client peeked, target *net.TCPConn, host string, port 
 	_ = client.SetDeadline(deadline)
 	protocol := ""
 	toClient := tls.Server(first, &tls.Config{MinVersion: tls.VersionTLS10, GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
-		if toTarget, protocol, problem = p.secure(target, hello); problem != nil {
+		if toTarget, protocol, problem = p.secure(target, p.address(target, host, port), hello); problem != nil {
 			return nil, problem
 		}
 		problem = errors.New("the client's TLS does not fit the proxy")

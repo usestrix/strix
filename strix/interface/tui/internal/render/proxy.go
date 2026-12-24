@@ -1,3 +1,5 @@
+// Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
+
 package render
 
 import (
@@ -65,7 +67,7 @@ func resultMapOf(result any) (map[string]any, bool) {
 func renderListRequests(args map[string]any, result any, status string) string {
 	var b strings.Builder
 	b.WriteString(Dim().Render(proxyIcon) + Col(Cyan).Render(" listing requests"))
-	if f := StringValue(args["httpql_filter"]); f != "" {
+	if f := StringValue(args["search"]); f != "" {
 		b.WriteString(Dim().Italic(true).Render("  where " + ptrunc(f, 150)))
 	}
 	var meta []string

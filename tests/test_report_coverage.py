@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Tests for the coverage artifact assembled in strix.report.coverage."""
 
 from __future__ import annotations
@@ -102,9 +103,9 @@ def test_synonym_phrasing_counts_as_recorded_coverage() -> None:
 
 def test_non_risk_skills_carry_no_coverage_obligation() -> None:
     """Tooling skills describe how an agent works, not what it hunts."""
-    doc = _document(agent_graph=_graph(metadata={"agent-1": {"skills": ["idor", "caido"]}}))
+    doc = _document(agent_graph=_graph(metadata={"agent-1": {"skills": ["idor", "httpx"]}}))
 
-    assert not [gap for gap in doc["gaps"] if gap.get("risk_area") == "caido"]
+    assert not [gap for gap in doc["gaps"] if gap.get("risk_area") == "httpx"]
 
 
 def test_agent_that_recorded_nothing_is_a_gap() -> None:

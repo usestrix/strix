@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from strix.tools.proxy.backend import ProxyError
+from strix.tools.proxy.history_index import all_of, containing, one_of
 
 
 if TYPE_CHECKING:
@@ -51,10 +52,15 @@ class FilterError(ProxyError):
 
 @dataclass(frozen=True)
 class Condition:
-    """An SQL expression with one ``?`` per entry of ``values``."""
+    """An SQL expression with one ``?`` per entry of ``values``.
+
+    ``words`` is what the search index must hold for every entry that matches, as a
+    question to it (see ``history_index.py``), or nothing when that cannot be said.
+    """
 
     sql: str
     values: tuple[SqlValue, ...] = ()
+    words: str = ""
 
 
 @dataclass(frozen=True)
@@ -107,6 +113,8 @@ _OPERATORS = {
     "choice": ("=", ":", "!="),
 }
 _TYPES = {"name": "text", "raw": "text", "date": "time"}
+# The columns whose text HistoryIndex takes in.
+_INDEXED = {"host", "path", "query", "request_raw", "response_raw"}
 _BACK_FROM_NOW = re.compile(r"-([0-9]{1,6})([smhdw])")
 _SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 _TOKEN = re.compile(
@@ -276,6 +284,7 @@ def _join(word: str, found: list[Condition]) -> Condition:
     return Condition(
         "(" + word.join(part.sql for part in found) + ")",
         tuple(value for part in found for value in part.values),
+        (one_of if word == " OR " else all_of)(part.words for part in found),
     )
 
 
@@ -293,7 +302,11 @@ def _term(token: re.Match[str], now: float) -> Condition:
                 f"A term has no spaces around its operator and needs a value, as in status>=400: "
                 f"{value}"
             )
-        return Condition("(has_text(request_raw, ?) OR has_text(response_raw, ?))", (value, value))
+        return Condition(
+            "(has_text(request_raw, ?) OR has_text(response_raw, ?))",
+            (value, value),
+            containing(value),
+        )
     field = _FIELDS.get(name.lower())
     if field is None:
         close = difflib.get_close_matches(name.lower(), _FIELDS, n=1)
@@ -352,10 +365,13 @@ def _text_term(_name: str, field: _Field, operator: str, value: str) -> Conditio
                 f"Invalid regular expression {value[:200]}: {exc}", code="invalid_value"
             ) from exc
         return Condition(f"has_match({field.column}, ?)", (value,))
+    # An equal host has an index of its own in the history.
+    indexed = field.column in _INDEXED and (operator, field.column) != ("=", "host")
+    words = containing(value) if indexed else ""
     if operator == ":":
-        return Condition(f"has_text({field.column}, ?)", (value,))
+        return Condition(f"has_text({field.column}, ?)", (value,), words)
     same = " COLLATE NOCASE" if field.kind == "name" else ""
-    return Condition(f"{field.column} = ?{same}", (value,))
+    return Condition(f"{field.column} = ?{same}", (value,), words)
 
 
 def _number_term(name: str, field: _Field, operator: str, value: str) -> Condition:

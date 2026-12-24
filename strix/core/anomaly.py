@@ -327,10 +327,12 @@ def apply(url: str, body: str, point: Point, mutation: Mutation) -> Variant:
     parts = urlsplit(url)
     if point.location == "query":
         pairs = _apply_pairs(parse_qsl(parts.query, keep_blank_values=True), point, mutation)
-        return Variant(urlunsplit(parts._replace(query=urlencode(pairs))), body)
+        return Variant(
+            urlunsplit(parts._replace(query=urlencode(pairs, errors="surrogateescape"))), body
+        )
     if point.location == "form":
         pairs = _apply_pairs(parse_qsl(body, keep_blank_values=True), point, mutation)
-        return Variant(url, urlencode(pairs))
+        return Variant(url, urlencode(pairs, errors="surrogateescape"))
     if point.location == "json":
         mutated = _set_json(_json_body(body), point.keys, mutation)
         return Variant(url, json.dumps(mutated))

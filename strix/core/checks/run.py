@@ -63,7 +63,7 @@ RISK_PREFIX = "fixed check: "
 _AGENT = "Mozilla/5.0 (compatible; amberowl)"
 # Tags the sandbox processes, so that a stopped scan leaves none behind.
 _PROCESS_TAG = "fixed-checks"
-_CAIDO = ["127.0.0.1", 48080]
+_PROXY = ["127.0.0.1", 48080]
 _PAUSE = 0.1
 _PROBE_SECONDS = 150
 _MATCH_SECONDS = 60
@@ -399,7 +399,7 @@ class FixedChecks:
             "requests": requests,
             "delay": self._pause,
             "agent": _AGENT,
-            "proxy": _CAIDO if self._upstream_proxy else None,
+            "proxy": _PROXY if self._upstream_proxy else None,
         }
         seconds = _PROBE_SECONDS + int(self._pause * len(requests) * 2)
         output, _code = await self._exec(["python3", PROBE_SANDBOX_PATH, json.dumps(job)], seconds)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -30,11 +31,13 @@ from strix.tools.proxy.backend import (
     RequestInfo,
     ResponseInfo,
 )
-from tests.proxy_fakes import WHEN
 
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+
+WHEN = datetime.now(UTC)
 
 
 _CLOUDFLARE_403 = (
@@ -211,7 +214,7 @@ async def test_target_health_tool_reports_waf_and_retry_after(
     assert sorted(fetched) == ["1", "2", "4", "5"]
 
     await _invoke({"host": "api.example.test", "window": 5})
-    assert seen_filters[-1] == 'req.host.eq:"api.example.test"'
+    assert seen_filters[-1] == "-method=WEBSOCKET host=api.example.test"
 
     bad = await _invoke({"host": 'x" OR "1'})
     assert not bad["success"]

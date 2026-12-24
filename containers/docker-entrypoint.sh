@@ -19,100 +19,65 @@ if [ -n "${STRIX_HOST_UID:-}" ] && [ "${STRIX_HOST_UID}" != "0" ] && [ "${STRIX_
 fi
 
 if [ "${STRIX_DISABLE_PROXY:-}" = "1" ]; then
-  echo "Proxy disabled — skipping Caido and proxy configuration."
+  echo "Proxy disabled — skipping the proxy and its configuration."
 else
 
-CAIDO_PORT=48080
-CAIDO_LOG="/tmp/caido_startup.log"
+PROXY_ADDRESS=127.0.0.1:48080
+PROXY_LOG=/tmp/amberowl-proxy.log
+PROXY_FOLDER=/home/pentester/.amberowl-proxy
 
-if [ ! -f /app/certs/ca.p12 ]; then
-  echo "ERROR: CA certificate file /app/certs/ca.p12 not found."
-  exit 1
+mkdir -p -m 700 "$PROXY_FOLDER"
+PROXY_ARGS=(-listen "$PROXY_ADDRESS" -history "$PROXY_FOLDER/history.db" -ca /app/certs)
+if [ -n "${STRIX_PROXY_UPSTREAM:-}" ]; then
+  PROXY_ARGS+=(-upstream "$STRIX_PROXY_UPSTREAM")
 fi
+# Without the proxy nothing in here has a network, so it is started again if it ever ends.
+(while true; do amberowl-proxy "${PROXY_ARGS[@]}" >>"$PROXY_LOG" 2>&1 || true; sleep 0.5; done) &
 
-# Caido enforces a Host allowlist (DNS-rebinding protection) and rejects requests
-# whose Host header is a hostname it doesn't recognize. To reach Caido over a
-# hostname (rather than an IP literal), set STRIX_CAIDO_ALLOWED_DOMAINS in the
-# container's environment to a comma-separated list of hostnames to allow.
-# Unset by default. The strix CLI does not pass it through from the host, so it
-# applies only when the image is started directly (docker run -e ...) or from a
-# derived image that sets it.
-# See https://docs.caido.io/app/guides/domain_allowlist
-CAIDO_UI_DOMAIN_ARGS=()
-if [ -n "${STRIX_CAIDO_ALLOWED_DOMAINS:-}" ]; then
-  IFS=',' read -ra _caido_domains <<< "${STRIX_CAIDO_ALLOWED_DOMAINS}"
-  for _d in "${_caido_domains[@]}"; do
-    [ -n "$_d" ] && CAIDO_UI_DOMAIN_ARGS+=(--ui-domain "$_d")
-  done
-fi
-
-caido-cli --listen 0.0.0.0:${CAIDO_PORT} \
-          --allow-guests \
-          --no-logging \
-          --no-open \
-          "${CAIDO_UI_DOMAIN_ARGS[@]}" \
-          --import-ca-cert /app/certs/ca.p12 \
-          --import-ca-cert-pass "" > "$CAIDO_LOG" 2>&1 &
-
-CAIDO_PID=$!
-echo "Started Caido with PID $CAIDO_PID on port $CAIDO_PORT"
-
-echo "Waiting for Caido API to be ready..."
-CAIDO_READY=false
-for i in {1..30}; do
-  if ! kill -0 $CAIDO_PID 2>/dev/null; then
-    echo "ERROR: Caido process died while waiting for API (iteration $i)."
-    echo "=== Caido log ==="
-    cat "$CAIDO_LOG" 2>/dev/null || echo "(no log available)"
-    exit 1
-  fi
-
-  if curl -s -o /dev/null -w "%{http_code}" http://localhost:${CAIDO_PORT}/graphql/ | grep -qE "^(200|400)$"; then
-    echo "Caido API is ready (attempt $i)."
-    CAIDO_READY=true
+PROXY_READY=false
+for _ in {1..150}; do
+  if (exec 3<>"/dev/tcp/${PROXY_ADDRESS/://}") 2>/dev/null; then
+    PROXY_READY=true
     break
   fi
-  sleep 1
+  sleep 0.2
 done
-
-if [ "$CAIDO_READY" = false ]; then
-  echo "ERROR: Caido API did not become ready within 30 seconds."
-  echo "Caido process status: $(kill -0 $CAIDO_PID 2>&1 && echo 'running' || echo 'dead')"
-  echo "=== Caido log ==="
-  cat "$CAIDO_LOG" 2>/dev/null || echo "(no log available)"
+if [ "$PROXY_READY" = false ]; then
+  echo "ERROR: the proxy did not start within 30 seconds."
+  cat "$PROXY_LOG" 2>/dev/null || echo "(no log available)"
   exit 1
 fi
+echo "The proxy is ready."
 
-sleep 2
-
-echo "Caido is up — host bootstraps the guest token + project via the Python SDK."
+# The index makes searches fast. It must not slow the traffic, so everything else goes first.
+(while true; do nice -n 19 /usr/bin/python3 /opt/strix-python/proxy_api.py index >>"$PROXY_LOG" 2>&1 || true; sleep 5; done) &
 
 echo "Configuring system-wide proxy settings..."
 
 cat << EOF | sudo tee /etc/profile.d/proxy.sh
-export http_proxy=http://127.0.0.1:${CAIDO_PORT}
-export https_proxy=http://127.0.0.1:${CAIDO_PORT}
-export HTTP_PROXY=http://127.0.0.1:${CAIDO_PORT}
-export HTTPS_PROXY=http://127.0.0.1:${CAIDO_PORT}
-export ALL_PROXY=http://127.0.0.1:${CAIDO_PORT}
+export http_proxy=http://${PROXY_ADDRESS}
+export https_proxy=http://${PROXY_ADDRESS}
+export HTTP_PROXY=http://${PROXY_ADDRESS}
+export HTTPS_PROXY=http://${PROXY_ADDRESS}
+export ALL_PROXY=http://${PROXY_ADDRESS}
 export NO_PROXY=localhost,127.0.0.1
 export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 EOF
 
 cat << EOF | sudo tee /etc/environment
-http_proxy=http://127.0.0.1:${CAIDO_PORT}
-https_proxy=http://127.0.0.1:${CAIDO_PORT}
-HTTP_PROXY=http://127.0.0.1:${CAIDO_PORT}
-HTTPS_PROXY=http://127.0.0.1:${CAIDO_PORT}
-ALL_PROXY=http://127.0.0.1:${CAIDO_PORT}
+http_proxy=http://${PROXY_ADDRESS}
+https_proxy=http://${PROXY_ADDRESS}
+HTTP_PROXY=http://${PROXY_ADDRESS}
+HTTPS_PROXY=http://${PROXY_ADDRESS}
+ALL_PROXY=http://${PROXY_ADDRESS}
 NO_PROXY=localhost,127.0.0.1
 EOF
 
 cat << EOF | sudo tee /etc/wgetrc
 use_proxy=yes
-http_proxy=http://127.0.0.1:${CAIDO_PORT}
-https_proxy=http://127.0.0.1:${CAIDO_PORT}
+http_proxy=http://${PROXY_ADDRESS}
+https_proxy=http://${PROXY_ADDRESS}
 EOF
 
 # Use POSIX `.` (not the bashism `source`) so these lines are safe when the rc
@@ -128,7 +93,7 @@ echo "✅ System-wide proxy configuration complete"
 echo "Adding CA to browser trust store..."
 sudo -u pentester mkdir -p /home/pentester/.pki/nssdb
 sudo -u pentester certutil -N -d sql:/home/pentester/.pki/nssdb --empty-password
-sudo -u pentester certutil -A -n "Testing Root CA" -t "C,," -i /app/certs/ca.crt -d sql:/home/pentester/.pki/nssdb
+sudo -u pentester certutil -A -n "amberowl proxy" -t "C,," -i /app/certs/ca.crt -d sql:/home/pentester/.pki/nssdb
 echo "✅ CA added to browser trust store"
 
 fi

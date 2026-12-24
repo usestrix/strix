@@ -52,7 +52,7 @@ def _resolve_skills(
     3. ``tooling/agent_browser`` (always — every agent has shell + the
        agent-browser CLI).
     4. ``tooling/python`` (always — Python runs through ``exec_command``;
-       sandbox scripts can import ``caido_api`` for Caido automation).
+       sandbox scripts can import ``proxy_api`` for the recorded traffic).
     5. ``analysis/counterevidence`` and ``analysis/severity_calibration``
        (always — closure discipline and severity rubric apply to every
        agent that can open or close a candidate, or file a report).

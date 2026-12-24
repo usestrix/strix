@@ -172,12 +172,12 @@ Test: send a type id (`{"payload":{"@class":"<class name>"}}`) outside the inten
 
 ## Tooling
 
-The sandbox ships `opengrep`, `ripgrep`, `httpx`, `trivy`, `interactsh-client`, and Caido. Use static review first and confirm each lead over HTTP or OAST.
+The sandbox ships `opengrep`, `ripgrep`, `httpx`, `trivy`, `interactsh-client`, and a recording proxy. Use static review first and confirm each lead over HTTP or OAST.
 
 - **opengrep** (preinstalled) with the bundled Java and Spring rules, no network needed — `opengrep scan --config /opt/opengrep-rules/java .`
 - **ripgrep** (preinstalled) — `rg -n 'csrf\.disable|@PreAuthorize|HttpInvokerServiceExporter|activateDefaultTyping|JsonTypeInfo'`
 - **httpx** (preinstalled) — `httpx -l hosts.txt -path /actuator/env,/actuator/heapdump,/v3/api-docs -mc 200,401,403`
-- **Caido** (preinstalled) — replay requests under two principals for authorization and session tests
+- **Proxy tools** (`repeat_request`, `diff_replay`) — replay requests under two principals for authorization and session tests
 - **interactsh-client** (preinstalled) — OAST confirmation for Remoting, Jackson, SSRF, and expression-injection sinks
 - **trivy** (preinstalled) — `trivy fs --scanners vuln .` on `pom.xml` or `gradle.lockfile`; it downloads its database on first run and needs network access
 

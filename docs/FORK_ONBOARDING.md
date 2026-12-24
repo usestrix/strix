@@ -12,7 +12,7 @@ For a guided walk through the fork's code, open `.tours/feature-explainer-fork-f
 |-------|-----------|---------|
 | Language | Python | >= 3.12 (CI: 3.12 and 3.14) |
 | Agent runtime | OpenAI Agents SDK with LiteLLM | `openai-agents` 0.19.x, LiteLLM pinned in `pyproject.toml` |
-| Sandbox | Docker, Kali-based image with Caido proxy | `amberowl-sandbox:1.4.2-fork.5`, built on your computer from the upstream image pinned by digest ([ADR-0031](adr/0031-sandbox-image-built-on-the-users-computer.md)) |
+| Sandbox | Docker, Kali-based image with amberowl's recording proxy | `amberowl-sandbox:1.4.2-fork.6`, built on your computer from the upstream image pinned by digest ([ADR-0031](adr/0031-sandbox-image-built-on-the-users-computer.md)) |
 | Prompts | Jinja templates + Markdown skills | `strix/agents/prompts/`, `strix/skills/` |
 | TUI / viewer | Go (Bubble Tea) / React | `strix/interface/tui`, `strix/interface/viewer` |
 | Tooling | uv, ruff, mypy, pyright, bandit, pytest | `make check-all`, `uv run pytest` |
@@ -25,7 +25,7 @@ CLI (strix/interface)          parses flags, builds the scan config
   -> runner (strix/core)       starts the sandbox, the root agent, the run record
     -> agents (strix/agents)   root agent + subagents, prompts, tool wiring
       -> tools (strix/tools)   proxy/replay, shell, browser, coverage, reporting ...
-        -> runtime (strix/runtime)  Docker sandbox, Caido, scope warden
+        -> runtime (strix/runtime)  Docker sandbox, recording proxy, scope warden
   -> report (strix/report)     Markdown, HTML, SARIF, DOCX, run.json
 ```
 
@@ -46,7 +46,7 @@ CLI (strix/interface)          parses flags, builds the scan config
 strix/agents/     agent factory, Jinja system prompt
 strix/core/       scan runner, scope policy, secret vault, found secrets, retest, OAST, traffic
 strix/tools/      tools the agents call (one package per tool family)
-strix/runtime/    Docker sandbox, Caido bootstrap, scope warden
+strix/runtime/    Docker sandbox, proxy environment, scope warden
 strix/report/     report writers, CVSS, dedupe, attack chains, compliance mapping
 strix/skills/     knowledge packs the pentest agents load at run time
 skills/           consumer skills for agents that drive Strix (not loaded by Strix itself)
@@ -62,9 +62,9 @@ One agent action, from decision to result:
 
 1. The agent calls a tool (for example a replayed HTTP request) with placeholders such as `{{secret:admin.password}}` instead of credentials.
 2. Under `--hard-scope`, `request_refusal` in `strix/core/scope_policy.py` checks the target before and after the vault substitutes secrets.
-3. The request leaves the sandbox through Caido. Under hard scope, the warden's nftables rules in the sandbox's network namespace allow only in-scope, passage and OAST destinations.
+3. The request leaves the sandbox through amberowl's proxy, which records it. Under hard scope, the warden's nftables rules in the sandbox's network namespace allow only in-scope, passage and OAST destinations.
 4. The result comes back through `_bound_result` / `_masked` in `strix/agents/factory.py`: newly found secrets are vaulted, vault values are replaced by placeholders, and long output is bounded before it enters the conversation.
-5. Evidence stays in Caido's history; findings cite those exchange ids when filed with `create_vulnerability_report`.
+5. Evidence stays in the proxy's history ([HTTP Proxy](/tools/proxy)); findings cite those request ids when filed with `create_vulnerability_report`.
 
 ## Fork features at a glance
 

@@ -2,7 +2,7 @@
 
 It only fetches: everything is judged on the host, by functions that need no network.
 Requests go straight to the target, so the proxy history keeps the agents' traffic
-only. With an upstream proxy they go through Caido, which is the way out there.
+only. With an upstream proxy they go through the proxy in the sandbox, which knows the way out.
 """
 
 from __future__ import annotations

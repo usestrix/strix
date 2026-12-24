@@ -77,7 +77,7 @@ async def test_the_container_gets_no_more_rights_than_raw_sockets_need() -> None
     assert not created.get("privileged")
     assert "devices" not in created
     assert "security_opt" not in created
-    assert "entrypoint" not in created  # the image's own one starts Caido
+    assert "entrypoint" not in created  # the image's own one starts the proxy
     assert created["init"] is True
 
 

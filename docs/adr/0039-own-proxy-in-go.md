@@ -4,6 +4,8 @@
 **Status**: accepted
 **Deciders**: fork maintainer
 
+**Note (2026-12-24)**: the proxy tools use this proxy since ADR-0040 removed Caido. The sentence in Decision that says the proxy tools still use Caido describes the state when this record was written.
+
 ## Context
 
 ADR-0033 replaces Caido in steps, and ADR-0036 has mitmproxy record the traffic. A scan needs the bytes that were sent, so a proxy that changes them changes what the scan finds. On 2026-12-24 mitmproxy was measured again and changed the traffic: 13 and 12 of 19 odd requests reached the target unchanged, and it was much slower than a direct connection. It also failed a gRPC stream and does not pass HTTP/2 without TLS.

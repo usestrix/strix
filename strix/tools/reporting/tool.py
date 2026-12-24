@@ -435,7 +435,7 @@ async def _verify_http_exchange_ids(
     ctx: RunContextWrapper,
     raw: Any,
 ) -> tuple[list[str] | None, list[str], str | None]:
-    """Verify proxy exchange IDs against the current Caido project.
+    """Verify proxy exchange IDs against the scan's history.
 
     IDs the project does not know are rejected. When the proxy itself cannot be
     queried the IDs are kept and a warning is returned instead: a slow or
@@ -450,7 +450,7 @@ async def _verify_http_exchange_ids(
         existing_ids = await existing_request_ids(ctx, request_ids)
     except Exception:  # noqa: BLE001
         logger.warning(
-            "Could not verify HTTP exchange IDs against the current Caido project",
+            "Could not verify HTTP exchange IDs against the scan's history",
             exc_info=True,
         )
         return request_ids, [], _HTTP_EXCHANGE_UNVERIFIED_WARNING

@@ -1,4 +1,4 @@
-"""``diff_replay`` tool: replay captured requests as other identities via Caido.
+"""``diff_replay`` tool: replay captured requests as other identities via the proxy.
 
 Results are mirrored to ``{state_dir}/authz_matrix.json`` (one entry per
 request, latest run wins) and every candidate becomes a ``needs_follow_up``
@@ -24,10 +24,10 @@ from strix.tools.coverage.tools import caller_identity, record_coverage_entry
 from strix.tools.diff_replay.engine import CANDIDATE_VERDICTS, MIN_PRIVATE_VALUES, run_diff_replay
 from strix.tools.lead_changes import leads_changed
 from strix.tools.proxy import tools as proxy_tools
-from strix.tools.proxy.replay_transport import CaidoTransport
+from strix.tools.proxy.replay_transport import ProxyTransport
 
 
-__all__ = ["CaidoTransport", "diff_replay", "get_authz_matrix"]
+__all__ = ["ProxyTransport", "diff_replay", "get_authz_matrix"]
 
 
 if TYPE_CHECKING:
@@ -226,7 +226,7 @@ async def diff_replay(
             return await check_action(ctx, "repeat_request", arguments)
 
         result = await run_diff_replay(
-            CaidoTransport(client),
+            ProxyTransport(client),
             list(request_ids),
             list(identities),
             include_unsafe_methods=include_unsafe_methods,

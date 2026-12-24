@@ -1,108 +1,257 @@
 ---
 title: "HTTP Proxy"
-description: "Caido-powered proxy for request interception and replay"
+description: "amberowl's recording proxy: what it records, how to search it and how to send requests again"
 ---
 
-Strix includes [Caido](https://caido.io), a modern HTTP proxy built for security testing. All browser traffic flows through Caido, giving the agent full control over requests and responses.
+Processes in the sandbox send their HTTP and HTTPS traffic through amberowl's proxy. The proxy passes the bytes on unchanged and writes a copy into a history file in the sandbox. The agent searches that history, sends recorded requests again with changes, and browses it as a tree of hosts, folders and endpoints.
+
+The proxy is a program written in Go (`containers/proxy`). It listens on `127.0.0.1:48080` inside the sandbox. No port is published to your computer, and no token or login is needed. The history file is `~/.amberowl-proxy/history.db` for the sandbox user.
 
 ## Capabilities
 
-| Feature          | Description                                  |
-| ---------------- | -------------------------------------------- |
-| Request Capture  | Log all HTTP/HTTPS traffic automatically     |
-| Request Replay   | Repeat any request with modifications        |
-| HTTPQL           | Query captured traffic with powerful filters |
-| Scope Management | Focus on specific domains or paths           |
-| Sitemap          | Visualize the discovered attack surface      |
+| Feature          | Description                                                       |
+| ---------------- | ----------------------------------------------------------------- |
+| Request capture  | Records HTTP, HTTPS, HTTP/2 and WebSocket traffic of the sandbox |
+| Search           | `list_requests` with its own search language                     |
+| Replay           | `repeat_request` sends a recorded request again, with changes     |
+| Sitemap          | Hosts, folders and endpoints of the recorded traffic             |
+| Scope filters    | Named filters for what the views show                            |
 
-## HTTPQL Filtering
+## What Is Recorded
 
-Query captured requests using Caido's HTTPQL syntax
+- Each request with its head and body, and its answer with the response head and body.
+- Requests that the tools or `send_request` send again. They have the source `replay`.
+- Each WebSocket message as an entry of its own, with the protocol `websocket`.
+- Request and response bodies up to 10 MiB each. A longer body is cut in the record, and the entry's `note` says so. Response bodies are stored unpacked (gzip, deflate, br and zstd), and the unpacked body is cut at 10 MiB too.
+- An entry is written when its exchange ends. A request that is still waiting, or a long stream, is not in the history until it has ended.
+- If the history file cannot be written, for example because the disk is full, entries are lost and a line is written to the proxy log.
 
-## Request Replay
+Not recorded:
 
-The agent can take any captured request and replay it with modifications:
+- HTTP/3 (QUIC). The proxy takes TCP connections only.
+- Traffic that does not go through the proxy, for example from a program that ignores the proxy settings of the sandbox.
 
-- Change path parameters (test for IDOR)
-- Modify request body (test for injection)
-- Add/remove headers (test for auth bypass)
-- Alter cookies (test for session issues)
+The history holds the real values of credentials. It stays in the sandbox. Nothing in amberowl copies it out, and the host reads it only through calls into the sandbox.
 
-## Python Integration
+## How the Agent Reaches the History
 
-Proxy helpers are available to sandbox Python scripts through the image-baked `caido_api` module. This enables powerful scripted security testing:
+The host starts `proxy_api.py serve` in the sandbox and keeps its input and output open over one Docker exec stream. Each call is one line of JSON, and the answer is one line of JSON. A process works on one call at a time. Up to 8 idle processes are kept for the next calls, and up to 64 calls can run at once; the others wait. A process that hangs ends itself when the time of its call is up (60 seconds for most calls, 75 for a replay, 50 for the first start). An idle process that was ended is replaced by another for the next call. Requests, including the values of filled-in secrets, are not put on a command line or into a file in the sandbox (ADR-0044).
 
-```python
-import asyncio
+## Limits
 
-from caido_api import list_requests, repeat_request, view_request
+- The proxy does not check the certificate of a target, so targets with bad certificates work.
+- Client certificates are not passed through the proxy.
+- HTTP/2 without TLS works only inside a CONNECT tunnel. A plain request that starts with the HTTP/2 preface is refused with `400`.
+- A request whose request line says HTTP/2 is sent to a target that does not speak HTTP/2 as HTTP/1.1. Only the version word changes. The `note` says so.
+- A line that HTTP/2 cannot carry, such as a header line without a colon, is not sent over HTTP/2, and the `note` names it.
+- Headers that HTTP/2 forbids (`connection`, `keep-alive`, `proxy-connection`, `transfer-encoding`, `upgrade`) are sent when a request goes over HTTP/2, so a test can see what the target does with them.
+- If the target answers before it has taken the whole request or body, the `note` says how many bytes were sent.
+- A request whose body was cut in the record is not sent again, unless `modifications` holds a new `body`. A recorded WebSocket message cannot be repeated.
+- A request that gets no answer within 30 seconds ends with an error that says so.
+- The proxy does not check scope. Under `--hard-scope`, the request tools (`repeat_request`, `diff_replay` and anomaly probing) refuse hosts outside the scope before they send. The functions of `proxy_api` that a sandbox script calls (`repeat_request`, `send_request`) do not check it, so there the network warden is the only check, and it drops connections to hosts outside the scope (see [hard scope](/usage/cli)).
+- A search that takes longer than 60 seconds is stopped, and the answer says how to narrow it.
 
+## Searching with `list_requests`
 
-async def main():
-    # List recent POST requests
-    post_requests = await list_requests(
-        httpql_filter='req.method.eq:"POST"',
-        first=20,
-    )
+`search` is a list of terms. A term is a field, an operator and a value, with no space inside the term. Terms next to each other must all match. `OR`, parentheses, and `-` or `NOT` in front of a term work as well.
 
-    # View a specific request
-    request_details = await view_request("req_123", part="request")
-
-    # Replay with modified payload
-    response = await repeat_request(
-        "req_123",
-        modifications={"body": '{"user_id": "admin"}'},
-    )
-    print(response["status"], request_details is not None, len(post_requests.edges))
-
-
-asyncio.run(main())
+```
+host=shop.test status>=400 -ext=js
+(path:admin OR request:"api key") -status=404
+time>=-30m protocol=websocket
+path~^/api/v[0-9]+/
 ```
 
-### Available Functions
+Put a value with spaces, parentheses or quotes into double quotes. Inside double quotes, `\"` is a quote and `\\` is a backslash.
 
-| Function               | Description                                |
-| ---------------------- | ------------------------------------------ |
-| `list_requests()`      | Query captured traffic with HTTPQL filters |
-| `view_request()`       | Get full request/response details          |
-| `repeat_request()`     | Replay a request with modifications        |
-| `list_sitemap()`       | Browse the request-tree view of discovered surface |
-| `view_sitemap_entry()` | Inspect one sitemap entry + its related requests |
-| `scope_rules()`        | Manage proxy scope (allowlist/denylist)    |
+### Fields
 
-For one-off arbitrary requests, use shell tooling like `curl` — the
-sandbox's `HTTP_PROXY` env routes the traffic through Caido
-automatically, so it lands in `list_requests` and can be replayed via
-`repeat_request`.
+| Field      | Type   | Operators                      | Meaning                                                                                              |
+| ---------- | ------ | ------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `id`       | number | `=` `:` `!=` `>` `>=` `<` `<=` | number of the entry                                                                                  |
+| `host`     | name   | `:` `=` `!=` `~`               | host name, without the port; case does not matter                                                    |
+| `port`     | number | number operators               | port of the target                                                                                   |
+| `scheme`   | choice | `=` `:` `!=`                   | `http` or `https`                                                                                    |
+| `method`   | name   | `:` `=` `!=` `~`               | HTTP method; case does not matter                                                                    |
+| `path`     | text   | `:` `=` `!=` `~`               | path of the URL, without the query; `=` is exact and case-sensitive                                  |
+| `query`    | text   | `:` `=` `!=` `~`               | query of the URL, without the question mark; `=` is exact and case-sensitive                         |
+| `ext`      | name   | `:` `=` `!=` `~`               | file extension of the path, without the dot; case does not matter                                    |
+| `source`   | choice | `=` `:` `!=`                   | `proxy` for recorded traffic, `replay` for requests sent again                                       |
+| `protocol` | choice | `=` `:` `!=`                   | `http1`, `http2` or `websocket`                                                                      |
+| `time`     | date   | `=` `!=` `>` `>=` `<` `<=`     | when the request was sent: `-30m`, `-24h` or `-7d` (units s, m, h, d, w) back from now, or an ISO time such as `2026-01-31T14:00:00Z` |
+| `request`  | raw    | `:` `~`                        | the whole request, head and body                                                                     |
+| `status`   | number | number operators               | status code of the response                                                                          |
+| `size`     | number | number operators               | bytes of the response, head and body                                                                 |
+| `duration` | number | number operators               | milliseconds until the response began                                                                |
+| `response` | raw    | `:` `~`                        | the whole response, head and body                                                                    |
 
-### Example: Automated IDOR Testing
+### Operators
+
+- `:` contains. Case does not matter.
+- `=` is. For a number, `:` means `=`.
+- `!=` is not. A request without an answer matches `status!=200`.
+- `~` matches a Python regular expression, for example `path~^/api/v[0-9]+/`.
+- `>`, `>=`, `<` and `<=` compare numbers and times.
+- `field:*` finds the entries that have the field at all. `-status:*` finds the requests that got no answer.
+- A term without a field searches requests and responses for the text, for example `"internal server error"`.
+
+### Times
+
+- `time>=-30m` means the last 30 minutes. The units are s, m, h, d and w.
+- An ISO time without a zone is UTC.
+- A date alone, such as `time=2026-01-31`, means that whole day.
+- `=` and `!=` do not work with a time counted back from now. Use `>=` or `<=`.
+
+### Paging and Sorting
+
+- `first` gives the number of entries, 50 by default and at most 1000.
+- `page_info.end_cursor` is passed as `after` to get the next page. A cursor works only with the same search and the same sort.
+- `total_matches` counts all matches. It is `null` when counting takes more than half a second.
+- `sort_by` is one of `timestamp` (default), `host`, `method`, `path`, `status_code`, `response_time`, `response_size` or `source`. `sort_order` is `desc` (default) or `asc`.
+- `scope_id` limits the search to a named filter made with `scope_rules`.
+
+### Limits of the Search
+
+- A search has at most 4000 characters, 200 terms, 10 terms that read whole requests or responses, and 30 levels of parentheses.
+- `request:`, `response:` and a bare word read every body. In a long scan, add `host=` or `time>=` to narrow the search first.
+- A filter that cannot be read gives an error that shows how to write it. For a misspelt field or a wrong operator, it also gives a filter that works.
+
+Each entry in the answer has a `cursor`, the `request` (`id`, `host`, `port`, `method`, `path`, `query`, `is_tls`, `created_at`) and the `response` (`id`, `status_code`, `length`, `created_at`, and `roundtrip_ms` when measured), or `null` when there is no answer. A `path` or `query` longer than 4000 characters is cut in the list and ends with ` (cut)`. `view_request` shows the whole request.
+
+## The Search Index
+
+A background process in the sandbox, `proxy_api.py index`, fills `history-index.db` beside `history.db` (`~/.amberowl-proxy/`). It runs with the lowest CPU priority (`nice -n 19`). It is started with the proxy and started again within 5 seconds if it stops. The index holds:
+
+- a trigram index (FTS5) of the host, path, query, request and response text of each entry;
+- a table of endpoints (host, port, scheme, method, path, status, count, newest) that `list_sitemap` uses for its overview.
+
+The index only narrows a search. Every hit is compared with the entry itself, and entries that are not indexed yet are read as before. The results are the same with a current index, an old one or none. `tests/test_history_index.py` checks this, and `tests/test_sandbox_live.py` checks the index in the real sandbox image.
+
+Always read, never indexed: entries over 2 MB, and entries with NUL bytes.
+
+The index does not help:
+
+- regular expressions (`~`);
+- texts under 3 characters, and texts with letters that are not ASCII;
+- negations (`-`, `NOT`, `!=`);
+- a text that more than a quarter of the entries contain. The search then reads every entry, as before.
+
+### Measured Speed
+
+Measured in the sandbox image with 100,000 entries of about 2 KB each. Each time is the median of 7 calls through the tools, in milliseconds, before and after the change:
+
+| Call | Before | After |
+| ---- | ------ | ----- |
+| newest list | 89 | 6 |
+| host and status | 114 | 5.5 |
+| view one request | 81 | 1 |
+| repeat a request | 183 | 4.5 |
+| text in bodies | 473 to 546 | 2 |
+| host overview | 340 | 14 |
+| 20 repeats at once | 710 | 274 |
+| a text that is in every entry | not measured | 133 |
+
+Building the index took 31 seconds for the 100,000 entries. The index file was about 45 % of the size of the history.
+
+Under full load (ffuf with 40 threads against a local target), the proxy recorded about 19,500 to 23,700 requests per second with the index paused, and about 14,800 while the index was being filled. Only this setup was measured. Not measured: other history sizes, other hardware, and the speed of searches other than those in the table.
+
+## Tools
+
+| Tool | Purpose |
+| ---- | ------- |
+| `list_requests` | Search the recorded requests and WebSocket messages |
+| `view_request` | Show one request or response, in full or as regex hits |
+| `repeat_request` | Send a recorded request again, with changes |
+| `target_health` | Find rate limits, failures under load and WAF blocks |
+| `list_sitemap` | Browse the hosts, folders and endpoints of the traffic |
+| `view_sitemap_entry` | Show one sitemap entry, its newest requests and its parameters |
+| `scope_rules` | Manage named filters for the views |
+
+### `view_request`
+
+- `part` is `request` (default) or `response`. The request is shown as it was sent, byte for byte.
+- `search_pattern` is a Python regular expression. The answer then has up to 20 hits, each with 40 characters before and after it and its position.
+- Without `search_pattern`, the text is shown in pages of `page_size` lines (50 by default), with `has_more`.
+- The response body is shown without compression. `note` says what is odd, for example that a body was cut.
+- Stored secret values are masked before the text is cut.
+
+### `repeat_request`
+
+`modifications` can have `url`, `params` (query keys to add or change), `headers`, `body` and `cookies`. Each one replaces only what it names.
+
+- Everything that is not named is sent unchanged, including odd headers and encodings.
+- A new body gets a matching `Content-Length`, unless you set `Content-Length` or `Transfer-Encoding` yourself in `headers`, for example to test for request smuggling.
+- A new host in `url` also sets `Host`, unless you give one.
+- A placeholder such as `{{secret:admin.password}}` is replaced with the stored value just before the request is sent. The agent sees only the name.
+- The answer has the status, the time taken, the response (status, headers and the first 8192 characters of the body) and the `request_id` of the new exchange, which can be repeated again.
+- Under `--hard-scope`, a host outside the scope is not sent, and the answer says why.
+
+### `target_health`
+
+Reads the newest responses (20 to 1000, per host if `host` is given), counts 429, 502 to 504, 403 and 406 per host, and looks at a few blocked responses for WAF signatures and `Retry-After`. The states are `ok`, `rate_limited`, `degraded`, `blocking`, `waf_present` and `waf_blocking`. Back off for any state other than `ok`.
+
+### `list_sitemap` and `view_sitemap_entry`
+
+- Without `parent_id`, `list_sitemap` lists the hosts, each with its number of endpoints. With the `id` of a host or folder as `parent_id`, it lists what lies below it. `depth` is `DIRECT` (default) or `ALL`.
+- Ids are readable: `https://shop.test:443/api/` for a folder and `GET https://shop.test:443/api/orders` for an endpoint. A page has 30 entries.
+- Paths that only ever answered 404 or gave no answer are left out and counted in `hidden_without_content`.
+- `view_sitemap_entry` shows the 30 newest requests of an entry. For an endpoint, `parameters` lists the inputs seen so far in the query and in form, JSON and multipart bodies. `parameters_note` is added when the list may be incomplete: a request was 64 KB or larger, a query had 1000 or more `&`, or more than 100 names were found. Then the list may miss inputs, and the related requests show them.
+
+### `scope_rules`
+
+Filters for the views only. They never change what a scan may attack.
+
+- `action` is `list`, `get`, `create`, `update` or `delete`.
+- Patterns use glob wildcards: `*`, `?`, `[abc]`, `[a-z]` and `[^abc]`.
+- A pattern with a slash is compared with host and path. Any other pattern is compared with the host. The denylist also compares the file name, so `*.gif` hides images.
+- An empty allowlist allows everything. The denylist always overrides the allowlist.
+
+## Scripts in the Sandbox
+
+Sandbox scripts import the same functions from the module `proxy_api`. They are plain functions, not `async`.
 
 ```python
-import asyncio
-
-# Get all requests to user endpoints
-from caido_api import list_requests, repeat_request
-
-
-async def main():
-    user_requests = await list_requests(httpql_filter='req.path.cont:"/users/"')
-
-    for edge in user_requests.edges:
-        req = edge.node.request
-        scheme = "https" if req.is_tls else "http"
-        for test_id in ["1", "2", "admin", "../admin"]:
-            url = f"{scheme}://{req.host}{req.path.replace('/users/1', f'/users/{test_id}')}"
-            response = await repeat_request(
-                req.id,
-                modifications={"url": url},
-            )
-            print(req.id, test_id, response["status"])
-            if response["status"] == "DONE":
-                print(f"Replay completed for candidate {test_id}")
-
-
-asyncio.run(main())
+from proxy_api import list_requests, repeat_request, view_request
 ```
+
+| Function | Returns |
+| -------- | ------- |
+| `list_requests(search, *, first, after, sort_by, sort_order, scope_id)` | A page with `rows`, `total`, `has_next` and `end_cursor` |
+| `view_request(request_id)` | An exchange with `request`, `request_raw`, `response_raw` and `note` (the raw bytes are `bytes`) |
+| `repeat_request(request_id, modifications)` | The outcome with `ok`, `request_id`, `error`, `elapsed_ms`, `response_raw` and `note` |
+| `send_request(raw, *, host, port, is_tls)` | The outcome of sending exactly these bytes, valid HTTP or not, which is recorded |
+| `list_sitemap(parent_id, *, scope_id, depth, page)` | A dictionary, as the tool gives it |
+| `view_sitemap_entry(entry_id)` | A dictionary, as the tool gives it |
+| `scope_rules(action, *, allowlist, denylist, scope_id, scope_name)` | The scope or scopes, or `None` for a delete |
+
+When the proxy refuses a call, the function raises an error with the reason. These functions do not check the hard scope (see Limits).
+
+### Example: Send a Recorded Request with a Changed Body
+
+```python
+from proxy_api import list_requests, repeat_request
+
+page = list_requests("host=shop.test method=POST", first=20)
+for row in page.rows:
+    outcome = repeat_request(row.request.id, {"body": '{"user_id": "2"}'})
+    print(row.request.path, outcome.ok, outcome.request_id)
+```
+
+### Example: Test Object IDs in a Path
+
+```python
+from proxy_api import list_requests, repeat_request
+
+page = list_requests("path~^/users/[0-9]+$ method=GET", first=20)
+for row in page.rows:
+    scheme = "https" if row.request.is_tls else "http"
+    for test_id in ["1", "2", "admin"]:
+        url = f"{scheme}://{row.request.host}:{row.request.port}/users/{test_id}"
+        outcome = repeat_request(row.request.id, {"url": url})
+        print(row.request.id, test_id, outcome.ok)
+```
+
+Placeholders such as `{{secret:name}}` are replaced in the text of a shell command that the agent runs, and by `repeat_request` in the tools. The functions in `proxy_api` do not replace them, so do not put a placeholder into a script file.
 
 ## Multi-Identity Authorization Testing
 
@@ -204,32 +353,13 @@ Other limits and outputs:
 - Confirmed high-tier anomalies become `needs_follow_up` coverage rows; the rest stays in the result.
 - Results are kept in `anomalies.json` in the run directory.
 
-## Human-in-the-Loop
-
-Strix exposes the Caido proxy to your host machine, so you can interact with it alongside the automated scan. When the sandbox starts, the Caido URL is displayed in the TUI sidebar — click it to copy, then open it in Caido Desktop.
-
-### Accessing Caido
-
-1. Start a scan as usual
-2. Look for the **Caido** URL in the sidebar stats panel (e.g. `localhost:52341`)
-3. Open the URL in Caido Desktop
-4. Click **Continue as guest** to access the instance
-
-### What You Can Do
-
-- **Inspect traffic** — Browse all HTTP/HTTPS requests the agent is making in real time
-- **Replay requests** — Take any captured request and resend it with your own modifications
-- **Intercept and modify** — Pause requests mid-flight, edit them, then forward
-- **Explore the sitemap** — See the full attack surface the agent has discovered
-- **Manual testing** — Use Caido's tools to test findings the agent reports, or explore areas it hasn't reached
-
-This turns Strix from a fully automated scanner into a collaborative tool — the agent handles the heavy lifting while you focus on the interesting parts.
-
 ## Scope
 
-Create scopes to filter traffic to relevant domains:
+Named filters show only the traffic of a host or path, for example to hide static files:
 
 ```
 Allowlist: ["api.example.com", "*.example.com"]
 Denylist: ["*.gif", "*.jpg", "*.png", "*.css", "*.js"]
 ```
+
+These filters change only what `list_requests` and `list_sitemap` show. They do not limit what a scan may send to. Use `--hard-scope` for that.

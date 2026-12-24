@@ -167,7 +167,7 @@ EFFICIENCY TACTICS:
 - Automate with Python scripts for complex workflows and repetitive inputs/tasks
 - Batch similar operations together
 {% if proxy_tools -%}
-- Use captured traffic from the proxy tools directly, or import `caido_api`
+- Use captured traffic from the proxy tools directly, or import `proxy_api`
   from sandbox Python scripts when proxy automation is easier in code
 {% endif -%}
 - Download additional tools as needed for specific tasks
@@ -192,9 +192,8 @@ EFFICIENCY TACTICS:
   default (non-TTY) command or on a process that has already exited fails with
   "stdin is not available".
 {% if proxy_tools -%}
-- For Caido proxy automation inside Python, explicitly import from
-  `caido_api`:
-  `from caido_api import list_requests, view_request, repeat_request, list_sitemap, view_sitemap_entry, scope_rules`
+- To search or repeat recorded traffic inside Python, import from `proxy_api`:
+  `from proxy_api import list_requests, view_request, repeat_request, send_request, list_sitemap, view_sitemap_entry, scope_rules`
 {% endif -%}
 - Prefer established fuzzers/scanners where applicable: ffuf, sqlmap, nuclei, wapiti, arjun, httpx, katana, opengrep, bandit, trufflehog, nmap. Use scripts mainly to coordinate or validate around them, not to replace them without reason
 - For trial-heavy vectors (SQLi, XSS, XXE, SSRF, RCE, auth/JWT, deserialization), DO NOT iterate payloads manually in the browser. Always spray payloads via Python scripts through `exec_command` or terminal tools.
@@ -540,9 +539,10 @@ PASSWORD CRACKING, if present (only hashes or protected files found in scope; al
 
 {% if proxy_tools -%}
 PROXY & INTERCEPTION:
-- Caido CLI - Modern web proxy (already running on 127.0.0.1:48080 and set in the proxy
-  variables, so commands need no proxy option). Use the proxy tools
-  directly, or import `caido_api` from sandbox Python scripts.
+- A recording proxy already runs on 127.0.0.1:48080 and is set in the proxy variables, so
+  commands need no proxy option. It passes HTTP/1, HTTP/2, gRPC and WebSocket on unchanged and
+  records them. Use the proxy tools directly, or import `proxy_api` from sandbox Python scripts.
+- To send bytes that are no valid HTTP, use `proxy_api.send_request(raw, host=, port=, is_tls=)`.
 - Every proxied exchange has a request id (`list_requests`/`view_request`). Note the ids of the
   requests that prove a finding as you test — they go into `http_exchange_ids` when you report it.
 {% if 'diff_replay' not in disabled_tools -%}
@@ -570,21 +570,17 @@ PROXY & INTERCEPTION:
   behind a WAF that blocks your payloads. Call it after fuzzing or scanning bursts and before you
   close a heavily tested surface as `no_issue_found`: a blocked request proves nothing.
 
-CAIDO PROXY ERROR PAGES — NOT RESPONSES FROM THE TARGET:
-Everything is proxied through Caido, so an unreachable target makes the *proxy* answer: a ~9KB
-`<title>Caido</title>` HTML page under 502/500, which curl/python/browser print as if it were the
-target's content. The request never reached a server. It also appears in `list_requests` with no
-response at all (`resp` null), unlike a real 502.
-- Don't dump it; extract the cause with `curl -s ... | grep -A8 'c-title"'`.
-- The `c-details` cause says what to fix: "Failed to query DNS" — host doesn't resolve, check
-  `dig +short <host>`, then correct or drop it; "Connection refused" — nothing on that port, check
-  `nc -z -v <host> <port>`; "TLS handshake"/"wrong version number" — scheme/port mismatch, flip
-  http/https; timeout — filtered or unreachable from the sandbox.
+PROXY ERROR ANSWERS — NOT RESPONSES FROM THE TARGET:
+When a target cannot be reached, the *proxy* answers with status 502 and one line of plain text
+that starts with `amberowl proxy:`. The request never reached a server. In the history it has no
+response; `view_request` shows the reason as `note`, and `-status:*` finds such requests.
+- The line says what to fix: "no such host" — the host does not resolve, check
+  `dig +short <host>`, then correct or drop it; "connection refused" — nothing on that port, check
+  `nc -z -v <host> <port>`; a TLS failure — scheme/port mismatch, flip http/https; "i/o timeout" —
+  filtered or unreachable from the sandbox.
 - NEVER treat these as target behavior: not a finding, not evidence, not a WAF, not a server
   error. Fix the url/host/port/scheme and retry, or move on — do not keep re-requesting a dead host.
-- Over plain `http://`, Caido also rewrites paths on the way (`/a/../b` arrives as `/b`, quotes get
-  encoded), so a negative traversal scan there proves nothing. `repeat_request` and
-  `curl -p --path-as-is` send them exactly; over `https://` they stay as they are.
+- The proxy changes no path, but clients do: curl needs `--path-as-is` to keep `/a/../b`.
 
 {% endif -%}
 PROGRAMMING:

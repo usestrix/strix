@@ -1014,7 +1014,7 @@ def build_strix_agent(
             ``create_vulnerability_report``.
         coverage_tools: Give the agent the coverage ledger tools and the
             prompt rules for them.
-        proxy_tools: Give the agent the Caido proxy tools and the prompt
+        proxy_tools: Give the agent the proxy tools and the prompt
             rules for them.
         select_tools: Called with ``is_root``, the agent's ``skills`` and its
             default ``tools``; returns the tools to build it with instead.

@@ -6,8 +6,7 @@ tunnels. A second, small "warden" container joins the sandbox's network
 namespace with NET_ADMIN and loads an nftables table whose output policy is
 drop. Allowed:
 
-- loopback and replies to established connections (the host reaches Caido
-  through its published port);
+- loopback and replies to established connections;
 - DNS to the resolvers Docker configured for the sandbox;
 - the scope: IPs and networks named in the policy, IPs the in-scope host names
   resolve to at start, and IPs dnsmasq learns while it answers in-scope names
@@ -21,7 +20,7 @@ resolved at start: a hostile in-scope domain cannot open the scanner's own
 network or cloud metadata service. Everything else is rejected and counted;
 the counts land in ``run.json``.
 
-The sandbox's entrypoint waits for the warden before it starts Caido, so every
+The sandbox's entrypoint waits for the warden before it starts the proxy, so every
 process resolves names through the warden's dnsmasq from the start.
 """
 
@@ -166,10 +165,20 @@ def build_plan(
         elif rule.host:
             plan.passage_domains.append(rule.host)
             if not rule.wildcard:
-                plan.passage_static.extend(resolved.get(rule.host, []))
+                # A name that points to the cloud's metadata address does not open it.
+                plan.passage_static.extend(
+                    address
+                    for address in resolved.get(rule.host, [])
+                    if not _is_link_local(address)
+                )
     plan.allow_domains = sorted(set(plan.allow_domains))
     plan.passage_domains = sorted(set(plan.passage_domains))
     return plan
+
+
+def _is_link_local(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    return (getattr(ip, "ipv4_mapped", None) or ip).is_link_local
 
 
 def render_nft(plan: WardenPlan) -> str:
@@ -215,12 +224,13 @@ def render_nft(plan: WardenPlan) -> str:
         "    ip6 daddr . udp dport @staticport6 accept",
         "    ip daddr @resolver4 meta l4proto { tcp, udp } th dport 53 accept",
         "    ip6 daddr @resolver6 meta l4proto { tcp, udp } th dport 53 accept",
+        # Before the private ranges: a company's sign-in host is often in one of them.
+        f"    ip daddr @pstatic4 tcp dport {{ 80, 443 }} ct state new {PASSAGE_RATE} accept",
+        f"    ip6 daddr @pstatic6 tcp dport {{ 80, 443 }} ct state new {PASSAGE_RATE} accept",
         "    ip daddr @private4 jump refuse",
         "    ip6 daddr @private6 jump refuse",
         "    ip daddr @allow4 accept",
         "    ip6 daddr @allow6 accept",
-        f"    ip daddr @pstatic4 tcp dport {{ 80, 443 }} ct state new {PASSAGE_RATE} accept",
-        f"    ip6 daddr @pstatic6 tcp dport {{ 80, 443 }} ct state new {PASSAGE_RATE} accept",
         f"    ip daddr @passage4 tcp dport {{ 80, 443 }} ct state new {PASSAGE_RATE} accept",
         f"    ip6 daddr @passage6 tcp dport {{ 80, 443 }} ct state new {PASSAGE_RATE} accept",
         "    ip daddr @tool4 tcp dport { 80, 443 } accept",
@@ -358,7 +368,9 @@ def _run_warden(docker_client: Any, sandbox: Any, plan: WardenPlan, image: str) 
         labels={WARDEN_LABEL: sandbox.id},
         detach=True,
         mem_limit="256m",
-        tmpfs={"/tmp": "size=64m"},  # noqa: S108  # nosec B108 - the warden's own /tmp
+        # The warden's own /tmp. In one that everybody may write to, Linux (fs.protected_regular)
+        # does not let root open the log that belongs to dnsmasq's user.
+        tmpfs={"/tmp": "size=64m,mode=755"},  # noqa: S108  # nosec B108
     )
 
 
@@ -389,7 +401,7 @@ def start_warden(docker_client: Any, sandbox: Any, plan: WardenPlan, image: str)
 
 def lock_sandbox(sandbox: Any) -> None:
     """Point the sandbox's resolver at the warden's dnsmasq and release its
-    entrypoint, which waits for this before it starts Caido."""
+    entrypoint, which waits for this before it starts the proxy."""
     script = (
         "set -e; grep -v '^nameserver' /etc/resolv.conf > /tmp/.strix-resolv || true; "
         "{ echo 'nameserver 127.0.0.1'; cat /tmp/.strix-resolv; } > /etc/resolv.conf; "

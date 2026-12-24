@@ -99,7 +99,10 @@ strix (--target <target> | --target-list <path>) [options]
 <ParamField path="--scope-passage" type="string">
   With `--hard-scope`: hosts the browser may visit to sign in but that are never tested,
   such as the SSO or identity provider the app redirects to. Same patterns as
-  `--scope-allow`. The request tools refuse them.
+  `--scope-allow`. The request tools refuse them. A host given by its exact name, or as
+  an address range, also works when it resolves to a private address, as a sign-in host
+  inside a company network often does. Only the addresses it had when the scan started
+  are accepted that way, so a wildcard pattern is still refused on private addresses.
 </ParamField>
 
 <ParamField path="--rate-limit" type="number">

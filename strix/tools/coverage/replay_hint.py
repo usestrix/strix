@@ -25,8 +25,9 @@ from strix.tools.diff_replay.engine import (
 )
 from strix.tools.diff_replay.tools import get_authz_matrix
 from strix.tools.probe_anomalies.tools import get_anomalies
-from strix.tools.proxy import caido_api
 from strix.tools.proxy import tools as proxy_tools
+from strix.tools.proxy.backend import Target
+from strix.tools.proxy.message import origin, parse_request
 
 
 if TYPE_CHECKING:
@@ -101,7 +102,7 @@ def write_hint(
 
 class _Surface(NamedTuple):
     host: str | None
-    prefix: str  # the fixed start of the path, for Caido's own filter
+    prefix: str  # the fixed start of the path, to find it in the history
     path: re.Pattern[str]
 
 
@@ -192,18 +193,17 @@ async def replay_hint(
     agent_id = str(inner.get("agent_id") or "")
     agent = getattr(ctx, "agent", None)
     offered = {str(item.name) for item in agent.tools} if agent is not None else set[str]()
-    # One lookup at a time: when Caido hangs, further ones would only queue behind it.
+    # One lookup at a time: a slow one must not pile up with others.
     if target is None or tool not in offered or (agent_id, tool) in _hinted or _running:
         return None
 
-    # The lookup is left to finish when it is too slow: a Caido call cut off halfway
-    # can break the client that all agents share.
+    # A lookup that is too slow is left to finish by itself.
     task = asyncio.create_task(_find(ctx, tool, target))
     _running.add(task)
     task.add_done_callback(_running.discard)
     done, _ = await asyncio.wait({task}, timeout=_WAIT_SECONDS)
     if not done:
-        logger.warning("No replay hint: Caido took longer than %.0fs", _WAIT_SECONDS)
+        logger.warning("No replay hint: the search took longer than %.0fs", _WAIT_SECONDS)
         return None
     hint = task.result()
     if hint is not None:
@@ -216,8 +216,8 @@ async def _find(ctx: RunContextWrapper[Any], tool: str, target: _Surface) -> str
         client = await proxy_tools.ctx_client(ctx)
         if client is None:
             return None
-        on_host = f' AND req.host.eq:"{target.host}"' if target.host else ""
-        found = await _successful_gets(client, f'req.path.cont:"{target.prefix}"{on_host}')
+        on_host = f' host="{target.host}"' if target.host else ""
+        found = await _successful_gets(client, f'path:"{target.prefix}"{on_host}')
         rows = [row for row in found if target.path.search(row.path)]
         # Without a host in the row, requests to several servers leave open which is meant.
         if len({row.origin for row in rows}) != 1:
@@ -231,13 +231,12 @@ async def _find(ctx: RunContextWrapper[Any], tool: str, target: _Surface) -> str
 
 
 async def _successful_gets(client: ProxyBackend, condition: str) -> list[_Row]:
-    code = f'req.method.eq:"GET" AND resp.code.gte:200 AND resp.code.lt:300 AND {condition}'
+    code = f"method=GET status>=200 status<300 {condition}"
     rows: list[_Row] = []
     for found in await client.list_raw_requests(code, first=_ROWS):
-        parts = caido_api.parse_raw_request(found.raw.decode("utf-8", errors="replace"))
-        scheme = "https" if found.is_tls else "http"
-        url = f"{scheme}://{found.host}:{found.port}{parts['url_path']}"
-        captured = CapturedRequest(found.id, parts["method"], url, parts["headers"], parts["body"])
+        request = parse_request(found.raw)
+        url = origin(Target(found.host, found.port, found.is_tls)) + request.path
+        captured = CapturedRequest(found.id, request.method, url, request.headers, request.content)
         rows.append(_Row(found.host, found.port, captured))
     return rows
 
@@ -263,7 +262,7 @@ async def _authorization_hint(client: ProxyBackend, rows: list[_Row]) -> str | N
         return None
     # The other user need not have opened this object: any of their requests to the same
     # server will do. Never one to another server, whose credentials must not end up here.
-    everywhere = await _successful_gets(client, f'req.host.eq:"{owner.host}"')
+    everywhere = await _successful_gets(client, f'host="{owner.host}"')
     other = next(
         (
             row

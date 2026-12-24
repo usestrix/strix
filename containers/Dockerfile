@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 # ---------------------------------------------------------------------------
 # Builder stage: compile the Go tools here so the Go toolchain (~225MB) and the
 # module/build caches never reach the runtime image. The resulting binaries are
@@ -79,15 +80,8 @@ RUN openssl ecparam -name prime256v1 -genkey -noout -out /app/certs/ca.key && \
     -subj "/C=US/ST=CA/O=Security Testing/CN=Testing Root CA" \
     -addext "basicConstraints=critical,CA:TRUE" \
     -addext "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign" && \
-    openssl pkcs12 -export \
-    -out /app/certs/ca.p12 \
-    -inkey /app/certs/ca.key \
-    -in /app/certs/ca.crt \
-    -passout pass:"" \
-    -name "Testing Root CA" && \
     chmod 644 /app/certs/ca.crt && \
-    chmod 600 /app/certs/ca.key && \
-    chmod 600 /app/certs/ca.p12
+    chmod 600 /app/certs/ca.key
 
 USER root
 RUN cp /app/certs/ca.crt /usr/local/share/ca-certificates/ca.crt && \
@@ -275,21 +269,6 @@ ENV VIRTUAL_ENV="/app/.venv"
 
 WORKDIR /app
 
-ARG CAIDO_VERSION=0.56.0
-RUN ARCH=$(uname -m) && \
-    if [ "$ARCH" = "x86_64" ]; then \
-        CAIDO_ARCH="x86_64"; \
-    elif [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then \
-        CAIDO_ARCH="aarch64"; \
-    else \
-        echo "Unsupported architecture: $ARCH" && exit 1; \
-    fi && \
-    wget -O caido-cli.tar.gz "https://caido.download/releases/v${CAIDO_VERSION}/caido-cli-v${CAIDO_VERSION}-linux-${CAIDO_ARCH}.tar.gz" && \
-    tar -xzf caido-cli.tar.gz && \
-    chmod +x caido-cli && \
-    rm caido-cli.tar.gz && \
-    mv caido-cli /usr/local/bin/
-
 ENV REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
@@ -297,7 +276,6 @@ RUN mkdir -p /workspace && chown -R pentester:pentester /workspace /app
 
 USER pentester
 RUN python3 -m venv /app/.venv && \
-    /app/.venv/bin/pip install --no-cache-dir caido-sdk-client && \
     /app/.venv/bin/pip install --no-cache-dir \
         requests httpx beautifulsoup4 lxml pyjwt cryptography && \
     /app/.venv/bin/pip install --no-cache-dir -r /home/pentester/tools/jwt_tool/requirements.txt && \
@@ -307,14 +285,13 @@ RUN python3 -m venv /app/.venv && \
         > /home/pentester/.local/bin/jwt_tool && \
     chmod +x /home/pentester/.local/bin/jwt_tool
 
-COPY --chown=pentester:pentester strix/tools/proxy/caido_api.py /opt/strix-python/caido_api.py
 ENV PYTHONPATH=/opt/strix-python
 
 # Login shells (e.g. `bash -lc`) source /etc/profile, which on Debian/Kali
 # hard-resets PATH and drops the image's ENV PATH entries. Re-add the same
 # directories here — including /app/.venv/bin — so `python3`/`pip` resolve to
-# the venv (which ships requests, httpx, bs4, lxml, pyjwt, cryptography, and the
-# Caido SDK) instead of the externally-managed system interpreter.
+# the venv (which ships requests, httpx, bs4, lxml, pyjwt, cryptography)
+# instead of the externally-managed system interpreter.
 RUN echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/app/.venv/bin:$PATH"' >> /home/pentester/.bashrc && \
     echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/app/.venv/bin:$PATH"' >> /home/pentester/.profile
 

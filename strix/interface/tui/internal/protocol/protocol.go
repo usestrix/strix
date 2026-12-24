@@ -1,3 +1,5 @@
+// Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
+
 package protocol
 
 import "encoding/json"
@@ -90,7 +92,6 @@ type Snapshot struct {
 	ScopeMode            string           `json:"scope_mode"`
 	DiffBase             string           `json:"diff_base"`
 	Model                string           `json:"model"`
-	CaidoURL             string           `json:"caido_url"`
 	Messages             []Message        `json:"messages"`
 	Agents               []Agent          `json:"-"`
 	Events               []Event          `json:"-"`

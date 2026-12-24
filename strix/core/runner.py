@@ -881,7 +881,7 @@ async def run_strix_scan(
         context: dict[str, Any] = {
             "coordinator": coordinator,
             "sandbox_session": bundle["session"],
-            "caido_client": bundle["caido_client"],
+            "proxy": bundle["proxy"],
             "mcp_registry": mcp_registry,
             "agent_id": root_id,
             "parent_id": None,

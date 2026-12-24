@@ -12,11 +12,11 @@ need() {
     fi
 }
 
-# Upstream sandbox tools (containers/Dockerfile): the fork must keep all of them.
+# Upstream sandbox tools (containers/Dockerfile): the fork must keep all but the proxy.
 for tool in nmap ncat sqlmap nuclei subfinder naabu ffuf httpx katana gospider \
     interactsh-client vulnx govulncheck gitleaks trufflehog trivy opengrep bandit \
     retire eslint jshint js-beautify ast-grep tree-sitter wapiti arjun dirsearch \
-    wafw00f jwt_tool caido-cli chromium agent-browser jq rg python3 node uv \
+    wafw00f jwt_tool amberowl-proxy chromium agent-browser jq rg python3 node uv \
     ndiff dig whois gdb sg pipx curl git; do
     need "$tool"
 done
@@ -25,7 +25,7 @@ for path in /home/pentester/tools/JS-Snooper/js_snooper.sh \
     [ -x "$path" ] || { echo "MISSING: $path" >&2; missing=1; }
 done
 for path in /opt/opengrep-rules /home/pentester/.tree-sitter/parsers \
-    /app/certs/ca.crt /app/certs/ca.p12; do
+    /app/certs/ca.crt /app/certs/ca.key; do
     [ -e "$path" ] || { echo "MISSING: $path" >&2; missing=1; }
 done
 
@@ -85,10 +85,14 @@ done
 }
 
 # Sandbox scripts import the fork's proxy helpers.
-python3 -c 'import caido_api; caido_api._uninterrupted' || {
-    echo "caido_api is missing, does not import, or is not the fork's copy" >&2
+python3 -c 'import proxy_api' || {
+    echo "proxy_api is missing or does not import" >&2
     missing=1
 }
+if command -v caido-cli >/dev/null 2>&1 || python3 -c 'import caido_sdk_client' 2>/dev/null; then
+    echo "the proxy of the upstream image must not be in here" >&2
+    missing=1
+fi
 
 for banned in /usr/share/seclists/Web-Shells /usr/share/seclists/Payloads/Zip-Bombs; do
     if [ -e "$banned" ]; then echo "$banned must not ship" >&2; missing=1; fi

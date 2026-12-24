@@ -63,7 +63,7 @@ async def test_persistent_rate_limit_stops_gracefully(
     monkeypatch.setattr(notes_tools, "hydrate_notes_from_disk", lambda _state_dir: None)
 
     async def _create_or_reuse(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-        return {"client": object(), "session": object(), "caido_client": None}
+        return {"client": object(), "session": object(), "proxy": None}
 
     async def _cleanup(*_args: Any, **_kwargs: Any) -> None:
         return None

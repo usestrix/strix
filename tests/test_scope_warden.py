@@ -50,6 +50,14 @@ def test_plan_splits_static_addresses_domains_and_passage(policy: ScopePolicy) -
     assert plan.tool_domains == list(scope_policy.PUBLIC_OAST_DOMAINS)
 
 
+def test_a_sign_in_host_does_not_open_the_metadata_address(policy: ScopePolicy) -> None:
+    for address in ("169.254.169.254", "fe80::1", "::ffff:169.254.169.254"):
+        plan = scope_warden.build_plan(
+            policy, resolvers=[], resolved={"sso.idp.test": [address, "10.1.2.3"]}, environ={}
+        )
+        assert plan.passage_static == ["10.1.2.3"]
+
+
 def test_a_self_hosted_oast_server_replaces_the_public_pool(policy: ScopePolicy) -> None:
     plan = _plan(policy, STRIX_OAST_SERVER="https://oast.corp.example:8443/")
 
@@ -67,6 +75,10 @@ def test_nft_rules_drop_by_default_and_refuse_private_answers_first(policy: Scop
     assert rules.index("ip daddr @private4 jump refuse") < rules.index("ip daddr @allow4 accept")
     # Static scope comes before the private refusal, so explicit internal targets work.
     assert rules.index("ip daddr @static4 accept") < rules.index("ip daddr @private4 jump refuse")
+    # A sign-in host named by the user may be in the company's own network.
+    assert rules.index("ip daddr @pstatic4 tcp") < rules.index("ip daddr @private4 jump refuse")
+    assert rules.index("ip6 daddr @pstatic6 tcp") < rules.index("ip6 daddr @private6 jump refuse")
+    assert rules.index("ip daddr @private4 jump refuse") < rules.index("ip daddr @passage4 tcp")
     assert "ct state new limit rate 30/second" in rules
     assert rules.rstrip().endswith("}")
 

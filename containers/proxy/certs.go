@@ -30,9 +30,9 @@ type authority struct {
 	known map[string]*tls.Config
 }
 
-// openAuthority reads ca.pem and ca-key.pem from folder, or makes them.
+// openAuthority reads ca.crt and ca.key from folder, or makes them.
 func openAuthority(folder string) (*authority, error) {
-	certFile, keyFile := filepath.Join(folder, "ca.pem"), filepath.Join(folder, "ca-key.pem")
+	certFile, keyFile := filepath.Join(folder, "ca.crt"), filepath.Join(folder, "ca.key")
 	if _, err := os.Stat(certFile); errors.Is(err, os.ErrNotExist) {
 		if err := makeAuthority(certFile, keyFile); err != nil {
 			return nil, err

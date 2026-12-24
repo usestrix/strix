@@ -4,6 +4,8 @@
 **Status**: accepted
 **Deciders**: fork maintainer
 
+**Note (2026-12-24)**: the tools use this language since ADR-0040 removed Caido. The Consequences that say nothing uses the modules yet, and that the tools must be rewritten, describe the state before that switch.
+
 ## Context
 
 The agents search the recorded traffic with HTTPQL, the query language of Caido. The `list_requests` tool sends the filter to Caido.

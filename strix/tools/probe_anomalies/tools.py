@@ -25,7 +25,7 @@ from strix.tools.coverage.tools import caller_identity, record_coverage_entry
 from strix.tools.lead_changes import leads_changed
 from strix.tools.probe_anomalies.engine import run_probe_anomalies
 from strix.tools.proxy import tools as proxy_tools
-from strix.tools.proxy.replay_transport import CaidoTransport
+from strix.tools.proxy.replay_transport import ProxyTransport
 
 
 if TYPE_CHECKING:
@@ -216,7 +216,7 @@ async def probe_anomalies(
             return await check_action(ctx, "repeat_request", arguments)
 
         result = await run_probe_anomalies(
-            CaidoTransport(client),
+            ProxyTransport(client),
             request_id,
             params=list(params) if params else None,
             families=list(families) if families else None,

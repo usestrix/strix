@@ -1,3 +1,4 @@
+// Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 import type { ComponentType } from "react";
 import type { ToolRendererProps } from "@/types/events";
 import {
@@ -115,7 +116,7 @@ const CATEGORY_TOOLS: Record<ToolCategory, readonly string[]> = {
   browser: ["browser_action"],
   // SDK filesystem — `apply_patch` / `view_image` (legacy: str_replace_editor, list/search)
   filesystem: ["apply_patch", "view_image", "str_replace_editor", "list_files", "search_files"],
-  // Caido proxy tools (legacy: send_request)
+  // Proxy tools (legacy: send_request)
   proxy: ["list_requests", "view_request", "repeat_request", "list_sitemap", "view_sitemap_entry", "scope_rules", "send_request"],
   reporting: ["create_vulnerability_report", "update_vulnerability_report", "delete_vulnerability_report", "list_reports", "get_report"],
   thinking: ["think"],

@@ -1,3 +1,4 @@
+// Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 "use client";
 
 import type { ToolRendererProps } from "@/types/events";
@@ -35,25 +36,26 @@ function limitBody(body: string, maxLines: number): string {
 }
 
 function ListRequests({ args, result }: ToolRendererProps) {
-  const filter = (args.httpql_filter as string) ?? "";
+  const filter = (args.search as string) ?? "";
   const res = result as Record<string, unknown> | null;
-  const rawReqs = res ? res.requests : null;
-  const requests = Array.isArray(rawReqs) ? rawReqs as Array<Record<string, unknown>> : [];
+  const rawEntries = res ? res.entries : null;
+  const entries = Array.isArray(rawEntries) ? rawEntries as Array<Record<string, Record<string, unknown> | null>> : [];
+  const total = res ? (res.total_matches as number) ?? null : null;
 
   return (
     <div>
       <div className="flex items-center gap-2">
         <span className="text-purple-400/80 font-semibold text-sm">listing requests</span>
         {filter && <span className="text-[#888] text-[13px]">{trunc(filter, 150)}</span>}
+        {total != null && <span className="text-[#555] text-[13px]">{total} found</span>}
       </div>
-      {requests.length > 0 && (
+      {entries.length > 0 && (
         <div className="mt-1.5 font-mono text-[13px] space-y-0.5">
-          {requests.slice(0, 20).map((r, i) => {
-            const m = ((r.method as string) ?? "GET").toUpperCase();
-            const host = (r.host as string) ?? "";
-            const path = (r.path as string) ?? "";
-            const resp = r.response as Record<string, unknown> | undefined;
-            const sc = (resp?.statusCode as number) ?? null;
+          {entries.slice(0, 20).map((r, i) => {
+            const m = ((r.request?.method as string) ?? "GET").toUpperCase();
+            const host = (r.request?.host as string) ?? "";
+            const path = (r.request?.path as string) ?? "";
+            const sc = (r.response?.status_code as number) ?? null;
             return (
               <div key={i} className="flex gap-2">
                 <span className={`w-10 shrink-0 font-bold ${METHOD_COLORS[m] ?? "text-[#888]"}`}>{m}</span>
@@ -62,7 +64,7 @@ function ListRequests({ args, result }: ToolRendererProps) {
               </div>
             );
           })}
-          {requests.length > 20 && <div className="text-[#555]">... +{requests.length - 20} more</div>}
+          {entries.length > 20 && <div className="text-[#555]">... +{entries.length - 20} more</div>}
         </div>
       )}
     </div>
@@ -74,7 +76,7 @@ function ViewRequest({ args, result }: ToolRendererProps) {
   const part = (args.part as string) ?? "request";
   const searchPattern = (args.search_pattern as string) ?? "";
   const res = result as Record<string, unknown> | null;
-  const rawMatches = res ? res.matches : null;
+  const rawMatches = res ? res.hits : null;
   const matches = Array.isArray(rawMatches) ? rawMatches as Array<Record<string, string>> : [];
   const content = res ? (res.content as string) ?? null : null;
   const hasMore = res ? !!(res.has_more) : false;
@@ -165,9 +167,11 @@ function RepeatRequest({ args, result }: ToolRendererProps) {
   const requestId = args.request_id as number | undefined;
   const modifications = args.modifications as Record<string, unknown> | undefined;
   const res = result as Record<string, unknown> | null;
-  const statusCode = res ? (res.status_code as number) ?? null : null;
-  const responseTime = res ? (res.response_time_ms as number) ?? null : null;
-  const rawRepBody = res ? res.body : null;
+  const response = res ? (res.response as Record<string, unknown>) ?? null : null;
+  const statusCode = response ? (response.status_code as number) ?? null : null;
+  const responseTime = res ? (res.elapsed_ms as number) ?? null : null;
+  const error = res ? (res.error as string) ?? null : null;
+  const rawRepBody = response ? response.body : null;
   const resBody = typeof rawRepBody === "string" ? rawRepBody : null;
 
   return (
@@ -183,6 +187,7 @@ function RepeatRequest({ args, result }: ToolRendererProps) {
           ))}
         </div>
       )}
+      {error && <div className="text-red-400/70 text-[13px] mt-1.5">{sanitize(error, 150)}</div>}
       {statusCode != null && (
         <div className="font-mono text-[13px] mt-1.5">
           <span className="text-[#555] select-none mr-1">&lt;&lt;</span>

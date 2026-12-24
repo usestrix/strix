@@ -7,13 +7,15 @@ import shlex
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 import pytest
 
 from strix.core.secrets_vault import SecretVault, UnknownPlaceholderError
-from strix.tools.proxy import caido_api
+from strix.tools.proxy.backend import RequestInfo
+from strix.tools.proxy.message import modified
 
 
 if TYPE_CHECKING:
@@ -335,11 +337,12 @@ def test_cookie_attributes_are_not_secrets() -> None:
 
 
 def test_a_placeholder_already_in_the_url_survives_added_params() -> None:
-    changed = caido_api.apply_modifications(
-        {"method": "GET", "headers": {}, "body": ""},
-        {"params": {"z": "1"}},
-        "https://t/x?t={{secret:x}}",
+    info = RequestInfo("1", "t", 443, "GET", "/", "", is_tls=True, created_at=datetime.now(UTC))
+    changed = modified(
+        info,
+        b"GET / HTTP/1.1\r\n\r\n",
+        {"url": "https://t/x?t={{secret:x}}", "params": {"z": "1"}},
     )
-    url = _vault(_HARD).substitute_request(changed["url"], {}, "")[0]
+    url = _vault(_HARD).substitute_request(changed.url, {}, "")[0]
 
     assert dict(parse_qsl(urlsplit(url).query)) == {"t": _HARD, "z": "1"}

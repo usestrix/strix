@@ -1,6 +1,6 @@
 ---
 name: python
-description: Run Python through exec_command in the SDK sandbox. Use the image-baked caido_api module for Caido proxy automation from Python scripts.
+description: Run Python through exec_command in the SDK sandbox. Use the image-baked proxy_api module to search and repeat recorded traffic from Python scripts.
 ---
 
 # Python In The Sandbox
@@ -21,61 +21,63 @@ take `-e` not `-c` so they fail even with `login=False`.
 
 ## Proxy Automation From Python
 
-The sandbox image includes an installed `caido_api` module. Import it
-explicitly when Python code needs Caido traffic or replay access:
+The sandbox image includes a `proxy_api` module. Import it explicitly when
+Python code needs the recorded traffic or has to send requests again:
 
 ```python
-from caido_api import (
+from proxy_api import (
     list_requests,
     list_sitemap,
     repeat_request,
     scope_rules,
+    send_request,
     view_request,
     view_sitemap_entry,
 )
 ```
 
-All helpers are async. Use them inside `asyncio.run(...)` or an async
-function:
+These are plain functions, not async. They may run in several threads at once:
 
 ```python
-import asyncio
+from concurrent.futures import ThreadPoolExecutor
 
-from caido_api import list_requests, view_request
+from proxy_api import list_requests, repeat_request, view_request
 
-
-async def main():
-    posts = await list_requests(
-        httpql_filter='req.method.eq:"POST" AND req.path.cont:"/api/"',
-        first=50,
-    )
-    candidates = []
-    for edge in posts.edges:
-        request_id = edge.node.request.id
-        body = await view_request(request_id, part="request")
-        raw = body.request.raw.decode("utf-8", errors="replace")
-        if "id=" in raw or "user=" in raw:
-            candidates.append(request_id)
-
-    print(f"{len(candidates)} candidates")
-    print(candidates[:10])
+page = list_requests("method=POST path:/api/", first=50)
+candidates = []
+for row in page.rows:
+    raw = view_request(row.request.id).request_raw
+    if b"id=" in raw or b"user=" in raw:
+        candidates.append(row.request.id)
+print(page.total, "matches,", candidates[:10])
 
 
-asyncio.run(main())
+def try_id(number):
+    outcome = repeat_request(candidates[0], {"params": {"id": number}})
+    return number, outcome.request_id, outcome.elapsed_ms, (outcome.response_raw or b"")[:200]
+
+
+with ThreadPoolExecutor(5) as pool:
+    for result in pool.map(try_id, range(1, 20)):
+        print(*result)
 ```
 
 Available helpers:
 
-- `list_requests(httpql_filter=, first=50, after=, sort_by=, sort_order=, scope_id=)` returns a cursor-paginated Caido SDK `Connection`.
-- `view_request(request_id, part="request")` returns a Caido SDK request object with raw request/response bytes.
-- `repeat_request(request_id, modifications={...})` replays a captured request after modifying `url`, `params`, `headers`, `body`, or `cookies`. The result's `request_id` is the replayed request's own history id, usable with `view_request` and `repeat_request`.
-- `list_sitemap(scope_id=, parent_id=, depth="DIRECT", page=1)` walks Caido's request-tree view of the discovered surface. Omit `parent_id` for root domains; pass an entry id with `depth="DIRECT"` or `"ALL"` to drill in.
-- `view_sitemap_entry(entry_id)` returns one entry plus its 30 most recent related requests.
-- `scope_rules(action, allowlist=, denylist=, scope_id=, scope_name=)` manages Caido scopes.
+- `list_requests(search=None, first=50, after=None, sort_by="timestamp", sort_order="desc", scope_id=None)`: `search` is written as in the `list_requests` tool. The page has `.rows`, `.total`, `.has_next` and `.end_cursor`; a row has `.request` (`id`, `host`, `port`, `method`, `path`, `query`, `is_tls`, `created_at`) and `.response` (`status_code`, `length`, `roundtrip_ms`) or `None`.
+- `view_request(request_id)` returns `.request`, `.request_raw`, `.response_raw` (bytes) and `.note`.
+- `repeat_request(request_id, modifications={...})` sends a recorded request again, with `url`, `params`, `headers`, `body` or `cookies` changed and every other byte as it was. It returns `.ok`, `.request_id` (its own id in the history), `.response_raw`, `.elapsed_ms`, `.error` and `.note`.
+- `send_request(raw, host="shop.test", port=443, is_tls=True)` sends exactly these bytes, valid HTTP or not. Use it for request smuggling and other malformed requests. A first line that ends in `HTTP/2` is sent as HTTP/2.
+- `list_sitemap(parent_id=None, scope_id=None, depth="DIRECT", page=1)` walks hosts, folders and endpoints. Pass an entry's `id` as `parent_id`; `depth="ALL"` lists every endpoint below it.
+- `view_sitemap_entry(entry_id)` returns one entry with its parameters and its 30 newest requests.
+- `scope_rules(action, allowlist=None, denylist=None, scope_id=None, scope_name=None)` manages named filters for the recorded traffic.
+
+A mistake, such as a filter that cannot be read, raises an exception whose text says
+how to fix it.
 
 For one-off arbitrary requests (e.g. probing a fresh endpoint, hitting an
 external API), use `exec_command` with `curl` / `httpx` / `requests`. The
-sandbox's `HTTP_PROXY` env routes all such traffic through Caido
+sandbox's `HTTP_PROXY` env routes all such traffic through the recording proxy
 automatically, so it shows up in `list_requests` and you can use
 `repeat_request` to replay-and-modify any of it.
 

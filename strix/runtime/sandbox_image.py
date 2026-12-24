@@ -1,8 +1,8 @@
 """Builds the default sandbox image on this computer.
 
-amberowl publishes no image: the upstream image contains Caido, which may not be
-passed on without permission. Docker loads the upstream image from its publisher and
-adds the tools of ``containers/Dockerfile.fork`` here (ADR-0031).
+amberowl publishes no image: the upstream image contains a proxy that may not be
+passed on, and removing it leaves it in a lower layer. Docker loads the upstream image
+from its publisher and adds the tools of ``containers/Dockerfile.fork`` here (ADR-0031).
 """
 
 from __future__ import annotations
@@ -24,8 +24,13 @@ DEFAULT_IMAGE: str = RuntimeSettings.model_fields["image"].default
 
 # Files of this package that Dockerfile.fork copies into the image.
 SHARED_MODULES = (
-    "tools/proxy/caido_api.py",
-    "core/scope_policy.py",
+    "tools/proxy/backend.py",
+    "tools/proxy/history_filter.py",
+    "tools/proxy/history_index.py",
+    "tools/proxy/history_store.py",
+    "tools/proxy/message.py",
+    "tools/proxy/proxy_api.py",
+    "tools/proxy/sitemap.py",
     "core/secrets_vault.py",
 )
 
@@ -44,6 +49,10 @@ def build_files() -> dict[str, bytes]:
     if not (containers / "Dockerfile.fork").is_file():
         raise SandboxImageError(f"Dockerfile.fork is missing in {containers}")
     files = {f"containers/{path.name}": path for path in containers.iterdir() if path.is_file()}
+    # The tests stay out: a change to them must not ask for a new image.
+    proxy = [containers / "proxy" / name for name in ("go.mod", "go.sum")]
+    proxy += [path for path in (containers / "proxy").glob("*.go") if "_test" not in path.name]
+    files |= {f"containers/proxy/{path.name}": path for path in proxy}
     files |= {f"strix/{module}": _PACKAGE / module for module in SHARED_MODULES}
     # git on Windows may have written CRLF, which breaks the scripts in the image.
     return {name: path.read_bytes().replace(b"\r\n", b"\n") for name, path in sorted(files.items())}

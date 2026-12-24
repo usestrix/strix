@@ -1,7 +1,7 @@
 # ADR-0033: Caido is replaced by mitmproxy, in steps
 
 **Date**: 2026-12-23
-**Status**: accepted; its choice of mitmproxy superseded by ADR-0039
+**Status**: accepted; its choice of mitmproxy superseded by ADR-0039; Caido removed by ADR-0040
 **Deciders**: fork maintainer
 
 ## Context

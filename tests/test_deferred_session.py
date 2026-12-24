@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 from __future__ import annotations
 
 import asyncio
@@ -15,6 +16,7 @@ from agents.sandbox.runtime_session_manager import SandboxRuntimeSessionManager
 from strix.runtime import session_manager
 from strix.runtime.backends import _BACKENDS, _BIND_MOUNT_BACKENDS, register_backend
 from strix.runtime.deferred_session import DeferredSandboxClient, DeferredSandboxSession
+from strix.tools.proxy.sandbox_backend import SandboxBackend
 
 
 if TYPE_CHECKING:
@@ -95,10 +97,6 @@ class _Client:
         self.deleted.append(session)
 
 
-async def _no_caido(*_args: Any, **_kwargs: Any) -> None:
-    return None
-
-
 class _Backend:
     def __init__(self, *, fail: bool = False) -> None:
         self.gate = asyncio.Event()
@@ -122,7 +120,6 @@ def backend(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> 
     name = f"deferred-{request.node.name}"
     fake = _Backend(fail="fail" in request.node.name)
     register_backend(name, fake, supports_bind_mounts=True)
-    monkeypatch.setattr(session_manager, "bootstrap_caido", _no_caido)
     monkeypatch.setattr(
         session_manager, "load_settings", lambda: _Settings(runtime=_RuntimeSettings(backend=name))
     )
@@ -197,7 +194,7 @@ async def test_failed_bring_up_surfaces_on_first_io(backend: _Backend) -> None:
             await asyncio.wait_for(session.exec("true"), timeout=1)
         assert not await session.running()
         with pytest.raises(RuntimeError, match="bring-up exploded"):
-            await bundle["caido_client"].get()
+            await bundle["proxy"].list_scopes()
     finally:
         await session_manager.cleanup(scan_id)
     assert backend.client.deleted == []
@@ -208,6 +205,7 @@ async def test_cleanup_while_pending_cancels_the_bring_up(backend: _Backend) -> 
     scan_id = "deferred-cancel"
     bundle = await _create(scan_id)
     session = bundle["session"]
+    await _settle()  # the container is being created
     await asyncio.wait_for(session_manager.cleanup(scan_id), timeout=1)
     assert session.bring_up.cancelled()
     assert backend.client.deleted == []
@@ -320,13 +318,7 @@ async def test_sdk_session_prep_does_not_wait_for_the_bring_up(backend: _Backend
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("defer", [True, False])
-async def test_proxy_off_skips_caido(
-    backend: _Backend, monkeypatch: pytest.MonkeyPatch, defer: bool
-) -> None:
-    async def _fail(*_args: Any, **_kwargs: Any) -> None:
-        raise AssertionError("Caido must not be bootstrapped")
-
-    monkeypatch.setattr(session_manager, "bootstrap_caido", _fail)
+async def test_without_the_proxy_nothing_points_to_it(backend: _Backend, defer: bool) -> None:
     scan_id = f"proxy-off-{defer}"
     backend.gate.set()
     try:
@@ -334,75 +326,43 @@ async def test_proxy_off_skips_caido(
             scan_id, image="img", local_sources=[], defer=defer, proxy=False
         )
         await _settle()
-        assert bundle["caido_client"] is None
+        assert bundle["proxy"] is None
         env = backend.kwargs["manifest"].environment.value
         assert env["STRIX_DISABLE_PROXY"] == "1"
-        assert not {"http_proxy", "https_proxy", "ALL_PROXY"} & set(env)
+        assert not {"http_proxy", "https_proxy", "ALL_PROXY", "STRIX_PROXY_UPSTREAM"} & set(env)
+    finally:
+        await session_manager.cleanup(scan_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("defer", [True, False])
+@pytest.mark.parametrize("upstream", [None, "127.0.0.1:3128"])
+async def test_the_sandbox_goes_through_its_proxy(
+    backend: _Backend, defer: bool, upstream: str | None
+) -> None:
+    scan_id = f"proxy-on-{defer}-{upstream}"
+    backend.gate.set()
+    try:
+        bundle = await session_manager.create_or_reuse(
+            scan_id, image="img", local_sources=[], defer=defer, proxy_upstream=upstream
+        )
+        await _settle()
+        assert isinstance(bundle["proxy"], SandboxBackend)
+        env = backend.kwargs["manifest"].environment.value
+        assert env["http_proxy"] == env["https_proxy"] == "http://127.0.0.1:48080"
+        assert env.get("STRIX_PROXY_UPSTREAM") == upstream
+        assert "STRIX_DISABLE_PROXY" not in env
+        # Nobody outside the sandbox can reach the proxy.
         assert backend.kwargs["exposed_ports"] == ()
     finally:
         await session_manager.cleanup(scan_id)
 
 
 @pytest.mark.asyncio
-async def test_proxy_on_routes_the_sandbox_through_caido(backend: _Backend) -> None:
-    scan_id = "proxy-on"
-    backend.gate.set()
-    try:
-        bundle = await session_manager.create_or_reuse(scan_id, image="img", local_sources=[])
-        assert bundle["caido_client"] is not None
-        env = backend.kwargs["manifest"].environment.value
-        assert env["http_proxy"] == env["https_proxy"] == "http://127.0.0.1:48080"
-        assert "STRIX_DISABLE_PROXY" not in env
-        assert backend.kwargs["exposed_ports"] == (48080,)
-    finally:
-        await session_manager.cleanup(scan_id)
-
-
-@pytest.mark.asyncio
-async def test_broken_bootstrap_starts_the_pass_through(
-    backend: _Backend, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    calls: list[dict[str, Any]] = []
-
-    async def _fail(*_args: Any, **_kwargs: Any) -> None:
-        raise RuntimeError("no project")
-
-    async def _fallback(_session: Any, **kwargs: Any) -> bool:
-        calls.append(kwargs)
-        return True
-
-    monkeypatch.setattr(session_manager, "bootstrap_caido", _fail)
-    monkeypatch.setattr(session_manager, "start_proxy_fallback", _fallback)
-    scan_id = "bootstrap-broken"
-    backend.gate.set()
-    try:
-        bundle = await session_manager.create_or_reuse(
-            scan_id, image="img", local_sources=[], proxy_upstream="127.0.0.1:3128"
+@pytest.mark.parametrize("upstream", ["127.0.0.1", "a b:1", "x:1 -ca /etc", "x:1\n", "http://x:1"])
+async def test_an_upstream_is_an_address(backend: _Backend, upstream: str) -> None:
+    del backend
+    with pytest.raises(ValueError, match="Invalid proxy upstream"):
+        await session_manager.create_or_reuse(
+            "bad-upstream", image="img", local_sources=[], proxy_upstream=upstream
         )
-        with pytest.raises(RuntimeError, match="no project"):
-            await bundle["caido_client"].get()
-        assert calls == [{"port": 48080, "upstream": "127.0.0.1:3128"}]
-    finally:
-        await session_manager.cleanup(scan_id)
-
-
-@pytest.mark.asyncio
-async def test_cancelled_bootstrap_does_not_start_the_pass_through(
-    backend: _Backend, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    started = asyncio.Event()
-
-    async def _hang(*_args: Any, **_kwargs: Any) -> None:
-        started.set()
-        await asyncio.Event().wait()
-
-    async def _fallback(*_args: Any, **_kwargs: Any) -> bool:
-        raise AssertionError("teardown must not start the pass-through")
-
-    monkeypatch.setattr(session_manager, "bootstrap_caido", _hang)
-    monkeypatch.setattr(session_manager, "start_proxy_fallback", _fallback)
-    scan_id = "bootstrap-cancelled"
-    backend.gate.set()
-    await session_manager.create_or_reuse(scan_id, image="img", local_sources=[])
-    await asyncio.wait_for(started.wait(), timeout=1)
-    await session_manager.cleanup(scan_id)

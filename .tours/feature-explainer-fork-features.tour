@@ -67,7 +67,7 @@
       "file": "containers/strix-scope-gate.sh",
       "line": 4,
       "title": "The entrypoint waits for the warden",
-      "description": "The sandbox entrypoint blocks until the warden reports ready, so no tool, Caido included, sends a packet before the rules are in place. Blocked connections are reported in `run.json` under `scope.blocked`."
+      "description": "The sandbox entrypoint blocks until the warden reports ready, so no tool, the recording proxy included, sends a packet before the rules are in place. Blocked connections are reported in `run.json` under `scope.blocked`."
     },
     {
       "file": "strix/tools/coverage/baseline.py",
@@ -85,7 +85,7 @@
       "file": "strix/tools/reporting/tool.py",
       "pattern": "from strix.report.cvss4 import score_cvss4",
       "title": "Findings with evidence and CVSS 4.0",
-      "description": "A report must cite real Caido exchange ids, counter-evidence and confidence. CVSS 4.0 is the default (3.1 on request); Strix computes score and severity from the vector. Dependency CVEs stay informational until exploitation is shown."
+      "description": "A report must cite real request ids from the proxy history, counter-evidence and confidence. CVSS 4.0 is the default (3.1 on request); Strix computes score and severity from the vector. Dependency CVEs stay informational until exploitation is shown."
     },
     {
       "file": "strix/agents/prompts/system_prompt.jinja",

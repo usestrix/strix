@@ -3,7 +3,7 @@
 #
 # Under --hard-scope (STRIX_HARD_SCOPE=1) the network warden must lock the
 # sandbox's network and point its resolver at the warden's dnsmasq before
-# Caido and the tools start; otherwise they could cache the old resolver.
+# the proxy and the tools start; otherwise they could cache the old resolver.
 # Strix creates the ready marker as root once the warden is up. Without hard
 # scope this is a plain pass-through to the upstream entrypoint.
 if [ "${STRIX_HARD_SCOPE:-}" = "1" ]; then

@@ -1,3 +1,5 @@
+// Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
+
 package render
 
 import (
@@ -202,8 +204,8 @@ func TestToolDispatchCoversKnownTools(t *testing.T) {
 		},
 		{
 			"list_requests",
-			tool("list_requests", map[string]any{"httpql_filter": "host:example.com"}, nil, "completed"),
-			[]string{"host:example.com"},
+			tool("list_requests", map[string]any{"search": "host=example.com"}, nil, "completed"),
+			[]string{"host=example.com"},
 		},
 		{
 			"unknown tool falls back to generic",

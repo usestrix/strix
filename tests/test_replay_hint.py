@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from agents.tool_context import ToolContext
@@ -18,12 +20,14 @@ from strix.tools.coverage.tools import (
     record_coverage,
     update_coverage,
 )
-from strix.tools.proxy.caido_backend import CaidoBackend
+from strix.tools.proxy.history_store import HistoryStore
+from tests.proxy_fakes import StoreBackend
 
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
+
+    from strix.tools.proxy.backend import RawRequest
 
 
 def _jwt(**claims: Any) -> str:
@@ -39,45 +43,37 @@ def _row(
     cookie: str = "",
     host: str = "shop.test",
     port: int = 443,
+    **more: Any,
 ) -> dict[str, Any]:
     target = f"{path}?{query}" if query else path
     auth = f"Authorization: Bearer {user}\r\n" if user else ""
     auth += f"Cookie: {cookie}\r\n" if cookie else ""
-    raw = f"GET {target} HTTP/1.1\r\nHost: {host}\r\n{auth}\r\n".encode()
-    node = {"id": str(request_id), "host": host, "port": port, "isTls": True}
-    return {"path": path, "node": {**node, "raw": base64.b64encode(raw).decode()}}
+    raw = f"GET {target} HTTP/1.1\r\nHost: {host}\r\n{auth}\r\n"
+    return {"id": request_id, "raw": raw, "host": host, "port": port, **more}
 
 
-class _Requests:
-    """Answers a listing by the path in its filter, like Caido's history."""
+class _Requests(StoreBackend):
+    """A real history that notes each search and can be slow."""
 
     def __init__(self, rows: list[Any]) -> None:
-        self.rows = rows
+        super().__init__(Path(tempfile.mkdtemp()))
         self.queries: list[str] = []
         self.delay = 0.0
         self.finished = 0
+        for row in reversed(rows):  # the first one is the newest
+            wanted = {name: value for name, value in row.items() if name != "id"}
+            made = self.add(**wanted)
+            with HistoryStore(self.path) as store:
+                store._db.execute("UPDATE exchanges SET id = ? WHERE id = ?", (row["id"], made))
 
-    async def query(self, document: str, variables: dict[str, Any]) -> dict[str, Any]:
-        assert "$filter: HTTPQLInput" in document
-        assert "{by: CREATED_AT, ordering: DESC}" in document
-        assert "{ id host port isTls raw }" in document
-        assert variables["first"] >= 20
-        code = variables["filter"]["code"]
-        self.queries.append(code)
+    async def list_raw_requests(self, filter_: str, *, first: int) -> list[RawRequest]:
+        assert first >= 20
+        self.queries.append(filter_)
         await asyncio.sleep(self.delay)
+        with HistoryStore(self.path) as store:
+            found = store.list_raw_requests(filter_, first=first)
         self.finished += 1
-        _, found, rest = code.partition('req.path.cont:"')
-        path = rest.split('"')[0] if found else ""
-        _, found, rest = code.partition('req.host.eq:"')
-        host = rest.split('"')[0] if found else ""
-        rows = [row for row in self.rows if path in row["path"]]
-        if host:
-            rows = [row for row in rows if row["node"]["host"] == host]
-        return {"requests": {"edges": rows}}
-
-
-def _backend(requests: _Requests) -> CaidoBackend:
-    return CaidoBackend(cast("Any", SimpleNamespace(graphql=requests)))
+        return found
 
 
 @pytest.fixture(autouse=True)
@@ -106,12 +102,12 @@ async def _close(
     tools: tuple[str, ...] = ("diff_replay", "probe_anomalies"),
     agent_id: str = "agent-1",
 ) -> dict[str, Any]:
-    client = _backend(requests) if requests is not None else None
+    client = requests
     arguments = json.dumps(
         {"surface": surface, "risk_area": risk_area, "outcome": outcome, "evidence": "Tested."}
     )
     ctx = ToolContext(
-        {"caido_client": client, "agent_id": agent_id},
+        {"proxy": client, "agent_id": agent_id},
         tool_name="record_coverage",
         tool_call_id="c1",
         tool_arguments=arguments,
@@ -360,19 +356,28 @@ async def test_only_answered_reads_are_looked_up_and_the_second_time_by_host() -
 
     await _close(requests)
 
-    answered = 'req.method.eq:"GET" AND resp.code.gte:200 AND resp.code.lt:300 AND '
+    answered = "method=GET status>=200 status<300 "
     assert requests.queries == [
-        answered + 'req.path.cont:"/api/orders"',
-        answered + 'req.host.eq:"shop.test"',
+        answered + 'path:"/api/orders"',
+        answered + 'host="shop.test"',
     ]
+
+
+async def test_writes_and_refused_reads_are_no_candidates() -> None:
+    refused = _row(10, "/api/orders/7", user="tok-alice", response="HTTP/1.1 403 No\r\n\r\n")
+    assert "hint" not in await _close(_Requests([refused, ORDERS[1]]))
+    written = {**ORDERS[0], "raw": ORDERS[0]["raw"].replace("GET", "POST", 1)}
+    assert "hint" not in await _close(
+        _Requests([written, ORDERS[1]]), surface="GET /api/orders/{no}"
+    )
 
 
 async def test_the_surface_cannot_change_the_filter() -> None:
     requests = _Requests(ORDERS)
 
-    await _close(requests, surface='GET /api/orders" OR req.host.cont:"x')
+    await _close(requests, surface='GET /api/orders" OR host:"x')
 
-    assert 'req.path.cont:"/api/orders"' in requests.queries[0]
+    assert 'path:"/api/orders"' in requests.queries[0]
     assert " OR " not in requests.queries[0]
 
 
@@ -381,14 +386,14 @@ async def test_a_full_url_limits_the_lookup_to_its_host() -> None:
 
     await _close(requests, surface="GET https://shop.test:443/api/orders/{id}")
 
-    assert 'req.host.eq:"shop.test"' in requests.queries[0]
+    assert 'host="shop.test"' in requests.queries[0]
 
 
 async def test_a_broken_or_missing_proxy_only_costs_the_hint() -> None:
     assert "hint" not in await _close(None)
-    assert "hint" not in await _close(
-        _Requests([{"path": "/api/x", "node": None}]), surface="GET /api/x"
-    )
+    broken = _Requests([])
+    broken.path = broken.path.parent  # a folder is no history
+    assert "hint" not in await _close(broken, surface="GET /api/x")
     assert [entry["outcome"] for entry in get_coverage_entries()] == ["no_issue_found"] * 2
 
 
@@ -408,7 +413,7 @@ async def test_moving_a_row_to_safe_hints_too() -> None:
         {"entry_id": opened["entry_id"], "outcome": "ruled_out", "evidence": "403 for others."}
     )
     ctx = ToolContext(
-        {"caido_client": _backend(_Requests(ORDERS)), "agent_id": "agent-1"},
+        {"proxy": _Requests(ORDERS), "agent_id": "agent-1"},
         tool_name="update_coverage",
         tool_call_id="c2",
         tool_arguments=arguments,

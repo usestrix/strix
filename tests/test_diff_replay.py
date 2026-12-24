@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gzip
 import json
 import threading
 import urllib.error
@@ -32,9 +31,8 @@ from strix.tools.diff_replay.engine import (
     run_diff_replay,
     swap_identity,
 )
-from strix.tools.proxy import caido_api
-from strix.tools.proxy.caido_backend import CaidoBackend
-from strix.tools.proxy.replay_transport import parse_response
+from strix.tools.proxy.replay_transport import compared_response
+from tests.proxy_fakes import StoreBackend
 
 
 if TYPE_CHECKING:
@@ -302,13 +300,13 @@ def stores(tmp_path: Path) -> Iterator[Path]:
     dr_tools.hydrate_authz_matrix(None)
 
 
-def test_parse_response() -> None:
+def test_compared_response() -> None:
     raw = b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"a": 1}'
-    parsed = parse_response(raw)
+    parsed = compared_response(raw)
     assert parsed == HttpResponse(200, {"Content-Type": "application/json"}, '{"a": 1}')
-    assert parse_response(b"HTTP/1.1 204 No Content\r\n\r\n") == HttpResponse(204, {}, "")
-    assert parse_response(b"garbage") is None
-    assert parse_response(None) is None
+    assert compared_response(b"HTTP/1.1 204 No Content\r\n\r\n") == HttpResponse(204, {}, "")
+    assert compared_response(b"garbage") is None
+    assert compared_response(None) is None
 
 
 def test_matrix_persists_and_survives_a_corrupt_file(stores: Path) -> None:
@@ -342,11 +340,9 @@ def _tool_ctx(**context: Any) -> ToolContext[Any]:
 async def test_tool_records_candidates_and_the_matrix(
     shop: ShopTransport, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(dr_tools, "CaidoTransport", lambda _client: shop)
+    monkeypatch.setattr(dr_tools, "ProxyTransport", lambda _client: shop)
     args = {"request_ids": ["o12", "i22", "p1"], "identities": ["me-alice", "anonymous"]}
-    raw = await dr_tools.diff_replay.on_invoke_tool(
-        _tool_ctx(caido_client=object()), json.dumps(args)
-    )
+    raw = await dr_tools.diff_replay.on_invoke_tool(_tool_ctx(proxy=object()), json.dumps(args))
     result = json.loads(cast("str", raw))
 
     assert result["success"] is True
@@ -364,65 +360,50 @@ async def test_tool_records_candidates_and_the_matrix(
 
     # Coverage rows are skipped when the coverage tools are off.
     raw = await dr_tools.diff_replay.on_invoke_tool(
-        _tool_ctx(caido_client=object(), coverage_tools=False),
+        _tool_ctx(proxy=object(), coverage_tools=False),
         json.dumps({"request_ids": ["u3"], "identities": ["me-alice"]}),
     )
     assert json.loads(cast("str", raw))["coverage_rows"] == []
 
 
-async def test_tool_without_caido() -> None:
+async def test_tool_without_a_proxy() -> None:
     raw = await dr_tools.diff_replay.on_invoke_tool(
         _tool_ctx(), json.dumps({"request_ids": ["1"], "identities": ["anonymous"]})
     )
-    assert "Caido client not available" in cast("str", raw)
+    assert "proxy is not available" in cast("str", raw)
 
 
-async def test_caido_transport(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured = SimpleNamespace(
-        request=SimpleNamespace(
-            raw=b"GET /api/orders/12 HTTP/1.1\r\nHost: shop.test\r\nCookie: s=1\r\n\r\n",
-            id="12",
-            host="shop.test",
-            port=443,
-            method="GET",
-            path="/api/orders/12",
-            query="",
-            is_tls=True,
-            created_at=None,
-        ),
-        response=None,
+async def test_the_transport_reads_and_sends_through_the_proxy(tmp_path: Path) -> None:
+    backend = StoreBackend(tmp_path)
+    number = backend.add(
+        b"POST /api/\xff?a=1 HTTP/1.1\r\nHost: shop.test\r\nCookie: s=1\r\n"
+        b"Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+        port=8443,
     )
-    sent: list[bytes] = []
+    backend.answer = b'HTTP/1.1 200 OK\r\n\r\n{"id": 12}'
+    transport = dr_tools.ProxyTransport(cast("Any", backend))
 
-    async def get_request(_client: Any, request_id: str) -> Any:
-        return captured if request_id == "12" else None
-
-    async def replay(_client: Any, *, raw: bytes, connection: Any) -> dict[str, Any]:
-        del connection
-        sent.append(raw)
-        return {
-            "status": "DONE",
-            "session_id": "s",
-            "elapsed_ms": 1,
-            "error": None,
-            "request_id": "77",
-            "response_raw": b'HTTP/1.1 200 OK\r\n\r\n{"id": 12}',
-        }
-
-    monkeypatch.setattr(caido_api, "get_request_with_client", get_request)
-    monkeypatch.setattr(caido_api, "replay_send_raw", replay)
-    transport = dr_tools.CaidoTransport(CaidoBackend(cast("Any", object())))
-
-    request = await transport.fetch("12")
+    request = await transport.fetch(number)
     assert request is not None
-    assert (request.method, request.url) == ("GET", "https://shop.test/api/orders/12")
-    assert request.headers["Cookie"] == "s=1"
+    # The byte that is no text is escaped, so results with this URL can be stored.
+    assert (request.method, request.url) == ("POST", "https://shop.test:8443/api/%FF?a=1")
+    assert (request.headers["Cookie"], request.body) == ("s=1", "abc")
     assert await transport.fetch("13") is None
-    response = await transport.send("GET", request.url, {"Host": "shop.test"}, "")
-    assert response.request_id == "77"
+
+    response = await transport.send("POST", request.url, request.headers, request.body)
+    assert response.request_id == "2"
     assert response.response is not None
     assert response.response.body == '{"id": 12}'
-    assert sent[0].startswith(b"GET /api/orders/12 HTTP/1.1")
+    ((raw, target),) = backend.sent
+    assert (target.host, target.port, target.is_tls) == ("shop.test", 8443, True)
+    assert raw == (
+        b"POST /api/%FF?a=1 HTTP/1.1\r\nHost: shop.test\r\nCookie: s=1\r\n"
+        b"Content-Length: 3\r\n\r\nabc"
+    )
+
+    backend.answer, backend.error = None, "connection refused"
+    failed = await transport.send("GET", request.url, {}, "")
+    assert (failed.response, failed.error) == (None, "connection refused")
 
 
 @pytest.mark.usefixtures("stores")
@@ -462,7 +443,7 @@ class _Scripted:
 
     async def fetch(self, request_id: str) -> CapturedRequest | None:
         if request_id == "boom":
-            raise RuntimeError("caido went away")
+            raise RuntimeError("the proxy went away")
         return self.requests.get(request_id)
 
     async def send(self, method: str, url: str, headers: dict[str, str], body: str) -> SentResponse:
@@ -513,7 +494,7 @@ async def test_engine_survives_transport_errors_and_strips_accept_encoding() -> 
     transport = _Scripted(reply, requests)
     result = await run_diff_replay(transport, ["boom", "owner"], ["other", "anonymous"])
     targets = {t["request_id"]: t for t in result["targets"]}
-    assert "caido went away" in targets["boom"]["note"]
+    assert "the proxy went away" in targets["boom"]["note"]
     identities = {i["identity"]: i for i in result["identities"]}
     assert identities["req:other"]["usable"] is False
     assert "reset" in identities["req:other"]["note"]
@@ -543,8 +524,8 @@ async def test_unsafe_replays_go_through_the_repeat_request_check(
             calls.append((tool_name, args))
             return "Blocked by the action check."
 
-    monkeypatch.setattr(dr_tools, "CaidoTransport", lambda _client: shop)
-    ctx = _tool_ctx(caido_client=object(), coordinator=SimpleNamespace(action_approvals=Guard()))
+    monkeypatch.setattr(dr_tools, "ProxyTransport", lambda _client: shop)
+    ctx = _tool_ctx(proxy=object(), coordinator=SimpleNamespace(action_approvals=Guard()))
     args = {"request_ids": ["refund"], "identities": ["me-alice"], "include_unsafe_methods": True}
     result = json.loads(
         cast("str", await dr_tools.diff_replay.on_invoke_tool(ctx, json.dumps(args)))
@@ -556,19 +537,6 @@ async def test_unsafe_replays_go_through_the_repeat_request_check(
     assert calls[0][1]["host"] == "127.0.0.1"
     assert "blocked" in result["targets"][0]["note"]
     assert not any(method == "POST" for method, _ in shop.sent)
-
-
-def test_parse_response_decodes_chunked_and_gzip_bodies() -> None:
-    chunked = (
-        b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n{"a"\r\n4\r\n: 1}\r\n0\r\n\r\n'
-    )
-    parsed = parse_response(chunked)
-    assert parsed is not None
-    assert parsed.body == '{"a": 1}'
-    zipped = b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n" + gzip.compress(b'{"b": 2}')
-    parsed = parse_response(zipped)
-    assert parsed is not None
-    assert parsed.body == '{"b": 2}'
 
 
 # -- verdicts that used to hide a finding ---------------------------------------------
@@ -831,9 +799,9 @@ async def test_partial_owner_data_opens_a_coverage_row(monkeypatch: pytest.Monke
         "8": _req("8", "POST", Cookie="s=bob"),
     }
     reply = _as(owner=_json(200, _ACCOUNT), other=_json(200, _SOME))
-    monkeypatch.setattr(dr_tools, "CaidoTransport", lambda _client: _Scripted(reply, requests))
+    monkeypatch.setattr(dr_tools, "ProxyTransport", lambda _client: _Scripted(reply, requests))
     raw = await dr_tools.diff_replay.on_invoke_tool(
-        _tool_ctx(caido_client=object()), json.dumps({"request_ids": ["7"], "identities": ["8"]})
+        _tool_ctx(proxy=object()), json.dumps({"request_ids": ["7"], "identities": ["8"]})
     )
     result = json.loads(cast("str", raw))
 
@@ -867,9 +835,9 @@ async def test_a_partial_leak_without_an_object_id_opens_no_row_and_says_so(
         "8": _req("8", "POST", Cookie="s=bob"),
     }
     reply = _as(owner=_json(200, _ACCOUNT), other=_json(200, _SOME))
-    monkeypatch.setattr(dr_tools, "CaidoTransport", lambda _client: _Scripted(reply, requests))
+    monkeypatch.setattr(dr_tools, "ProxyTransport", lambda _client: _Scripted(reply, requests))
     raw = await dr_tools.diff_replay.on_invoke_tool(
-        _tool_ctx(caido_client=object()), json.dumps({"request_ids": ["7"], "identities": ["8"]})
+        _tool_ctx(proxy=object()), json.dumps({"request_ids": ["7"], "identities": ["8"]})
     )
     result = json.loads(cast("str", raw))
 

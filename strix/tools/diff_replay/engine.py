@@ -15,7 +15,7 @@ the prompt. Before using an identity the engine replays its own request once:
 an identity whose session has expired would otherwise look like "access
 denied" everywhere and hide real gaps.
 
-The engine is transport-agnostic (``ReplayTransport``) so it runs against Caido
+The engine is transport-agnostic (``ReplayTransport``) so it runs against the proxy
 in a scan and against a local app in tests.
 """
 

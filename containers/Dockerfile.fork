@@ -1,6 +1,6 @@
 # Fork sandbox image: the upstream Strix sandbox plus a thin layer of extra tools.
 #
-# Everything in the upstream image stays (FROM it, pinned by digest), and
+# Everything in the upstream image but its proxy stays (FROM it, pinned by digest), and
 # containers/fork-check.sh fails the build if any upstream tool goes missing.
 # Every addition comes from the signed Kali archive, a release verified by
 # SHA256, or a fixed git commit. The one exception is the database of trivy, which
@@ -9,6 +9,15 @@
 # Build: docker build -f containers/Dockerfile.fork -t amberowl-sandbox:fork .
 
 ARG BASE_IMAGE=ghcr.io/usestrix/strix-sandbox:1.4.2@sha256:3f1bf575830745935d8102aadcf70de66e4c3df174ecc375c715c51bf81ca719
+
+# amberowl's recording proxy, from the source in containers/proxy. go.sum pins its modules.
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS proxy
+WORKDIR /src
+COPY containers/proxy/go.mod containers/proxy/go.sum ./
+RUN go mod download
+COPY containers/proxy/*.go ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /amberowl-proxy .
+
 FROM ${BASE_IMAGE}
 LABEL org.opencontainers.image.source="https://github.com/jakobkretz/strix-fork" \
       org.opencontainers.image.description="Strix sandbox (fork): upstream image plus wordlists, cracking and metadata tools"
@@ -159,10 +168,31 @@ COPY --chmod=0755 containers/scope-warden.sh /usr/local/bin/strix-scope-warden
 COPY --chmod=0755 containers/strix-scope-gate.sh /usr/local/bin/strix-scope-gate
 USER pentester
 
-# Proxy helpers that sandbox scripts import. The base image ships upstream's copy;
-# this one needs the two strix.core modules next to it (standard library only).
-COPY --chown=pentester:pentester strix/tools/proxy/caido_api.py /opt/strix-python/caido_api.py
-COPY --chown=pentester:pentester strix/core/scope_policy.py strix/core/secrets_vault.py /opt/strix-python/strix/core/
+# amberowl's proxy instead of the upstream image's. The certificate authority is made
+# anew: the key of the upstream image is public, so anyone could sign with it.
+USER root
+RUN set -eux; \
+    rm -rf /usr/local/bin/caido-cli /opt/strix-python; \
+    /app/.venv/bin/pip uninstall -q -y caido-sdk-client caido-server-auth; \
+    cd /app/certs; \
+    rm -f ca.*; \
+    openssl ecparam -name prime256v1 -genkey -noout -out ca.key; \
+    openssl req -x509 -new -key ca.key -out ca.crt -days 3650 -subj "/O=amberowl/CN=amberowl proxy" \
+        -addext "basicConstraints=critical,CA:TRUE" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign"; \
+    chown pentester:pentester ca.key ca.crt; \
+    chmod 600 ca.key; \
+    cp ca.crt /usr/local/share/ca-certificates/ca.crt; \
+    update-ca-certificates --fresh
+COPY --from=proxy /amberowl-proxy /usr/local/bin/amberowl-proxy
+COPY --chmod=0755 containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+# What proxy_api.py, for the host and for sandbox scripts, needs (standard library only).
+COPY strix/tools/proxy/proxy_api.py /opt/strix-python/proxy_api.py
+COPY strix/tools/proxy/backend.py strix/tools/proxy/history_filter.py strix/tools/proxy/history_index.py strix/tools/proxy/history_store.py strix/tools/proxy/message.py strix/tools/proxy/sitemap.py /opt/strix-python/strix/tools/proxy/
+COPY strix/core/secrets_vault.py /opt/strix-python/strix/core/
+# Python may not write its bytecode there itself, so each start would compile the modules.
+RUN /usr/bin/python3 -m compileall -q /opt/strix-python
+USER pentester
 
 COPY --chown=pentester:pentester containers/fork-check.sh /home/pentester/tools/fork-check.sh
 RUN bash -lc /home/pentester/tools/fork-check.sh

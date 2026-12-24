@@ -22,10 +22,12 @@ from strix.core import own_runs, traffic
 from strix.core.run_lock import release_runs
 from strix.interface.tui import approval_history
 from strix.report import cvss_rating
+from tests.proxy_sandbox import build_proxy
 
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -137,3 +139,9 @@ def pytest_make_parametrize_id(val: object) -> str | None:
     if isinstance(val, str | bytes) and len(val) > 200:
         return f"{type(val).__name__}-of-{len(val)}"
     return None
+
+
+@pytest.fixture(scope="session")
+def proxy_program(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The real proxy of the sandbox, built once."""
+    return build_proxy(tmp_path_factory.mktemp("proxy"))

@@ -6,8 +6,12 @@ import (
 	"strings"
 )
 
-// bodyLimit is how much of a body, or of a head, is recorded.
-const bodyLimit = 1 << 20
+const (
+	// bodyLimit is how much of a body is recorded.
+	bodyLimit = 10 << 20
+	// headLimit is how much of a head is.
+	headLimit = 1 << 20
+)
 
 type framingKind int
 
@@ -79,7 +83,7 @@ func (f *framing) take(p []byte, content func([]byte)) int {
 		if end < 0 {
 			f.line = append(f.line, p[used:]...)
 			used = len(p)
-			if len(f.line) > bodyLimit {
+			if len(f.line) > headLimit {
 				f.kind, f.line = untilClose, nil
 			}
 			break
@@ -100,7 +104,7 @@ func (f *framing) endOfLine(line []byte) {
 	case chunkTrailer:
 		if text == "" {
 			f.done = true
-		} else if len(f.trailer) < bodyLimit {
+		} else if len(f.trailer) < headLimit {
 			f.trailer = append(f.trailer, line...)
 		}
 	case chunkSize:

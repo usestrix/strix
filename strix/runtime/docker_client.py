@@ -9,9 +9,8 @@ deltas:
 
 1. Drop the SDK's ``entrypoint=["tail"]`` override; supply ``["tail", "-f",
    "/dev/null"]`` as ``command`` instead. This lets our image's
-   ``docker-entrypoint.sh`` actually run — without it, ``caido-cli`` never
-   starts inside the container and ``bootstrap_caido`` retries against a
-   dead port.
+   ``docker-entrypoint.sh`` actually run — without it, the recording
+   proxy never starts and nothing in the sandbox reaches the network.
 2. Append NET_ADMIN/NET_RAW to ``cap_add`` (required by ``nmap -sS`` and
    other raw-socket tools).
 3. Add ``host.docker.internal`` → host-gateway to ``extra_hosts`` so the
@@ -28,9 +27,10 @@ import contextlib
 import logging
 import math
 import os
+import time
 import uuid
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from agents.sandbox.errors import ExposedPortUnavailableError
 from agents.sandbox.manifest import Manifest
@@ -56,6 +56,11 @@ from requests.exceptions import RequestException
 
 from strix.core.scope_policy import scan_scope
 from strix.runtime import scope_warden
+from strix.runtime.deferred_session import DeferredSandboxSession
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 logger = logging.getLogger(__name__)
@@ -274,8 +279,86 @@ def _apply_run_labels(create_kwargs: dict[str, Any]) -> None:
         labels["strix-run-type"] = run_type
 
 
+@contextlib.contextmanager
+def _connection_errors() -> Iterator[None]:
+    """The named pipes of Windows have errors of their own."""
+    try:
+        yield
+    except OSError:
+        raise
+    except Exception as exc:
+        raise ConnectionError(str(exc)) from exc
+
+
+class ProgramChannel:
+    """The input and output of a program that runs in the sandbox. Its methods block."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self._socket = stream.raw_sock
+        self._kind = 0
+        self._left = 0  # bytes of the frame that is being read
+        self.errors = b""
+
+    def send(self, data: bytes, seconds: float) -> None:
+        self._socket.settimeout(seconds)
+        with _connection_errors():
+            self._socket.sendall(data)
+
+    def receive(self, seconds: float) -> bytes:
+        """The next piece of its output, or nothing after its end."""
+        deadline = time.monotonic() + seconds
+        head = b""
+        while True:
+            if self._left:
+                piece = self._read(min(self._left, 1 << 20), deadline)
+                self._left -= len(piece)
+                if self._kind == 1 or not piece:
+                    return piece
+                self.errors = (self.errors + piece)[-4096:]
+                continue
+            # Docker's frame: 1 for output or 2 for errors, then the length.
+            piece = self._read(8 - len(head), deadline)
+            if not piece:
+                return b""
+            head += piece
+            if len(head) == 8:
+                self._kind, self._left, head = head[0], int.from_bytes(head[4:]), b""
+
+    def _read(self, count: int, deadline: float) -> bytes:
+        # A program that writes a byte now and then must not extend its time.
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        self._socket.settimeout(left)
+        with _connection_errors():
+            if type(self._socket).__name__ != "NpipeSocket":
+                return bytes(self._socket.recv(count))
+            buffer = bytearray(count)  # recv of a named pipe of Windows knows no timeout
+            return bytes(buffer[: self._socket.recv_into(buffer)])
+
+    def close(self) -> None:
+        with contextlib.suppress(Exception):
+            self._stream.close()
+
+
+async def open_channel(session: Any, *command: str) -> ProgramChannel:
+    """Start ``command`` in the sandbox of ``session`` and talk with it."""
+    if isinstance(session, DeferredSandboxSession):
+        session = await session.resolve()
+    while not isinstance(session, StrixDockerSandboxSession):
+        session = session._inner
+    return await asyncio.to_thread(session.start_program, command)
+
+
 class StrixDockerSandboxSession(DockerSandboxSession):
     sandbox_network: str = ""
+
+    def start_program(self, command: tuple[str, ...]) -> ProgramChannel:
+        client = self._container.client
+        assert client is not None
+        started = client.api.exec_create(self._container.id, list(command), stdin=True)
+        return ProgramChannel(self._start_exec_socket(api=client.api, exec_id=started["Id"]))
 
     async def _exec_run(
         self,
@@ -367,7 +450,7 @@ class StrixDockerSandboxClient(DockerSandboxClient):
         # supply ``tail -f /dev/null`` as ``command`` so the image's
         # ENTRYPOINT (``docker-entrypoint.sh``) runs setup, then ``exec
         # "$@"`` becomes ``exec tail -f /dev/null`` for the keep-alive.
-        # Without this, caido-cli + the in-container CA trust never get
+        # Without this, the proxy and the in-container CA trust never get
         # initialized.
         create_kwargs: dict[str, Any] = {
             "image": image,

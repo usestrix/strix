@@ -272,7 +272,6 @@ class ReportState:
         self._last_save_seconds = 0.0
         self._pending_usage_save: asyncio.TimerHandle | None = None
 
-        self.caido_url: str | None = None
         self.vulnerability_found_callback: Callable[[dict[str, Any]], None] | None = None
         self.vulnerability_updated_callback: Callable[[dict[str, Any]], None] | None = None
         self.vulnerability_deleted_callback: Callable[[dict[str, Any]], None] | None = None

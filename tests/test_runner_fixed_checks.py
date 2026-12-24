@@ -63,7 +63,7 @@ async def test_a_scan_starts_and_ends_the_fixed_checks(
 
     async def _create_or_reuse(*_args: Any, **kwargs: Any) -> dict[str, Any]:
         uploaded.extend(kwargs["extra_files"])
-        return {"client": object(), "session": object(), "caido_client": None}
+        return {"client": object(), "session": object(), "proxy": None}
 
     async def _cleanup(*_args: Any, **_kwargs: Any) -> None:
         return None

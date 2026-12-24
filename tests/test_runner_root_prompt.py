@@ -1,3 +1,4 @@
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 """Tests for root scan prompt options in run_strix_scan.
 
 Verify that ``root_instructions_override`` and ``extra_system_prompt_context``
@@ -87,7 +88,7 @@ def _patch_engine_scaffold(
     monkeypatch.setattr(notes_tools, "hydrate_notes_from_disk", lambda _state_dir: None)
 
     async def _create_or_reuse(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-        return {"client": object(), "session": object(), "caido_client": None}
+        return {"client": object(), "session": object(), "proxy": None}
 
     async def _cleanup(*_args: Any, **_kwargs: Any) -> None:
         return None

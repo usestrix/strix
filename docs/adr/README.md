@@ -38,13 +38,15 @@ New records use [template.md](template.md) and the next free number. A record th
 | [0030](0030-a-re-test-compares-the-fixed-checks.md) | A re-test repeats the fixed checks and compares them problem by problem | accepted | 2026-12-23 |
 | [0031](0031-sandbox-image-built-on-the-users-computer.md) | The default sandbox image is built on the user's computer | accepted | 2026-12-23 |
 | [0032](0032-fixed-rule-sets-for-the-standard-checks.md) | The fixed checks use rule sets with a fixed state | accepted | 2026-12-23 |
-| [0033](0033-replace-caido-with-mitmproxy.md) | Caido is replaced by mitmproxy, in steps | accepted; its choice of mitmproxy superseded by 0039 | 2026-12-23 |
+| [0033](0033-replace-caido-with-mitmproxy.md) | Caido is replaced by mitmproxy, in steps | accepted; its choice of mitmproxy superseded by 0039; Caido removed by 0040 | 2026-12-23 |
 | [0034](0034-own-search-language-for-traffic.md) | Traffic is searched with amberowl's own filter language | accepted | 2026-12-23 |
 | [0035](0035-a-port-scan-as-a-fixed-check.md) | The fixed checks scan the ports of the hosts the user named | accepted; its choice of nmap superseded by 0043 | 2026-12-23 |
 | [0036](0036-mitmproxy-records-the-traffic.md) | mitmproxy records the traffic | superseded by 0039 | 2026-12-23 |
 | [0037](0037-source-code-in-the-fixed-checks.md) | trivy and gitleaks are fixed checks for source code | accepted | 2026-12-24 |
 | [0038](0038-search-for-hidden-paths.md) | The fixed checks search for hidden paths | accepted | 2026-12-24 |
 | [0039](0039-own-proxy-in-go.md) | The recording proxy is amberowl's own, written in Go | accepted | 2026-12-24 |
+| [0040](0040-caido-removed.md) | Caido is removed | accepted; its one process per call superseded by 0044 | 2026-12-24 |
 | [0041](0041-licence-rules-for-a-published-image.md) | Licence rules for a published sandbox image | accepted | 2026-12-23 |
 | [0042](0042-the-version-file-can-be-renamed.md) | The version moves to a file of its own name | accepted | 2026-12-24 |
 | [0043](0043-own-port-scan.md) | The port scan is amberowl's own | accepted | 2026-12-24 |
+| [0044](0044-open-channel-and-search-index.md) | Calls go over an open channel, and a search index narrows the searches | accepted | 2026-12-24 |

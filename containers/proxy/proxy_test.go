@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -517,6 +518,29 @@ func TestOldServersAreReachedWithOpenSSL(t *testing.T) {
 		if response.StatusCode != 200 || !strings.Contains(string(body), "DHE-RSA-AES128-SHA") {
 			t.Errorf("%d %.200q", response.StatusCode, body)
 		}
+	}
+	var through atomic.Int32
+	tunnel := raw(t, func(c *net.TCPConn) {
+		through.Add(1)
+		reader := bufio.NewReader(c)
+		asked, err := http.ReadRequest(reader)
+		if err != nil || asked.Method != "CONNECT" {
+			t.Errorf("the upstream proxy was asked %+v %v", asked, err)
+			return
+		}
+		behind, err := net.Dial("tcp", asked.Host)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer behind.Close()
+		_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\n\r\n")
+		go func() { _, _ = io.Copy(behind, reader) }()
+		_, _ = io.Copy(c, behind)
+	})
+	found, _ := sentTo(t, address, true, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 5*time.Second, func(p *proxy) { p.upstream = tunnel })
+	if !strings.Contains(string(found.Response), "DHE-RSA") || through.Load() < 2 {
+		t.Errorf("with an upstream proxy, which was used %d times: %.200s %s", through.Load(), found.Response, found.Error)
 	}
 	for _, e := range r.entries(2) {
 		if e.status != 200 || e.note != "" || !bytes.Contains(e.answer, []byte("DHE-RSA")) {

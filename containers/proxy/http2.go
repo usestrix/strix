@@ -33,6 +33,7 @@ type http2 struct {
 	client, target *frames
 	streams        map[uint32]*exchange
 	pushed         *exchange
+	noPush         bool // the target was told not to promise streams
 }
 
 // frames cuts what one side sends into frames.
@@ -57,7 +58,7 @@ func newHTTP2(s *session) *http2 {
 	for _, side := range []*frames{h.client, h.target} {
 		side.table = hpack.NewDecoder(4096, func(f hpack.HeaderField) {
 			// A few bytes can stand for a very long list of fields.
-			if side.size += len(f.Name) + len(f.Value) + 32; side.size <= bodyLimit {
+			if side.size += len(f.Name) + len(f.Value) + 32; side.size <= headLimit {
 				side.fields = append(side.fields, f)
 			}
 		})
@@ -99,7 +100,7 @@ func (h *http2) read(side *frames, isClient bool, p []byte, now time.Time) {
 			// The padding is the end of the frame; some of it may be in this part.
 			part = part[:max(0, len(part)-max(0, side.pad-side.left))]
 			h.data(stream, isClient, part, now)
-		} else if len(side.body)+n <= bodyLimit {
+		} else if len(side.body)+n <= headLimit {
 			side.body = append(side.body, part...)
 		} else {
 			panic("a frame that is not data is too long")
@@ -157,7 +158,7 @@ func (h *http2) frame(side *frames, isClient bool, kind, flags byte, stream uint
 		side.stream, side.isPush = stream, kind == framePush
 		side.endStream = kind == frameHeaders && flags&flagEndStream != 0
 	case frameContinuation:
-		if side.block = append(side.block, body...); len(side.block) > bodyLimit {
+		if side.block = append(side.block, body...); len(side.block) > headLimit {
 			panic("a block of header fields is too long")
 		}
 	default:
@@ -175,6 +176,9 @@ func (h *http2) frame(side *frames, isClient bool, kind, flags byte, stream uint
 	}
 	if side.isPush && (side.stream%2 != 0 || h.streams[side.stream] != nil || len(h.streams) >= maxStreams) {
 		return // it may not pass itself off as a request of the client
+	}
+	if side.isPush && h.noPush {
+		return
 	}
 	if isClient || side.isPush {
 		h.requestFields(side.stream, side.fields, now)
@@ -197,7 +201,7 @@ func (h *http2) requestFields(stream uint32, fields []hpack.HeaderField, now tim
 	e := &exchange{protocol: "http2", created: now}
 	var host string
 	var others []hpack.HeaderField
-	named := false
+	named, cookies := false, -1
 	for _, f := range fields {
 		switch f.Name {
 		case ":method":
@@ -207,6 +211,13 @@ func (h *http2) requestFields(stream uint32, fields []hpack.HeaderField, now tim
 		case ":authority":
 			host = f.Value
 		case ":scheme":
+		case "cookie": // a client may send each cookie in a field of its own; HTTP/1 has one line
+			if cookies >= 0 {
+				others[cookies].Value += "; " + f.Value
+				continue
+			}
+			cookies = len(others)
+			others = append(others, f)
 		default:
 			named = named || f.Name == "host"
 			others = append(others, f)
@@ -252,7 +263,7 @@ func (h *http2) answerFields(stream uint32, fields []hpack.HeaderField, now time
 func insertFields(head []byte, fields []hpack.HeaderField) []byte {
 	head = head[:len(head)-2]
 	for _, f := range fields {
-		if len(head) >= bodyLimit {
+		if len(head) >= headLimit {
 			break
 		}
 		head = append(head, f.Name+": "+f.Value+"\r\n"...)
@@ -278,7 +289,7 @@ func (h *http2) ended(stream uint32, isClient bool, now time.Time) {
 func (h *http2) finish(stream uint32, now time.Time) {
 	e := h.streams[stream]
 	delete(h.streams, stream)
-	if len(e.head) >= bodyLimit || len(e.answerHead) >= bodyLimit {
+	if len(e.head) >= headLimit || len(e.answerHead) >= headLimit {
 		e.notes = append(e.notes, "only the beginning of the headers was recorded")
 	}
 	if e.answerEnd.IsZero() {

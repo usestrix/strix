@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from html import escape, unescape
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
@@ -32,7 +33,8 @@ from strix.core.secrets_vault import (
 )
 from strix.report import sarif, writer
 from strix.telemetry import logging as strix_logging
-from strix.tools.proxy import caido_api
+from strix.tools.proxy.backend import RequestInfo
+from strix.tools.proxy.message import modified
 
 
 if TYPE_CHECKING:
@@ -555,12 +557,14 @@ def test_a_secret_with_line_breaks_cannot_add_a_header() -> None:
 
 
 def test_a_placeholder_in_replay_params_survives_the_query_encoding(vault: SecretVault) -> None:
-    components = {"method": "GET", "headers": {}, "body": ""}
-    changed = caido_api.apply_modifications(
-        components, {"params": {"p": "{{secret:alice.password}}", "q": "a b"}}, "https://t/x?z=1"
+    info = RequestInfo("1", "t", 443, "GET", "/x", "z=1", is_tls=True, created_at=datetime.now(UTC))
+    changed = modified(
+        info,
+        b"GET /x?z=1 HTTP/1.1\r\n\r\n",
+        {"params": {"p": "{{secret:alice.password}}", "q": "a b"}},
     )
 
-    url = vault.substitute_request(changed["url"], {}, "")[0]
+    url = vault.substitute_request(changed.url, {}, "")[0]
 
     assert dict(parse_qsl(urlsplit(url).query)) == {"z": "1", "p": _PASSWORD, "q": "a b"}
 

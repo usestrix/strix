@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from fnmatch import translate
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Literal, Self
+from typing import TYPE_CHECKING, Any, Concatenate, Literal, Self
 
 from strix.tools.proxy.backend import (
     Exchange,
@@ -34,18 +34,26 @@ from strix.tools.proxy.backend import (
     RequestInfo,
     ResponseInfo,
 )
-from strix.tools.proxy.history_filter import compile_filter, register_functions
+from strix.tools.proxy.history_filter import Condition, compile_filter, register_functions
+from strix.tools.proxy.history_index import containing, index_file, keep_indexed
+from strix.tools.proxy.sitemap import RAW_LIMIT, Place, entry_details, entry_page
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
-    from strix.tools.proxy.caido_api import SortBy, SortOrder
+    from strix.tools.proxy.backend import SitemapDepth, SortBy, SortOrder
+    from strix.tools.proxy.history_filter import SqlValue
 
 
 _BUSY_SECONDS = 10.0
 _MAX_ROWS = 1000
+_COUNT_SECONDS = 0.5
+_FEW = 2000  # entries, which are faster to read and sort than to look for by time
+_INDEXED = "(SELECT indexed FROM search.state)"
 # The two bodies come last: SQLite then finds the other columns without reading them.
+# The indexes hold what lists are filtered and sorted by, so that needs no entry itself.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS exchanges (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -67,8 +75,13 @@ CREATE TABLE IF NOT EXISTS exchanges (
     request_raw BLOB NOT NULL,
     response_raw BLOB
 );
-CREATE INDEX IF NOT EXISTS exchanges_by_time ON exchanges (created_at, id);
-CREATE INDEX IF NOT EXISTS exchanges_by_host ON exchanges (host COLLATE NOCASE, created_at, id);
+CREATE INDEX IF NOT EXISTS exchanges_by_time ON exchanges (
+    created_at, id, status, method, response_length, roundtrip_ms, source, protocol
+);
+CREATE INDEX IF NOT EXISTS exchanges_by_host ON exchanges (
+    host COLLATE NOCASE, created_at, id, status, method, response_length, roundtrip_ms,
+    source, protocol
+);
 CREATE TABLE IF NOT EXISTS scopes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -79,6 +92,14 @@ CREATE TABLE IF NOT EXISTS scopes (
 _INFO = (
     "id, host, port, method, path, query, is_tls, created_at, "
     "status, response_length, answered_at, roundtrip_ms"
+)
+# A page may make a browser ask for addresses of a megabyte, a thousand to a list.
+_SHORT_INFO = _INFO.replace(
+    "path, query",
+    ", ".join(
+        f"iif(length({name}) > 4000, substr({name}, 1, 4000) || ' (cut)', {name})"
+        for name in ("path", "query")
+    ),
 )
 # Never NULL, or requests without an answer would drop out between two pages.
 _SORT_KEYS: dict[SortBy, str] = {
@@ -122,6 +143,24 @@ class Recording:
     protocol: Literal["http1", "http2", "websocket"] = "http1"
 
 
+def _also_without_index[**P, R](
+    search: Callable[Concatenate[HistoryStore, P], R],
+) -> Callable[Concatenate[HistoryStore, P], R]:
+    """Search again without the index when that turns out to be damaged."""
+
+    def searching(self: HistoryStore, /, *args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return search(self, *args, **kwargs)
+        except sqlite3.DatabaseError as exc:
+            damaged = {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}
+            if self._broken or not self._attached or exc.sqlite_errorcode & 0xFF not in damaged:
+                raise
+            self._broken = True
+            return search(self, *args, **kwargs)
+
+    return searching
+
+
 class HistoryStore:
     """One connection to the file. Use it in the thread that made it."""
 
@@ -129,6 +168,8 @@ class HistoryStore:
         # SQLite gives its side files the rights of this one.
         os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
         path.chmod(0o600)  # for a file that was there already
+        self._index_file = index_file(path)
+        self._attached = self._broken = False
         self._db = sqlite3.connect(path, timeout=_BUSY_SECONDS, autocommit=True)
         try:
             self._set_up()
@@ -200,6 +241,7 @@ class HistoryStore:
         ) as cursor:
             return str(cursor.lastrowid)
 
+    @_also_without_index
     def list_requests(
         self,
         *,
@@ -211,22 +253,25 @@ class HistoryStore:
         scope_id: str | None = None,
     ) -> HistoryPage:
         condition = compile_filter(filter_ or "")
-        where, values = [condition.sql], list(condition.values)
+        where, values, few = self._narrowed(condition)
         if scope_id:
-            scope = self.get_scope(scope_id)
-            if scope is None:
-                raise ProxyError(f"There is no scope {scope_id}")
-            where.append("in_scope(host, path, ?, ?)")
-            values += [json.dumps(scope.allowlist), json.dumps(scope.denylist)]
+            in_scope, lists = self._scope_condition(scope_id)
+            where.append(in_scope)
+            values += lists
+        found_by, matching = " AND ".join(where), list(values)
         key = _SORT_KEYS[sort_by]
+        if few and sort_by == "timestamp":
+            key = "+created_at"  # the plus keeps SQLite from going through all by time
         direction, beyond = ("DESC", "<") if sort_order == "desc" else ("ASC", ">")
         if after:
             where.append(f"({key}, id) {beyond} (?, ?)")
             values += _read_cursor(after, sort_by)
         count = max(1, min(first, _MAX_ROWS))
         found = self._db.execute(
-            f"SELECT {key}, {_INFO} FROM exchanges WHERE {' AND '.join(where)} "  # noqa: S608  # nosec B608
-            f"ORDER BY {key} {direction}, id {direction} LIMIT ?",
+            f"SELECT {key}, {_SHORT_INFO} FROM exchanges WHERE id IN ("  # noqa: S608  # nosec B608
+            f"SELECT id FROM exchanges WHERE {' AND '.join(where)} "
+            f"ORDER BY {key} {direction}, id {direction} LIMIT ?) "
+            f"ORDER BY {key} {direction}, id {direction}",
             [*values, count + 1],
         ).fetchall()
         rows = [
@@ -239,14 +284,73 @@ class HistoryStore:
             has_previous=bool(after),
             start_cursor=rows[0].cursor if rows else None,
             end_cursor=rows[-1].cursor if rows else None,
+            total=self._count(found_by, matching) if len(found) > count or after else len(found),
         )
 
+    # --- the index ---
+
+    def keep_indexed(self) -> None:
+        """Index what is recorded, until the process ends."""
+        keep_indexed(self._db, self._index_file)
+
+    def _has_index(self) -> bool:
+        if self._broken:
+            return False
+        try:
+            if not self._attached and self._index_file.exists():
+                self._db.execute("ATTACH ? AS search", (str(self._index_file),))
+                self._attached = True
+            # An index that is ahead of the history belongs to entries that are gone.
+            return self._attached and bool(
+                self._db.execute(
+                    "SELECT 1 FROM search.state AS s WHERE indexed = 0 OR EXISTS ("
+                    "SELECT 1 FROM exchanges WHERE id = indexed AND created_at = s.created_at)"
+                ).fetchone()
+            )
+        except sqlite3.DatabaseError:  # not set up yet, or broken
+            return False
+
+    def _narrowed(self, condition: Condition) -> tuple[list[str], list[SqlValue], bool]:
+        """The condition, what the index adds to it, and whether few entries are left."""
+        where, values = [condition.sql], list(condition.values)
+        if not condition.words or not self._has_index():
+            return where, values, False
+        hits, others, indexed = self._db.execute(
+            "SELECT (SELECT count(*) FROM search.words WHERE words MATCH ?), "  # noqa: S608  # nosec B608
+            "(SELECT count(*) FROM search.unsearchable) + "
+            f"(SELECT ifnull(max(id), 0) FROM exchanges) - {_INDEXED}, {_INDEXED}",
+            (condition.words,),
+        ).fetchone()
+        if hits > indexed / 4:
+            return where, values, False
+        where.insert(
+            0,
+            f"(id > {_INDEXED} OR id IN (SELECT id FROM search.unsearchable) "  # noqa: S608  # nosec B608
+            "OR id IN (SELECT rowid FROM search.words WHERE words MATCH ?))",
+        )
+        return where, [condition.words, *values], hits + others <= _FEW
+
+    def _count(self, where: str, values: list[SqlValue]) -> int | None:
+        """How many entries match, or None when counting them takes too long."""
+        limit = time.monotonic() + _COUNT_SECONDS
+        self._db.set_progress_handler(lambda: time.monotonic() > limit, 1000)
+        try:
+            query = f"SELECT count(*) FROM exchanges WHERE {where}"  # noqa: S608  # nosec B608
+            return int(self._db.execute(query, values).fetchone()[0])
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode != sqlite3.SQLITE_INTERRUPT:
+                raise
+            return None
+        finally:
+            self._db.set_progress_handler(None, 0)
+
+    @_also_without_index
     def list_raw_requests(self, filter_: str, *, first: int) -> list[RawRequest]:
-        condition = compile_filter(filter_)
+        where, values, few = self._narrowed(compile_filter(filter_))
         found = self._db.execute(
-            "SELECT id, host, port, is_tls, request_raw FROM exchanges "  # noqa: S608  # nosec B608
-            f"WHERE {condition.sql} ORDER BY created_at DESC, id DESC LIMIT ?",
-            [*condition.values, max(1, min(first, _MAX_ROWS))],
+            f"SELECT id, host, port, is_tls, substr(request_raw, 1, {RAW_LIMIT}) FROM exchanges "  # noqa: S608  # nosec B608
+            f"WHERE {' AND '.join(where)} ORDER BY {'+' * few}created_at DESC, id DESC LIMIT ?",
+            [*values, max(1, min(first, _MAX_ROWS))],
         )
         return [
             RawRequest(str(number), host, port, bool(is_tls), raw)
@@ -256,13 +360,13 @@ class HistoryStore:
     def get_exchange(self, request_id: str) -> Exchange | None:
         number = _number(request_id)
         found = self._db.execute(
-            f"SELECT {_INFO}, request_raw, response_raw FROM exchanges WHERE id = ?",  # noqa: S608  # nosec B608
+            f"SELECT {_INFO}, request_raw, response_raw, error FROM exchanges WHERE id = ?",  # noqa: S608  # nosec B608
             (number,),
         ).fetchone()
         if found is None:
             return None
-        *info, request_raw, response_raw = found
-        return Exchange(_request(info), request_raw, response_raw)
+        *info, request_raw, response_raw, note = found
+        return Exchange(_request(info), request_raw, response_raw, note)
 
     def existing_ids(self, request_ids: list[str]) -> set[str]:
         return {
@@ -273,7 +377,76 @@ class HistoryStore:
             ).fetchone()
         }
 
+    # --- sitemap ---
+
+    @_also_without_index
+    def sitemap(
+        self,
+        *,
+        scope_id: str | None = None,
+        parent_id: str | None = None,
+        depth: SitemapDepth = "DIRECT",
+        page: int = 1,
+    ) -> dict[str, Any]:
+        place = Place.parse(parent_id) if parent_id else None
+        return entry_page(
+            self._endpoints(place, scope_id), place, everything=depth == "ALL", page=page
+        )
+
+    @_also_without_index
+    def sitemap_entry(self, entry_id: str) -> dict[str, Any]:
+        place = Place.parse(entry_id)
+        where, values = place.condition()
+        condition = Condition(where, tuple(values), containing(place.path))
+        narrowed, more, few = self._narrowed(condition)
+        if few:  # else going back from the newest finds enough of them soon
+            where, values = " AND ".join(narrowed), more
+        newest = self._db.execute(
+            "SELECT id, method, path, query, status, response_length, "  # noqa: S608  # nosec B608
+            f"substr(request_raw, 1, {RAW_LIMIT}) FROM exchanges WHERE id IN (SELECT id "
+            f"FROM exchanges WHERE protocol != 'websocket' AND {where} "
+            f"ORDER BY {'+' * few}created_at DESC, id DESC LIMIT 200) "
+            "ORDER BY created_at DESC, id DESC",
+            values,
+        ).fetchall()
+        if not newest:
+            raise ProxyError(f"There is no sitemap entry {entry_id}")
+        return entry_details(place, self._endpoints(place, None), newest)
+
+    def _endpoints(self, place: Place | None, scope_id: str | None) -> list[Any]:
+        where, values = place.condition() if place else ("1", [])
+        if scope_id:
+            condition, more = self._scope_condition(scope_id)
+            where, values = f"{where} AND {condition}", [*values, *more]
+        source = (
+            "SELECT host, port, is_tls, method, path, status, 1 AS hits, id AS newest "
+            "FROM exchanges WHERE protocol != 'websocket' AND method != ''"
+        )
+        if self._has_index():
+            indexed = (
+                "SELECT host, port, is_tls, method, path, nullif(status, -1) AS status, hits, "
+                "newest FROM search.endpoints"
+            )
+            newer = f"{source} AND id > {_INDEXED}"
+            # Alone, the endpoints of the index come in the right order already.
+            any_newer = self._db.execute(f"{newer} LIMIT 1").fetchone()
+            source = f"{indexed} UNION ALL {newer}" if any_newer else indexed
+        return self._db.execute(
+            "SELECT host, port, is_tls, method, path, sum(hits), max(newest), "  # noqa: S608  # nosec B608
+            f"group_concat(DISTINCT status) FROM ({source}) WHERE {where} "
+            "GROUP BY host COLLATE NOCASE, port, path, method, is_tls "
+            "ORDER BY host COLLATE NOCASE, port, path, method, is_tls",
+            values,
+        ).fetchall()
+
     # --- scopes ---
+
+    def _scope_condition(self, scope_id: str) -> tuple[str, list[SqlValue]]:
+        scope = self.get_scope(scope_id)
+        if scope is None:
+            raise ProxyError(f"There is no scope {scope_id}")
+        lists = [json.dumps(scope.allowlist), json.dumps(scope.denylist)]
+        return "in_scope(host, path, ?, ?)", [*lists]
 
     def list_scopes(self) -> list[HistoryScope]:
         found = self._db.execute("SELECT id, name, allowlist, denylist FROM scopes ORDER BY id")
@@ -366,9 +539,7 @@ def _time(seconds: object) -> datetime:
 
 def _scope(row: tuple[int, str, str, str]) -> HistoryScope:
     number, name, allowlist, denylist = row
-    return HistoryScope(
-        str(number), name, json.loads(allowlist), json.loads(denylist), indexed=True
-    )
+    return HistoryScope(str(number), name, json.loads(allowlist), json.loads(denylist))
 
 
 def _cursor(sort_by: SortBy, key: object, number: object) -> str:

@@ -16,8 +16,8 @@ from typing import TYPE_CHECKING, get_args
 
 import pytest
 
-from strix.tools.proxy.backend import ProxyError
-from strix.tools.proxy.caido_api import SortBy
+from strix.tools.proxy import history_store
+from strix.tools.proxy.backend import ProxyError, SortBy
 from strix.tools.proxy.history_store import _SCHEMA, Answer, HistoryStore, Recording
 
 
@@ -276,3 +276,48 @@ def test_several_processes_write_while_one_reads(tmp_path: Path) -> None:
 def test_the_proxy_makes_the_same_tables() -> None:
     recorder = Path(__file__).parent.parent / "containers" / "proxy" / "recorder.go"
     assert _SCHEMA in recorder.read_text()
+
+
+def test_a_page_says_how_many_match_in_all(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number in range(9):
+        store.record(_entry(host="a.test" if number % 3 else "b.test"))
+    first = store.list_requests(filter_="host=a.test", first=2)
+    after = store.list_requests(filter_="host=a.test", first=9, after=first.end_cursor)
+    assert (first.total, after.total, len(after.rows)) == (6, 6, 4)
+    assert store.list_requests(filter_="host=none", first=2).total == 0
+
+    # Counting that takes too long gives the page without a number, and ends there.
+    for _ in range(3000):
+        store.record(_entry())
+    monkeypatch.setattr(history_store, "_COUNT_SECONDS", -1)
+    slow = store.list_requests(filter_="request~G", first=2)
+    assert (len(slow.rows), slow.total) == (2, None)
+    assert len(store.list_requests(first=1000).rows) == 1000
+
+
+def test_a_note_comes_with_the_exchange(store: HistoryStore) -> None:
+    number = store.record(replace(_entry(), error="the body was cut"))
+    found = store.get_exchange(number)
+    assert found is not None
+    assert found.note == "the body was cut"
+
+
+def test_requests_for_hints_come_without_long_bodies(store: HistoryStore) -> None:
+    store.record(replace(_entry(), raw=b"x" * 100_000))
+    (found,) = store.list_raw_requests("host=shop.test", first=5)
+    assert len(found.raw) == 64 * 1024
+
+
+def test_a_cut_address_says_so(store: HistoryStore) -> None:
+    store.record(replace(_entry(path="/" + "p" * 5000), query="q" * 4000))
+    (row,) = store.list_requests().rows
+    assert row.request.path == "/" + "p" * 3999 + " (cut)"
+    assert row.request.query == "q" * 4000
+
+
+def test_raw_requests_come_newest_first(store: HistoryStore) -> None:
+    for moment in (3.0, 1.0, 2.0):
+        store.record(replace(_entry(), created_at=moment))
+    assert [found.id for found in store.list_raw_requests("", first=2)] == ["1", "3"]

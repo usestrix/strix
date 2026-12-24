@@ -9,6 +9,7 @@ import inspect
 import io
 import logging
 import os
+import re
 import sys
 import tarfile
 import time
@@ -20,30 +21,40 @@ from agents.sandbox.manifest import Environment, Manifest
 
 from strix.config import load_settings
 from strix.runtime.backends import backend_supports_bind_mounts, get_backend
-from strix.runtime.caido_bootstrap import bootstrap_caido, start_proxy_fallback
-from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.runtime.deferred_session import DeferredSandboxClient, DeferredSandboxSession
-from strix.tools.proxy.caido_backend import CaidoBackend
+from strix.tools.proxy.sandbox_backend import SandboxBackend
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable
+    from collections.abc import Awaitable, Callable
 
     from agents.sandbox.session import BaseSandboxSession
 
     from strix.runtime.status import StatusSink
-    from strix.tools.proxy.backend import ProxyBackend
+    from strix.tools.proxy.sandbox_backend import Channel
 
 
 logger = logging.getLogger(__name__)
 
 
-# In-container Caido sidecar port (matches the image's caido-cli bind).
-_CONTAINER_CAIDO_PORT = 48080
+# Where the image's entrypoint starts amberowl-proxy. Only the sandbox can reach it.
+_PROXY_URL = "http://127.0.0.1:48080"
 _DISABLE_PROXY_ENV = "STRIX_DISABLE_PROXY"
+_PROXY_UPSTREAM_ENV = "STRIX_PROXY_UPSTREAM"
+_UPSTREAM_RE = re.compile(r"[A-Za-z0-9.-]+:\d{1,5}")
 
 
 _SESSION_CACHE: dict[str, dict[str, Any]] = {}
+
+
+def _channels(session: BaseSandboxSession) -> Callable[..., Awaitable[Channel]]:
+    async def open_one(*command: str) -> Channel:
+        from strix.runtime.docker_client import open_channel  # noqa: PLC0415
+
+        return await open_channel(session, *command)
+
+    return open_one
+
 
 # Manifest root inside the container; entry keys hang off this path.
 _WORKSPACE_ROOT = "/workspace"
@@ -70,14 +81,17 @@ def _host_identity_env() -> dict[str, str]:
     return {"STRIX_HOST_UID": str(os.getuid()), "STRIX_HOST_GID": str(os.getgid())}
 
 
-def _proxy_env(caido_url: str, *, enabled: bool) -> dict[str, str]:
+def _proxy_env(*, enabled: bool, upstream: str | None) -> dict[str, str]:
     if not enabled:
         return {_DISABLE_PROXY_ENV: "1"}
+    if upstream is not None and not _UPSTREAM_RE.fullmatch(upstream):
+        raise ValueError(f"Invalid proxy upstream: {upstream!r}")
     return {
-        "http_proxy": caido_url,
-        "https_proxy": caido_url,
-        "ALL_PROXY": caido_url,
+        "http_proxy": _PROXY_URL,
+        "https_proxy": _PROXY_URL,
+        "ALL_PROXY": _PROXY_URL,
         "NO_PROXY": "localhost,127.0.0.1",
+        **({_PROXY_UPSTREAM_ENV: upstream} if upstream else {}),
     }
 
 
@@ -283,29 +297,6 @@ async def _resolve_extra_file_archive(
     return build_extra_file_archive(files, local_sources) if files else None
 
 
-async def _bootstrap_or_fall_back(
-    session: Any, *, host_url: str, container_url: str, upstream: str | None
-) -> ProxyBackend:
-    try:
-        client = await bootstrap_caido(session, host_url=host_url, container_url=container_url)
-    except Exception:
-        await _start_pass_through(session, upstream)
-        raise
-    return CaidoBackend(client)
-
-
-async def _start_pass_through(session: Any, upstream: str | None) -> None:
-    try:
-        started = await start_proxy_fallback(session, port=_CONTAINER_CAIDO_PORT, upstream=upstream)
-    except Exception:
-        logger.exception("Pass-through proxy raised after the Caido bootstrap failed")
-        return
-    if started:
-        logger.warning("Caido bootstrap failed; sandbox traffic now uses a pass-through proxy")
-    else:
-        logger.error("Caido bootstrap failed and the pass-through proxy did not start")
-
-
 async def create_or_reuse(
     scan_id: str,
     *,
@@ -329,13 +320,10 @@ async def create_or_reuse(
     also be an awaitable resolving to that list: provisioning starts at once and
     the files are awaited only when the sandbox is ready to receive them.
 
-    ``proxy=False`` brings the sandbox up without the Caido proxy: nothing is
-    routed through it and the bundle's ``caido_client`` is ``None``.
-
-    When the Caido bootstrap fails, a pass-through proxy takes over Caido's port
-    so the sandbox keeps its network. ``proxy_upstream`` (``host:port``) names
-    the proxy Caido forwards to inside the sandbox, if any; the pass-through
-    then relays only to it.
+    ``proxy=False`` brings the sandbox up without the proxy: nothing is routed
+    through it and the bundle's ``proxy`` is ``None``. ``proxy_upstream``
+    (``host:port``) names an HTTP proxy that is the only way out: amberowl's
+    proxy has it connect to each target.
     """
 
     def report(phase: str) -> None:
@@ -357,12 +345,10 @@ async def create_or_reuse(
         bind_mounts = []
         entries = build_manifest_entries(local_sources)
 
-    # Caido runs as an in-container sidecar; HTTP(S) traffic from any
-    # process started via ``session.exec`` (the SDK's Shell tool, etc.)
-    # picks up these env vars automatically. ``NO_PROXY`` keeps the
-    # agent-browser CDP daemon's localhost traffic from looping back
-    # through Caido.
-    container_caido_url = f"http://127.0.0.1:{_CONTAINER_CAIDO_PORT}"
+    # The proxy runs in the sandbox; HTTP(S) traffic from any process started via
+    # ``session.exec`` (the SDK's Shell tool, etc.) picks up these env vars
+    # automatically. ``NO_PROXY`` keeps the agent-browser CDP daemon's localhost
+    # traffic from looping back through the proxy.
     manifest = Manifest(
         entries=entries,
         environment=Environment(
@@ -370,11 +356,10 @@ async def create_or_reuse(
                 "PYTHONUNBUFFERED": "1",
                 "HOST_GATEWAY": "host.docker.internal",
                 **_host_identity_env(),
-                **_proxy_env(container_caido_url, enabled=proxy),
+                **_proxy_env(enabled=proxy, upstream=proxy_upstream),
             },
         ),
     )
-    exposed_ports = (_CONTAINER_CAIDO_PORT,) if proxy else ()
 
     logger.info(
         "Creating sandbox session for scan %s (backend=%s, image=%s)",
@@ -389,7 +374,7 @@ async def create_or_reuse(
             backend(
                 image=image,
                 manifest=manifest,
-                exposed_ports=exposed_ports,
+                exposed_ports=(),
                 bind_mounts=bind_mounts,
             )
         )
@@ -403,42 +388,17 @@ async def create_or_reuse(
             raise
         return client, session
 
-    async def _caido_url(session: Any) -> str:
-        report("Setting up the proxy")
-        caido_endpoint = await session.resolve_exposed_port(_CONTAINER_CAIDO_PORT)
-        scheme = "https" if caido_endpoint.tls else "http"
-        host_caido_url = f"{scheme}://{caido_endpoint.host}:{caido_endpoint.port}"
-        logger.debug("Caido host endpoint resolved: %s", host_caido_url)
-        return host_caido_url
-
-    def _caido(session: Any, host_caido_url: str) -> Any:
-        return _bootstrap_or_fall_back(
-            session,
-            host_url=host_caido_url,
-            container_url=container_caido_url,
-            upstream=proxy_upstream,
-        )
-
     if defer:
         bring_up = asyncio.create_task(_bring_up(), name=f"sandbox-bring-up-{scan_id}")
         deferred = DeferredSandboxSession(
             bring_up,
             manifest=manifest,
-            exposed_ports=exposed_ports,
         )
-
-        async def _caido_when_up() -> Any:
-            session = await deferred.resolve()
-            return await _caido(session, await _caido_url(session))
 
         bundle = {
             "client": DeferredSandboxClient(deferred),
             "session": deferred,
-            "caido_client": CaidoBootstrapHandle(
-                asyncio.create_task(_caido_when_up(), name=f"caido-bootstrap-{scan_id}")
-            )
-            if proxy
-            else None,
+            "proxy": SandboxBackend(_channels(deferred)) if proxy else None,
         }
         _SESSION_CACHE[scan_id] = bundle
         logger.info("Sandbox session for scan %s deferred and cached", scan_id)
@@ -448,13 +408,7 @@ async def create_or_reuse(
     bundle = {
         "client": client,
         "session": session,
-        "caido_client": CaidoBootstrapHandle(
-            asyncio.create_task(
-                _caido(session, await _caido_url(session)), name=f"caido-bootstrap-{scan_id}"
-            )
-        )
-        if proxy
-        else None,
+        "proxy": SandboxBackend(_channels(session)) if proxy else None,
     }
     _SESSION_CACHE[scan_id] = bundle
     logger.info("Sandbox session for scan %s ready and cached", scan_id)
@@ -502,14 +456,9 @@ async def cleanup(scan_id: str) -> None:
         logger.debug("cleanup(%s): no cached session", scan_id)
         return
 
-    caido_client = bundle.get("caido_client")
-    if caido_client is not None:
-        try:
-            await caido_client.aclose()
-        except Exception:  # noqa: BLE001
-            logger.debug("cleanup(%s): caido_client.aclose() raised", scan_id, exc_info=True)
-
     client = bundle["client"]
+    if bundle.get("proxy") is not None:
+        bundle["proxy"].close()
     try:
         await client.delete(bundle["session"])
         logger.info("Cleaned up sandbox session for scan %s", scan_id)

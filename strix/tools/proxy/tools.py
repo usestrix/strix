@@ -11,6 +11,7 @@ import re
 from dataclasses import is_dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlsplit
 
 from agents import RunContextWrapper, function_tool
 from agents.tool import default_tool_timeout_error_message
@@ -19,11 +20,15 @@ from strix.core.action_approvals import check_action
 from strix.core.scope_policy import connection_refusal
 from strix.core.secrets_vault import get_vault
 from strix.core.traffic import block_codes, detect_waf, is_block_page, retry_after, tally, verdict
-from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.tools.nullish import clean_optional
-from strix.tools.proxy import caido_api
 from strix.tools.proxy.backend import ProxyError
-from strix.tools.proxy.caido_backend import raw_request
+from strix.tools.proxy.message import (
+    RequestText,
+    modified,
+    parse_request,
+    printable,
+    response_summary,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -35,16 +40,14 @@ if TYPE_CHECKING:
         HistoryRow,
         ProxyBackend,
         ReplayOutcome,
-        Target,
-    )
-    from strix.tools.proxy.caido_api import (
         RequestPart,
         SitemapDepth,
         SortBy,
         SortOrder,
+        Target,
     )
 else:
-    from strix.tools.proxy.caido_api import (  # noqa: TC001
+    from strix.tools.proxy.backend import (
         RequestPart,
         SitemapDepth,
         SortBy,
@@ -61,6 +64,16 @@ def _secrets(value: str) -> set[str]:
     return {part[0].strip('"') for part in parts if part and len(part[0]) >= 8}
 
 
+def _carried_credentials(captured: RequestText, sent: RequestText) -> list[str]:
+    """The captured credential headers of which a secret is anywhere in ``sent``."""
+    text = sent.encode().decode("utf-8", "surrogateescape")
+    return [
+        name
+        for name, value in captured.headers.items()
+        if _CREDENTIAL_HEADER_RE.search(name) and any(secret in text for secret in _secrets(value))
+    ]
+
+
 # The check and the approver get the body whole up to this size. A longer one is cut,
 # marked, and treated as unchecked: blocked, or shown to a person who can only deny it.
 _CHECKED_BODY_CHARS = 64 * 1024
@@ -69,13 +82,7 @@ _CREDENTIAL_HEADER_RE = re.compile(r"authorization|cookie|token|api[-_]?key|secr
 
 async def _ctx_client(ctx: RunContextWrapper) -> ProxyBackend | None:
     inner: dict[str, Any] = ctx.context if isinstance(ctx.context, dict) else {}
-    client: ProxyBackend | CaidoBootstrapHandle | None = inner.get("caido_client")
-    if isinstance(client, CaidoBootstrapHandle):
-        try:
-            return await client.get()
-        except Exception:  # noqa: BLE001
-            logger.warning("Caido bootstrap failed; proxy tools unavailable", exc_info=True)
-            return None
+    client: ProxyBackend | None = inner.get("proxy")
     return client
 
 
@@ -83,19 +90,19 @@ async def existing_request_ids(
     ctx: RunContextWrapper,
     request_ids: list[str],
 ) -> set[str]:
-    """Return request IDs that exist in the current Caido project."""
+    """Return request IDs that exist in the history of this scan."""
     if not request_ids:
         return set()
 
     client = await _ctx_client(ctx)
     if client is None:
-        raise RuntimeError("Caido client is not available")
+        raise RuntimeError("The proxy is not available")
 
     return await client.existing_ids(request_ids)
 
 
 def _to_tool_json(value: Any) -> Any:
-    """Recursively convert SDK dataclasses/Pydantic objects to tool JSON values."""
+    """Recursively convert dataclasses to tool JSON values."""
     if value is None or isinstance(value, str | int | float | bool):
         return value
     if isinstance(value, bytes):
@@ -107,8 +114,6 @@ def _to_tool_json(value: Any) -> Any:
         return value.isoformat()
     if is_dataclass(value) and not isinstance(value, type):
         return {k: _to_tool_json(v) for k, v in dataclasses.asdict(value).items()}
-    if hasattr(value, "model_dump"):
-        return _to_tool_json(value.model_dump())
     if isinstance(value, dict):
         return {str(k): _to_tool_json(v) for k, v in value.items()}
     if isinstance(value, list | tuple | set):
@@ -118,14 +123,14 @@ def _to_tool_json(value: Any) -> Any:
 
 def _no_client() -> str:
     return json.dumps(
-        {"success": False, "error": "Caido client not available in run context"},
+        {"success": False, "error": "The proxy is not available in this scan"},
         ensure_ascii=False,
         default=str,
     )
 
 
 def _err(name: str, exc: Exception) -> str:
-    # Caido-side failures (timeouts, bad filters, ...) are returned to the model, not our bugs.
+    # What the proxy refuses (bad filters, slow searches) is no bug of ours.
     if isinstance(exc, ProxyError):
         logger.warning("%s failed", name, exc_info=True)
     else:
@@ -137,7 +142,7 @@ def _err(name: str, exc: Exception) -> str:
     )
 
 
-# Public names for other tool packages that drive Caido (e.g. ``diff_replay``).
+# Public names for other tool packages that use the proxy (e.g. ``diff_replay``).
 ctx_client = _ctx_client
 no_client_error = _no_client
 tool_error = _err
@@ -176,93 +181,68 @@ def _history_entry(row: HistoryRow) -> dict[str, Any]:
 @function_tool(timeout=120)
 async def list_requests(
     ctx: RunContextWrapper,
-    httpql_filter: str | None = None,
+    search: str | None = None,
     first: int = 50,
     after: str | None = None,
     sort_by: SortBy = "timestamp",
     sort_order: SortOrder = "desc",
     scope_id: str | None = None,
 ) -> str:
-    r"""List captured HTTP requests from the Caido proxy, filtered with HTTPQL.
+    r"""List the scan's recorded HTTP requests and WebSocket messages, newest first.
 
-    HTTPQL grammar: a clause is ``namespace.field.operator:value`` with no
-    whitespace inside the clause. Clauses combine with ``AND`` / ``OR``
-    (case-insensitive) and parentheses. There is no ``NOT``, ``&&`` or
-    ``||``; negate with ``ne``, ``ncont``, ``nlike``, ``nregex``.
+    ``search`` is a list of terms ``field``, operator, value without spaces inside a
+    term, for example ``host=shop.test status>=400 -ext=js``. Terms next to each
+    other must all match. ``OR``, parentheses, and ``-`` or ``NOT`` in front of a term
+    work as well: ``(path:admin OR request:"api key") -status=404``.
 
     Fields:
 
-    - ``req``: ``method``, ``host``, ``path``, ``query``, ``ext``, ``raw``
-      (string); ``port``, ``len`` (integer); ``created_at`` (date);
-      ``tls`` (boolean).
-    - ``resp``: ``code``, ``len``, ``roundtrip`` (integer); ``raw``
-      (string).
-    - ``row.id`` (integer).
-    - No other field exists in the bundled Caido: no ``req.url``,
-      ``resp.status``, ``req.header`` or ``req.body``. Match headers and
-      bodies through ``req.raw`` / ``resp.raw``.
+    - ``host``, ``method``, ``ext`` (without the dot): text, case does not matter.
+    - ``path`` (without the query), ``query``: text. ``=`` is exact, with case.
+    - ``request``, ``response``: the whole message, head and body. Only ``:`` and ``~``.
+    - ``id``, ``port``, ``status``, ``size`` (bytes of the response), ``duration``
+      (milliseconds until the response began): whole numbers.
+    - ``time``: ``time>=-30m`` (also s, h, d, w back from now) or ``time>=2026-01-31T14:00:00Z``.
+    - ``scheme`` (http, https), ``source`` (proxy, replay), ``protocol`` (http1, http2,
+      websocket; each WebSocket message is an entry of its own).
 
-    Operators and values:
+    Operators:
 
-    - Integer: ``eq``, ``ne``, ``gt``, ``gte``, ``lt``, ``lte`` with a bare
-      number: ``resp.code.eq:200``, ``resp.len.gt:1000``, ``row.id.eq:413``.
-    - String: ``eq``, ``ne``, ``cont``, ``ncont``, ``like``, ``nlike``,
-      ``regex``, ``nregex`` with a double-quoted value:
-      ``req.method.eq:"POST"``, ``req.path.cont:"/api/"``,
-      ``req.ext.nlike:"%.js"``. ``cont`` is case-insensitive; ``eq`` and
-      ``like`` are case-sensitive; ``like`` uses SQLite ``%`` / ``_``
-      wildcards. ``req.ext`` includes the dot: ``req.ext.eq:".js"``.
-    - Regex: write the pattern between slashes, escaping ``/``:
-      ``req.host.regex:/.*\.example\.com/``,
-      ``req.path.regex:/\/api\/v\d+/``. In a double-quoted regex every
-      backslash is doubled (JSON escaping): ``req.host.regex:"\\.example\\.com"``.
-      Rust regex syntax, no lookaround.
-    - Date (``req.created_at``): ``gt`` / ``lt`` only, with a quoted
-      ISO 8601 / RFC 3339 value: ``req.created_at.gt:"2024-01-01T00:00:00Z"``.
-    - Boolean (``req.tls``): ``eq`` / ``ne`` with bare ``true`` / ``false``.
-    - ``source:"intercept"`` (also ``"replay"``, ``"automate"``,
-      ``"workflow"``, ``"plugin"``) and ``preset:"name"`` take a quoted value.
-    - A bare quoted string searches ``req.raw`` and ``resp.raw``:
-      ``"password" OR "api_key"``.
+    - ``:`` contains (case does not matter), ``=`` is, ``!=`` is not, ``~`` matches a
+      regular expression: ``path~^/api/v[0-9]+/``.
+    - ``>`` ``>=`` ``<`` ``<=`` for numbers and time.
+    - ``field:*`` finds entries that have the field at all; ``-status:*`` finds requests
+      that got no answer.
+    - A term without a field searches requests and responses: ``"internal server error"``.
 
-    Examples: ``req.host.eq:"example.com" AND req.path.cont:"/api/"``;
-    ``req.method.eq:"POST" AND resp.code.gte:400``;
-    ``req.path.ncont:"/static"``;
-    ``(req.ext.eq:".js" OR req.ext.eq:".map") AND resp.code.eq:200``.
+    Put a value with spaces, parentheses or quotes into double quotes. A filter that
+    cannot be read gives an error that says how to write it. Searching in ``request`` and
+    ``response`` reads every body: add ``host=`` or ``time>=`` in a long scan.
 
-    Caido answers a malformed filter with ``Invalid HTTPQL query`` and
-    returns no requests. Fix the clause and call again. Usual causes: a
-    quoted integer (``resp.code.eq:"200"``), an unquoted string
-    (``req.method.eq:POST``), single quotes, ``NOT``, ``&&``, a field that
-    does not exist, or ``gte`` / ``lte`` on ``created_at``.
-
-    For sitemap-style tree traversal, drill into a host with
-    ``req.host.eq:"example.com"`` then narrow with ``req.path.cont:"/api/"``.
-
-    Pagination is cursor-based. Pass the ``end_cursor`` from the
-    ``page_info`` of one call as ``after`` to the next.
+    The answer has ``total_matches`` (null when counting takes too long). Pass
+    ``page_info.end_cursor`` as ``after`` to get the next page.
 
     Args:
-        httpql_filter: Caido HTTPQL query (optional).
-        first: Number of entries to return (default 50).
+        search: Which requests to list (optional).
+        first: Number of entries to return (default 50, at most 1000).
         after: Cursor from a previous response's ``page_info.end_cursor``.
         sort_by: One of ``timestamp`` / ``host`` / ``method`` / ``path``
             / ``status_code`` / ``response_time`` / ``response_size``
             / ``source``.
         sort_order: ``asc`` or ``desc``.
-        scope_id: Restrict to a Caido scope (managed via ``scope_rules``).
+        scope_id: Restrict to a named filter (managed via ``scope_rules``).
     """
     client = await _ctx_client(ctx)
     if client is None:
         return _no_client()
 
-    httpql_filter = clean_optional(httpql_filter)
+    search = clean_optional(search)
     after = clean_optional(after)
     scope_id = clean_optional(scope_id)
 
     try:
         page = await client.list_requests(
-            filter_=httpql_filter,
+            filter_=search,
             first=first,
             after=after,
             sort_by=sort_by,
@@ -272,6 +252,7 @@ async def list_requests(
         return json.dumps(
             {
                 "success": True,
+                "total_matches": page.total,
                 "entries": [_history_entry(row) for row in page.rows],
                 "page_info": {
                     "has_next_page": page.has_next,
@@ -313,6 +294,9 @@ async def view_request(
     - Query parameters: ``[?&][a-zA-Z0-9_]+=([^&\\s<>"']+)``
     - Specific input reflection: search for the value you submitted.
 
+    The request is what was sent, byte for byte. The response body is shown without
+    compression. ``note`` says what is odd, for example that a body was cut at 1 MiB.
+
     Args:
         request_id: Request ID from ``list_requests``.
         part: ``"request"`` or ``"response"``.
@@ -339,25 +323,21 @@ async def view_request(
             return json.dumps(
                 {
                     "success": False,
-                    "error": f"No raw {part} for {request_id}",
+                    "error": f"No {part} for {request_id}: {result.note or 'none came'}",
                 },
                 ensure_ascii=False,
                 default=str,
             )
-        content = raw_bytes.decode("utf-8", errors="replace")
-
-        if search_pattern:
-            return json.dumps(
-                _format_search_hits(content, search_pattern),
-                ensure_ascii=False,
-                default=str,
-            )
-
-        return json.dumps(
-            _format_text_page(content, page=page, page_size=page_size),
-            ensure_ascii=False,
-            default=str,
+        # Masked before it is cut: half of a stored secret would not be recognized later.
+        content = get_vault().mask(raw_bytes.decode("utf-8", errors="replace"))
+        shown = (
+            _format_search_hits(content, search_pattern)
+            if search_pattern
+            else _format_text_page(content, page=page, page_size=page_size)
         )
+        if result.note:
+            shown["note"] = result.note
+        return json.dumps(shown, ensure_ascii=False, default=str)
     except Exception as exc:  # noqa: BLE001
         return _err("view_request", exc)
 
@@ -412,15 +392,17 @@ async def repeat_request(
     The standard pentesting workflow with this tool:
 
     1. ``agent-browser`` (via ``exec_command``) or live target traffic
-       → request gets captured by Caido.
+       → request gets captured by the proxy.
     2. ``list_requests`` → find the request ID you want to manipulate.
     3. ``repeat_request`` → send a modified version (auth-bypass test,
        payload injection, parameter tampering).
 
     Mirrors the manual "browse → capture → modify → test" flow used in
-    real pentesting. Inherits everything from the original request
-    (headers, cookies, auth, method, URL) and overlays only the fields
-    you specify in ``modifications``.
+    real pentesting. Everything you do not name in ``modifications`` is sent byte for
+    byte as it was captured, odd headers and encodings included. A new body gets a
+    matching ``Content-Length``, unless you set ``Content-Length`` or
+    ``Transfer-Encoding`` yourself in ``headers``, for example to test for request
+    smuggling. A new host in ``url`` also sets ``Host``, unless you give one.
 
     Args:
         request_id: ID of the original request (from ``list_requests``).
@@ -434,58 +416,45 @@ async def repeat_request(
 
     Returns the response plus ``request_id``: the replayed request's own id in
     proxy history, which ``view_request`` and ``repeat_request`` accept like
-    any captured request (for example to repeat a modified request again).
+    any captured request (for example to repeat a modified request again). ``note``
+    names further exchanges on the connection, such as an answer nobody asked for.
     """
     mods = modifications or {}
 
     def _prepare(result: Exchange | None) -> tuple[Target, bytes, dict[str, Any]] | None:
         if result is None or result.request_raw is None:
             return None
-
         original = result.request
-        raw_str = result.request_raw.decode("utf-8", errors="replace")
-        components = caido_api.parse_raw_request(raw_str)
-        full_url = caido_api.full_url_from_components(original, components, mods)
-        modified = caido_api.apply_modifications(components, mods, full_url)
-        target, raw = raw_request(
-            method=modified["method"],
-            url=modified["url"],
-            headers=modified["headers"],
-            body=modified["body"],
-        )
+        if problem := result.why_not_repeatable(new_body="body" in mods):
+            raise ProxyError(problem)
+        draft = modified(original, result.request_raw, mods)
         # The action check below judges the request as the agent wrote it, with
         # placeholders; only the bytes sent carry the stored values.
-        url, headers, body = get_vault().substitute_request(
-            modified["url"], modified["headers"], modified["body"]
+        filled = draft.filled(
+            *get_vault().substitute_request(draft.url, draft.request.headers, draft.request.body)
         )
-        _, real_raw = raw_request(method=modified["method"], url=url, headers=headers, body=body)
-        sent_headers = caido_api.parse_raw_request(raw.decode("utf-8"))["headers"]
-        body = modified["body"]
+        body = printable(draft.request.body)
         arguments: dict[str, Any] = {
-            "method": modified["method"].upper(),
-            "url": modified["url"],
-            "header_names": list(sent_headers),
+            "method": draft.request.method.upper(),
+            "url": printable(draft.url),
+            "header_names": list(map(printable, draft.request.headers)),
             "body": body[:_CHECKED_BODY_CHARS],
             "body_truncated": len(body) > _CHECKED_BODY_CHARS,
         }
         # Header values stay out of the check, so it is told when the captured
         # request's own credentials would go to a host they were not captured from.
-        captured_host = original.host.lower()
-        # A captured secret counts wherever it reappears: another header, the URL or the body.
-        sent = raw.decode("utf-8", errors="replace")
-        carried = [
-            name
-            for name, value in components["headers"].items()
-            if _CREDENTIAL_HEADER_RE.search(name)
-            and any(secret in sent for secret in _secrets(value))
-        ]
-        if carried and captured_host and target.host.lower() != captured_host:
+        named = [v for k, v in draft.request.headers.items() if k.lower() == "host"]
+        if any(v.lower() != urlsplit(draft.url).netloc.lower() for v in named):
+            arguments["host_header"] = printable(named[-1])
+        carried = _carried_credentials(parse_request(result.request_raw), draft.request)
+        captured_host, sent_to = original.host.lower(), filled.target.host.lower()
+        if carried and captured_host and sent_to != captured_host:
             arguments["captured_credentials_sent_to_another_host"] = {
                 "headers": carried,
                 "captured_from": captured_host,
-                "sent_to": target.host.lower(),
+                "sent_to": sent_to,
             }
-        return target, real_raw, arguments
+        return filled.target, filled.request.encode(), arguments
 
     try:
         started = asyncio.get_running_loop().time()
@@ -521,14 +490,15 @@ def _format_replay_tool_result(replay: ReplayOutcome) -> str:
     payload: dict[str, Any] = {
         "success": replay.ok,
         "status": "DONE" if replay.ok else "ERROR",
-        "session_id": replay.session_id,
         "elapsed_ms": replay.elapsed_ms,
-        "response": caido_api.parse_raw_response(replay.response_raw),
+        "response": response_summary(replay.response_raw),
     }
     if replay.request_id:
         payload["request_id"] = replay.request_id
     if replay.error:
         payload["error"] = replay.error
+    if replay.note:
+        payload["note"] = replay.note
     return json.dumps(payload, ensure_ascii=False, default=str)
 
 
@@ -574,9 +544,9 @@ async def target_health(
         )
     size = max(20, min(int(window), 1000))
     try:
-        page = await client.list_requests(
-            filter_=f'req.host.eq:"{host}"' if host else None, first=size
-        )
+        # WebSocket messages are no answers: they would hide the blocked ones.
+        answers = "-method=WEBSOCKET" + (f" host={host}" if host else "")
+        page = await client.list_requests(filter_=answers, first=size)
         entries: list[dict[str, Any]] = [
             {
                 "id": row.request.id,
@@ -626,29 +596,28 @@ async def list_sitemap(
     depth: SitemapDepth = "DIRECT",
     page: int = 1,
 ) -> str:
-    """Browse Caido's hierarchical sitemap of proxied traffic.
+    """Browse the recorded traffic as a tree: hosts, folders and endpoints.
 
-    Caido aggregates every captured request into a tree:
-    ``DOMAIN`` → ``DIRECTORY`` (path segments) → ``REQUEST`` →
-    ``REQUEST_BODY`` / ``REQUEST_QUERY`` (variant per body/query shape).
-    Use this to understand the discovered attack surface, locate
-    promising directories, and pick endpoints worth deeper testing.
+    Use this to understand the discovered attack surface, locate promising
+    folders, and pick endpoints worth deeper testing.
 
-    Workflow:
-    - Start with no ``parent_id`` to list root domains (scoped by
-      ``scope_id`` if you only care about in-scope hosts).
-    - Pick an entry where ``has_descendants=true`` and pass its ``id``
-      as ``parent_id`` to drill in. ``depth="DIRECT"`` returns only
-      immediate children; ``"ALL"`` flattens the full subtree.
-    - Hand any ``id`` to ``view_sitemap_entry`` for the full record
-      and recent matching requests.
+    - Without ``parent_id`` it lists the hosts, each with its number of endpoints.
+    - Pass the ``id`` of a host or folder as ``parent_id`` to see what is in it.
+      ``depth="ALL"`` lists every endpoint below it.
+    - An endpoint is a method and a path, with the ``status_codes`` it gave and
+      ``last_request_id`` for ``view_request`` and ``repeat_request``.
+    - Paths that only ever answered 404 or nothing are left out and counted in
+      ``hidden_without_content``.
+
+    Ids are readable, ``https://shop.test:443/api/`` for a folder and
+    ``GET https://shop.test:443/api/orders`` for an endpoint. ``view_sitemap_entry``
+    shows one with its parameters.
 
     Args:
-        scope_id: Limit roots to a Caido scope (only used when
-            ``parent_id`` is omitted). Manage scopes via ``scope_rules``.
-        parent_id: Entry ID to expand; omit for root domains.
-        depth: ``"DIRECT"`` (immediate children) or ``"ALL"``
-            (recursive subtree). Only meaningful with ``parent_id``.
+        scope_id: Only traffic of this named filter (``scope_rules``).
+        parent_id: Host or folder to look into; omit for the hosts.
+        depth: ``"DIRECT"`` (immediate children) or ``"ALL"`` (all endpoints
+            below). Only meaningful with ``parent_id``.
         page: 1-indexed page (30 entries per page).
     """
     client = await _ctx_client(ctx)
@@ -670,15 +639,13 @@ async def view_sitemap_entry(
     ctx: RunContextWrapper,
     entry_id: str,
 ) -> str:
-    """Get full detail for a sitemap entry plus its recent requests.
+    """Get one sitemap entry with its 30 newest requests.
 
-    Returns the entry's metadata, the primary request shape
-    (method/path/response if any), and the most recent 30 related
-    requests that fall under this entry. Pair with ``list_sitemap`` to
-    pick the ``entry_id``.
+    For an endpoint, ``parameters`` names the inputs seen so far in the query and
+    in the body (form, JSON and multipart): the list to test one by one.
 
     Args:
-        entry_id: ID from ``list_sitemap`` (or any nested entry).
+        entry_id: ID from ``list_sitemap``, or written like one.
     """
     client = await _ctx_client(ctx)
     if client is None:
@@ -699,25 +666,28 @@ async def scope_rules(
     scope_id: str | None = None,
     scope_name: str | None = None,
 ) -> str:
-    """CRUD on Caido scope rules (allow/deny patterns).
+    """Manage named filters for the recorded traffic (allow/deny patterns).
 
-    Scopes filter which traffic Caido tools see. Use them to focus on a
-    target, exclude noisy assets (CDNs, static files), or define a
-    bug-bounty allowlist.
+    They only change what ``list_requests`` and ``list_sitemap`` show, never what
+    a scan may attack. Use them to focus on a target or to hide noisy assets
+    (CDNs, static files).
 
     Pattern semantics:
 
     - Glob wildcards: ``*`` (any), ``?`` (single), ``[abc]`` (one of),
       ``[a-z]`` (range), ``[^abc]`` (none of).
-    - **Empty allowlist = allow all domains.**
+    - A pattern with a slash is compared with host and path
+      (``shop.test/api/*``), any other with the host. The denylist also
+      compares the file name, so ``*.gif`` hides images.
+    - **Empty allowlist = allow all.**
     - **Denylist always overrides allowlist.**
 
     Common denylist for noisy static assets:
     ``["*.gif", "*.jpg", "*.png", "*.css", "*.js", "*.ico", "*.svg",
     "*woff*", "*.ttf"]``.
 
-    Each scope has a unique id usable as ``scope_id`` in
-    ``list_requests``.
+    Each has a unique id usable as ``scope_id`` in ``list_requests`` and
+    ``list_sitemap``.
 
     Args:
         action:
@@ -756,6 +726,8 @@ async def scope_rules(
                     default=str,
                 )
             scope = await client.get_scope(scope_id)
+            if scope is None:
+                return json.dumps({"success": False, "error": f"There is no scope {scope_id}"})
             return json.dumps(
                 {"success": True, "scope": _to_tool_json(scope)},
                 ensure_ascii=False,

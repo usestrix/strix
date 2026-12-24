@@ -98,7 +98,7 @@ func TestHeadersDoNotGrowWithoutLimit(t *testing.T) {
 		answer += frame(frameHeaders, flagEndHeaders, 1, block)
 	}
 	found := recorded(t, http2Reader, frame(frameHeaders, flagEndHeaders|flagEndStream, 1, fields(":method", "GET", ":path", "/")), answer)
-	if len(found) != 1 || len(found[0].answerHead) > 2*bodyLimit || !strings.Contains(strings.Join(found[0].notes, " "), "beginning of the headers") {
+	if len(found) != 1 || len(found[0].answerHead) > 2*headLimit || !strings.Contains(strings.Join(found[0].notes, " "), "beginning of the headers") {
 		t.Errorf("%d entries, a head of %d bytes, %v", len(found), len(found[0].answerHead), found[0].notes)
 	}
 }

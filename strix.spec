@@ -50,7 +50,11 @@ for asset in web_static.rglob('*'):
 for asset in (project_root / 'containers').rglob('*'):
     if asset.is_file():
         datas.append((str(asset), str(Path('strix') / asset.relative_to(project_root).parent)))
-for module in ('tools/proxy/caido_api.py', 'core/scope_policy.py', 'core/secrets_vault.py'):
+for module in (
+    *(f'tools/proxy/{name}.py' for name in ('backend', 'history_filter', 'history_store', 'message', 'proxy_api', 'sitemap')),
+    'core/scope_policy.py',
+    'core/secrets_vault.py',
+):
     datas.append((str(strix_root / module), str(Path('strix', module).parent)))
 
 datas += collect_data_files('tiktoken')
@@ -190,7 +194,6 @@ hiddenimports = [
     'strix.report.run_data',
     'strix.runtime',
     'strix.runtime.backends',
-    'strix.runtime.caido_bootstrap',
     'strix.runtime.docker_client',
     'strix.runtime.session_manager',
     'strix.telemetry',

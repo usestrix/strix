@@ -189,7 +189,7 @@ func (m *Model) keepVulnerabilitySelectionInWindow() {
 }
 
 // statsView ports build_tui_stats_text + the version line appended in
-// _update_stats_display: model, token/cost line, optional Caido URL, version.
+// _update_stats_display: model, token/cost line, version.
 func (m Model) modalView() string {
 	switch m.modal {
 	case modalHelp:
