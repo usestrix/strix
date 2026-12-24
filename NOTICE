@@ -23,6 +23,9 @@ Modifications in this fork include:
 - an update notice and `amberowl --update` that follow this fork instead of
   upstream releases.
 
+The pages, the terminal interface and the recording proxy contain libraries of other
+authors. Their licences are in THIRD_PARTY_LICENSES.txt.
+
 The list of common ports in strix/core/checks/common_ports.py uses port numbers taken
 from the module metadata of the Metasploit Framework (Copyright 2006-2026 Rapid7, Inc.,
 BSD-3-Clause), the nuclei templates (Copyright ProjectDiscovery, Inc., MIT) and the port

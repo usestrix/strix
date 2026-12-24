@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Write THIRD_PARTY_LICENSES.txt: the licences of the libraries built into amberowl.
+
+The served pages contain npm libraries, the terminal interface and the recording proxy
+contain Go modules. Their licences ask to pass the text on with every copy. Python
+packages are not in here, pip installs each with its own licence.
+
+Run it after a library was added: ``npm ci`` in strix/interface/viewer/frontend, then
+``python3 scripts/third_party_licences.py``. tests/test_third_party_licences.py notices a
+library that is missing.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from collections import defaultdict
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parent.parent
+FRONTEND = ROOT / "strix/interface/viewer/frontend"
+GO_MODULES = (ROOT / "strix/interface/tui", ROOT / "containers/proxy")
+TARGET = ROOT / "THIRD_PARTY_LICENSES.txt"
+_TEXTS = re.compile(r"(un)?licen[cs]e|copying|copyright|notice|patents|.*-licen[cs]e", re.I)
+# Has no such file, only these words in its README.
+_STATED = {"go-localereader": "MIT, by Yasuhiro Matsumoto (a.k.a. mattn)"}
+_REQUIRED = re.compile(r"^\s*(?:require )?([\w.-]+\.[a-z]+/\S+) (v\S+)", re.M)
+
+
+def npm_libraries() -> dict[str, Path]:
+    """What a build of the pages can contain, by name, with its folder."""
+    packages = json.loads((FRONTEND / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+    return {
+        path.rpartition("node_modules/")[2]: FRONTEND / path
+        for path, package in packages.items()
+        if path and not package.get("dev") and not package.get("devOptional")
+    }
+
+
+def go_libraries() -> dict[str, tuple[str, Path]]:
+    """The Go modules by name, with the version and the folder of the go.mod naming it."""
+    return {
+        name: (version, module)
+        for module in GO_MODULES
+        for name, version in _REQUIRED.findall((module / "go.mod").read_text(encoding="utf-8"))
+    }
+
+
+def _go_folder(name: str, version: str, module: Path) -> Path:
+    result = subprocess.run(  # noqa: S603
+        ["go", "mod", "download", "-json", f"{name}@{version}"],  # noqa: S607
+        cwd=module,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return Path(json.loads(result.stdout)["Dir"])
+
+
+def _texts(folder: Path) -> str:
+    files = sorted(p for p in folder.iterdir() if p.is_file() and _TEXTS.match(p.name))
+    stated = _STATED.get(folder.name.partition("@")[0])
+    if not files and stated:
+        return stated
+    if not files:
+        raise SystemExit(f"no licence text in {folder}")
+    texts = [path.read_text(encoding="utf-8", errors="replace") for path in files]
+    return "\n\n".join("\n".join(map(str.rstrip, text.strip().splitlines())) for text in texts)
+
+
+def main() -> None:
+    folders = npm_libraries()
+    folders |= {name: _go_folder(name, *where) for name, where in go_libraries().items()}
+    # Many share one text word for word, which is then written once.
+    names = defaultdict[str, list[str]](list)
+    for name, folder in sorted(folders.items()):
+        names[_texts(folder)].append(name)
+    parts = [
+        "Licences of the libraries that are built into amberowl's pages and programs.\n"
+        "Written by scripts/third_party_licences.py. amberowl itself: see LICENSE and NOTICE.\n"
+    ]
+    for text, users in names.items():
+        listed = "\n".join(f"* {name}" for name in users)
+        parts.append(f"{'=' * 80}\n{listed}\n{'-' * 80}\n{text}\n")
+    TARGET.write_text("\n".join(parts), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

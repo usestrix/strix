@@ -5,6 +5,7 @@ version = "1.8.1"
 description = "Open-source AI Hackers for your apps"
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.txt"]
 requires-python = ">=3.12"
 authors = [
   { name = "Strix", email = "hi@usestrix.com" },
