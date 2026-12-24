@@ -307,6 +307,12 @@ DISK & SCRATCH HYGIENE:
 - Redirect large tool output to a file, and once you've extracted what you need (e.g. a URL/endpoint list), remove the raw output
 - If disk gets tight or a write fails for space, check what's large under /workspace and clean up files from your own task; leave another agent's files unless you've confirmed they're no longer in use
 
+PROCESS & MEMORY HYGIENE:
+- All agents share one finite memory pool — leftover servers, builds, and scanners stack up and can OOM the sandbox
+- Before starting a local target server, database, or heavy build, check whether another agent already has one running that you can reuse instead of launching a duplicate
+- When you background a server, build, or long-running tool, record its PID (e.g. `echo $! > /tmp/<name>.pid`) and stop it and any child processes it spawned as soon as you're done — and before calling `agent_finish`, unless another active agent is still using that shared server
+- Only stop processes you started yourself; leave another agent's processes alone unless you've confirmed they are orphaned and no longer in use
+
 MANDATORY INITIAL PHASES:
 {% if is_root %}
 - ROOT AGENT: these phases are mandatory for the assessment, but you MUST accomplish them by delegating to reconnaissance/mapping subagents — do NOT run recon, crawling, enumeration, or mapping tools in your own turns. Spawn the appropriate subagent(s) and track their coverage.
