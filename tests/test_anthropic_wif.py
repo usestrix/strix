@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 def _clean_wif_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (
         "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
         "ANTHROPIC_FEDERATION_RULE_ID",
         "ANTHROPIC_ORGANIZATION_ID",
         "ANTHROPIC_SERVICE_ACCOUNT_ID",
@@ -145,8 +146,12 @@ async def test_token_manager_exchanges_caches_and_refreshes(
         assert '"assertion":"jwt-v1"' in calls[0]["body"].replace(" ", "")
         assert '"federation_rule_id":"fdrl_test"' in calls[0]["body"].replace(" ", "")
 
+        manager._refresh_at = 0.0
+        still_valid = await manager.get_token(client=client)
+        assert still_valid == "sk-ant-oat01-token-1"
+        assert len(calls) == 1
+
         token_file.write_text("jwt-v2", encoding="utf-8")
-        manager.invalidate()
         t3 = await manager.get_token(client=client)
         assert t3 == "sk-ant-oat01-token-2"
         assert len(calls) == 2
@@ -218,6 +223,27 @@ async def test_litellm_hook_injects_and_respects_static_keys(
         )
         is None
     )
+
+    assert (
+        await hook.async_pre_call_deployment_hook(
+            {
+                "model": "anthropic/claude-sonnet-5-5",
+                "base_url": "https://dedupe-gateway.example.com",
+            },
+            CallTypes.acompletion,
+        )
+        is None
+    )
+
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "static-bearer-token")
+    assert (
+        await hook.async_pre_call_deployment_hook(
+            {"model": "anthropic/claude-sonnet-5-5"},
+            CallTypes.acompletion,
+        )
+        is None
+    )
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN")
 
     updated = await hook.async_pre_call_deployment_hook(
         {"model": "anthropic/claude-sonnet-5-5", "api_base": "https://api.anthropic.com/"},

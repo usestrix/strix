@@ -154,7 +154,9 @@ class AnthropicWifTokenManager:
         self._refresh_margin_seconds = refresh_margin_seconds
         self._timeout = timeout
         self._token: str | None = None
-        self._expires_at: float = 0.0
+        self._refresh_at: float = 0.0
+        self._hard_expires_at: float = 0.0
+        self._last_assertion: str | None = None
         self._minted_tokens: set[str] = set()
         self._lock: asyncio.Lock | None = None
 
@@ -168,10 +170,15 @@ class AnthropicWifTokenManager:
 
     def invalidate(self) -> None:
         self._token = None
-        self._expires_at = 0.0
+        self._refresh_at = 0.0
+        self._hard_expires_at = 0.0
+        self._last_assertion = None
 
     def _is_fresh(self) -> bool:
-        return self._token is not None and time.monotonic() < self._expires_at
+        return self._token is not None and time.monotonic() < self._refresh_at
+
+    def _is_unexpired(self) -> bool:
+        return self._token is not None and time.monotonic() < self._hard_expires_at
 
     async def get_token(self, *, client: httpx.AsyncClient | None = None) -> str:
         if self._is_fresh():
@@ -192,6 +199,10 @@ class AnthropicWifTokenManager:
                 )
 
             assertion = await read_oidc_assertion(client=client, timeout=self._timeout)
+            if self._is_unexpired() and assertion == self._last_assertion:
+                assert self._token is not None
+                return self._token
+
             body = {
                 "grant_type": ANTHROPIC_WIF_GRANT_TYPE,
                 "assertion": assertion,
@@ -236,9 +247,12 @@ class AnthropicWifTokenManager:
             ):
                 raise RuntimeError("Anthropic WIF token exchange returned invalid token fields")
 
+            now = time.monotonic()
             margin = min(self._refresh_margin_seconds, float(expires_in) * 0.5)
             self._token = access_token
-            self._expires_at = time.monotonic() + float(expires_in) - margin
+            self._hard_expires_at = now + float(expires_in)
+            self._refresh_at = self._hard_expires_at - margin
+            self._last_assertion = assertion
             self._minted_tokens.add(access_token)
             logger.info("Minted Anthropic WIF token (expires_in=%ss)", int(expires_in))
             return access_token
@@ -256,22 +270,27 @@ class _AnthropicWifAuth(CustomLogger):
         super().__init__()
         self._manager = manager or _default_manager
 
+    def _should_inject(self, kwargs: dict[str, Any]) -> bool:
+        model = kwargs.get("model")
+        if not isinstance(model, str) or not is_anthropic_model(model) or not is_configured():
+            return False
+        if not is_anthropic_api_base(kwargs.get("api_base")) or not is_anthropic_api_base(
+            kwargs.get("base_url")
+        ):
+            return False
+        existing_key = kwargs.get("api_key")
+        if existing_key and not self._manager.is_minted_token(str(existing_key)):
+            return False
+        env_key = _env("ANTHROPIC_API_KEY")
+        if env_key and not self._manager.is_minted_token(env_key):
+            return False
+        return not _env("ANTHROPIC_AUTH_TOKEN")
+
     async def async_pre_call_deployment_hook(
         self, kwargs: dict[str, Any], call_type: CallTypes | None
     ) -> dict[str, Any] | None:
         _ = call_type
-        model = kwargs.get("model")
-        if not isinstance(model, str) or not is_anthropic_model(model):
-            return None
-        if not is_configured():
-            return None
-        if not is_anthropic_api_base(kwargs.get("api_base")):
-            return None
-        existing_key = kwargs.get("api_key")
-        if existing_key and not self._manager.is_minted_token(str(existing_key)):
-            return None
-        env_key = _env("ANTHROPIC_API_KEY")
-        if env_key and not self._manager.is_minted_token(env_key):
+        if not self._should_inject(kwargs):
             return None
 
         token = await self._manager.get_token()
