@@ -39,13 +39,16 @@ def npm_libraries() -> dict[str, Path]:
     }
 
 
-def go_libraries() -> dict[str, tuple[str, Path]]:
-    """The Go modules by name, with the version and the folder of the go.mod naming it."""
-    return {
-        name: (version, module)
+def go_libraries() -> list[tuple[str, str, Path]]:
+    """The Go modules with name, version and the folder of the go.mod naming them.
+
+    Two programs can contain different versions of one, whose texts can differ.
+    """
+    return [
+        (name, version, module)
         for module in GO_MODULES
         for name, version in _REQUIRED.findall((module / "go.mod").read_text(encoding="utf-8"))
-    }
+    ]
 
 
 def _go_folder(name: str, version: str, module: Path) -> Path:
@@ -71,12 +74,12 @@ def _texts(folder: Path) -> str:
 
 
 def main() -> None:
-    folders = npm_libraries()
-    folders |= {name: _go_folder(name, *where) for name, where in go_libraries().items()}
+    folders = {*npm_libraries().items()}
+    folders |= {(name, _go_folder(name, version, at)) for name, version, at in go_libraries()}
     # Many share one text word for word, which is then written once.
-    names = defaultdict[str, list[str]](list)
-    for name, folder in sorted(folders.items()):
-        names[_texts(folder)].append(name)
+    names = defaultdict[str, dict[str, None]](dict)
+    for name, folder in sorted(folders):
+        names[_texts(folder)][name] = None
     parts = [
         "Licences of the libraries that are built into amberowl's pages and programs.\n"
         "Written by scripts/third_party_licences.py. amberowl itself: see LICENSE and NOTICE.\n"
