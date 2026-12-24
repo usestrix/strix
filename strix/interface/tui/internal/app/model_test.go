@@ -1269,13 +1269,18 @@ func TestStatsViewShowsSubscription(t *testing.T) {
 	model := New(nil)
 	model.snapshot.Model = "gpt-5"
 	model.snapshot.Subscription = true
-	model.snapshot.Usage = map[string]any{"total_tokens": float64(1200), "cost": 3.5}
+	model.snapshot.Usage = map[string]any{"total_tokens": float64(1200), "cost": 0.0}
 	stats := ansi.Strip(model.statsView())
 	if !strings.Contains(stats, "ChatGPT subscription") {
 		t.Fatalf("stats missing subscription line: %q", stats)
 	}
 	if strings.Contains(stats, "$") {
-		t.Fatalf("subscription runs must not show a cost: %q", stats)
+		t.Fatalf("subscription-only runs must not show a cost: %q", stats)
+	}
+	model.snapshot.Usage["cost"] = 3.5
+	stats = ansi.Strip(model.statsView())
+	if !strings.Contains(stats, "$3.50") || !strings.Contains(stats, "ChatGPT subscription") {
+		t.Fatalf("subscription root must still show metered sub-agent spend: %q", stats)
 	}
 }
 

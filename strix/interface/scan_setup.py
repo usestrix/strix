@@ -84,6 +84,13 @@ def check_header_safe_credentials(settings: Settings) -> None:
     llm = settings.llm
     dedupe = settings.dedupe
     candidates = _header_candidates("", llm.model, llm.api_key, llm.extra_headers)
+    for model, connection in llm.model_connections.items():
+        candidates += _header_candidates(
+            f"STRIX_MODEL_CONNECTIONS[{model}] ",
+            model,
+            connection.api_key,
+            connection.extra_headers,
+        )
     if dedupe.model:
         candidates += _header_candidates(
             "DEDUPE_", dedupe.model, (dedupe.api_key or "").strip(), dedupe.extra_headers
@@ -126,14 +133,15 @@ async def preflight_model_connection(
     providers[model_name] = StrixProvider()
 
     async def _preflight(name: str, provider: StrixProvider) -> None:
+        connection = llm.model_connections.get(name) if name != model_name else None
         try:
             await preflight_request(
                 provider.get_model(name),
                 model_name=name,
-                extra_headers=llm.extra_headers,
-                extra_body=llm.extra_body,
+                extra_headers=connection.extra_headers if connection else llm.extra_headers,
+                extra_body=connection.extra_body if connection else llm.extra_body,
                 timeout=llm.preflight_timeout,
-                api_base_setting="LLM_API_BASE",
+                api_base_setting="STRIX_MODEL_CONNECTIONS" if connection else "LLM_API_BASE",
             )
         except Exception as exc:
             raise ModelConnectionError(name, exc) from exc
