@@ -16,7 +16,8 @@ from typing import Any, cast
 
 import pytest
 
-from strix.config.settings import DEFAULT_MAX_TURNS
+from strix.config.settings import DEFAULT_MAX_TURNS, ActionApprovalSettings
+from strix.core.action_approvals import ActionApprovalGuard
 from strix.interface.tui import runtime as go_tui
 from strix.interface.tui import sidecar
 from strix.interface.tui.backend import server as server_module
@@ -40,6 +41,43 @@ def args() -> argparse.Namespace:
         user_explicit_instruction=None,
         run_name="test-run",
     )
+
+
+@pytest.mark.parametrize(
+    "event_type,decision,expected",
+    [
+        ("requested", "pending", "Waiting for approval: test (deletes data)"),
+        ("resolved", "approved", "Approved by you"),
+        ("resolved", "denied", "Denied by you"),
+        ("resolved", "timed_out", "Blocked: no answer within 5 minutes"),
+        ("blocked", "blocked", "Blocked automatically (deletes data)"),
+        ("checked", "allowed", None),
+    ],
+)
+def test_approval_events_record_transcript_and_notify(
+    event_type: str, decision: str, expected: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = GoTuiRuntime(args())
+    runtime.coordinator.action_approvals = ActionApprovalGuard(ActionApprovalSettings())
+    notifications: list[bool] = []
+    monkeypatch.setattr(runtime.controller, "notify_changed", lambda: notifications.append(True))
+    runtime.capture_approval(
+        {
+            "type": event_type,
+            "decision": decision,
+            "agent_id": "acting",
+            "summary": "test",
+            "risky": True,
+            "category": "deletes_data",
+            "decided_by": "terminal",
+        }
+    )
+    assert notifications == [True]
+    if expected is None:
+        assert not runtime.live_view.events
+    else:
+        assert runtime.live_view.events[0]["agent_id"] == "acting"
+        assert runtime.live_view.events[0]["data"]["content"] == expected
 
 
 def test_binary_command_prefers_packaged_sidecar(
@@ -329,6 +367,7 @@ async def test_runtime_prepares_state_before_launch_and_scans_only_after_ready(
                         "collection-deltas",
                         "structured-command-errors",
                         "agents-collection",
+                        "action-approvals",
                     ]
                 },
             },
@@ -1098,6 +1137,30 @@ async def test_agent_state_sync_uses_latest_graph_snapshot_shape() -> None:
     assert child["parent_id"] == "root"
     assert child["status"] == "failed"
     assert child["error_message"] == "provider rejected request"
+
+
+@pytest.mark.asyncio
+async def test_model_assignment_reaches_live_agents_before_any_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    levels = ["provider/small", "provider/small", "provider/main"]
+    monkeypatch.setattr(
+        go_tui, "load_settings", lambda: SimpleNamespace(llm=SimpleNamespace(effort_models=levels))
+    )
+    runtime = GoTuiRuntime(args())
+    await runtime.coordinator.register("root", "Strix", parent_id=None)
+    await runtime.coordinator.attach_runtime("root", model="provider/main")
+    await runtime.coordinator.register("child", "Child", "root", model="provider/small", effort=2)
+    await runtime._sync_agent_state()
+
+    await runtime.coordinator.attach_runtime("child", model="provider/small")
+    assert await runtime._sync_agent_state()
+    agents = runtime.controller.collection("agents")
+    assert {a["id"]: (a["model"], a["effort_fraction"]) for a in agents} == {
+        "root": ("provider/main", ""),
+        "child": ("provider/small", "2/3"),
+    }
+    assert not await runtime._sync_agent_state()
 
 
 @pytest.mark.asyncio

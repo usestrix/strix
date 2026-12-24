@@ -23,6 +23,7 @@ from strix.interface.scan_setup import (
     prepare_run,
     telemetry_start,
 )
+from strix.interface.tui.approval_history import record_approval_history
 from strix.interface.tui.backend import TuiBackendServer, TuiController
 from strix.interface.tui.backend.live_view import TuiLiveView
 from strix.interface.tui.sidecar import (
@@ -56,6 +57,19 @@ _GO_RUN_HANDSHAKE_TIMEOUT = 300.0
 def _revision_count(report: dict[str, Any]) -> int:
     history = report.get("update_history")
     return len(history) if isinstance(history, list) else 0
+
+
+def _effort_fraction(model: str | None, metadata: dict[str, Any]) -> str:
+    if not model or model != metadata.get("model"):
+        return ""
+    levels = load_settings().llm.effort_models
+    effort = metadata.get("effort")
+    if isinstance(effort, int) and 1 <= effort <= len(levels) and levels[effort - 1] == model:
+        return f"{effort}/{len(levels)}"
+    # Older runs saved only the model, and a resume can reorder the scale.
+    if levels.count(model) == 1:
+        return f"{levels.index(model) + 1}/{len(levels)}"
+    return ""
 
 
 class GoTuiPreActivationError(RuntimeError):
@@ -102,6 +116,7 @@ class GoTuiRuntime:
             "local_sources": self.args.local_sources or [],
             "workspace_files": getattr(self.args, "workspace_files", None) or [],
             "scope_mode": self.args.scope_mode,
+            "skills": list(getattr(self.args, "skills", None) or []),
             "diff_base": self.args.diff_base,
             "resume_instruction": self.args.user_explicit_instruction or "",
             "workspace_mount": getattr(self.args, "workspace_mount", None) or "",
@@ -231,6 +246,7 @@ class GoTuiRuntime:
                 max_budget_usd=self.args.max_budget_usd,
                 event_sink=self.capture_event,
                 mcp_status_sink=self.capture_mcp_status,
+                approval_event_sink=self.capture_approval,
             )
             await self._sync_agent_state()
             if self.controller.scan_state == "running":
@@ -271,6 +287,40 @@ class GoTuiRuntime:
             await self._sync_agent_state()
         self.controller.notify_changed()
 
+    def capture_approval(self, event: dict[str, Any]) -> None:
+        category = str(event.get("category", "")).replace("_", " ")
+        content = ""
+        if event["type"] == "requested":
+            content = f"Waiting for approval: {event['summary']} ({category})"
+        elif event["type"] == "blocked":
+            content = f"Blocked automatically ({category})"
+        elif event["type"] == "resolved":
+            decision = event.get("decision")
+            if decision in ("approved", "denied"):
+                action = "Approved" if decision == "approved" else "Denied"
+                who = "you" if event.get("decided_by") == "terminal" else "a person"
+                content = f"{action} by {who}"
+            elif decision == "timed_out":
+                guard = self.coordinator.action_approvals
+                minutes = guard.settings.timeout_seconds / 60 if guard is not None else 5
+                action = "Allowed" if guard and guard.settings.on_timeout == "allow" else "Blocked"
+                content = f"{action}: no answer within {minutes:g} minutes"
+            else:
+                content = "Blocked: agent or scan stopped"
+        if content:
+            self.live_view.record_approval(str(event["agent_id"]), content)
+            if self.report_state is not None and event["type"] in {"resolved", "blocked"}:
+                try:
+                    record_approval_history(
+                        self.report_state.get_run_dir(),
+                        str(event["agent_id"]),
+                        content,
+                        summary=str(event["summary"]) if "summary" in event else None,
+                    )
+                except OSError:
+                    logger.exception("Could not save approval history")
+        self.controller.notify_changed()
+
     def capture_mcp_status(self, roster: list[dict[str, Any]]) -> None:
         """Receive the engine's MCP connection roster and hand it to the controller.
 
@@ -280,15 +330,34 @@ class GoTuiRuntime:
         safe. The controller renders it as the sidebar MCP connections panel."""
         self.controller.set_mcp_connections(roster)
 
+    def _with_provider_pause(
+        self, statuses: dict[str, Any], errors: dict[str, str]
+    ) -> dict[str, str]:
+        """Label agents parked on an exhausted provider account, so the UI names the cause."""
+        if self.coordinator.pause_reason is None:
+            return errors
+        detail = self.coordinator.pause_detail
+        message = "LLM provider account is out of quota or credits" + (
+            f": {detail[:300]}" if detail else ""
+        )
+        return {**errors, **{a: message for a, s in statuses.items() if s == "budget_paused"}}
+
     async def _sync_agent_state(self) -> bool:
         parent_of, statuses, names, errors = await self.coordinator.graph_snapshot()
+        errors = self._with_provider_pause(statuses, errors)
         changed = False
         for agent_id, status in statuses.items():
             error = errors.get(agent_id)
+            runtime = self.coordinator.runtimes.get(agent_id)
+            model = runtime.model if runtime else None
             changed = (
                 self.live_view.upsert_agent(
                     agent_id,
                     name=names.get(agent_id, agent_id),
+                    model=model,
+                    effort_fraction=_effort_fraction(
+                        model, self.coordinator.metadata.get(agent_id, {})
+                    ),
                     parent_id=parent_of.get(agent_id),
                     status=str(status),
                     error_message=error,

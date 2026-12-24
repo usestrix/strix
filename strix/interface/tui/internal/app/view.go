@@ -284,7 +284,7 @@ func (m Model) viewInner() string {
 	if m.snapshot.SetupMode {
 		main = m.setupView()
 	}
-	if m.modal == modalConfirmMount {
+	if m.modal == modalConfirmMount || m.modal == modalApproval {
 		// A corner prompt, not a dialog: it sits out of the way in the live view
 		// while the scan waits on the answer.
 		main = m.cornerOverlay(main, m.modalView())
@@ -558,7 +558,7 @@ func (m Model) sidebarView(width, height int) string {
 			m.agentsView(max(1, width-5), agentRows),
 			width-4,
 			agentRows,
-			len(agentTreeEntries(m.snapshot.Agents, m.collapsedAgents)),
+			len(m.agentDisplayEntries()),
 			agentRows,
 			m.agentOffset,
 			m.scrollbarThumb(scrollbarAgents),
@@ -710,7 +710,7 @@ func (m Model) viewerView(width int) string {
 func (m Model) statsView() string {
 	w := lipgloss.NewStyle().Foreground(white)
 	var b strings.Builder
-	if model := m.snapshot.Model; model != "" {
+	if model := m.selectedAgentModel(); model != "" {
 		b.WriteString(w.Render(model))
 	}
 	if m.snapshot.Subscription {
@@ -899,6 +899,9 @@ func (m Model) statusView(width int) string {
 		case "budget_paused":
 			left = lipgloss.NewStyle().Foreground(amber).Render("Budget limit reached") +
 				lipgloss.NewStyle().Foreground(dim).Render(" · Send a message to continue")
+			if msg := agent.ErrorMessage; msg != "" {
+				left = statusMessage(msg, amber, " · Restore it, then send a message", width)
+			}
 			right = quitHint
 		case "completed":
 			left = lipgloss.NewStyle().Foreground(mid).Render("Agent completed")
@@ -910,6 +913,11 @@ func (m Model) statusView(width int) string {
 				msg = "Agent failed"
 			}
 			left = statusMessage(msg, red, " · Send message to resume", width)
+		}
+		if showSidebar, _, _, _ := m.layout(); !showSidebar {
+			if model := m.selectedAgentModel(); model != "" {
+				left += render.Dim().Render(" · " + model)
+			}
 		}
 	}
 	if m.errorText != "" {
