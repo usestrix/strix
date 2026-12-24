@@ -427,6 +427,82 @@ async def test_dependency_report_sets_class_and_metadata(report_state: ReportSta
     }
 
 
+async def test_dependency_report_notifies_once(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[Any] = []
+    monkeypatch.setattr("strix.notify.notify_async", sent.append)
+    kwargs: dict[str, Any] = {
+        "title": "CVE-2021-23337 in lodash 4.17.20",
+        "description": "Command injection via template.",
+        "target": "repo/package.json",
+        "cve": "CVE-2021-23337",
+        "package_name": "lodash",
+        "installed_version": "4.17.20",
+        "impact": "Arbitrary command execution.",
+        "remediation_steps": "Upgrade to 4.17.21.",
+        "assumptions": "Assumes the template sink is reachable.",
+        "package_ecosystem": "npm",
+        "manifest_path": "package-lock.json",
+        "fixed_version": "4.17.21",
+        "cwe": "CWE-94",
+        "advisory_cvss": 7.2,
+        "technical_analysis": None,
+        "fix_effort": "trivial",
+        "reachability": "not_reachable",
+        "reachability_evidence": _DEP_EVIDENCE,
+        "contextual_cvss_breakdown": _DEP_CONTEXT,
+        "contextual_cvss_reasoning": _DEP_REASONING,
+    }
+
+    first = await _do_create_dependency(**kwargs)
+    second = await _do_create_dependency(**kwargs)
+
+    assert first["success"] is True
+    assert second["success"] is False
+    assert len(sent) == 1
+    assert sent[0].kind == "vulnerability_filed"
+    assert sent[0].severity == "high"
+    assert sent[0].cvss == report_state.vulnerability_reports[0]["cvss"]
+    assert sent[0].target == "repo/package.json"
+    assert sent[0].title == "CVE-2021-23337 in lodash 4.17.20"
+    assert sent[0].summary == "Arbitrary command execution."
+
+
+async def test_dependency_report_persistence_failure_does_not_notify(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[Any] = []
+    monkeypatch.setattr("strix.notify.notify_async", sent.append)
+
+    def fail(_report: dict[str, Any]) -> None:
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(report_state, "add_vulnerability_report", fail)
+    result = await _do_create_dependency(
+        title="CVE-2021-23337 in lodash 4.17.20",
+        description="Command injection via template.",
+        target="repo/package.json",
+        cve="CVE-2021-23337",
+        package_name="lodash",
+        installed_version="4.17.20",
+        impact="Arbitrary command execution.",
+        remediation_steps="Upgrade to 4.17.21.",
+        assumptions="Assumes the template sink is reachable.",
+        package_ecosystem="npm",
+        fixed_version="4.17.21",
+        cwe="CWE-94",
+        advisory_cvss=7.2,
+        technical_analysis=None,
+        fix_effort="trivial",
+        reachability="not_reachable",
+        reachability_evidence=_DEP_EVIDENCE,
+    )
+
+    assert result["success"] is False
+    assert sent == []
+
+
 async def test_dependency_report_records_transitive_chain(report_state: ReportState) -> None:
     result = await _do_create_dependency(
         title="CVE-2022-24999 in qs 6.10.2",

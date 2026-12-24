@@ -41,7 +41,7 @@ def load_settings() -> Settings:
     """
     global _cached  # noqa: PLW0603
     if _cached is None:
-        source_path = _override or _DEFAULT_PATH
+        source_path = active_config_path()
         init_kwargs: dict[str, Any] = _read_json_overrides(source_path)
         _cached = Settings(**init_kwargs)
         logger.debug(
@@ -51,6 +51,11 @@ def load_settings() -> Settings:
             sum(len(v) for v in init_kwargs.values()),
         )
     return _cached
+
+
+def active_config_path() -> Path:
+    """The JSON file ``load_settings`` reads: the override, else the default."""
+    return _override or _DEFAULT_PATH
 
 
 def apply_config_override(path: Path) -> None:
@@ -64,13 +69,16 @@ def apply_config_override(path: Path) -> None:
 def persist_current() -> None:
     """Merge currently-set env vars into the active config file (0o600).
 
+    Keys outside ``env`` stay as they are, so a ``notifications`` block kept
+    in the same file is not erased by a run that saves its settings.
+
     Values already in the file survive when their env var is unset, so a
     run that gets its settings from the file does not erase them. An env
     var set to the empty string clears the field from the file. A change to
     any linked LLM connection var drops the whole stored connection first.
     """
     s = load_settings()
-    target = _override or _DEFAULT_PATH
+    target = active_config_path()
     target.parent.mkdir(parents=True, exist_ok=True)
 
     env_block = _drop_stale_llm_connection(_read_env_block(target))
@@ -88,7 +96,9 @@ def persist_current() -> None:
             if os.environ[active]:
                 env_block[active] = os.environ[active]
 
-    write_secret_text(target, json.dumps({"env": env_block}, indent=2))
+    data = _read_raw_json(target)
+    data["env"] = env_block
+    write_secret_text(target, json.dumps(data, indent=2))
 
 
 def _aliases_for(finfo: FieldInfo) -> list[str]:
@@ -179,6 +189,17 @@ def _drop_stale_llm_connection(env_block: dict[str, Any]) -> dict[str, Any]:
     stale.update(a.upper() for a in _aliases_for(LlmSettings.model_fields["effort_models"]))
     stale.update(a.upper() for a in _aliases_for(LlmSettings.model_fields["model_connections"]))
     return {k: v for k, v in env_block.items() if k not in stale}
+
+
+def _read_raw_json(path: Path) -> dict[str, Any]:
+    """The file's top-level JSON object, or ``{}`` when missing or unreadable."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _read_env_block(path: Path) -> dict[str, Any]:
