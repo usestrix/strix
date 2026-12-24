@@ -30,6 +30,7 @@ UNKNOWN = "unknown"
 
 _NAME = re.compile(r"[A-Za-z0-9._-]{1,200}")
 _SECONDS = {"quick": 300, "standard": 600, "deep": 900}
+_HISTORY_SECONDS = 600
 _SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")
 _MAX_LEADS = 18
 _MAX_ITEMS = 5000
@@ -55,12 +56,21 @@ def folders(targets: Any) -> list[str]:
     return list(found)
 
 
-def command_for(spec: CheckSpec, name: str, mode: str, rules: str) -> tuple[list[str], int]:
+def command_for(
+    spec: CheckSpec, name: str, mode: str, rules: str, *, history: bool
+) -> tuple[list[str], int]:
     kind = "dependencies" if spec == DEPENDENCIES else "secrets"
-    seconds = _SECONDS[mode]
-    history = "no" if mode == "quick" else "yes"
+    # The history needs its time in a quick scan too.
+    seconds = max(_SECONDS[mode], _HISTORY_SECONDS if history else 0)
     database = f"{rules}/trivy/db.tar.gz"
-    argv = ["python3", SOURCE_PROBE_PATH, kind, f"/workspace/{name}", str(seconds), history]
+    argv = [
+        "python3",
+        SOURCE_PROBE_PATH,
+        kind,
+        f"/workspace/{name}",
+        str(seconds),
+        "yes" if history else "no",
+    ]
     return [*argv, database, DATABASE_FOLDER, _result_path(kind, name)], seconds + 30
 
 

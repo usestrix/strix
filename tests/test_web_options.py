@@ -63,7 +63,7 @@ async def test_every_option_reaches_the_scan(page: _Start, tmp_path: Path) -> No
         cvss_version="3.1",
         check_plan="classic",
         fresh_rules=True,
-        all_ports=True,
+        check_levels={"topics": "off"},
         skills=["vulnerabilities/idor"],
         files=["words.txt:lists/words.txt"],
         secrets=TYPED,
@@ -84,7 +84,8 @@ async def test_every_option_reaches_the_scan(page: _Start, tmp_path: Path) -> No
         }
     ]
     assert record["fresh_rules"] is page.runtime.scan_config["fresh_rules"] is True
-    assert record["all_ports"] is page.runtime.scan_config["all_ports"] is True
+    assert record["all_ports"] is page.runtime.scan_config["all_ports"] is False
+    assert record["check_levels"] == page.runtime.scan_config["check_levels"] == {"topics": "off"}
     assert record["check_plan"] == page.runtime.scan_config["check_plan"] == "classic"
     [file] = _saved()
     assert record["secret_specs"] == [f"deploy_key=file:{file}"]
@@ -176,7 +177,10 @@ async def test_changes_only_reaches_the_scan(
         {"cvss_version": "2"},
         {"check_plan": "both"},
         {"fresh_rules": "yes"},
-        {"all_ports": 1},
+        {"check_levels": ["ports"]},
+        {"check_levels": {"ports": "65535"}},
+        {"check_levels": {"headers": "off"}},
+        {"check_plan": "classic", "check_levels": {"ports": "all"}},
         {"skills": ["no_such_skill"]},
         {"skills": "idor"},
         {"files": ["/no/such/file"]},
@@ -247,6 +251,31 @@ async def test_what_the_command_line_gave_is_shown_and_stays(
             "/workspace/more.txt",
         ]
         assert [spec.partition("=")[0] for spec in args.secret_specs] == ["given", "deploy_key"]
+
+
+@pytest.mark.parametrize("consent", [True, False])
+async def test_the_page_can_take_back_the_consent_to_scan_all_ports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, models: _Models, consent: bool
+) -> None:
+    argv = ["--check-level", "ports=all", "--check-level", "paths=off"]
+    async with _open(monkeypatch, tmp_path, models, argv) as page:
+        tab = await page.tab()
+        shown = (await _command(tab, "setup.defaults", {}))["result"]["options"]
+        assert shown["check_levels"] == {"ports": "all", "paths": "off"}
+        levels = shown["check_levels"] if consent else {"paths": "off"}
+        assert (await _launch(page, scan_mode="quick", check_levels=levels))["ok"]
+        await asyncio.wait_for(page.scan.started.wait(), 5)
+        config = page.runtime.scan_config
+        assert (config["all_ports"], config["check_levels"]) == (consent, {"paths": "off"})
+        record = json.loads(next(tmp_path.glob("amberowl_runs/*/run.json")).read_text())
+        assert (record["all_ports"], record["check_levels"]) == (consent, {"paths": "off"})
+        # The next scan can have another target, so the consent ends here.
+        page.runtime.close_run()
+        following = page.runtime.following
+        assert following is not None
+        following.listener.close()
+        assert following.options["check_levels"] == {"paths": "off"}
+        assert "all_ports" not in following.options
 
 
 def test_an_error_about_a_secret_never_repeats_it() -> None:

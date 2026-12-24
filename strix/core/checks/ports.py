@@ -143,10 +143,6 @@ def _addresses(output: str) -> set[str]:
     return found
 
 
-def _wanted(mode: str, *, all_ports: bool) -> int:
-    return 100 if mode == "quick" else ALL_PORTS if all_ports and mode == "deep" else 1000
-
-
 def _size(wanted: int, rate: float | None) -> int:
     """How many ports to scan, 0 if even the smallest set takes too long at this rate."""
     for size in (ALL_PORTS, 1000, 100):
@@ -164,17 +160,16 @@ async def run(
     asset: str,
     host: str,
     own: Iterable[int],
-    mode: str,
+    level: str,
     *,
     execute: Execute,
     rate: float | None,
-    all_ports: bool = False,
     earlier: CheckResult | None = None,
 ) -> CheckResult:
     """Scan ``host``. ``own`` are the ports of the target, ``rate`` is ports per second."""
     result = CheckResult(PORTS, asset)
     own = sorted(own)
-    wanted = _wanted(mode, all_ports=all_ports)
+    wanted = ALL_PORTS if level == "all" else int(level)
     size = _size(wanted, rate)
     if not size:
         result.status, result.reason = "skipped", "the rate limit is too low"
@@ -210,9 +205,7 @@ async def run(
         return result
     opened = Scan(found.states | again.states).opened
     result.observations["scanned"] = f"{_label(size)} on {address}"
-    if all_ports and mode != "deep":
-        result.observations["scanned"] += ", all ports need a deep scan"
-    elif size < wanted:
+    if size < wanted:
         result.observations["scanned"] += ", fewer because of the rate limit"
     result.data[ADDRESS] = address
     if len(opened) > len(found.states) * _TOO_MANY:

@@ -51,6 +51,7 @@ _OF_THE_SCAN: dict[str, Any] = {
     "check_plan": None,
     "fresh_rules": False,
     "all_ports": False,
+    "check_levels": {},
     "retest_source": None,
     "retest_path": None,
     "scan_mode": "deep",

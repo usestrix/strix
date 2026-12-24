@@ -42,8 +42,10 @@ _SETTINGS = (
 def _digest(record: dict[str, Any]) -> str:
     settings = {name: record.get(name) for name in _SETTINGS}
     if record.get("all_ports"):
-        # Only when set, so that scans from before this option can still be continued.
+        # These two only when set, so that scans from before them can still be continued.
         settings["all_ports"] = True
+    if record.get("check_levels"):
+        settings["check_levels"] = record["check_levels"]
     text = json.dumps(settings, sort_keys=True, default=str)
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 

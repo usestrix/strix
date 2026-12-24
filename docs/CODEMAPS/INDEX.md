@@ -39,7 +39,7 @@ Details: [agents.md](agents.md) for the factory wrappers, [runtime.md](runtime.m
 | Recorded traffic, search and replay | `list_requests`, `repeat_request`, search language | [tools.md](tools.md), [runtime.md](runtime.md) |
 | Retest an earlier run | `--retest` | [core.md](core.md), [report.md](report.md) |
 | Traffic limits | `--rate-limit` | [core.md](core.md) |
-| Fixed checks without a model | `--checks`, `--fresh-rules`, `--all-ports` | [core.md](core.md) |
+| Fixed checks without a model | `--checks`, `--check-level`, `--fresh-rules`, `--all-ports` | [core.md](core.md) |
 | Action approval | `STRIX_ACTION_APPROVALS` | [core.md](core.md) |
 | CVSS 4.0, OWASP/CWE mapping, dedupe, attack chains | `--cvss-version`, default | [report.md](report.md) |
 | Report formats and language | `strix report --format`, `--report-language` | [report.md](report.md), [interface.md](interface.md) |

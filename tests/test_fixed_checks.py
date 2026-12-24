@@ -641,7 +641,7 @@ def test_which_scans_run_them(config: dict[str, Any], wanted: bool) -> None:
 @pytest.mark.parametrize("fixed", [True, False])
 def test_agents_are_not_asked_again_for_what_the_checks_did(fixed: bool) -> None:
     targets = [{"type": "web_application", "details": {"target_url": SITE}}]
-    seed_baseline_coverage(targets, "standard", fixed_checks=fixed)
+    seed_baseline_coverage(targets, "on", fixed_checks=fixed)
     row = next(e for e in coverage.get_coverage_entries() if "misconfiguration" in e["risk_area"])
     assert ("The fixed checks already looked" in row["evidence"]) is fixed
 
@@ -723,6 +723,7 @@ async def test_a_sandbox_without_nuclei_does_not_stop_the_scan(
     ("stored", "flags", "expected"),
     [
         ({"check_plan": "new", "fresh_rules": True, "all_ports": True}, [], "new"),
+        ({"check_plan": "new", "check_levels": {"paths": "long"}}, [], "new"),
         ({"check_plan": "classic"}, [], "classic"),
         # A scan from before the checks goes on without them.
         ({}, [], "classic"),
@@ -745,3 +746,4 @@ def test_a_resumed_scan_keeps_its_choice(
     assert args.check_plan == expected
     assert args.fresh_rules is bool(stored.get("fresh_rules"))
     assert args.all_ports is bool(stored.get("all_ports"))
+    assert args.check_levels == stored.get("check_levels", {})

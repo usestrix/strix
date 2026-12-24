@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from strix.core.checks import nuclei, paths, ports, scripts, source, tls, web
 from strix.core.checks.findings import REPORTER, TEMPLATES
+from strix.core.checks.levels import PRESETS, stored_levels
 
 
 if TYPE_CHECKING:
@@ -44,7 +45,6 @@ SPECS = {
 _BY_NAME = {web.FILES.id, web.ERRORS.id, web.GRAPHQL.id, scripts.SOURCE_MAPS.id}
 _OF_SOURCE = {spec.id for spec in source.SOURCE_CHECKS}
 _ABSENT = ("not found", "refused", "no details")
-_MODES = ("quick", "standard", "deep")
 _MAX_FILE = 5_000_000
 _MAX_RESULTS = 1000
 # For a local target these are for an agent to confirm; each needs its own measurement.
@@ -341,6 +341,11 @@ _BY_RULES = {
 }
 
 
+def _tls_settings(settings: Mapping[str, Any]) -> tuple[Any, ...]:
+    level = stored_levels(settings)["tls"]
+    return level, settings.get("image"), settings.get("rate_limited")
+
+
 def _depends_on_settings(item: Item) -> bool:
     return item.check == tls.TLS.id and not item.proven
 
@@ -369,7 +374,7 @@ def compare(
     old = {(result.asset, result.spec.id): result for result in _results(earlier)}
     new = {(result.asset, result.spec.id): result for result in now}
     rules = earlier.get("rules") or {}
-    same_settings = earlier.get("settings") == dict(settings)
+    same_settings = _tls_settings(earlier["settings"]) == _tls_settings(settings)
 
     def differs(item: Item) -> str:
         if rules.get(item.check) != SPECS[item.check].rules:
@@ -470,7 +475,7 @@ def read_earlier(run_dir: Path, findings: list[dict[str, Any]]) -> dict[str, Any
             return None
         document = json.loads(path.read_text(encoding="utf-8"))
         settings, entries = document["settings"], document["checks"]
-        mode, image = settings["mode"], settings["image"]
+        mode, image, levels = settings["mode"], settings["image"], stored_levels(settings)
         results = [stored_result(entry) for entry in entries[:_MAX_RESULTS]]
         numbers = {entry["id"]: entry.get("rules", 1) for entry in entries if entry["id"] in SPECS}
     except FileNotFoundError:
@@ -479,13 +484,14 @@ def read_earlier(run_dir: Path, findings: list[dict[str, Any]]) -> dict[str, Any
         logger.warning("%s is not readable: the re-test runs without the fixed checks", path)
         return None
     good = [result for result in results if result is not None and _is_asset(result.asset)]
-    if mode not in _MODES or not good:
+    if mode not in PRESETS or not good:
         return None
     return {
         "settings": {
             "mode": mode,
             "image": web.clean(image),
             "rate_limited": settings.get("rate_limited") is True,
+            "levels": levels,
         },
         "rules": numbers,
         "rule_sets": rule_sets(document.get("rule_sets")),

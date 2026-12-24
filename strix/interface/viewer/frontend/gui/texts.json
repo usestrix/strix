@@ -164,6 +164,144 @@
       "hint": "Everything, takes the longest"
     }
   ],
+  "levels": [
+    {
+      "name": "ports",
+      "title": "Ports",
+      "hint": "Plain connections to the hosts of the web addresses you gave, never to this computer.",
+      "values": [
+        {
+          "name": "100",
+          "label": "100 most common",
+          "hint": "Usually done in a moment"
+        },
+        {
+          "name": "1000",
+          "label": "1000 most common",
+          "hint": "Usually a few minutes, up to 20"
+        },
+        {
+          "name": "all",
+          "label": "All 65535",
+          "hint": "Up to an hour and easier to notice. Only where you may scan every port."
+        }
+      ]
+    },
+    {
+      "name": "paths",
+      "title": "Hidden paths",
+      "hint": "Asks for common names of files and folders, slowly and last of all.",
+      "values": [
+        {
+          "name": "off",
+          "label": "Not searched",
+          "hint": "The agents look around themselves"
+        },
+        {
+          "name": "short",
+          "label": "Short lists",
+          "hint": "About 7,000 names, up to 20 minutes"
+        },
+        {
+          "name": "long",
+          "label": "Long lists",
+          "hint": "About 35,000 names, up to 75 minutes"
+        }
+      ]
+    },
+    {
+      "name": "nuclei",
+      "title": "Known flaws",
+      "hint": "Fixed templates that only read. An agent confirms every hit.",
+      "values": [
+        {
+          "name": "quick",
+          "label": "25 templates",
+          "hint": "Common mistakes, up to 2 minutes"
+        },
+        {
+          "name": "standard",
+          "label": "130 templates",
+          "hint": "And flaws that are known to be exploited, up to 10 minutes"
+        },
+        {
+          "name": "deep",
+          "label": "606 templates",
+          "hint": "And more flaws since 2021, up to 30 minutes"
+        }
+      ]
+    },
+    {
+      "name": "tls",
+      "title": "TLS",
+      "hint": "For https addresses. With a rate limit only protocols and certificate are checked.",
+      "values": [
+        {
+          "name": "basic",
+          "label": "Protocols, certificate",
+          "hint": "Up to 2 minutes"
+        },
+        {
+          "name": "weaknesses",
+          "label": "Known weaknesses",
+          "hint": "With protocols and certificate, up to 7 minutes"
+        },
+        {
+          "name": "ciphers",
+          "label": "Weaknesses, ciphers",
+          "hint": "Everything, with key exchange, up to 15 minutes"
+        }
+      ]
+    },
+    {
+      "name": "source",
+      "title": "Source code",
+      "hint": "Looks for secrets and flawed dependencies when a folder or repository is a target.",
+      "values": [
+        {
+          "name": "files",
+          "label": "Current files",
+          "hint": "The state of now"
+        },
+        {
+          "name": "history",
+          "label": "With git history",
+          "hint": "Also finds secrets that were deleted later"
+        }
+      ]
+    },
+    {
+      "name": "topics",
+      "title": "Agent topics",
+      "hint": "Ten standard topics, such as access rights and open redirects. The only one of these settings that costs model tokens.",
+      "values": [
+        {
+          "name": "off",
+          "label": "Up to the agents",
+          "hint": "They decide what to look at"
+        },
+        {
+          "name": "on",
+          "label": "10 fixed topics",
+          "hint": "The agents have to work off each one"
+        }
+      ]
+    }
+  ],
+  "level_notes": {
+    "heading": "Checks",
+    "reset": "Reset",
+    "as_depth": "As in {depth}",
+    "changed": "{depth}: {value}",
+    "count": "{depth}, {count} changed",
+    "limited": "Short set because of the rate limit",
+    "limited_ports": "Fewer or none with a low rate limit",
+    "note": "The depth sets these values, and you can change each one. How thorough the agents work still depends on the depth.",
+    "code_changes": "A scan of code changes runs without the checks and topics.",
+    "retest": "The checks run as in the earlier scan.",
+    "retest_ports": "As in the earlier scan",
+    "retest_ports_hint": "At most the 1000 most common"
+  },
   "brief_sections": [
     {
       "title": "Application",

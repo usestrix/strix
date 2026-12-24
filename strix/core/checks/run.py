@@ -30,6 +30,7 @@ from strix.core.checks.compare import (
 )
 from strix.core.checks.findings import LANGUAGES, REPORTER, TEMPLATES, file_finding
 from strix.core.checks.fresh_rules import ARCHIVE_SANDBOX_PATH, SANDBOX_FOLDER, FreshRules
+from strix.core.checks.levels import for_retest, of_checks, resolve, stored_levels
 from strix.core.checks.probe import PROBE_SANDBOX_PATH
 from strix.core.checks.source_probe import DATABASE_FOLDER
 from strix.core.report_language import report_language_code
@@ -45,7 +46,7 @@ from strix.tools.retest.tools import get_retest_results, record_result
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterable
+    from collections.abc import Awaitable, Callable, Iterable, Mapping
 
     from strix.core.checks.web import CheckResult, CheckSpec
     from strix.core.scope_policy import ScopePolicy
@@ -148,7 +149,7 @@ class FixedChecks:
         record_coverage: bool = True,
         earlier: dict[str, Any] | None = None,
         fresh: FreshRules | None = None,
-        all_ports: bool = False,
+        levels: Mapping[str, str] | None = None,
         folders: Iterable[str] = (),
     ) -> None:
         self._session = session
@@ -168,15 +169,22 @@ class FixedChecks:
         self._upstream_proxy = upstream_proxy
         self._language = report_language_code(report_language)
         self._record_coverage = record_coverage
-        self._settings = {"mode": mode, "image": image, "rate_limited": self._gentle}
+        levels = levels or resolve(mode)
+        if earlier:
+            levels = for_retest(stored_levels(earlier["settings"]), levels)
+        self._levels = of_checks(levels)
+        self._settings = {
+            "mode": mode,
+            "image": image,
+            "rate_limited": self._gentle,
+            "levels": self._levels,
+        }
         # The state of the rules that come with the sandbox image, {} for one without.
         self._rule_sets: dict[str, str] = {}
         self._rules_read = False
         self._rules_lock = asyncio.Lock()
         # Rules loaded for this scan. None: those of the image, the normal case.
         self._fresh = fresh
-        # Only with the consent of the user, so never taken over from an earlier scan.
-        self._all_ports = all_ports
         self._results: dict[tuple[str, str], dict[str, Any]] = {}
         # What a check knew when the scan was stopped in the middle of it.
         self._unfinished: dict[tuple[str, str], CheckResult] = {}
@@ -301,10 +309,10 @@ class FixedChecks:
                     self._save()
                     await self._flush()
                 await self._guarded(self._ports(asset, host, own), asset, (ports.PORTS,))
-        if self._mode in paths.MODES:
+        if self._levels["paths"] != "off":
             # The longest one, and a target can block it too. Nothing else waits for it.
             await self._show()
-            end = time.monotonic() + paths.SECONDS[self._mode]
+            end = time.monotonic() + paths.SECONDS[self._levels["paths"]]
             origins = list(dict.fromkeys(_place(url)[0] for url in self._urls))
             for number, asset in enumerate(origins):
                 if self._is_open(asset, (paths.PATHS,)):
@@ -340,7 +348,7 @@ class FixedChecks:
             asset = _place(url)[0]
             secure = [tls.TLS] if asset.startswith("https:") else []
             scan = [ports.PORTS] if asset in hosts else []
-            search = [paths.PATHS] if self._mode in paths.MODES else []
+            search = [paths.PATHS] if self._levels["paths"] != "off" else []
             specs = [*_FIRST_CHECKS, nuclei.NUCLEI, *secure, *scan, *search]
             expected += [(asset, spec) for spec in specs]
         for asset, spec in expected:
@@ -482,7 +490,8 @@ class FixedChecks:
             return
         await self._rules("trivy_db")
         name = asset.removeprefix(source.PREFIX)
-        argv, seconds = source.command_for(spec, name, self._mode, _RULES_FOLDER)
+        history = self._levels["source"] == "history"
+        argv, seconds = source.command_for(spec, name, self._mode, _RULES_FOLDER, history=history)
         output, _code = await self._exec(argv, seconds)
         if spec == source.SECRETS:
             self._note(source.evaluate_secrets(asset, output))
@@ -520,7 +529,7 @@ class FixedChecks:
         before = [result for result in self._before(nuclei.NUCLEI) if result.asset == asset]
         result = await nuclei.run(
             asset,
-            self._mode,
+            self._levels["nuclei"],
             execute=self._exec,
             fetch=self._fetch,
             pause=self._pause,
@@ -553,7 +562,7 @@ class FixedChecks:
             # testssl would connect from this computer's own address.
             self._note_all(asset, (tls.TLS,), "skipped", "an upstream proxy is set")
             return
-        argv, seconds = tls.command_for(host, port, self._mode, gentle=self._gentle)
+        argv, seconds = tls.command_for(host, port, self._levels["tls"], gentle=self._gentle)
         output, code = await self._exec(argv, seconds)
         self._note(tls.evaluate(asset, output, code, local=web.is_local(host)))
 
@@ -592,10 +601,9 @@ class FixedChecks:
             asset,
             host,
             own,
-            self._mode,
+            self._levels["ports"],
             execute=self._exec,
             rate=self._half_rate,
-            all_ports=self._all_ports,
             earlier=before[0] if before else None,
         )
         self._note(result)
@@ -626,7 +634,7 @@ class FixedChecks:
         result = await paths.run(
             asset,
             [folder.rpartition("/")[0] + "/" for folder in dict.fromkeys(folders)],
-            self._mode,
+            self._levels["paths"],
             execute=self._exec,
             fetch=self._fetch,
             keep=keep,

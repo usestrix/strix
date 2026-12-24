@@ -27,7 +27,6 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable
 
 PATHS = web.CheckSpec("AO-WEB-PATHS", "WSTG-CONF-04", "hidden paths")
-MODES = ("standard", "deep")
 # What a result was measured with, beside the paths themselves.
 LIST, ASKED, UNKNOWN_NAMES, SILENT = "= list", "= asked", "= unknown", "= silent"
 NOW, GROUP, RULED = "= now ", "= group ", "= ruled "
@@ -38,7 +37,7 @@ _FOLDER = "/usr/share/seclists/Discovery/Web-Content"
 _SMALL = ("quickhits.txt", "common.txt")
 _LARGE = ("raft-small-directories.txt", "raft-small-files.txt")
 # For all origins together.
-SECONDS = {"standard": 1200, "deep": 4500}
+SECONDS = {"short": 1200, "long": 4500}
 _BATCH = 200
 _THREADS = 5
 _WAIT = 30.0
@@ -343,7 +342,7 @@ def _command(asset: str, words: list[str], pause: float, agent: str) -> tuple[li
 async def run(
     asset: str,
     folders: list[str],
-    mode: str,
+    level: str,
     *,
     execute: Callable[[list[str], int], Awaitable[tuple[str, int]]],
     fetch: Callable[[list[dict[str, Any]]], Awaitable[list[dict[str, Any]]]],
@@ -355,7 +354,7 @@ async def run(
     earlier: web.CheckResult | None = None,
     leads_to: str = "",
 ) -> web.CheckResult:
-    """Ask for the names of ``mode`` below ``asset`` and stop as soon as the target blocks.
+    """Ask for the names of ``level`` below ``asset`` and stop as soon as the target blocks.
 
     ``folders`` are the parts of the site that the user named. ``leads_to`` is the HTTPS side
     of the same site, if that is searched as well.
@@ -363,7 +362,7 @@ async def run(
     ``earlier`` is the result of the scan that this one re-tests.
     """
     end = time.monotonic() + seconds
-    search, left_out = await _prepare(asset, folders, mode, execute)
+    search, left_out = await _prepare(asset, folders, level, execute)
     if not search.words:
         reason = "the sandbox image has no word lists"
         return web.CheckResult(PATHS, asset, status="skipped", reason=reason)
@@ -446,13 +445,13 @@ async def _ask_all(
 async def _prepare(
     asset: str,
     folders: list[str],
-    mode: str,
+    level: str,
     execute: Callable[[list[str], int], Awaitable[tuple[str, int]]],
 ) -> tuple[_Search, int]:
     """The names to ask for, the most useful first, and how many were left out as unsafe."""
     texts = [
         (await execute(["cat", f"{_FOLDER}/{name}"], 30))[0]
-        for name in (*_SMALL, *(_LARGE if mode == "deep" else ()))
+        for name in (*_SMALL, *(_LARGE if level == "long" else ()))
     ]
     first, _ = clean_words(texts[:1])
     words, left_out = clean_words(texts)

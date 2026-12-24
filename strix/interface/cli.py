@@ -113,6 +113,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         "check_plan": getattr(args, "check_plan", None) or DEFAULT_CHECK_PLAN,
         "fresh_rules": bool(getattr(args, "fresh_rules", False)),
         "all_ports": bool(getattr(args, "all_ports", False)),
+        "check_levels": dict(getattr(args, "check_levels", None) or {}),
         "scope_mode": getattr(args, "scope_mode", "auto"),
         "skills": list(getattr(args, "skills", None) or []),
         "diff_base": getattr(args, "diff_base", None),

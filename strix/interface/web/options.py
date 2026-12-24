@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from strix.core.checks import CHECK_PLANS, DEFAULT_CHECK_PLAN
+from strix.core.checks.levels import PRESETS, checked, of_checks, without_consent
 from strix.core.checks.nuclei import rules_date
 from strix.core.report_language import normalize_report_language
 from strix.core.secrets_vault import SecretVault
@@ -42,6 +43,7 @@ _NAMES = (
     "check_plan",
     "fresh_rules",
     "all_ports",
+    "check_levels",
     "skills",
     "scope_mode",
     "diff_base",
@@ -60,7 +62,11 @@ def defaults(args: argparse.Namespace) -> dict[str, Any]:
         "cvss_versions": list(CVSS_VERSIONS),
         "check_plan": getattr(args, "check_plan", None) or DEFAULT_CHECK_PLAN,
         "fresh_rules": bool(getattr(args, "fresh_rules", False)),
-        "all_ports": bool(getattr(args, "all_ports", False)),
+        "check_levels": {
+            **(getattr(args, "check_levels", None) or {}),
+            **({"ports": "all"} if getattr(args, "all_ports", False) else {}),
+        },
+        "level_presets": PRESETS,
         "rules_date": rules_date(),
         "scope_mode": getattr(args, "scope_mode", "auto"),
         "diff_base": getattr(args, "diff_base", None) or "",
@@ -124,11 +130,15 @@ def _checks(payload: dict[str, Any]) -> dict[str, Any]:
         options["check_plan"] = _text(payload, "check_plan")
         if options["check_plan"] not in CHECK_PLANS:
             raise ValueError(f"check_plan must be one of: {', '.join(CHECK_PLANS)}")
-    for name in ("fresh_rules", "all_ports"):
-        if name in payload:
-            if not isinstance(payload[name], bool):
-                raise TypeError(f"{name} must be true or false")
-            options[name] = payload[name]
+    if "fresh_rules" in payload:
+        if not isinstance(payload["fresh_rules"], bool):
+            raise TypeError("fresh_rules must be true or false")
+        options["fresh_rules"] = payload["fresh_rules"]
+    if "check_levels" in payload:
+        changes = checked(payload["check_levels"])
+        if options.get("check_plan") == "classic" and of_checks(changes):
+            raise ValueError("Without the fixed checks only the level 'topics' can be changed")
+        options["check_levels"], options["all_ports"] = without_consent(changes)
     return options
 
 

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode }
 import { Check, LoaderCircle, Play } from "lucide-react";
 import { Accounts, accountsAsked, asSent, type Draft } from "./Accounts";
 import { SignInCode } from "./SignIn";
-import { draftOf, Options, optionsAsked, optionsAsSent } from "./Options";
+import { Levels, draftOf, Options, optionsAsked, optionsAsSent } from "./Options";
 import { cancelStep, checkStart, connectModel, forgetPlan, launch, listModels, planned, retestScan, setupDefaults, signIn, signOut, store, storedScan, useStore, type Defaults, type RetestScan, type SetupState, type StartCheck, type StartQuestion, type StoredScan } from "./store";
 import { fill, texts } from "./texts";
 import { Folder } from "./Folder";
@@ -181,6 +181,7 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
   });
   const [name, setName] = useState("");
   const [mode, setMode] = useState(defaults.scan_mode);
+  const again = !retest ? "" : retest.has_checks && defaults.options.check_plan === "new" ? "checks" : "agents";
   const [budget, setBudget] = useState(defaults.max_budget_usd?.toString() ?? "");
   const [problem, setProblem] = useState("");
   const [problemAt, setProblemAt] = useState<Phase>("connecting");
@@ -303,7 +304,7 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
       folder: retest?.folder ?? folder,
       retest: retest?.name ?? "",
       retest_digest: retest?.digest ?? "",
-      ...optionsAsSent(options, defaults.options, mode),
+      ...optionsAsSent(options, defaults.options, mode, again),
       connection: verified,
       name: name.trim(),
       targets: wanted,
@@ -472,7 +473,8 @@ function Form({ setup, defaults, stored, retest, onLeave }: { setup: SetupState;
         </Step>
         </div>
         <fieldset className="bare" disabled={launching}>
-          <Options mode={mode} check={check} draft={options} given={defaults.options} onChange={setOptions} />
+          <Levels draft={options} given={defaults.options} mode={mode} retest={again} onChange={setOptions} />
+          <Options check={check} draft={options} given={defaults.options} onChange={setOptions} />
         </fieldset>
         </>}
       </div>

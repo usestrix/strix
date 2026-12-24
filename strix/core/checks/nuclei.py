@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 NUCLEI = web.CheckSpec("AO-NUCLEI", "WSTG-CONF-01", "known flaws and exposures")
 HIT, NO_HIT, UNKNOWN = "hit", "no", "?"
-_MODES = ("quick", "standard", "deep")
+_LEVELS = ("quick", "standard", "deep")
 _BATCH = 50
 # For all batches together. What did not run by then counts as not run.
 _BUDGET = {"quick": 120, "standard": 600, "deep": 1800}
@@ -39,10 +39,10 @@ def _lists() -> dict[str, Any]:
     return document
 
 
-def templates_for(mode: str) -> dict[str, dict[str, Any]]:
-    """The templates of ``mode``. Every mode holds those of the smaller ones."""
-    modes = _MODES[: _MODES.index(mode) + 1]
-    return {name: entry for part in modes for name, entry in _lists()[part].items()}
+def templates_for(level: str) -> dict[str, dict[str, Any]]:
+    """The templates of ``level``. Every level holds those of the smaller ones."""
+    levels = _LEVELS[: _LEVELS.index(level) + 1]
+    return {name: entry for part in levels for name, entry in _lists()[part].items()}
 
 
 def version() -> str:
@@ -125,7 +125,7 @@ def state_of(result: web.CheckResult | None, name: str) -> tuple[str, str]:
 
 async def run(
     asset: str,
-    mode: str,
+    level: str,
     *,
     execute: Callable[[list[str], int], Awaitable[tuple[str, int]]],
     fetch: Callable[[list[dict[str, Any]]], Awaitable[list[dict[str, Any]]]],
@@ -135,18 +135,18 @@ async def run(
     newer: Mapping[str, dict[str, Any]] | None = None,
     earlier: web.CheckResult | None = None,
 ) -> web.CheckResult:
-    """Run the templates of ``mode`` in small parts and stop as soon as the target blocks.
+    """Run the templates of ``level`` in small parts and stop as soon as the target blocks.
 
     They are in ``folder`` of the sandbox. ``newer`` describes those of a newer release.
     """
-    wanted = templates_for(mode)
+    wanted = templates_for(level)
     left_out = 0
     if newer is not None:
         left_out = sum(1 for name in wanted if name not in newer)
         wanted = {name: newer[name] for name in wanted if name in newer}
     names = list(wanted)
     seen: dict[str, tuple[str, str, str]] = {}
-    end = time.monotonic() + _BUDGET[mode]
+    end = time.monotonic() + _BUDGET[level]
     first = await _start_page(asset, fetch)
     if 300 <= first.get("status", 0) < 400:
         # Every template would only see the way to another place.

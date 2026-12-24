@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from strix.core.checks import levels, nuclei
 from strix.interface.web import client, setup
 from strix.interface.web import server as web_server
 
@@ -53,6 +54,17 @@ def test_the_page_knows_every_collection() -> None:
 def test_the_page_sends_every_field_of_a_start() -> None:
     assert _fields("Launch") == setup.LAUNCH_FIELDS
     assert _fields("Continued") == setup.CONTINUE_FIELDS
+
+
+def test_the_tiles_offer_every_level() -> None:
+    offered = {
+        entry["name"]: tuple(value["name"] for value in entry["values"])
+        for entry in TEXTS["levels"]
+    }
+    assert offered == levels.CHOICES
+    [templates] = [entry["values"] for entry in TEXTS["levels"] if entry["name"] == "nuclei"]
+    for value in templates:
+        assert value["label"] == f"{len(nuclei.templates_for(value['name']))} templates"
 
 
 def test_the_texts_are_written_only_once() -> None:

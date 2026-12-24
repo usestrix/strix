@@ -46,6 +46,8 @@ KEPT_OPTIONS = (
     "report_language",
     "cvss_version",
     "check_plan",
+    # Never the consent to scan all ports: that is all_ports, which belongs to a target.
+    "check_levels",
 )
 
 

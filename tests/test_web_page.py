@@ -33,6 +33,7 @@ _TEXTS = json.loads(
 )
 START = _TEXTS["start"]
 CARD = _TEXTS["card"]
+LEVELS = _TEXTS["level_notes"]
 DELETION = _TEXTS["approvals"]["deletes_data"]
 # Longer than the pause in which the page takes no decision on a new card.
 WAIT = 10_000
@@ -114,6 +115,81 @@ async def test_a_model_that_does_not_answer_starts_nothing(
     await expect(view.get_by_text("The key was refused").first).to_be_visible(timeout=WAIT)
     await expect(view.get_by_role("button", name=START["start"])).to_be_disabled()
     assert not page.scan.started.is_set()
+
+
+async def test_the_start_page_keeps_the_place_of_the_scrollbar(
+    page: _Start, browser_page: Page
+) -> None:
+    """Without it, all tiles change their width when opening one makes the page scroll."""
+    await browser_page.goto(page.runtime.web.url)
+    gutter = await browser_page.locator("main.setup").evaluate(
+        "page => getComputedStyle(page).scrollbarGutter"
+    )
+    assert gutter == "stable"
+
+
+@pytest.mark.parametrize("hidden", ["", "Old", "Code changes"])
+async def test_a_depth_sets_the_levels_and_a_changed_one_stays(
+    page: _Start, browser_page: Page, hidden: str
+) -> None:
+    view = browser_page
+    await view.goto(page.runtime.web.url)
+    checks = view.get_by_role("region", name=LEVELS["heading"], exact=True)
+
+    async def tile(title: str) -> str:
+        return await checks.get_by_role("button", name=title).inner_text()
+
+    async def choose(title: str, value: str) -> None:
+        button = checks.get_by_role("button", name=title)
+        if await button.get_attribute("aria-expanded") == "false":
+            await button.click()
+        await checks.get_by_role("radio", name=value).check()
+
+    await view.get_by_role("radio", name="Standard").check()
+    assert "1000 most common" in await tile("Ports")
+    assert "Short lists" in await tile("Hidden paths")
+    await choose("Hidden paths", "Long lists")
+    await choose("Ports", "All 65535")
+    await expect(checks).to_contain_text("Standard, 2 changed")
+    assert "Standard: Short lists" in await tile("Hidden paths")
+
+    # Another depth: what was not changed follows, and an equal value is no change.
+    await view.get_by_role("radio", name="Deep").check()
+    assert "606 templates" in await tile("Known flaws")
+    await expect(checks).to_contain_text("Deep, 1 changed")
+    await view.get_by_role("radio", name="Quick").check()
+    await expect(checks).to_contain_text("Quick, 2 changed")
+
+    # Without the checks only the topics are left.
+    await view.get_by_role("radio", name="Old").check(force=True)
+    await expect(checks.get_by_role("button", name="Ports")).to_have_count(0)
+    await expect(checks.get_by_role("button", name="Agent topics")).to_be_visible()
+    await view.get_by_role("radio", name="New").check(force=True)
+
+    await checks.get_by_role("button", name=LEVELS["reset"], exact=True).click()
+    await expect(checks.get_by_role("heading")).to_be_focused()
+    assert "100 most common" in await tile("Ports")
+    await choose("Ports", "All 65535")
+    # What is hidden does not count, above all not the consent.
+    if hidden == "Old":
+        await view.get_by_role("radio", name="Old").check(force=True)
+    elif hidden:
+        await view.get_by_role("button", name=hidden).click()
+        await view.get_by_role("checkbox", name="Only test what changed").check()
+        await expect(checks.get_by_role("button", name="Ports")).to_have_count(0)
+        # The target of this test is no repository, so nothing starts. Taking it back is enough.
+        await view.get_by_role("checkbox", name="Only test what changed").uncheck()
+
+    await view.get_by_role("textbox", name=START["model"], exact=True).fill("openai/gpt-5.4")
+    await view.get_by_label(START["key"]).fill(KEY)
+    await view.get_by_role("button", name=START["test"], exact=True).click()
+    await view.get_by_label(START["targets"]).fill("https://shop.example.com")
+    start = view.get_by_role("button", name=START["start"])
+    await expect(start).to_be_enabled(timeout=WAIT)
+    await start.click()
+    await asyncio.wait_for(page.scan.started.wait(), 5)
+    args = page.runtime.args
+    assert (args.scan_mode, args.all_ports, args.check_levels) == ("quick", hidden != "Old", {})
 
 
 @pytest.mark.parametrize("allowed", [True, False])

@@ -44,6 +44,7 @@ from strix.core.action_approvals import (
 from strix.core.agents import AgentCoordinator, BudgetPolicy
 from strix.core.checks import FixedChecks, fixed_checks_wanted, set_current_checks, source
 from strix.core.checks.fresh_rules import fetch_fresh_rules
+from strix.core.checks.levels import TOPICS, resolve
 from strix.core.execution import (
     respawn_subagents,
     run_agent_loop,
@@ -503,15 +504,22 @@ async def run_strix_scan(
     hydrate_coverage_from_disk(state_dir)
     set_cvss_version(scan_config.get("cvss_version"))
     diff_scope_config = scan_config.get("diff_scope")
+    # In a re-test they compare and leave no coverage rows.
+    has_check_rows = fixed_checks_wanted(scan_config) and not scan_config.get("retest")
+    levels = resolve(
+        str(scan_config.get("scan_mode") or "deep"),
+        scan_config.get("check_levels"),
+        all_ports=bool(scan_config.get("all_ports")),
+    )
     if coverage_tools:
         seed_baseline_coverage(
             scan_config.get("targets"),
-            str(scan_config.get("scan_mode") or "deep"),
+            levels[TOPICS],
             diff_scoped=bool(
                 isinstance(diff_scope_config, dict) and diff_scope_config.get("active")
             ),
-            # In a re-test they compare and leave no coverage rows.
-            fixed_checks=fixed_checks_wanted(scan_config) and not scan_config.get("retest"),
+            fixed_checks=has_check_rows,
+            paths_checked=has_check_rows and levels["paths"] != "off",
         )
     hydrate_threat_models_from_disk(state_dir)
     hydrate_attack_chains(state_dir)
@@ -693,7 +701,7 @@ async def run_strix_scan(
                 record_coverage=coverage_tools,
                 earlier=(scan_config.get("retest") or {}).get("checks"),
                 fresh=fresh_rules,
-                all_ports=bool(scan_config.get("all_ports")),
+                levels=levels,
                 folders=source.folders(targets),
             )
             checks.start()

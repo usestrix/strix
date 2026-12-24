@@ -26,9 +26,6 @@ logger = logging.getLogger(__name__)
 
 BASELINE_AGENT_NAME = "amberowl baseline"
 
-# Quick scans stay focused on high-impact issues; the baseline is for full scans.
-_SEEDED_SCAN_MODES = frozenset({"standard", "deep"})
-
 _MISCONFIGURATION = "baseline: misconfiguration and exposure scan"
 _MISCONFIGURATION_AFTER_CHECKS = (
     "Run nuclei with the exposure, misconfiguration and default-login templates at a low "
@@ -169,14 +166,20 @@ def web_targets(targets: Any) -> list[list[str]]:
 
 
 def seed_baseline_coverage(
-    targets: Any, scan_mode: str, *, diff_scoped: bool = False, fixed_checks: bool = False
+    targets: Any,
+    topics: str,
+    *,
+    diff_scoped: bool = False,
+    fixed_checks: bool = False,
+    paths_checked: bool = False,
 ) -> int:
     """Add the baseline rows for every web target; returns how many were new.
 
-    Quick scans and diff-scoped runs are focused on purpose and get none. With
-    ``fixed_checks`` the start page's headers, CORS and cookies are not asked for again.
+    None with ``topics`` "off", as in quick scans, and in diff-scoped runs, which are focused
+    on purpose. With ``fixed_checks`` the start page's headers, CORS and cookies are not asked for
+    again, with ``paths_checked`` the common hidden paths neither.
     """
-    if scan_mode not in _SEEDED_SCAN_MODES or diff_scoped:
+    if topics == "off" or diff_scoped:
         return 0
     added = 0
     for url, *others in web_targets(targets):
@@ -184,7 +187,7 @@ def seed_baseline_coverage(
         for risk_area, how in BASELINE_CHECKS:
             if fixed_checks and risk_area == _MISCONFIGURATION:
                 how = _MISCONFIGURATION_AFTER_CHECKS  # noqa: PLW2901
-            if fixed_checks and risk_area == _CONTENT:
+            if paths_checked and risk_area == _CONTENT:
                 how = _CONTENT_AFTER_CHECKS  # noqa: PLW2901
             result = record_coverage_entry(
                 surface=url,

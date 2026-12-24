@@ -68,7 +68,7 @@ class Site:
         given = {"seconds": 60.0, "keep": lambda _result: None, "folders": ["/"], **options}
         return await paths.run(
             SITE,
-            mode="standard",
+            level="short",
             execute=self.execute,
             fetch=self.fetch,
             pause=0.1,

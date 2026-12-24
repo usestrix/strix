@@ -14,6 +14,7 @@ from strix.config import apply_config_override
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.auth_profiles import load_auth_profiles, register_auth_profiles
 from strix.core.checks import CHECK_PLANS, DEFAULT_CHECK_PLAN
+from strix.core.checks import levels as check_levels
 from strix.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
 from strix.core.report_language import REPORT_LANGUAGE_ENV, normalize_report_language
 from strix.core.retest import load_retest_source
@@ -41,6 +42,9 @@ from strix.skills import SKILLS_DIR_ENV, env_skill_dirs, validate_requested_skil
 
 # Severities ``--fail-on`` accepts, most severe first.
 FAIL_ON_SEVERITIES = ("critical", "high", "medium", "low", "info")
+_LEVEL_CHOICES = ", ".join(
+    f"{name}={'|'.join(values)}" for name, values in check_levels.CHOICES.items()
+)
 
 
 def get_version() -> str:
@@ -77,6 +81,29 @@ def _positive_int(value: str) -> int:
 # About 3k tokens. Every agent reads the instructions in its system prompt, so the
 # cost grows with the number of agents, and much more on models without a prompt cache.
 INSTRUCTION_NOTE_CHARS = 12_000
+
+
+def _check_levels(args: argparse.Namespace) -> dict[str, str]:
+    """What the options change in the preset of the depth. Raises ValueError."""
+    changes = check_levels.parse(args.check_level or [])
+    of_checks = check_levels.of_checks(changes)
+    if changes and args.resume is not None:
+        raise ValueError("--check-level does not go with --resume, which keeps those of the run")
+    if args.all_ports and of_checks.get("ports", "all") != "all":
+        raise ValueError(f"--all-ports contradicts --check-level ports={of_checks['ports']}")
+    if args.check_plan == "classic" and (args.all_ports or of_checks):
+        raise ValueError(
+            "--all-ports and --check-level need the fixed checks (--checks new). "
+            "Only the level 'topics' works without them"
+        )
+    if args.retest and of_checks.items() - {("ports", "all")}:
+        raise ValueError(
+            "a --retest runs the checks as the earlier scan did. --check-level can only "
+            "set ports=all and topics"
+        )
+    changes, consent = check_levels.without_consent(changes)
+    args.all_ports = args.all_ports or consent
+    return changes
 
 
 def instruction_size_note(instruction: str | None) -> str | None:
@@ -323,9 +350,20 @@ Examples:
     parser.add_argument(
         "--all-ports",
         action="store_true",
-        help="Let the fixed checks of a deep scan ask for all 65535 TCP ports of each target "
-        "host instead of the 1000 most common ones. Takes longer and is easier to notice, so "
-        "use it only where you may scan every port.",
+        help="Let the fixed checks ask for all 65535 TCP ports of each target host instead of "
+        "the most common ones, at any depth. Takes longer and is easier to notice, so use it "
+        "only where you may scan every port. Short for --check-level ports=all.",
+    )
+
+    parser.add_argument(
+        "--check-level",
+        dest="check_level",
+        action="append",
+        metavar="NAME=VALUE",
+        help="Change one thing that --scan-mode decides for the checks, for example "
+        f"paths=long. Can be repeated. {_LEVEL_CHOICES}. 'topics' are the standard topics "
+        "the agents work off, the only one that costs model tokens. A scan limited to code "
+        "changes runs neither the checks nor the topics.",
     )
 
     parser.add_argument(
@@ -529,8 +567,10 @@ Examples:
     if args.update:
         sys.exit(0 if self_update() else 1)
 
-    if args.all_ports and (args.scan_mode != "deep" or args.check_plan == "classic"):
-        parser.error("--all-ports needs --scan-mode deep and the fixed checks (--checks new)")
+    try:
+        args.check_levels = _check_levels(args)
+    except ValueError as error:
+        parser.error(str(error))
 
     if args.fail_on and not args.non_interactive and terminal_attached():
         # Without a terminal main() switches to headless anyway, so the
@@ -841,6 +881,10 @@ def load_resume_state(args: argparse.Namespace) -> None:
         args.fresh_rules = True
     if state.get("all_ports") is True:
         args.all_ports = True
+    try:
+        args.check_levels = check_levels.checked(state.get("check_levels") or {})
+    except ValueError as error:
+        raise ResumeError(f"--resume {args.resume}: {error}") from error
     # Keep rating with the run's CVSS version: its findings already carry it. Runs
     # from before the choice existed rated with 3.1.
     if getattr(args, "cvss_version", None) is None:

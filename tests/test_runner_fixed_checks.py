@@ -15,6 +15,7 @@ from strix.core import runner
 from strix.core.agents import AgentCoordinator
 from strix.core.checks import current_checks
 from strix.core.checks.fresh_rules import FreshRules
+from strix.core.checks.levels import PRESETS
 from strix.runtime import session_manager
 
 
@@ -89,7 +90,7 @@ async def test_a_scan_starts_and_ends_the_fixed_checks(
     class Checks:
         def __init__(self, *, urls: list[str], mode: str, **more: Any) -> None:
             assert more["fresh"] is fresh
-            assert more["all_ports"] is True
+            assert more["levels"] == {**PRESETS["quick"], "paths": "long", "ports": "all"}
             events.append(f"{mode} {urls}")
 
         def start(self) -> None:
@@ -113,6 +114,7 @@ async def test_a_scan_starts_and_ends_the_fixed_checks(
             "check_plan": plan,
             "fresh_rules": True,
             "all_ports": True,
+            "check_levels": {"paths": "long"},
         },
         scan_id="scan-test",
         image="img",

@@ -141,6 +141,7 @@ class ScanSession:
             "check_plan": getattr(self.args, "check_plan", None) or DEFAULT_CHECK_PLAN,
             "fresh_rules": bool(getattr(self.args, "fresh_rules", False)),
             "all_ports": bool(getattr(self.args, "all_ports", False)),
+            "check_levels": dict(getattr(self.args, "check_levels", None) or {}),
             "scope_mode": self.args.scope_mode,
             "skills": list(getattr(self.args, "skills", None) or []),
             "diff_base": self.args.diff_base,

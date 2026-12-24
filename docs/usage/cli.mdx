@@ -138,16 +138,39 @@ strix (--target <target> | --target-list <path>) [options]
 </ParamField>
 
 <ParamField path="--all-ports" type="boolean">
-  Lets the fixed checks of a deep scan ask for all 65535 TCP ports of each target host
-  instead of the 1000 most common ones. It takes from a few minutes up to an hour and is
-  easy to notice, so use it only where you may scan every port. Needs `--scan-mode deep` and
-  the new checks. A `--rate-limit` that is too low for so many ports leaves it at the smaller
+  Short for `--check-level ports=all`. Lets the fixed checks ask for all 65535 TCP ports of each target host
+  instead of the most common ones, at any depth. It takes from a few minutes up to an hour and is
+  easy to notice, so use it only where you may scan every port. Needs the
+  new checks. A `--rate-limit` that is too low for so many ports leaves it at the smaller
   set, and the result says so. Without this option, `quick` asks for the 100 most common
   ports, `standard` and `deep` for 1000. The scan makes plain connections and sends no
   data: a service is named by what it says by itself (`says "SSH-2.0-..."`), otherwise by what usually listens on
   that port ("usually redis"). Ports are scanned only on the host of a web address
   you gave: not on your own computer, not with an upstream proxy, and not for a target given
   as a bare IP address. `--resume` keeps the option, a new scan does not.
+</ParamField>
+
+<ParamField path="--check-level" type="string">
+  Changes one thing that `--scan-mode` decides for the checks, as `NAME=VALUE`. Can be
+  repeated, for example `--scan-mode quick --check-level paths=long --check-level tls=ciphers`.
+
+  | Name | `quick` | `standard` | `deep` | Values |
+  |---|---|---|---|---|
+  | `ports` | `100` | `1000` | `1000` | `100`, `1000`, `all` |
+  | `paths` (hidden paths) | `off` | `short` | `long` | `off`, `short`, `long` |
+  | `nuclei` (templates) | `quick` | `standard` | `deep` | `quick`, `standard`, `deep` |
+  | `tls` | `basic` | `weaknesses` | `ciphers` | `basic`, `weaknesses`, `ciphers` |
+  | `source` | `files` | `history` | `history` | `files`, `history` |
+  | `topics` | `off` | `on` | `on` | `off`, `on` |
+
+  `topics` are the standard topics the agents have to work off (for example access rights or
+  open redirects). It is the only one that costs model tokens and the only one that works with
+  `--checks classic`. How thorough the agents themselves are still depends on `--scan-mode`:
+  a quick scan with every value at its highest is not a deep scan. `paths=long` can take up to
+  75 minutes, also in a quick scan. A scan limited to code changes runs neither the checks nor
+  the topics. `--resume` keeps the values of the run and does not take new ones. `--retest`
+  uses those of the earlier scan and only takes `ports=all` and `topics`; without `ports=all`
+  it asks for 1000 ports where the earlier scan asked for all.
 </ParamField>
 
 <ParamField path="--fresh-rules" type="boolean">
@@ -327,13 +350,13 @@ The start page asks for:
 The start page is laid out as tiles. The model, the targets and scope are large tiles; the test accounts and the brief are medium ones. The column with the name, depth, budget and the start button stays beside them. Below the medium tiles, small tiles show the value of each option. A click makes the tile grow to the full width and shows its fields inside it; another click on its title closes it, and what you typed stays:
 
 - **Rate limit** (`--rate-limit`): requests per second, from 0.1 to 1000. Empty means no limit.
+- **Checks** (`--check-level`, `--all-ports`): six tiles show what the depth sets: ports, hidden paths, known flaws, TLS, source code and agent topics. Each one can be changed, is marked then, and names the value of the depth. Another depth changes the tiles that were left alone, and **Reset** takes all changes back. With the **Old** checks only the agent topics are shown, with **Code changes only** none. A re-test shows ports and agent topics, because its checks run as in the earlier scan.
 - **Report language** (`--report-language`): the language of the report text the agents write, for example German. Code, requests and severity values stay as they are.
 - **CVSS** (`--cvss-version`): 4.0 (default) or 3.1.
 - **Files** (`--workspace-file`): one per line, as `PATH` or `PATH:DEST`, copied into the workspace. Up to 50.
 - **Secrets** (`--secret`): a name and a value for each, up to 50. A name has letters, digits, dots, dashes and underscores; a value may not start or end with a space, and the page warns about values under 6 characters.
 - **Code changes only** (`--scope-mode diff` and `--diff-base`): concentrates on the files changed against a base branch or commit. It needs a target that is a git repository.
 - **Rules** (`--fresh-rules`): shows the day of the built-in rules for the fixed checks and can load the newest for this scan. It gives a hint when the built-in ones are older than 45 days. Not shown with the **Old** checks.
-- **Ports** (`--all-ports`): lets the scan ask for all TCP ports of the target hosts instead of the 1000 most common ones. Shown only for a deep scan with the **New** checks.
 - **Skills** (`--skills`): up to 20 skills, loaded into the root agent before the scan starts. Without any, the agents choose the skills themselves.
 
 Options given on the command line fill in the page, for example `amberowl gui --hard-scope --max-budget 10`. Values given there fill the tiles. Files and secrets given on the command line are listed in their tiles and stay; the page adds to them. Accounts from `--auth-profile` are kept, and the test accounts typed on the page are added to them.

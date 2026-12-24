@@ -9,13 +9,13 @@ from strix.core.checks.web import CheckResult, CheckSpec, clean
 
 TLS = CheckSpec("AO-TLS", "WSTG-CRYP-01", "TLS protocols and certificate")
 
-# What each mode adds. ``-U`` tests known weaknesses, ``-s -f`` ciphers and key exchange.
+# What each level adds. ``-U`` tests known weaknesses, ``-s -f`` ciphers and key exchange.
 _OPTIONS = {
-    "quick": ("-p", "-S"),
-    "standard": ("-p", "-S", "-U"),
-    "deep": ("-p", "-S", "-U", "-s", "-f"),
+    "basic": ("-p", "-S"),
+    "weaknesses": ("-p", "-S", "-U"),
+    "ciphers": ("-p", "-S", "-U", "-s", "-f"),
 }
-_SECONDS = {"quick": 120, "standard": 420, "deep": 900}
+_SECONDS = {"basic": 120, "weaknesses": 420, "ciphers": 900}
 # testssl only writes JSON to a file. It prints nothing we need.
 _SCRIPT = """\
 d=$(mktemp -d) || exit 1
@@ -36,14 +36,14 @@ _THEORETICAL = frozenset(
 _RATED = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
 
 
-def options_for(mode: str, *, gentle: bool) -> tuple[str, ...]:
+def options_for(level: str, *, gentle: bool) -> tuple[str, ...]:
     """testssl cannot keep to a rate limit, so with one only the short set runs."""
-    return _OPTIONS["quick" if gentle else mode]
+    return _OPTIONS["basic" if gentle else level]
 
 
-def command_for(host: str, port: int, mode: str, *, gentle: bool) -> tuple[list[str], int]:
-    seconds = _SECONDS["quick" if gentle else mode]
-    options = " ".join(options_for(mode, gentle=gentle))
+def command_for(host: str, port: int, level: str, *, gentle: bool) -> tuple[list[str], int]:
+    seconds = _SECONDS["basic" if gentle else level]
+    options = " ".join(options_for(level, gentle=gentle))
     name = f"[{host}]" if ":" in host else host
     argv = ["sh", "-c", _SCRIPT, "tls", str(seconds), options, f"{name}:{port}"]
     return argv, seconds + 15

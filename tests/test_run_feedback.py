@@ -179,9 +179,9 @@ _TARGETS = [
 
 @pytest.mark.usefixtures("_ledgers")
 def test_baseline_rows_are_seeded_once_per_web_target() -> None:
-    assert seed_baseline_coverage(_TARGETS, "deep") == len(BASELINE_CHECKS)
+    assert seed_baseline_coverage(_TARGETS, "on") == len(BASELINE_CHECKS)
     # A resumed run, or a second call, adds nothing.
-    assert seed_baseline_coverage(_TARGETS, "deep") == 0
+    assert seed_baseline_coverage(_TARGETS, "on") == 0
 
     rows = get_coverage_entries()
     assert {row["surface"] for row in rows} == {"http://host.docker.internal:3000"}
@@ -191,15 +191,15 @@ def test_baseline_rows_are_seeded_once_per_web_target() -> None:
 
 
 @pytest.mark.usefixtures("_ledgers")
-def test_quick_and_diff_scoped_scans_get_no_baseline() -> None:
-    assert seed_baseline_coverage(_TARGETS, "quick") == 0
-    assert seed_baseline_coverage(_TARGETS, "deep", diff_scoped=True) == 0
+def test_no_topics_and_diff_scoped_scans_get_no_baseline() -> None:
+    assert seed_baseline_coverage(_TARGETS, "off") == 0
+    assert seed_baseline_coverage(_TARGETS, "on", diff_scoped=True) == 0
     assert get_coverage_entries() == []
 
 
 @pytest.mark.usefixtures("_ledgers")
 def test_any_agent_can_close_a_baseline_row() -> None:
-    seed_baseline_coverage(_TARGETS[:1], "deep")
+    seed_baseline_coverage(_TARGETS[:1], "on")
     row = get_coverage_entries()[0]
 
     result = _update_impl(
@@ -216,7 +216,7 @@ def test_any_agent_can_close_a_baseline_row() -> None:
 
 @pytest.mark.usefixtures("_ledgers")
 async def test_open_baseline_rows_hold_back_finish_scan_once() -> None:
-    seed_baseline_coverage(_TARGETS[:1], "standard")
+    seed_baseline_coverage(_TARGETS[:1], "on")
     coordinator = AgentCoordinator()
     await coordinator.register("root", "strix", parent_id=None)
 
@@ -421,4 +421,4 @@ def test_baseline_rows_are_seeded_once_per_origin() -> None:
         {"type": "web_application", "details": {"target_url": "https://api.example.com"}},
     ]
 
-    assert seed_baseline_coverage(targets, "standard") == 2 * len(BASELINE_CHECKS)
+    assert seed_baseline_coverage(targets, "on") == 2 * len(BASELINE_CHECKS)

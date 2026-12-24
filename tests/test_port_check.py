@@ -13,6 +13,7 @@ from strix.core import own_runs
 from strix.core.checks import ports
 from strix.core.checks.common_ports import COMMON
 from strix.core.checks.compare import compare
+from strix.core.checks.levels import PRESETS
 from strix.core.checks.web import CheckResult
 from strix.core.scope_policy import ScopePolicy
 from strix.interface.cli_args import parse_arguments
@@ -56,9 +57,9 @@ async def scan(*outputs: str | Answer, **options: Any) -> tuple[CheckResult, lis
         output = left.pop(0) if len(left) > 1 else left[0]
         return (output if isinstance(output, str) else output(argv)), 0
 
-    settings: dict[str, Any] = {"mode": "quick", "rate": None, "host": HOST, **options}
-    host, mode = settings.pop("host"), settings.pop("mode")
-    return await ports.run(SITE, host, {443}, mode, execute=execute, **settings), calls
+    settings: dict[str, Any] = {"level": "100", "rate": None, "host": HOST, **options}
+    host, level = settings.pop("host"), settings.pop("level")
+    return await ports.run(SITE, host, {443}, level, execute=execute, **settings), calls
 
 
 def rows(before: CheckResult, now: CheckResult) -> dict[str, str]:
@@ -86,17 +87,14 @@ async def test_other_open_ports_are_one_lead_and_never_a_finding() -> None:
     ("options", "asked"),
     [
         ({}, 100),
-        ({"all_ports": True}, 100),
-        ({"mode": "standard"}, 1000),
-        ({"mode": "standard", "all_ports": True}, 1000),
-        ({"mode": "deep"}, 1000),
-        ({"mode": "deep", "all_ports": True}, 65535),
-        ({"mode": "deep", "all_ports": True, "rate": 50}, 65535),
-        ({"mode": "deep", "all_ports": True, "rate": 5}, 1000),
-        ({"mode": "standard", "rate": 0.5}, 100),
+        ({"level": "1000"}, 1000),
+        ({"level": "all"}, 65535),
+        ({"level": "all", "rate": 50}, 65535),
+        ({"level": "all", "rate": 5}, 1000),
+        ({"level": "1000", "rate": 0.5}, 100),
     ],
 )
-async def test_each_mode_asks_for_its_ports(options: dict[str, Any], asked: int) -> None:
+async def test_each_level_asks_for_its_ports(options: dict[str, Any], asked: int) -> None:
     result, calls = await scan(seen({443: "open"}), **options)
     assert result.status == "done"
     assert len(asked_ports(calls[0])) == asked
@@ -115,7 +113,7 @@ def test_the_lists_of_common_ports_are_complete() -> None:
 async def test_a_rate_that_allows_no_scan_says_so() -> None:
     result, calls = await scan("", rate=0.1)
     assert (result.status, result.reason, calls) == ("skipped", "the rate limit is too low", [])
-    result, _calls = await scan(seen({443: "open"}), mode="standard", rate=0.5)
+    result, _calls = await scan(seen({443: "open"}), level="1000", rate=0.5)
     assert "fewer because of the rate limit" in result.observations["scanned"]
 
 
@@ -158,9 +156,9 @@ async def test_only_a_refused_connection_is_a_fix() -> None:
 async def test_a_port_the_earlier_scan_did_not_ask_for_is_not_new() -> None:
     before, _calls = await scan(seen({443: "open"}))
     found = seen({443: "open", 9: "open"})
-    now, _calls = await scan(found, mode="standard")
+    now, _calls = await scan(found, level="1000")
     assert rows(before, now) == {"9/tcp": "not_compared"}
-    everything, _calls = await scan(seen({443: "open"}), mode="deep", all_ports=True)
+    everything, _calls = await scan(seen({443: "open"}), level="all")
     assert rows(everything, now) == {"9/tcp": "new"}
 
 
@@ -185,7 +183,7 @@ async def test_another_address_is_not_compared() -> None:
 async def test_a_name_with_several_addresses_is_always_scanned_at_the_same_one() -> None:
     both = "192.0.2.9 STREAM\n192.0.2.8 STREAM\n2001:db8::1 STREAM\n--\n"
     found = seen({22: "open", 443: "open"})
-    before, calls = await scan(found, mode="standard", lookup=both)
+    before, calls = await scan(found, level="1000", lookup=both)
     assert {call[6] for call in calls} == {"192.0.2.8"}
     more = f"192.0.2.1 STREAM\n{both}"
     _now, calls = await scan(found, earlier=before, lookup=more)
@@ -253,7 +251,9 @@ async def _stored(tmp_path: Path, **options: Any) -> tuple[list[dict[str, Any]],
 
 
 async def test_consent_and_half_of_the_rate_reach_the_scan(tmp_path: Path) -> None:
-    _found, session = await _stored(tmp_path, mode="deep", all_ports=True, rate_limit=100)
+    _found, session = await _stored(
+        tmp_path, levels={**PRESETS["deep"], "ports": "all"}, rate_limit=100
+    )
     scans = [call for call in session.calls if "port_probe" in call]
     assert " 1-65535 50 " in scans[0]
     assert " 443 50 " in scans[1]
@@ -266,6 +266,9 @@ def test_consent_added_to_a_stored_scan_is_noticed(
     own_runs.remember_run(tmp_path, {"scan_mode": "deep", "all_ports": False})
     assert own_runs.is_own_run(tmp_path, {"scan_mode": "deep"})
     assert not own_runs.is_own_run(tmp_path, {"scan_mode": "deep", "all_ports": True})
+    assert own_runs.is_own_run(tmp_path, {"scan_mode": "deep", "check_levels": {}})
+    planted = {"scan_mode": "deep", "check_levels": {"ports": "all"}}
+    assert not own_runs.is_own_run(tmp_path, planted)
 
 
 async def test_one_scan_per_host_and_it_comes_last(tmp_path: Path) -> None:
@@ -309,11 +312,11 @@ def test_every_name_of_this_computer_is_recognised(monkeypatch: pytest.MonkeyPat
     [
         ([], True),
         (["--scan-mode", "deep"], True),
-        (["--scan-mode", "standard"], False),
+        (["--scan-mode", "standard"], True),
         (["--checks", "classic"], False),
     ],
 )
-def test_all_ports_needs_a_deep_scan(
+def test_all_ports_needs_the_fixed_checks(
     monkeypatch: pytest.MonkeyPatch, more: list[str], good: bool
 ) -> None:
     monkeypatch.setattr(sys, "argv", ["amberowl", "-n", "-t", f"{SITE}/", "--all-ports", *more])

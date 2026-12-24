@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Eye, FileText, Gauge, GitCompare, Languages, ListChecks, Network, Plus, Scale, Sparkles, Trash2 } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Bug, ChevronDown, Code, Eye, FileText, FolderSearch, Gauge, GitCompare, Languages, ListChecks, ListTodo, Lock, Network, Plus, Scale, Sparkles, Trash2 } from "lucide-react";
 import type { GivenOptions, SentOptions, StartCheck } from "./store";
-import { texts } from "./texts";
+import { fill, texts } from "./texts";
 
 type Secret = { key: number; name: string; value: string };
 
@@ -12,7 +12,8 @@ export interface Draft {
   cvss: string;
   checks: string;
   freshRules: boolean;
-  allPorts: boolean;
+  /** What differs from the depth. */
+  levels: Record<string, string>;
   files: string;
   secrets: Secret[];
   changesOnly: boolean;
@@ -24,8 +25,8 @@ const lines = (text: string) => text.split("\n").map((line) => line.trim()).filt
 const count = (number: number, one: string, many: string) => (number === 1 ? `1 ${one}` : `${number} ${many}`);
 const short = (skill: string) => skill.slice(skill.indexOf("/") + 1).replaceAll("_", " ");
 
-/** Title, icon, value, whether it differs from a plain scan, problem, editor. */
-type Tile = [string, typeof Gauge, string, boolean, boolean, ReactNode];
+/** Title, icon, value, whether it differs from a plain scan, problem, editor, a line below the value. */
+type Tile = [string, typeof Gauge, string, boolean, boolean, ReactNode, string?];
 const OLD_RULES = 45;
 const rulesAge = (day: string) => Math.floor((Date.now() - Date.parse(day)) / 86_400_000);
 
@@ -35,7 +36,7 @@ export const draftOf = (given: GivenOptions): Draft => ({
   cvss: given.cvss_version,
   checks: given.check_plan,
   freshRules: given.fresh_rules,
-  allPorts: given.all_ports,
+  levels: given.check_levels,
   files: "",
   secrets: [],
   changesOnly: given.scope_mode === "diff",
@@ -50,13 +51,14 @@ export const optionsAsked = ({ rate, secrets }: Draft) => ({
   secrets: secrets.map(({ name, value }) => ({ name, has_value: !!value, padded: value !== value.trim() })),
 });
 
-export const optionsAsSent = (draft: Draft, given: GivenOptions, mode: string): SentOptions => ({
+export const optionsAsSent = (draft: Draft, given: GivenOptions, mode: string, retest: Again): SentOptions => ({
   rate_limit: draft.rate.trim() ? Number(draft.rate) : null,
   report_language: draft.language.trim(),
   cvss_version: draft.cvss,
   check_plan: draft.checks,
   fresh_rules: draft.checks === "new" && draft.freshRules,
-  all_ports: draft.checks === "new" && mode === "deep" && draft.allPorts,
+  // Nobody could see or take back what is hidden, such as the consent to scan all ports.
+  check_levels: Object.fromEntries(Object.entries(changedLevels(draft, given, mode)).filter(([name]) => shownLevels(draft, retest).some((level) => level.name === name))),
   files: lines(draft.files),
   secrets: draft.secrets.map(({ name, value }) => ({ name: name.trim(), value })),
   scope_mode: draft.changesOnly ? "diff" : given.scope_mode === "diff" ? "full" : given.scope_mode,
@@ -187,8 +189,93 @@ function useTiles() {
   return { grid, open, arrange, toggle };
 }
 
-export function Options({ draft, given, mode, check, onChange }: { draft: Draft; given: GivenOptions; mode: string; check: StartCheck | undefined; onChange: (draft: Draft) => void }) {
+function Tiles({ tiles }: { tiles: Tile[] }) {
   const { grid, open, arrange, toggle } = useTiles();
+  const id = useId();
+  return (
+    <div className="tiles" ref={grid}>
+      {arrange(tiles.map(([title, Icon, value, changed, problem, editor, note], place) => ({ title, Icon, value, changed, problem, editor, note, place }))).map(({ title, Icon, value, changed, problem, editor, note, place }) => (
+        <div key={title} className="tile" data-changed={changed} data-problem={problem} data-open={title === open}>
+          <button type="button" aria-expanded={title === open} aria-controls={title === open ? id : undefined} onClick={(event) => toggle(title, place, event.currentTarget)}>
+            <Icon aria-hidden="true" />
+            <span>{title}</span>
+            <ChevronDown aria-hidden="true" />
+            <strong>{problem ? "Needs a correction" : value}</strong>
+            {note && <small>{note}</small>}
+          </button>
+          {title === open && <div id={id} className="step" role="group" aria-label={title}>{editor}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const LEVEL_ICONS: Record<string, typeof Gauge> = { ports: Network, paths: FolderSearch, nuclei: Bug, tls: Lock, source: Code, topics: ListTodo };
+const notes = texts.level_notes;
+const presetOf = (given: GivenOptions, mode: string) => given.level_presets[mode] ?? {};
+/** Changes that the depth brings along anyway are none. */
+const changedLevels = (draft: Draft, given: GivenOptions, mode: string) => Object.fromEntries(Object.entries(draft.levels).filter(([name, value]) => value !== presetOf(given, mode)[name]));
+
+/** A re-test: "checks" when they run as in the earlier scan, or "agents" without any. */
+export type Again = "" | "checks" | "agents";
+/** The levels that count for this scan. A re-test only asks for the consent to scan all ports. */
+const shownLevels = (draft: Draft, retest: Again) => texts.levels.filter(({ name }) => {
+  if (name === "topics") return !draft.changesOnly;
+  return retest ? retest === "checks" && name === "ports" : draft.checks === "new" && !draft.changesOnly;
+});
+
+/** What the depth decides about the checks. */
+export function Levels({ draft, given, mode, retest, onChange }: { draft: Draft; given: GivenOptions; mode: string; retest: Again; onChange: (draft: Draft) => void }) {
+  const group = useId();
+  const preset = presetOf(given, mode);
+  const depth = mode.charAt(0).toUpperCase() + mode.slice(1);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const changes = changedLevels(draft, given, mode);
+  const levels = shownLevels(draft, retest);
+  const changed = levels.filter(({ name }) => name in changes && !(retest && name === "ports" && changes[name] !== "all")).length;
+  const tiles = levels.map(({ name, title, hint, values }): Tile => {
+    const again = !!retest && name === "ports";
+    const choices = again ? [{ name: "", label: notes.retest_ports, hint: notes.retest_ports_hint }, ...values.filter((value) => value.name === "all")] : values;
+    const usual = again ? "" : preset[name];
+    const value = again ? (draft.levels.ports === "all" ? "all" : "") : changes[name] ?? usual;
+    const label = (wanted: string) => choices.find((choice) => choice.name === wanted)?.label ?? wanted;
+    const slow = !!draft.rate.trim();
+    const note = slow && name === "tls" && value !== "basic" ? notes.limited : slow && name === "ports" ? notes.limited_ports : again ? "" : value === usual ? fill(notes.as_depth, { depth }) : fill(notes.changed, { depth, value: label(usual) });
+    return [title, LEVEL_ICONS[name], label(value), value !== usual, false, (
+      <div className="step-body">
+        <div className="choices" role="radiogroup" aria-label={title}>
+          {choices.map((choice) => (
+            <label key={choice.name} className="mode">
+              <input type="radio" name={`${group}${name}`} checked={value === choice.name} onChange={() => {
+                const { [name]: _, ...others } = draft.levels;
+                onChange({ ...draft, levels: choice.name === usual ? others : { ...others, [name]: choice.name } });
+              }} />
+              <span>{choice.label} <small>{choice.hint}</small></span>
+            </label>
+          ))}
+        </div>
+        <p className="hint">{hint}</p>
+      </div>
+    ), note];
+  });
+  return (
+    <section className="options levels" aria-label={notes.heading}>
+      <div className="levels-head">
+        <h2 ref={heading} tabIndex={-1}>{notes.heading}</h2>
+        <span aria-live="polite">{changed ? fill(notes.count, { depth, count: changed }) : depth}</span>
+        <button type="button" className="chip" hidden={!changed} onClick={() => {
+          // The button goes away, and the keyboard would start again at the top of the page.
+          heading.current?.focus({ preventScroll: true });
+          onChange({ ...draft, levels: {} });
+        }}>{notes.reset}</button>
+      </div>
+      {levels.length > 0 && <Tiles tiles={tiles} />}
+      <p className="hint">{levels.length ? retest === "checks" ? `${notes.retest} ${notes.note}` : notes.note : notes.code_changes}</p>
+    </section>
+  );
+}
+
+export function Options({ draft, given, check, onChange }: { draft: Draft; given: GivenOptions; check: StartCheck | undefined; onChange: (draft: Draft) => void }) {
   const set = (change: Partial<Draft>) => onChange({ ...draft, ...change });
   const files = lines(draft.files).length + given.given_files.length;
   const secrets = draft.secrets.length + given.given_secrets.length;
@@ -258,31 +345,11 @@ export function Options({ draft, given, mode, check, onChange }: { draft: Draft;
         {rulesAge(given.rules_date) > OLD_RULES && <p className="hint">The built-in rules are {rulesAge(given.rules_date)} days old. An update of amberowl may bring newer ones.</p>}
       </div>
     )] satisfies Tile] : []),
-    ...(draft.checks === "new" && mode === "deep" ? [["Ports", Network, draft.allPorts ? "All 65535" : "1000 most common", draft.allPorts, false, (
-      <div className="step-body">
-        <label className="check">
-          <input type="checkbox" checked={draft.allPorts} onChange={(event) => set({ allPorts: event.target.checked })} />
-          <span>Scan all TCP ports of the target hosts <small>Takes longer and is easier to notice. Only where you may scan every port.</small></span>
-        </label>
-      </div>
-    )] satisfies Tile] : []),
     ["Skills", Sparkles, draft.skills.length ? draft.skills.length > 2 ? `${draft.skills.length} skills` : draft.skills.map(short).join(", ") : "Chosen by the agents", draft.skills.length > 0, false, <Skills draft={draft} given={given} set={set} />],
   ];
   return (
     <section className="options" aria-label="More options">
-      <div className="tiles" ref={grid}>
-        {arrange(tiles.map(([title, Icon, value, changed, problem, editor], place) => ({ title, Icon, value, changed, problem, editor, place }))).map(({ title, Icon, value, changed, problem, editor, place }) => (
-          <div key={title} className="tile" data-changed={changed} data-problem={problem} data-open={title === open}>
-            <button type="button" aria-expanded={title === open} aria-controls={title === open ? "option" : undefined} onClick={(event) => toggle(title, place, event.currentTarget)}>
-              <Icon aria-hidden="true" />
-              <span>{title}</span>
-              <ChevronDown aria-hidden="true" />
-              <strong>{problem ? "Needs a correction" : value}</strong>
-            </button>
-            {title === open && <div id="option" className="step" role="group" aria-label={title}>{editor}</div>}
-          </div>
-        ))}
-      </div>
+      <Tiles tiles={tiles} />
     </section>
   );
 }
