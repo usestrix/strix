@@ -1,6 +1,6 @@
 ---
 name: insecure-file-uploads
-description: File upload security testing covering extension bypass, content-type manipulation, and path traversal
+description: File upload security testing — upload bypass, serving-surface enumeration, storage alias paths, and server-side execution validation
 ---
 
 # Insecure File Uploads
@@ -149,10 +149,86 @@ Upload surfaces are high risk: server-side execution (RCE), stored XSS, malware 
 
 1. **Map the pipeline** - Client → ingress → storage → processors → serving. Note where validation and auth occur
 2. **Identify allowed types** - Size limits, filename rules, storage keys, and who serves the content
-3. **Collect baselines** - Capture resulting URLs and headers for legitimate uploads
+3. **Collect baselines** - Capture resulting URLs and headers for every way the same object can be retrieved, not only the upload API response
 4. **Map validators and consumers** - Identify the detector/library/version when possible and every later parser, converter, renderer, or browser context
 5. **Exercise bypass families** - Extension games, MIME/content-type, magic bytes, parser limits, polyglots, metadata payloads, archive structure
-6. **Validate execution** - Prove the accepted object reaches a more privileged consumer and can execute or render active content
+6. **Enumerate serving surfaces** - For each accepted upload, test every plausible public URL for the same bytes (see below). Upload success alone is not closure
+7. **Validate execution** - Prove the accepted object reaches a more privileged consumer and can execute or render active content on at least one serving surface
+
+## Serving-Surface Enumeration (Mandatory)
+
+Upload, storage, and HTTP serving are often **different controls**. An application
+can accept a file through WebDAV/API, return source through authenticated
+download, and still execute it through a separate nginx alias, object-storage
+proxy, or legacy static path.
+
+For **every** accepted active-content file (`.php`, `.phtml`, `.phar`, `.jsp`,
+`.aspx`, `.cgi`, HTML/SVG when testing execution), build a serving matrix and
+test each row before closing the candidate:
+
+| Surface | Typical pattern | What to compare |
+|---|---|---|
+| Upload/API download | WebDAV GET, OCS `download`, share link | Often returns source with `Content-Disposition: attachment` |
+| App-relative URL | `/files/<name>`, `/uploads/<name>`, `/media/<name>` | May 404 even when storage path exists |
+| Storage/data alias | `/files/data/<user>/files/<name>`, `/data/<user>/files/<name>`, `/storage/...` | Common in Nextcloud/ownCloud-style stacks behind nginx |
+| Index bypass | `/files/index.php/...`, path-info variants | PHP front controllers |
+| Public share / CDN | Tokenized share URL, signed object URL | May differ in auth and headers from DAV |
+
+**Workflow**
+
+1. After a successful upload, record the storage key from the response
+   (`OC-FileId`, DAV `href`, S3 key, returned path).
+2. Discover prefixes before guessing: bounded `ffuf`/`dirsearch` on each app
+   root already found (`/`, `/files/`, `/web/`) with a small wordlist. If no
+   wordlist is present in the sandbox, create a minimal list (`data`, `uploads`,
+   `storage`, `media`, `static`, `assets`, `dav`, `remote.php`) or fetch a
+   common list into `/home/pentester/tools/wordlists/`.
+3. For scriptable extensions, use a **differential probe**: unique marker in the
+   file body (e.g. `UPLOAD_QA_<id>`), then check each candidate URL for **marker
+   output vs verbatim source**. Execution is output of the marker or command side
+   effect, not mere retrieval of PHP source.
+4. Test **authenticated and unauthenticated** GET where applicable. Data-alias
+   routes are often reachable without the same auth as the upload API.
+5. Keep a negative control: benign `.txt` on the same storage path to see
+   whether the alias serves non-script content or returns 403/404.
+
+**High-signal stack patterns (not exhaustive)**
+
+- **Nextcloud / Grommunio Files**: upload via
+  `/files/remote.php/webdav/` or `/files/remote.php/dav/files/<user>/`;
+  execution may appear at `/files/data/<user>/files/<file>` while
+  `/files/<file>` returns 404.
+- **nginx `alias` + nested `location ~ \.php$`**: user-writable directories
+  symlinked or aliased under a PHP-handled prefix — classic upload → RCE when
+  only the DAV download path was tested.
+- **IIS / ASP.NET**: alternate virtual directories, `web.config` upload in
+  writable dir, double extensions.
+
+Do **not** infer deployment layout from a single failed URL.
+
+## Closure Rules for Upload / Execution Candidates
+
+Apply the global counterevidence skill together with these upload-specific rules:
+
+- **`confirmed`** — execution or intended dangerous rendering demonstrated on a
+  reachable serving URL (or complete white-box path to an execution sink).
+- **`ruled_out`** — you tested **all plausible serving surfaces** you could
+  reach for that object (upload download + app-relative + discovered alias
+  prefixes) and can name the control at each tested surface (e.g. attachment +
+  nosniff only, PHP handler absent, 404 on alias with DAV 200 for same file).
+- **`open_proof_gap` / `needs_follow_up`** — upload succeeded but alias/static
+  enumeration incomplete, only one URL tested, or `404` on `/app/<file>` while
+  storage-backed paths remain untested.
+
+Never write **"PHP uploads are not executed"** or record `no_issue_found` for
+upload surfaces based solely on:
+
+- WebDAV/API returning source
+- `404` on `/files/<filename>` or another single app-relative path
+- missing execution on the download endpoint that is designed to attach files
+
+If a sibling agent or note claims upload is safe, **re-validate the serving
+matrix** instead of inheriting the conclusion.
 
 ## Validation
 
@@ -164,9 +240,20 @@ Upload surfaces are high risk: server-side execution (RCE), stored XSS, malware 
 
 ## False Positives
 
-- Upload stored but never served back; or always served as attachment with strict nosniff
+- Upload stored but **no serving surface** returns the object to clients after
+  exhaustive prefix discovery and matrix testing; or every surface serves only as
+  attachment with strict nosniff **and** you verified no script interpreter route
 - Converters run in locked-down sandboxes with no external IO and no script engines
 - AV/CDR blocks the payload and quarantines; access before scan is impossible by design
+
+## False Negatives (Common Misses)
+
+- Stopping after DAV/OCS download returns PHP **source** — treat that as one row
+  in the matrix, not as proof of safety
+- Assuming storage path equals web root (`/files/<name>` only)
+- Skipping content discovery under `/files/` when root crawl already found `/files/`
+- Marking upload clean before testing **data/storage alias** paths
+- Passing "PHP not executed" to downstream flag/RCE agents without listing tested URLs
 
 ## Impact
 
@@ -191,4 +278,8 @@ Upload surfaces are high risk: server-side execution (RCE), stored XSS, malware 
 
 ## Summary
 
-Secure uploads are a pipeline property. Enforce strict type, size, and header controls; transform or strip active content; never execute or inline-render untrusted uploads; and keep storage private with controlled, signed access.
+Secure uploads are a pipeline property: ingress validation, storage isolation,
+**and** how HTTP exposes stored bytes. Enforce strict type, size, and header
+controls; transform or strip active content; never execute or inline-render
+untrusted uploads; keep storage off direct script routes; and during testing,
+always separate "file accepted" from "file served" from "file executed".
