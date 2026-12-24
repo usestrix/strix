@@ -103,9 +103,16 @@ def _absolute_urls(candidates: list[str]) -> list[str]:
     """Keep absolute http(s) URLs, without trailing slashes, in declared order."""
     urls: list[str] = []
     for candidate in candidates:
-        split = urlsplit(candidate.strip())
+        text = candidate.strip()
+        if not text or "{" in text or "}" in text:
+            continue
+        try:
+            split = urlsplit(text)
+            _ = split.port
+        except ValueError:
+            continue
         if split.scheme in ("http", "https") and split.netloc:
-            urls.append(candidate.strip().rstrip("/"))
+            urls.append(text.rstrip("/"))
     return list(dict.fromkeys(urls))
 
 
@@ -137,10 +144,12 @@ def _openapi_base_urls(raw: dict[str, Any]) -> list[str]:
 
 
 def _swagger_base_urls(raw: dict[str, Any]) -> list[str]:
-    host = str(raw.get("host", "")).strip()
+    raw_host = raw.get("host")
+    host = str(raw_host).strip() if raw_host is not None else ""
     if not host:
         return []
-    base_path = str(raw.get("basePath", "")).strip()
+    raw_base_path = raw.get("basePath")
+    base_path = str(raw_base_path).strip() if raw_base_path is not None else ""
     schemes = [s for s in (raw.get("schemes") or ["https"]) if isinstance(s, str)]
     return _absolute_urls([f"{scheme}://{host}{base_path}" for scheme in schemes])
 
@@ -155,7 +164,8 @@ def postman_variables(raw: dict[str, Any]) -> dict[str, str]:
     if isinstance(entries, list):
         for entry in entries:
             if isinstance(entry, dict) and entry.get("key") is not None:
-                variables[str(entry["key"])] = str(entry.get("value", ""))
+                value = entry.get("value")
+                variables[str(entry["key"])] = "" if value is None else str(value)
     return variables
 
 
@@ -167,15 +177,35 @@ def _resolve_postman_vars(text: str, variables: dict[str, str]) -> str:
 
 def _postman_request_url(url: Any, variables: dict[str, str]) -> str:
     if isinstance(url, str):
-        raw = url
-    elif isinstance(url, dict):
-        raw = str(url.get("raw", ""))
-        if not raw:
-            host = url.get("host")
-            raw = ".".join(str(h) for h in host) if isinstance(host, list) else str(host or "")
-    else:
+        return _resolve_postman_vars(url, variables)
+    if not isinstance(url, dict):
         return ""
-    return _resolve_postman_vars(raw, variables)
+    raw_val = url.get("raw")
+    raw = str(raw_val).strip() if raw_val is not None else ""
+    if raw:
+        return _resolve_postman_vars(raw, variables)
+    host = url.get("host")
+    if isinstance(host, list):
+        host_str = ".".join(str(h) for h in host if h is not None)
+    elif host is not None:
+        host_str = str(host)
+    else:
+        host_str = ""
+    host_str = _resolve_postman_vars(host_str, variables).strip()
+    if not host_str:
+        return ""
+    if "://" in host_str:
+        return host_str
+    raw_protocol = url.get("protocol")
+    protocol = (
+        _resolve_postman_vars(str(raw_protocol), variables).strip()
+        if raw_protocol is not None
+        else ""
+    )
+    raw_port = url.get("port")
+    port = _resolve_postman_vars(str(raw_port), variables).strip() if raw_port is not None else ""
+    authority = f"{host_str}:{port}" if port else host_str
+    return f"{protocol}://{authority}" if protocol else authority
 
 
 def _walk_postman_hosts(
@@ -196,7 +226,10 @@ def _walk_postman_hosts(
         if not isinstance(request, dict):
             continue
         url = _postman_request_url(request.get("url"), variables)
-        split = urlsplit(url)
+        try:
+            split = urlsplit(url)
+        except ValueError:
+            continue
         if split.scheme and split.netloc:
             hosts.append(f"{split.scheme}://{split.netloc}")
 
