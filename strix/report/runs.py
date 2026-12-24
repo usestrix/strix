@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -24,6 +25,7 @@ class RunSummary:
     findings: int
     resumable: bool
     title: str = ""
+    cost_usd: float = 0.0
 
 
 def list_run_summaries(*, cwd: Path | None = None) -> list[RunSummary]:
@@ -58,7 +60,19 @@ def _summarize(run_dir: Path, record: Any) -> RunSummary:
         findings=len(findings) if isinstance(findings, list) else 0,
         resumable=(runtime_state_dir(run_dir) / "agents.json").is_file(),
         title=_title(record, findings),
+        cost_usd=_cost_usd(record.get("llm_usage")),
     )
+
+
+def _cost_usd(raw_usage: Any) -> float:
+    """The persisted LLM cost, or 0.0 when absent, non-finite, or not a number."""
+    if not isinstance(raw_usage, dict):
+        return 0.0
+    value = raw_usage.get("cost")
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return 0.0
+    cost = float(value)
+    return cost if math.isfinite(cost) and cost > 0 else 0.0
 
 
 _SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
