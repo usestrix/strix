@@ -9,10 +9,12 @@ call at a time against the shared client.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from caido_sdk_client.errors import OperationUserError
+from caido_sdk_client.types import CreateReplaySessionFromRaw
 
 from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.tools.proxy import caido_api, tools
@@ -291,3 +293,32 @@ def test_err_logs_caido_errors_as_warnings(caplog: pytest.LogCaptureFixture) -> 
 
     [record] = caplog.records
     assert record.levelname == "WARNING"
+
+
+async def test_replay_creates_the_session_with_the_request_it_sends() -> None:
+    created: list[Any] = []
+    sent: list[Any] = []
+
+    async def create(options: Any = None) -> Any:
+        created.append(options)
+        return SimpleNamespace(id="7")
+
+    async def send(session_id: str, options: Any) -> Any:
+        sent.append((session_id, options))
+        return SimpleNamespace(status="DONE", error=None, entry=None)
+
+    client = SimpleNamespace(
+        replay=SimpleNamespace(sessions=SimpleNamespace(create=create), send=send)
+    )
+    connection, raw = caido_api.build_raw_request(
+        method="GET", url="http://example.com/", headers={}, body=""
+    )
+
+    result = await caido_api.replay_send_raw(cast("Any", client), raw=raw, connection=connection)
+
+    source = created[0].request_source
+    assert isinstance(source, CreateReplaySessionFromRaw)
+    assert source.raw == raw
+    assert sent[0][0] == "7"
+    assert sent[0][1].raw == raw
+    assert result["status"] == "DONE"
