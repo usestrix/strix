@@ -1,3 +1,4 @@
+<!-- Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0) -->
 # shell — `exec_command` + `write_stdin`
 
 SDK-provided shell tools wired per-run from the sandbox session. Every CLI
@@ -29,4 +30,4 @@ a process that has already exited, fails with
   arg from the function schema.
 - **Sandbox env:** `http_proxy` / `https_proxy` route every shell child
   through the recording proxy; `AGENT_BROWSER_*`, `REQUESTS_CA_BUNDLE` etc. come from
-  `containers/Dockerfile`.
+  the upstream base image (also in `containers/Dockerfile.base`).

@@ -1,4 +1,5 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 name: nuclei
 description: Exact Nuclei command structure, template selection, and bounded high-throughput execution controls.
 ---

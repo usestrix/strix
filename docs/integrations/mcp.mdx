@@ -1,9 +1,10 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 title: "MCP Servers"
 description: "Connect your own MCP servers and expose their tools to the agent"
 ---
 
-Strix can connect to [Model Context Protocol (MCP)](https://modelcontextprotocol.io) servers you list and expose their tools to the agent during a run. Use this to let the agent read how your system is actually built instead of inferring it from the outside.
+amberowl can connect to [Model Context Protocol (MCP)](https://modelcontextprotocol.io) servers you list and expose their tools to the agent during a run. Use this to let the agent read how your system is actually built instead of inferring it from the outside.
 
 A few things it pays off for:
 
@@ -14,7 +15,7 @@ A few things it pays off for:
 
 ## Setup
 
-Create the file `~/.strix/mcp-servers.json`. It holds a JSON list of the servers you want the agent to reach. Each entry is either a local `stdio` server that Strix launches as a subprocess, or a remote `http` server.
+Create the file `~/.strix/mcp-servers.json`. It holds a JSON list of the servers you want the agent to reach. Each entry is either a local `stdio` server that amberowl launches as a subprocess, or a remote `http` server.
 
 Create the directory if it does not exist, then write the file:
 
@@ -42,7 +43,7 @@ Paste the servers you want into `~/.strix/mcp-servers.json`. The example below s
 ]
 ```
 
-Strix reads this file at the start of each run. There is no default file, so no MCP tools are loaded until you create it. Edit `command`, `args`, `url`, and `token` to match your own servers.
+amberowl reads this file at the start of each run. There is no default file, so no MCP tools are loaded until you create it. Edit `command`, `args`, `url`, and `token` to match your own servers.
 
 ## Fields
 
@@ -57,7 +58,7 @@ Strix reads this file at the start of each run. There is no default file, so no 
 </ParamField>
 
 <ParamField path="command" type="string">
-  For `stdio` servers: the executable Strix launches (for example `npx`).
+  For `stdio` servers: the executable amberowl launches (for example `npx`).
 </ParamField>
 
 <ParamField path="args" type="array">
@@ -75,7 +76,7 @@ Strix reads this file at the start of each run. There is no default file, so no 
 
 <ParamField path="allowed_tools" type="array">
   Restrict which tools the agent can call. Omit it to expose every tool the
-  server offers, or set it to a list of tool names to allow only those. Strix
+  server offers, or set it to a list of tool names to allow only those. amberowl
   does not decide for you which of a server's tools only read and which change
   things, so run the server in its own read-only mode if it has one.
 </ParamField>
@@ -93,8 +94,8 @@ By default every connection in the file is used on each run. To narrow it for a
 single run without editing the file, use either flag (both repeatable):
 
 ```bash
-strix --mcp-server github -t ...        # use only the named connection(s)
-strix --mcp-exclude staging-db -t ...   # use everything except the named one(s)
+amberowl --mcp-server github -t ...        # use only the named connection(s)
+amberowl --mcp-exclude staging-db -t ...   # use everything except the named one(s)
 ```
 
 `--mcp-server` keeps only the connections you name; `--mcp-exclude` drops the
@@ -108,20 +109,20 @@ The flags set the environment variables `STRIX_MCP_ONLY` and `STRIX_MCP_EXCLUDE`
 To read the config from another path instead of `~/.strix/mcp-servers.json`, either pass `--mcp-config <path>` on the command line:
 
 ```bash
-strix --mcp-config ./mcp-servers.json -t ...
+amberowl --mcp-config ./mcp-servers.json -t ...
 ```
 
 or set the `STRIX_MCP_CONFIG` environment variable to that path. The flag takes precedence when both are given.
 
 ## Startup confirmation
 
-When servers are configured, Strix prints a one-line summary at scan startup, for example `MCP: connected 1 server (14 tools): local_fs`, so you can confirm your servers connected.
+When servers are configured, amberowl prints a one-line summary at scan startup, for example `MCP: connected 1 server (14 tools): local_fs`, so you can confirm your servers connected.
 
 ## Seeing the calls
 
 Each call the agent makes to one of your servers is shown with its own icon and
 labelled with the connection it went out to, in the terminal and in the run
-viewer (`strix view`), so a call that left Strix for a server you connected is
+viewer (`amberowl view`), so a call that left amberowl for a server you connected is
 easy to pick out of a transcript. The terminal shows the call and its arguments;
 results can be large and arbitrary, so read them in the viewer, which shows a
 preview you can expand.

@@ -1,4 +1,5 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 name: rce
 description: RCE testing covering command injection, deserialization, template injection, and code evaluation
 ---

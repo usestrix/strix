@@ -26,6 +26,8 @@ TARGET = ROOT / "THIRD_PARTY_LICENSES.txt"
 _TEXTS = re.compile(r"(un)?licen[cs]e|copying|copyright|notice|patents|.*-licen[cs]e", re.I)
 # Has no such file, only these words in its README.
 _STATED = {"go-localereader": "MIT, by Yasuhiro Matsumoto (a.k.a. mattn)"}
+# Only needed for the build by their own account, but their styles end up in the pages.
+_BUILT_IN = {"tailwindcss"}
 _REQUIRED = re.compile(r"^\s*(?:require )?([\w.-]+\.[a-z]+/\S+) (v\S+)", re.M)
 
 
@@ -33,9 +35,10 @@ def npm_libraries() -> dict[str, Path]:
     """What a build of the pages can contain, by name, with its folder."""
     packages = json.loads((FRONTEND / "package-lock.json").read_text(encoding="utf-8"))["packages"]
     return {
-        path.rpartition("node_modules/")[2]: FRONTEND / path
+        name: FRONTEND / path
         for path, package in packages.items()
-        if path and not package.get("dev") and not package.get("devOptional")
+        if (name := path.rpartition("node_modules/")[2])
+        and (name in _BUILT_IN or not (package.get("dev") or package.get("devOptional")))
     }
 
 

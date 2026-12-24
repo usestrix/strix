@@ -1,13 +1,13 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "theme": "maple",
-  "name": "Strix",
+  "name": "amberowl",
   "colors": {
     "primary": "#000000",
     "light": "#ffffff",
     "dark": "#000000"
   },
-  "favicon": "/images/favicon-48.ico",
+  "favicon": "/images/favicon.png",
   "navigation": {
     "tabs": [
       {
@@ -79,13 +79,8 @@
       "anchors": [
         {
           "anchor": "GitHub",
-          "href": "https://github.com/usestrix/strix",
+          "href": "https://github.com/jakobkretz/amberowl",
           "icon": "github"
-        },
-        {
-          "anchor": "Discord",
-          "href": "https://discord.gg/strix-ai",
-          "icon": "discord"
         }
       ]
     }
@@ -95,9 +90,7 @@
   },
   "footer": {
     "socials": {
-      "x": "https://x.com/strix_ai",
-      "github": "https://github.com/usestrix",
-      "discord": "https://discord.gg/strix-ai"
+      "github": "https://github.com/jakobkretz/amberowl"
     }
   },
   "fonts": {

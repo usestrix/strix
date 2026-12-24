@@ -1,9 +1,10 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 title: "Configuration"
-description: "Environment variables for Strix"
+description: "Environment variables for amberowl"
 ---
 
-Configure Strix using environment variables or a config file.
+Configure amberowl using environment variables or a config file.
 
 ## LLM Configuration
 
@@ -108,10 +109,10 @@ Configure Strix using environment variables or a config file.
 <ParamField path="LLM_EXTRA_BODY" type="string">
   Extra fields merged into the JSON body of every request to the main model, as a JSON object
   (e.g. `{"service_tier":"flex","safety_identifier":"9f86d081..."}`). Use it
-  for provider parameters Strix doesn't expose, such as OpenAI's `service_tier`
+  for provider parameters amberowl doesn't expose, such as OpenAI's `service_tier`
   or `safety_identifier`. Applies to both the LiteLLM and native OpenAI routing
   paths. Fields are not validated, so the provider or gateway must accept them;
-  unknown fields are usually rejected. Extra fields can override fields Strix
+  unknown fields are usually rejected. Extra fields can override fields amberowl
   sends and break requests, so don't set request-shaping fields such as `model`, `messages`, `input`,
   `tools` or `stream`, and use `STRIX_REASONING_EFFORT` rather than
   `reasoning_effort`.
@@ -167,7 +168,7 @@ Configure Strix using environment variables or a config file.
 </ParamField>
 
 <ParamField path="STRIX_PAUSE_ON_PROVIDER_QUOTA" default="false" type="boolean">
-  Pause the scan when the LLM provider reports that the account has no quota or credits left, instead of letting the scan fail. All agents wait, and findings and agent progress are kept. After you restore the quota, send a message in the TUI to continue. For a headless run (`-n`), stop it and continue it with `strix -n --resume <run-name>`. A paused headless run waits until you stop it, so set a job timeout in CI. Rate limits are retried as usual, and an invalid API key still fails the scan.
+  Pause the scan when the LLM provider reports that the account has no quota or credits left, instead of letting the scan fail. All agents wait, and findings and agent progress are kept. After you restore the quota, send a message in the TUI to continue. For a headless run (`-n`), stop it and continue it with `amberowl -n --resume <run-name>`. A paused headless run waits until you stop it, so set a job timeout in CI. Rate limits are retried as usual, and an invalid API key still fails the scan.
 </ParamField>
 
 <ParamField path="STRIX_CACHE_BLOCK_TOKENS" default="128" type="integer">
@@ -176,7 +177,7 @@ Configure Strix using environment variables or a config file.
 
 ### Context and tool output
 
-When an agent's history nears the model's context window, Strix summarizes the older part. The settings below control that and the size of tool output.
+When an agent's history nears the model's context window, amberowl summarizes the older part. The settings below control that and the size of tool output.
 
 <ParamField path="STRIX_CONTEXT_AUTO_COMPACT" default="true" type="boolean">
   Summarize older history when an agent's context nears the model's window. Set to `false` to turn this off. A provider context-overflow error still triggers a summary.
@@ -228,7 +229,7 @@ The model sorts each new finding into one of three outcomes:
   whose report lists all affected locations under "Affected Locations".
 - **New finding**: everything else.
 
-Strix only accepts a duplicate or same-root-cause verdict when the model rates
+amberowl only accepts a duplicate or same-root-cause verdict when the model rates
 its own confidence at 0.5 or more, and never one across different CVEs. A "duplicate" at a
 different endpoint or HTTP method is merged as an affected location instead of
 being dropped. Report text is passed to the model as untrusted data. If the
@@ -278,7 +279,7 @@ check fails (provider error, unreadable answer), the finding is kept as new.
 </ParamField>
 
 <ParamField path="STRIX_WEB_SEARCH_PROVIDER" default="auto" type="string">
-  Web search provider: `auto`, `perplexity`, or `exa`. With `auto`, Strix uses Exa when `EXA_API_KEY` is set, and Perplexity otherwise. Set an explicit provider to pin one when you configure both keys.
+  Web search provider: `auto`, `perplexity`, or `exa`. With `auto`, amberowl uses Exa when `EXA_API_KEY` is set, and Perplexity otherwise. Set an explicit provider to pin one when you configure both keys.
 </ParamField>
 
 <ParamField path="STRIX_EXA_SEARCH_TYPE" default="auto" type="string">
@@ -384,7 +385,7 @@ Action approvals check shell commands, patches, MCP calls, and request replays b
 </ParamField>
 
 <ParamField path="DOCKER_HOST" type="string">
-  Docker daemon address, for example `unix:///var/run/docker.sock` or `tcp://10.0.0.5:2375`. When not set, Strix connects to the same daemon as the `docker` CLI: the current docker context (`docker context use`), then the default socket. Docker Desktop, OrbStack and Colima register their sockets as contexts, so no extra configuration is needed for them.
+  Docker daemon address, for example `unix:///var/run/docker.sock` or `tcp://10.0.0.5:2375`. When not set, amberowl connects to the same daemon as the `docker` CLI: the current docker context (`docker context use`), then the default socket. Docker Desktop, OrbStack and Colima register their sockets as contexts, so no extra configuration is needed for them.
 </ParamField>
 
 <ParamField path="STRIX_RUNTIME_BACKEND" default="docker" type="string">
@@ -392,7 +393,7 @@ Action approvals check shell commands, patches, MCP calls, and request replays b
 </ParamField>
 
 <ParamField path="STRIX_DOCKER_SANDBOX_NETWORK" type="string">
-  Name of an existing Docker network for the sandbox container. The sandbox can then reach other containers on that network by container name or network alias. Strix connects to the sandbox through its address on that network, so the machine that runs Strix must reach that address. A Linux host can do this. With Docker Desktop, run Strix in a container on the same network. When not set, the sandbox uses the default bridge network. See [Local Docker targets](/integrations/ci-cd#local-docker-targets).
+  Name of an existing Docker network for the sandbox container. The sandbox can then reach other containers on that network by container name or network alias. amberowl connects to the sandbox through its address on that network, so the machine that runs amberowl must reach that address. A Linux host can do this. With Docker Desktop, run amberowl in a container on the same network. When not set, the sandbox uses the default bridge network. See [Local Docker targets](/integrations/ci-cd#local-docker-targets).
 </ParamField>
 
 ## Sandbox Configuration
@@ -427,10 +428,10 @@ These caps are optional. When unset, Docker's defaults apply.
 
 ## Config File
 
-Strix stores configuration in `~/.strix/cli-config.json`. When a scan starts, the model, API key and API address are saved there, including those chosen on the `amberowl gui` start page. The AWS profile is not saved. You can also specify a custom config file:
+amberowl stores configuration in `~/.strix/cli-config.json`. When a scan starts, the model, API key and API address are saved there, including those chosen on the `amberowl gui` start page. The AWS profile is not saved. You can also specify a custom config file:
 
 ```bash
-strix --target ./app --config /path/to/config.json
+amberowl --target ./app --config /path/to/config.json
 ```
 
 **Config file format:**

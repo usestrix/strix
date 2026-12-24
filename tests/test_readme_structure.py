@@ -1,9 +1,8 @@
-"""The README keeps the fork part on top and the upstream README below it.
+"""The README is amberowl's own and says where the program comes from.
 
-Apache 2.0 asks a modified version to say that it was modified; the fork's
-README does that in a notice at the top and in NOTICE. Fork features belong in
-the fork part, and the upstream README stays a verbatim block so upstream
-syncs merge cleanly.
+Apache 2.0 asks a modified version to say that it was modified; the README does
+that in a notice at the top and NOTICE does it too. The README of Strix, with its
+offers and community links, is not repeated.
 """
 
 import re
@@ -12,39 +11,45 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM_HEADING = "## Upstream Strix README"
 
 
 def _readme() -> str:
     return (ROOT / "README.md").read_text(encoding="utf-8")
 
 
-def test_readme_has_one_upstream_block_after_the_fork_part() -> None:
+def test_readme_has_its_parts_in_order() -> None:
     readme = _readme()
-    assert readme.count(UPSTREAM_HEADING) == 1
-    fork_part, upstream_part = readme.split(UPSTREAM_HEADING)
     headings = (
+        "## Authorized use only",
         "## Highlights",
         "## What this fork changes",
         "## Quick install",
         "## First steps",
         "## Fork features in detail",
+        "## Based on Strix",
         "## License and Modifications",
     )
-    positions = [fork_part.find(f"\n{heading}\n") for heading in headings]
+    positions = [readme.find(f"\n{heading}\n") for heading in headings]
     assert -1 not in positions, dict(zip(headings, positions, strict=True))
     assert positions == sorted(positions)
-    # The upstream README follows with its own title.
-    assert re.search(r"^# Strix$", upstream_part, re.MULTILINE)
+
+
+def test_the_readme_does_not_advertise_strix_services() -> None:
+    services = r"(?:app|docs)\.strix\.ai|strix\.ai/demo|discord\.gg|x\.com/strix"
+    assert re.findall(services, _readme()) == []
+
+
+def test_the_readme_keeps_the_thanks_of_strix() -> None:
+    assert "Strix builds on the incredible work of open-source projects like" in _readme()
 
 
 def test_readme_states_the_modification_and_license() -> None:
-    fork_part = _readme().split(UPSTREAM_HEADING)[0]
+    readme = _readme()
     # The notice comes before any section, so nobody misses it.
-    assert "This is a modified version of" in fork_part.split("\n## ")[0]
-    assert "https://github.com/usestrix/strix" in fork_part
-    assert "[Apache License 2.0](LICENSE)" in fork_part
-    assert "](NOTICE)" in fork_part
+    assert "This is a modified version of" in readme.split("\n## ")[0]
+    assert "https://github.com/usestrix/strix" in readme
+    assert "[Apache License 2.0](LICENSE)" in readme
+    assert "](NOTICE)" in readme
 
 
 def test_notice_names_the_original_and_its_copyright() -> None:
@@ -64,18 +69,18 @@ def test_every_place_names_both_copyright_holders() -> None:
         assert re.search(r"(Copyright|©) 2025 OmniSecure Inc\.", text), place
 
 
-def test_fork_part_links_resolve() -> None:
-    fork_part = _readme().split(UPSTREAM_HEADING)[0]
-    targets = re.findall(r'(?:\]\(|src="|srcset=")([^)"#\s]+)', fork_part)
+def test_readme_links_resolve() -> None:
+    readme = _readme()
+    targets = re.findall(r'(?:\]\(|src="|srcset=")([^)"#\s]+)', readme)
     local = [t for t in targets if not re.match(r"^[a-z][a-z0-9+.-]*:", t)]
     missing = [t for t in local if not (ROOT / t).exists()]
     assert missing == []
 
 
 def test_update_handling_is_documented() -> None:
-    fork_part = _readme().split(UPSTREAM_HEADING)[0]
-    assert "amberowl --update" in fork_part
-    assert "STRIX_NO_UPDATE_CHECK" in fork_part
+    readme = _readme()
+    assert "amberowl --update" in readme
+    assert "STRIX_NO_UPDATE_CHECK" in readme
     config = (ROOT / "docs" / "advanced" / "configuration.mdx").read_text(encoding="utf-8")
     assert "STRIX_NO_UPDATE_CHECK" in config
 

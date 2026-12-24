@@ -1,4 +1,5 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 name: xxe
 description: XXE testing for external entity injection, file disclosure, and SSRF via XML parsers
 ---

@@ -1,6 +1,7 @@
-# Strix Documentation
+<!-- Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0) -->
+# amberowl Documentation
 
-Documentation source files for Strix, powered by [Mintlify](https://mintlify.com).
+Documentation source files for amberowl, powered by [Mintlify](https://mintlify.com).
 
 ## Local Preview
 

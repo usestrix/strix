@@ -1,3 +1,5 @@
+# Part of amberowl, © 2026 Jakob Kretz.
+# Contains code from Strix, © 2025 OmniSecure Inc. (Apache-2.0), modified.
 """A scan starts the fixed checks, hands over their results and ends them."""
 
 from __future__ import annotations

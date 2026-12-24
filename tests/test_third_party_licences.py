@@ -22,7 +22,7 @@ def test_every_built_in_library_is_listed_with_its_licence() -> None:
     text = licences.TARGET.read_text(encoding="utf-8")
     listed = set(re.findall(r"^\* (\S+)$", text, re.MULTILINE))
     built_in = {*licences.npm_libraries(), *(name for name, *_ in licences.go_libraries())}
-    assert {"react", "highlight.js", "modernc.org/sqlite"} <= built_in
+    assert {"react", "highlight.js", "tailwindcss", "modernc.org/sqlite"} <= built_in
     assert built_in <= listed, "run scripts/third_party_licences.py"
 
 

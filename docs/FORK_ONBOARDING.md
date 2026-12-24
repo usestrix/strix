@@ -49,7 +49,7 @@ strix/tools/      tools the agents call (one package per tool family)
 strix/runtime/    Docker sandbox, proxy environment, scope warden
 strix/report/     report writers, CVSS, dedupe, attack chains, compliance mapping
 strix/skills/     knowledge packs the pentest agents load at run time
-skills/           consumer skills for agents that drive Strix (not loaded by Strix itself)
+skills/           consumer skills for agents that drive amberowl (not loaded by amberowl itself)
 containers/       fork sandbox Dockerfile, build check, warden and gate scripts
 benchmarks/       bench_shop (seeded app + scorer) and the A/B runner
 docs/             Mintlify user docs; this guide; codemaps
@@ -96,8 +96,8 @@ One agent action, from decision to result:
 - **Branches and PRs**: one feature per branch and PR; upstream syncs land as merge commits so upstream stays an ancestor. Every PR updates README and docs for new flags and env vars, but leaves `VERSION` alone.
 - **Releases**: a release bundles several merged changes and is one bump of `VERSION` and its copy; the merge to `main` publishes `amberowl-v<version>` automatically ([ADR-0011](adr/0011-fork-releases-tagged-fork-v.md), [ADR-0045](adr/0045-releases-tagged-amberowl-v.md)). Patch for fixes, minor for features, major for breaking changes to reports or the CLI. Tests, CI and docs alone get no release; security fixes and serious bugs are released at once. `amberowl --update` compares versions, so package installs hear of a change only with its release.
 - **Before pushing**: ruff, mypy, bandit, pyright on changed files, targeted tests and the full suite.
-- **Changed upstream files**: `python scripts/file_notices.py` puts the licence notice into every source file of upstream that the fork changed (needs `git fetch upstream main`); `tests/test_file_notices.py` finds missing ones.
-- **README**: the top of `README.md` is the fork's own part (highlights, changed areas, quick install, first steps, feature details, license notice); the upstream README follows verbatim below "Upstream Strix README". New features go into the fork part, and into `NOTICE` when they change a new area; the upstream block changes only through upstream syncs. The banner is `docs/images/fork-banner-{dark,light}.svg`; earlier designs are in `docs/images/banner-archive/` under the same file names, so copying a pair back restores it.
+- **Changed upstream files**: `python scripts/file_notices.py` puts the licence notice into every file of upstream that the fork changed (needs `git fetch upstream main`). Files that cannot carry a comment, such as JSON and images, are named in `NOTICE` by hand. `tests/test_file_notices.py` finds missing ones. A new file that takes over code from Strix says "Contains code from Strix" at the top.
+- **README**: `README.md` is amberowl's own (highlights, authorized use, changed areas, quick install, first steps, feature details). "Based on Strix" and "License and Modifications" name the original, its copyright and what was changed; the README of Strix is not repeated. New features go into the README, and into `NOTICE` when they change a new area. The banner is `docs/images/fork-banner-{dark,light}.svg`; earlier designs are in `docs/images/banner-archive/` under the same file names, so copying a pair back restores it.
 - **Decisions**: hard-to-reverse choices (scope, secrets, reporting, prompts) are recorded in [`docs/adr/`](adr/README.md) with the alternatives that were rejected. Read the matching record before changing one of them; replace it with a new record rather than editing history.
 
 ## Common Tasks

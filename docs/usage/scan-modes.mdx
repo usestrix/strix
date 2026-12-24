@@ -1,14 +1,15 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 title: "Scan Modes"
 description: "Choose the right scan depth for your use case"
 ---
 
-Strix offers three scan modes to balance speed and thoroughness.
+amberowl offers three scan modes to balance speed and thoroughness.
 
 ## Quick
 
 ```bash
-strix --target ./app --scan-mode quick
+amberowl --target ./app --scan-mode quick
 ```
 
 Fast checks for obvious vulnerabilities. Best for:
@@ -21,7 +22,7 @@ Fast checks for obvious vulnerabilities. Best for:
 ## Standard
 
 ```bash
-strix --target ./app --scan-mode standard
+amberowl --target ./app --scan-mode standard
 ```
 
 Balanced testing for routine security reviews. Best for:
@@ -36,7 +37,7 @@ Balanced testing for routine security reviews. Best for:
 ## Deep
 
 ```bash
-strix --target ./app --scan-mode deep
+amberowl --target ./app --scan-mode deep
 ```
 
 Thorough penetration testing. Best for:

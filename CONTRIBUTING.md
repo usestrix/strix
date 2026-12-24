@@ -1,6 +1,7 @@
-# Contributing to Strix
+<!-- Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0) -->
+# Contributing to amberowl
 
-Thank you for your interest in contributing to Strix! This guide will help you get started with development and contributions.
+Thank you for your interest in contributing to amberowl! This guide will help you get started with development and contributions.
 
 ## 🚀 Development Setup
 
@@ -16,8 +17,8 @@ Thank you for your interest in contributing to Strix! This guide will help you g
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/usestrix/strix.git
-   cd strix
+   git clone https://github.com/jakobkretz/amberowl.git
+   cd amberowl
    ```
 
 2. **Install development dependencies**
@@ -35,9 +36,9 @@ Thank you for your interest in contributing to Strix! This guide will help you g
    export LLM_API_KEY="your-api-key"
    ```
 
-4. **Run Strix in development mode**
+4. **Run amberowl in development mode**
    ```bash
-   uv run strix --target https://example.com
+   uv run amberowl --target https://example.com
    ```
 
 ## 📚 Contributing Skills
@@ -56,12 +57,11 @@ Skills are specialized knowledge packages that enhance agent capabilities. See [
 
 ### Pull Request Process
 
-1. **Create an issue first** - Describe the problem or feature
-2. **Fork and branch** - Work from the `main` branch
-3. **Make your changes** - Follow existing code style
-4. **Write/update tests** - Ensure coverage for new features
-5. **Run quality checks** - `make check-all` should pass
-6. **Submit PR** - Link to issue and provide context
+1. **Fork and branch** - Work from the `main` branch
+2. **Make your changes** - Follow existing code style
+3. **Write/update tests** - Ensure coverage for new features
+4. **Run quality checks** - `make check-all` should pass
+5. **Submit PR** - Describe the problem and the change
 
 ### PR Guidelines
 
@@ -79,12 +79,12 @@ Skills are specialized knowledge packages that enhance agent capabilities. See [
 - Keep functions focused and small
 - Use meaningful variable names
 
-## 🐛 Reporting Issues
+## 🐛 Reporting Problems
 
 When reporting bugs, please include:
 
 - Python version and OS
-- Strix version
+- amberowl version
 - LLMs being used
 - Full error traceback
 - Steps to reproduce
@@ -94,7 +94,6 @@ When reporting bugs, please include:
 
 We welcome feature ideas! Please:
 
-- Check existing issues first
 - Describe the use case clearly
 - Explain why it would benefit users
 - Consider implementation approach
@@ -102,7 +101,7 @@ We welcome feature ideas! Please:
 
 ## 🖥️ Local viewer SPA
 
-`strix view` serves a prebuilt web UI whose source lives in
+`amberowl view` serves a prebuilt web UI whose source lives in
 `strix/interface/viewer/frontend/` (a Vite + React project) and whose built output is
 committed to `strix/interface/viewer/static/` and shipped in the package. End users never
 run a JS build. If you change anything under `strix/interface/viewer/frontend/`, rebuild
@@ -130,18 +129,8 @@ The build hook (`scripts/tui_sidecar_hook.py`) compiles the sidecar, embeds it a
 `scripts/build.sh` and `strix.spec` are likewise strict for frozen PyInstaller
 releases.
 
-## 🤝 Community
+## 🤝 Contact
 
-- **Discord**: [Join our community](https://discord.gg/strix-ai)
-- **Issues**: [GitHub Issues](https://github.com/usestrix/strix/issues)
+Questions, bugs and ideas go into a [pull request](https://github.com/jakobkretz/amberowl/pulls). Report a security problem of amberowl itself through the [private form](https://github.com/jakobkretz/amberowl/security/advisories/new).
 
-## ✨ Recognition
-
-We value all contributions! Contributors will be:
-- Listed in release notes
-- Thanked in our Discord
-- Added to contributors list (coming soon)
-
----
-
-**Questions?** Reach out on [Discord](https://discord.gg/strix-ai) or create an issue. We're here to help!
+By contributing you agree that your contribution is licensed under the [Apache License 2.0](LICENSE) (section 5 of the license).

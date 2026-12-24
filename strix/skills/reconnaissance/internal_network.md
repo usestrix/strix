@@ -1,4 +1,5 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 name: internal_network
 description: Internal corporate network penetration testing — host and service discovery, Active Directory infrastructure, file shares, management interfaces, credential exposure, lateral trust paths, and network segmentation
 ---

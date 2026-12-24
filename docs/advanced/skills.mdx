@@ -1,9 +1,10 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 title: "Skills"
 description: "Specialized knowledge packages that enhance agent capabilities"
 ---
 
-Skills are structured knowledge packages that give Strix agents deep expertise in specific vulnerability types, technologies, and testing methodologies.
+Skills are structured knowledge packages that give amberowl agents deep expertise in specific vulnerability types, technologies, and testing methodologies.
 
 ## The Idea
 
@@ -13,7 +14,7 @@ Skills inject this deep, specialized knowledge directly into the agent's context
 
 ## How They Work
 
-When Strix spawns an agent for a specific task, it selects up to 5 relevant skills based on the context:
+When amberowl spawns an agent for a specific task, it selects up to 5 relevant skills based on the context:
 
 ```python
 # Agent created for JWT testing automatically loads relevant skills
@@ -139,18 +140,18 @@ How to confirm findings and avoid false positives.
 Agents pick skills from a catalog of names and one-line descriptions. The pick depends on the subtask the agent was given. To make sure the root agent starts with a skill, name it on the command line:
 
 ```bash
-strix --target https://api.example.com --skills idor,mass_assignment
-strix --target https://api.example.com --skills vulnerabilities/idor,custom/my_method
+amberowl --target https://api.example.com --skills idor,mass_assignment
+amberowl --target https://api.example.com --skills vulnerabilities/idor,custom/my_method
 ```
 
-Strix loads the named skills into the root agent's system prompt before the scan starts. The root agent can still pass them to child agents with `create_agent(skills=[...])`. An unknown name stops the run and prints the available skills. A resumed scan keeps the skills of the original run.
+amberowl loads the named skills into the root agent's system prompt before the scan starts. The root agent can still pass them to child agents with `create_agent(skills=[...])`. An unknown name stops the run and prints the available skills. A resumed scan keeps the skills of the original run.
 
 ## Add your own skills
 
-Point Strix at a directory that uses the same `<category>/<name>.md` layout as the built-in skills:
+Point amberowl at a directory that uses the same `<category>/<name>.md` layout as the built-in skills:
 
 ```bash
-strix --target https://app.com --skills-dir ./my-skills --skills custom/my_method
+amberowl --target https://app.com --skills-dir ./my-skills --skills custom/my_method
 ```
 
 ```text
@@ -161,9 +162,9 @@ my-skills/
     └── idor.md        # replaces the built-in idor skill
 ```
 
-Repeat `--skills-dir` for more directories, or set `STRIX_SKILLS_DIR` to a list of directories separated by the OS path separator. Strix searches these directories before the packaged skills. A file with the same path as a built-in skill replaces it. This works for installed builds too, so you do not have to rebuild the package to add a skill.
+Repeat `--skills-dir` for more directories, or set `STRIX_SKILLS_DIR` to a list of directories separated by the OS path separator. amberowl searches these directories before the packaged skills. A file with the same path as a built-in skill replaces it. This works for installed builds too, so you do not have to rebuild the package to add a skill.
 
-Strix lists your skills first in the catalog, before the built-in skills, and marks them as operator skills. When one of your skills fits a task, agents load it or assign it before a built-in skill. Strix does not load your skills into an agent automatically. To do that for the root agent, use `--skills`.
+amberowl lists your skills first in the catalog, before the built-in skills, and marks them as operator skills. When one of your skills fits a task, agents load it or assign it before a built-in skill. amberowl does not load your skills into an agent automatically. To do that for the root agent, use `--skills`.
 
 Each file needs the frontmatter `description` field. Agents only see the name and this description in the catalog, so write the description for the subtask that should trigger the skill.
 

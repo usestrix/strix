@@ -1,3 +1,5 @@
+# Part of amberowl, © 2026 Jakob Kretz.
+# Contains code from Strix, © 2025 OmniSecure Inc. (Apache-2.0), modified.
 """One browser tab, speaking the TUI protocol over a WebSocket."""
 
 from __future__ import annotations

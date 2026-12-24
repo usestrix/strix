@@ -2,13 +2,14 @@
 [project]
 name = "amberowl"
 version = "1.8.1"
-description = "Open-source AI Hackers for your apps"
+description = "Autonomous AI pentesting for your apps, based on Strix"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.txt"]
 requires-python = ">=3.12"
 authors = [
-  { name = "Strix", email = "hi@usestrix.com" },
+  { name = "Jakob Kretz" },
+  { name = "OmniSecure Inc. (Strix, the original)" },
 ]
 keywords = [
   "cybersecurity",

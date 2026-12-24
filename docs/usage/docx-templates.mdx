@@ -3,13 +3,13 @@ title: "DOCX Templates"
 description: "Fill your own Word report template with a run's results"
 ---
 
-`strix report --format docx --template <file.docx>` fills a Word template you provide with
+`amberowl report --format docx --template <file.docx>` fills a Word template you provide with
 the results of a finished run. Your template controls layout, branding, headers, tables and
-wording; Strix only supplies the values. Filling is deterministic: no model is involved, and the
+wording; amberowl only supplies the values. Filling is deterministic: no model is involved, and the
 same run and template always give the same document.
 
 ```bash
-strix report app-com_1a2b --format docx --template company-template.docx -o report.docx
+amberowl report app-com_1a2b --format docx --template company-template.docx -o report.docx
 ```
 
 ## Writing a template
@@ -55,7 +55,7 @@ own row, and the header row above them:
 ```
 
 `metric` is the CVSS abbreviation (`AV`, `AC`, `AT`, ...) and `value` the letter chosen for it
-(`N`, `L`, `H`, ...). Findings filed before Strix recorded reasons have an empty list, so wrap
+(`N`, `L`, `H`, ...). Findings filed before amberowl recorded reasons have an empty list, so wrap
 the table in `{%p if f.cvss_rationale %}` … `{%p endif %}` when old runs may be exported.
 
 Text fields come as plain text with Markdown removed (`description`), and as a list of
@@ -72,14 +72,14 @@ with a monospace style for `poc_code`.
 | `scan.targets` | List of scanned targets |
 | `scan.generated_at`, `scan.strix_version` | When and by which version the document was made |
 | `scan.report_language` | Language the findings were written in (`--report-language`) |
-| `scan.report_language_code` | Its code: `en` by default, `de` for German/Deutsch/de/de-DE, `""` when unknown. Strix ships labels for `en` and `de` only |
-| `labels` | Strix's own words in the report language (see [German and English templates](#german-and-english-templates)) |
+| `scan.report_language_code` | Its code: `en` by default, `de` for German/Deutsch/de/de-DE, `""` when unknown. amberowl ships labels for `en` and `de` only |
+| `labels` | amberowl's own words in the report language (see [German and English templates](#german-and-english-templates)) |
 | `scan.incomplete` | `true` when the run did not complete or some output files failed |
 | `scan.artifact_errors` | List of output files that could not be written, with the error |
 | `counts.critical` … `counts.info`, `counts.total` | Findings per severity |
 | `counts_list` | `[{severity, label, count}]` for a severity table; `label` is in the report language |
 | `executive_summary`, `methodology`, `technical_analysis`, `recommendations` | Closing sections (each also as `*_paragraphs`) |
-| `notes`, `notes_paragraphs` | The operator's note about the whole scan, as plain text. Empty unless the report comes from the web GUI with "Include my notes and status" ticked, and always empty with `strix report` |
+| `notes`, `notes_paragraphs` | The operator's note about the whole scan, as plain text. Empty unless the report comes from the web GUI with "Include my notes and status" ticked, and always empty with `amberowl report` |
 | `has_findings`, `has_compliance`, `has_attack_chains`, `has_retest` | Flags for optional sections |
 
 **Each finding** (`findings`, sorted critical first)
@@ -139,7 +139,7 @@ An attack chain section:
 
 ## German and English templates
 
-Strix fills `labels` with its own words in the run's report language: German for runs with
+amberowl fills `labels` with its own words in the run's report language: German for runs with
 `--report-language German` (or `de`, `de-DE`, `Deutsch`), English for every other language.
 
 | Field | English | German |
@@ -161,7 +161,7 @@ report language, so it needs no handling in the template.
 
 ## Errors and warnings
 
-- A field the template uses but Strix does not provide renders empty, and the export lists it
+- A field the template uses but amberowl does not provide renders empty, and the export lists it
   as a warning. Pass `--strict` to fail instead, which is useful in CI.
 - A syntax error in a tag fails the export with the message and the text near the problem.
 - If the run recorded output files that could not be written (`artifact_errors` in
@@ -170,7 +170,7 @@ report language, so it needs no handling in the template.
 
 ## Security
 
-Templates can come from other people, so Strix renders them in a Jinja sandbox. Access to
+Templates can come from other people, so amberowl renders them in a Jinja sandbox. Access to
 Python internals renders empty and is reported. Macro documents (`.docm`, `vbaProject.bin`),
 files over 10 MB, and archives that unpack to unsafe sizes are rejected. Values are stripped
 of characters Word cannot store and capped at 20,000 characters.

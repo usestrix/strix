@@ -1,4 +1,5 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 name: xss
 description: XSS and HTML injection testing covering reflected, stored, DOM-based, and normalization-dependent vectors
 ---

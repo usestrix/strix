@@ -1,4 +1,5 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 name: severity-calibration
 description: Qualitative rubric for what actually deserves high/critical severity, and an acceptance checklist to apply before rating a finding
 ---

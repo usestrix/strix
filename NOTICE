@@ -31,6 +31,29 @@ from the module metadata of the Metasploit Framework (Copyright 2006-2026 Rapid7
 BSD-3-Clause), the nuclei templates (Copyright ProjectDiscovery, Inc., MIT) and the port
 registry of IANA (CC0). No text or code of these projects is included.
 
-Changed source files say so in a comment at the top; documents, skills, JSON
-files and served pages are covered by this notice. All changes are recorded
-in the git history of the repository above (git log --stat upstream/main..main).
+The list of nuclei templates in strix/core/checks holds names, paths and checksums
+from the nuclei templates (Copyright ProjectDiscovery, Inc., MIT). No template is
+included.
+
+Every changed file of Strix says so in a comment at the top. These changed files
+cannot carry a comment. They were modified for amberowl, © 2026 Jakob Kretz.
+Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0):
+
+- docs/docs.json
+- strix/interface/viewer/frontend/package.json
+- strix/interface/viewer/frontend/package-lock.json
+- strix/interface/viewer/frontend/tsconfig.json
+- strix/interface/viewer/frontend/public/logo.png (replaced)
+- strix/interface/viewer/static/logo.png (replaced)
+- uv.lock
+
+These new files contain modified code of Strix. The other ones say so at the top;
+this one is part of the sandbox image, whose version depends on its content:
+
+- strix/tools/proxy/backend.py
+
+The built pages in strix/interface/viewer/static and strix/interface/web/static are
+compiled from modified Strix code and from new code of amberowl.
+
+All changes are recorded in the git history of the repository above
+(git log --stat upstream/main..main).

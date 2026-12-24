@@ -1,4 +1,5 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 title: "Quick Start"
 description: "Install amberowl and run your first security scan"
 ---
@@ -6,6 +7,8 @@ description: "Install amberowl and run your first security scan"
 ## Prerequisites
 
 - Docker (running)
+- Python 3.12+ and [pipx](https://pipx.pypa.io/)
+- [Go](https://go.dev/dl/) 1.24 or newer, which builds the terminal interface during the installation
 - An LLM API key from any [supported provider](/llm-providers/overview) (OpenAI, Anthropic, Google, etc.)
 
 ## Installation
@@ -41,12 +44,12 @@ amberowl --target ./your-app
 ```
 
 <Note>
-The first run builds the Docker sandbox image on your computer. It downloads several GB and can take a while. Results are saved to `strix_runs/<run-name>`.
+The first run builds the Docker sandbox image on your computer. It downloads several GB and can take a while. Results are saved to `amberowl_runs/<run-name>`.
 </Note>
 
 ## Target Types
 
-Strix accepts multiple target types:
+amberowl accepts multiple target types:
 
 ```bash
 # Local codebase

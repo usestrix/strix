@@ -1,12 +1,13 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 title: "CLI Reference"
-description: "Command-line options for Strix"
+description: "Command-line options for amberowl"
 ---
 
 ## Basic Usage
 
 ```bash
-strix (--target <target> | --target-list <path>) [options]
+amberowl (--target <target> | --target-list <path>) [options]
 ```
 
 ## Options
@@ -14,7 +15,7 @@ strix (--target <target> | --target-list <path>) [options]
 <ParamField path="--target, -t" type="string">
   Target to test. Accepts URLs, repositories, local directories, domains, IP addresses, API spec files (OpenAPI/Swagger `.json`/`.yaml`, a Postman collection export), or a live Postman collection by id (`postman://<collection-uuid>`). Can be specified multiple times. Fresh runs require at least one target source: `--target` or `--target-list`.
 
-  When the target is an API spec, Strix copies it into the agent's workspace and authorizes the base URLs it declares (including those resolved from a Postman environment) as in-scope hosts - so the agent reads the contract and tests the full declared surface instead of discovering endpoints by crawling. Pair the spec with the deployed base URL (e.g. `--target ./openapi.yaml --target https://api.example.com`) so the agent has a reachable host to attack.
+  When the target is an API spec, amberowl copies it into the agent's workspace and authorizes the base URLs it declares (including those resolved from a Postman environment) as in-scope hosts - so the agent reads the contract and tests the full declared surface instead of discovering endpoints by crawling. Pair the spec with the deployed base URL (e.g. `--target ./openapi.yaml --target https://api.example.com`) so the agent has a reachable host to attack.
 
   <Note>
     A local directory is mounted into the sandbox live and **writable**, so the agent edits your real files (`.git` excepted). Commit or stash first.
@@ -47,7 +48,7 @@ strix (--target <target> | --target-list <path>) [options]
 <ParamField path="--skills-dir" type="string">
   Directory with extra skills, in the same `<category>/<name>.md` layout as the
   built-in set. Repeat the option for more directories. A skill with the same
-  path as a built-in skill replaces it. Strix also reads `STRIX_SKILLS_DIR`. See
+  path as a built-in skill replaces it. amberowl also reads `STRIX_SKILLS_DIR`. See
   [Add your own skills](/advanced/skills#add-your-own-skills).
 </ParamField>
 
@@ -60,7 +61,7 @@ strix (--target <target> | --target-list <path>) [options]
 
 <ParamField path="--auth-profile" type="string">
   YAML or JSON file with test accounts for authenticated scans. Repeat the option
-  for more files. Give two or more roles to have Strix test authorization between
+  for more files. Give two or more roles to have amberowl test authorization between
   them. Agents see placeholders, never the secrets. See
   [Auth profiles](/usage/instructions#auth-profiles).
 </ParamField>
@@ -68,7 +69,7 @@ strix (--target <target> | --target-list <path>) [options]
 <ParamField path="--secret" type="string">
   A credential agents may use without seeing it, as `NAME=env:VARIABLE` or
   `NAME=file:PATH`. Repeat the option for more. Agents write `{{secret:NAME}}`
-  and Strix fills in the value right before a request or command is sent. The
+  and amberowl fills in the value right before a request or command is sent. The
   start page of `amberowl gui` can take secrets too. See
   [Secrets](/usage/instructions#secrets).
 </ParamField>
@@ -255,7 +256,7 @@ strix (--target <target> | --target-list <path>) [options]
 
 <ParamField path="--non-interactive, -n" type="boolean">
   Run in headless mode without TUI. Ideal for CI/CD. When no terminal is
-  attached (CI, `nohup`, pipes) and a target is given, Strix runs headless
+  attached (CI, `nohup`, pipes) and a target is given, amberowl runs headless
   automatically and says so on one line.
 </ParamField>
 
@@ -263,8 +264,8 @@ strix (--target <target> | --target-list <path>) [options]
   Headless mode only (requires `-n`). Minimum severity that makes the run exit
   `2`: `critical`, `high`, `medium`, `low`, or `info`. Findings below the
   threshold are still written to every report artifact. A finding whose
-  severity Strix does not recognize always counts, so the gate never passes on a
-  value it cannot rank. Omit the flag to exit `2` on any finding.
+  severity amberowl does not recognize always counts, so the gate never passes on a
+  value it cannot rank. Omit the flag to exit `2` on any finding above `info`.
 </ParamField>
 
 <ParamField path="--config" type="string">
@@ -304,7 +305,7 @@ strix (--target <target> | --target-list <path>) [options]
     concurrently).
   - Cost is a best-effort estimate derived from token usage and model pricing;
     providers that do not expose priced usage may under-count.
-  - For LiteLLM-routed models, Strix enables streaming success callbacks to
+  - For LiteLLM-routed models, amberowl enables streaming success callbacks to
     capture provider-reported cost. Message content remains excluded, but
     third-party LiteLLM callbacks configured in the same process can receive
     other streaming metadata such as model names, request IDs, and token
@@ -327,7 +328,7 @@ strix (--target <target> | --target-list <path>) [options]
 ## Web GUI (preview)
 
 ```bash
-strix gui [-t <target>] [--port PORT] [--no-open] [options]
+amberowl gui [-t <target>] [--port PORT] [--no-open] [options]
 ```
 
 Runs a scan and shows it in a local web page: scan state, target, model, cost, agents, findings, approvals, your own notes, report download, stop and quit. Every option above works here except `--non-interactive`. With a target or `--resume`, the scan starts at once. Without one, the page opens a start page first. The page needs a graphical web browser. If this computer has none, the command offers to install one (Linux with apt, dnf, pacman or zypper) and shows the exact command first. In a shell without a display, such as SSH, it prints the `ssh -L` command that brings the page to the browser of your own computer. Until a browser is there it works as with `--no-open`: the page is not opened, and an AWS sign-in shows a code to enter instead.
@@ -368,7 +369,7 @@ Model, key and address are saved to `~/.strix/cli-config.json` when the scan sta
 Signing in from the start page:
 
 - **AWS SSO**: the profile must already exist in `~/.aws/config` with SSO settings (also through `source_profile`). With an `sso-session` section, which is recommended, the browser opens on this computer and the sign-in returns to a temporary address on `127.0.0.1`; there is no code to compare. A profile without an `sso-session` section, `--no-open`, and "Use a code instead" show a code and an address instead. Check that the browser shows the same code, and confirm only a sign-in you started yourself. If AWS refuses the sign-in, the page shows the reason and does not switch to a code by itself. The tokens go to `~/.aws/sso/cache`, where boto3 and the `aws` CLI read them. The page cannot create the profile.
-- **ChatGPT**: the same sign-in as `strix auth login chatgpt`. It needs local port 1455 to be free for the return address.
+- **ChatGPT**: the same sign-in as `amberowl auth login chatgpt`. It needs local port 1455 to be free for the return address.
 
 After the sign-in, test the model. With `--no-open`, the browser does not open, so the page shows a code and an address: copy the address into a browser yourself and check the code.
 
@@ -404,7 +405,7 @@ The page listens on `127.0.0.1` only and opens up to four tabs. The link printed
 
 ### New scan
 
-While a scan is shown, the **New scan** button closes it. A scan that still runs is stopped after a confirmation. Its results are kept, and the start page comes back behind the same link, without restarting `strix gui`. The model, the scan mode and the limits (`--hard-scope`, `--rate-limit`, `--max-budget`, `--max-turns`) stay as they were, and so do the report language, the CVSS version, `--config` and the MCP options. What belongs to one target does not follow to the next scan: targets, brief, `--scope-allow`, `--scope-passage`, `--scope-mode`, `--diff-base`, `--secret`, `--auth-profile`, `--workspace-file` and `--skills`. Enter what the next scan needs on the page. One scan runs at a time. Each following scan runs in a fresh process, so nothing of the last scan stays in memory.
+While a scan is shown, the **New scan** button closes it. A scan that still runs is stopped after a confirmation. Its results are kept, and the start page comes back behind the same link, without restarting `amberowl gui`. The model, the scan mode and the limits (`--hard-scope`, `--rate-limit`, `--max-budget`, `--max-turns`) stay as they were, and so do the report language, the CVSS version, `--config` and the MCP options. What belongs to one target does not follow to the next scan: targets, brief, `--scope-allow`, `--scope-passage`, `--scope-mode`, `--diff-base`, `--secret`, `--auth-profile`, `--workspace-file` and `--skills`. Enter what the next scan needs on the page. One scan runs at a time. Each following scan runs in a fresh process, so nothing of the last scan stays in memory.
 
 <ParamField path="--port" type="integer" default="0">
   Port on `127.0.0.1`. `0` picks a free port.
@@ -415,8 +416,8 @@ While a scan is shown, the **New scan** button closes it. A scan that still runs
 </ParamField>
 
 ```bash
-strix gui -t https://app.example.com --instruction "Focus on IDOR and auth bypass"
-strix gui --hard-scope --max-budget 10   # start page with scope and budget filled in
+amberowl gui -t https://app.example.com --instruction "Focus on IDOR and auth bypass"
+amberowl gui --hard-scope --max-budget 10   # start page with scope and budget filled in
 ```
 
 ### Scans
@@ -451,10 +452,10 @@ Notes and statuses are stored in `~/.strix/reviews/` as a file readable only by 
 To download a report, open Report in the Findings view and choose a format:
 
 - **Web page (HTML)**: one file, not encrypted.
-- **PDF**: encrypted with a new password unless you untick the box. The password is shown once, and Strix does not store it.
+- **PDF**: encrypted with a new password unless you untick the box. The password is shown once, and amberowl does not store it.
 - **Word**: fills your own template. In the web GUI, choose the `.docx` file in a folder dialog (hidden files and Word's `~$` lock files are not listed; a path can be typed to jump to its folder). The last template is offered again. The fields are in [DOCX Templates](docx-templates.mdx).
 
-Tick "Include my notes and status" to add your statuses and notes to the report. Otherwise the report holds none. Notes must be saved before the report is built. The report is built in memory, and the download link works for five minutes. Save it again from the same page within that time. `strix report` never includes notes.
+Tick "Include my notes and status" to add your statuses and notes to the report. Otherwise the report holds none. Notes must be saved before the report is built. The report is built in memory, and the download link works for five minutes. Save it again from the same page within that time. `amberowl report` never includes notes.
 
 ### Leads
 
@@ -484,7 +485,7 @@ Values of query parameters with names that look like credentials are hidden. Res
 A re-test checks the findings of an earlier run after a fix. Choose it on the command line, or with the **Re-test** button of an earlier scan (see Scans above):
 
 ```bash
-strix gui --retest amberowl_runs/<run-name>
+amberowl gui --retest amberowl_runs/<run-name>
 ```
 
 Without `-t`, the earlier run's targets are used. The Re-test button in the Findings column shows how many earlier findings have a result. The view lists every finding of the earlier scan with its result:
@@ -508,7 +509,7 @@ The view itself uses no tokens. The re-test does, because agents try each attack
 ## Doctor
 
 ```bash
-strix doctor
+amberowl doctor
 ```
 
 Checks what a scan needs from this computer: Docker running (and which one answers, since WSL can have both Docker Desktop and its own), the sandbox image (with the free disk space if it is not downloaded yet), a folder to write runs to, a graphical web browser (for links) and git. It prints how to fix what is missing. It exits `1` only when a scan cannot run (Docker or the run folder is missing); the other lines are notes.
@@ -519,80 +520,80 @@ After the rename to `amberowl` in 1.39.1, a pipx install of the old `strix-agent
 
 ```bash
 # Basic scan
-strix --target https://example.com
+amberowl --target https://example.com
 
 # Authenticated testing (credentials stay out of the prompt)
-strix --target https://app.com --auth-profile ./auth-profiles.yaml
+amberowl --target https://app.com --auth-profile ./auth-profiles.yaml
 
 # Focused testing
-strix --target api.example.com --instruction "Focus on IDOR and auth bypass"
+amberowl --target api.example.com --instruction "Focus on IDOR and auth bypass"
 
 # CI/CD mode
-strix -n --target ./ --scan-mode quick
+amberowl -n --target ./ --scan-mode quick
 
 # CI/CD mode, failing only on high or critical findings
-strix -n --target ./ --scan-mode quick --fail-on high
+amberowl -n --target ./ --scan-mode quick --fail-on high
 
 # Cap cost and per-agent turns
-strix --target https://example.com --max-budget 25 --max-turns 300
+amberowl --target https://example.com --max-budget 25 --max-turns 300
 
 # Force diff-scope against a specific base ref
-strix -n --target ./ --scan-mode quick --scope-mode diff --diff-base origin/main
+amberowl -n --target ./ --scan-mode quick --scope-mode diff --diff-base origin/main
 
 # Multi-target white-box testing
-strix -t https://github.com/org/app -t https://staging.example.com
+amberowl -t https://github.com/org/app -t https://staging.example.com
 
 # API spec + live target (OpenAPI/Swagger file or Postman collection)
-strix -t ./openapi.yaml -t https://api.example.com
+amberowl -t ./openapi.yaml -t https://api.example.com
 
 # Postman collection pulled live by id (+ optional environment)
-strix -t "postman://<collection-uuid>?env=<environment-uuid>"
+amberowl -t "postman://<collection-uuid>?env=<environment-uuid>"
 
 # Targets from a file
-strix --target-list ./targets.txt
+amberowl --target-list ./targets.txt
 
 # Extra files placed in the sandbox workspace
-strix --target ./my-project --workspace-file ./wordlist.txt
-strix --target https://app.com --workspace-file ./openapi.yaml:specs/openapi.yaml
+amberowl --target ./my-project --workspace-file ./wordlist.txt
+amberowl --target https://app.com --workspace-file ./openapi.yaml:specs/openapi.yaml
 
 # Authenticated scan with two roles
-strix --target https://app.com --auth-profile ./auth-profiles.yaml
+amberowl --target https://app.com --auth-profile ./auth-profiles.yaml
 
 # Gentle scan of a production system: at most 2 requests per second
-strix -n --target https://app.com --rate-limit 2
+amberowl -n --target https://app.com --rate-limit 2
 
 # Strict scope: target plus its API subdomains; the SSO may only be used to log in
-strix -n --target https://app.com --hard-scope --scope-allow '*.api.app.com' --scope-passage sso.idp.com
+amberowl -n --target https://app.com --hard-scope --scope-allow '*.api.app.com' --scope-passage sso.idp.com
 
 # Findings and summary written in German
-strix -n --target https://app.com --report-language de
+amberowl -n --target https://app.com --report-language de
 
 # Re-test last week's findings after a fix (same targets), or against staging
-strix -n --retest amberowl_runs/app-com_1a2b
-strix -n --retest amberowl_runs/app-com_1a2b/vulnerabilities.json --target https://staging.app.com
+amberowl -n --retest amberowl_runs/app-com_1a2b
+amberowl -n --retest amberowl_runs/app-com_1a2b/vulnerabilities.json --target https://staging.app.com
 ```
 
 ## Exporting Reports
 
 Every run directory gets a self-contained `report.html` (no scripts, no external requests)
-next to `penetration_test_report.md`. Scans from before the rename stay in `strix_runs/<run-name>` and still work with `--resume`, `--retest`, `view` and `report`. `strix report` re-renders it or exports a PDF:
+next to `penetration_test_report.md`. Scans from before the rename stay in `strix_runs/<run-name>` and still work with `--resume`, `--retest`, `view` and `report`. `amberowl report` re-renders it or exports a PDF:
 
 ```bash
 # HTML for the latest run, written to its run directory
-strix report
+amberowl report
 
 # AES-256 encrypted PDF of a named run; the password is printed once
-strix report app-com_1a2b --format pdf
+amberowl report app-com_1a2b --format pdf
 
 # Unencrypted PDF to a chosen path (it contains full PoC detail)
-strix report amberowl_runs/app-com_1a2b --format pdf --no-encrypt -o report.pdf
+amberowl report amberowl_runs/app-com_1a2b --format pdf --no-encrypt -o report.pdf
 
 # Fill your own Word template (unencrypted; see DOCX Templates)
-strix report app-com_1a2b --format docx --template company-template.docx -o report.docx
+amberowl report app-com_1a2b --format docx --template company-template.docx -o report.docx
 ```
 
-`--format docx` fills a Word template you provide. Strix supplies the fields and your
-template decides layout, branding, and wording. A field the template uses but Strix does
+`--format docx` fills a Word template you provide. amberowl supplies the fields and your
+template decides layout, branding, and wording. A field the template uses but amberowl does
 not provide renders empty and is listed as a warning; add `--strict` to fail instead.
 See [DOCX Templates](/usage/docx-templates) for the field reference.
 

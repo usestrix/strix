@@ -71,8 +71,13 @@ def test_the_built_viewer_does_not_say_strix() -> None:
     ]
     assert len(pages) > 3
     for page in pages:
-        # The copyright line of the start page names the original, nothing else does.
-        text = page.read_text(encoding="utf-8").replace("Based on Strix, © 2025 OmniSecure", "")
+        # The licence notices and the copyright line of the start page name the original,
+        # nothing else does.
+        text = re.sub(
+            r"(?:Original:|Based on|Contains code from) Strix, © 2025 OmniSecure",
+            "",
+            page.read_text(encoding="utf-8"),
+        )
         assert not re.findall(r"\bS(?:trix|TRIX)\b|strix\.ai|\bstrix (?:view|gui|auth)\b", text), (
             page.name
         )

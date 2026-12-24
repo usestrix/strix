@@ -1,4 +1,5 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 name: naabu
 description: Port scanning without nmap - naabu syntax with host input, scan-type, verification, and rate controls, closed versus silent ports, UDP, and service identification.
 ---

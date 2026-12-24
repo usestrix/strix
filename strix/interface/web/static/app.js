@@ -1,3 +1,4 @@
+/* Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0) */
 var kv=Object.defineProperty;var Tv=(t,i,l)=>i in t?kv(t,i,{enumerable:!0,configurable:!0,writable:!0,value:l}):t[i]=l;var ab=(t,i,l)=>Tv(t,typeof i!="symbol"?i+"":i,l);function Pf(t){return t&&t.__esModule&&Object.prototype.hasOwnProperty.call(t,"default")?t.default:t}var Ju={exports:{}},Br={};/**
  * @license React
  * react-jsx-runtime.production.js

@@ -1,4 +1,5 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 name: Bug report
 about: Create a report to help us improve
 title: "[BUG]"
@@ -25,7 +26,7 @@ If applicable, add screenshots to help explain your problem.
 
 **System Information:**
 - OS: [e.g. Ubuntu 22.04]
-- Strix Version or Commit: [e.g. 0.1.18]
+- amberowl Version or Commit: [e.g. 0.1.18]
 - Python Version: [e.g. 3.12]
 - LLM Used: [e.g. GPT-5, Claude Sonnet 4.6]
 

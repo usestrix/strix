@@ -1,4 +1,5 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 name: race-conditions
 description: Race condition testing for TOCTOU bugs, double-spend, and concurrent state manipulation
 ---

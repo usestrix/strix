@@ -1,14 +1,15 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 title: "Local Web Viewer"
-description: "Browse a run in a local dashboard with strix view"
+description: "Browse a run in a local dashboard with amberowl view"
 ---
 
-Every scan writes its results to disk as it runs. `strix view` serves those files in a local dashboard, for a live run or a finished one.
+Every scan writes its results to disk as it runs. `amberowl view` serves those files in a local dashboard, for a live run or a finished one.
 
 ```bash
-strix view                                    # the most recent run
-strix view my-run-name                        # a specific run under ./amberowl_runs
-strix view --host 0.0.0.0 --port 8080 --no-open
+amberowl view                                    # the most recent run
+amberowl view my-run-name                        # a specific run under ./amberowl_runs
+amberowl view --host 0.0.0.0 --port 8080 --no-open
 ```
 
 The UI ships prebuilt with amberowl, so there is no extra install and no JavaScript build step. The dashboard reads the run files straight off disk and does not call any server. No account is needed.
@@ -36,7 +37,7 @@ The UI ships prebuilt with amberowl, so there is no extra install and no JavaScr
 - **Overview** — run status, target, and a severity breakdown of everything found so far.
 - **Vulnerabilities** — each validated finding with its severity, details, and reproduction steps.
 - **Agent graph** — a live map of the multi-agent team, and what each agent is doing.
-- **Steering** — send instructions to a live scan to redirect the agents during the run. Steering works only in the dashboard the running scan opens. A standalone `strix view` has no live scan to steer.
+- **Steering** — send instructions to a live scan to redirect the agents during the run. Steering works only in the dashboard the running scan opens. A standalone `amberowl view` has no live scan to steer.
 - **History** — browse past runs on this machine and open any of them directly.
 - **PDF report** — a finished run has a *Download report* link in the sidebar and a *Download the PDF report* card in the overview. The PDF is not encrypted and contains the full details of every finding, so store it with care. For an encrypted PDF, run `amberowl report <run-name> --format pdf` in a shell.
 

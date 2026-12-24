@@ -1,4 +1,5 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 name: dependency-cve-scanning
 description: Supply-chain / SCA playbook — find known dependency CVEs, file them as informational with create_dependency_report, and prove the reachable ones with a safe exploit
 ---

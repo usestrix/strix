@@ -1,13 +1,14 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 title: "Introduction"
 description: "Open-source AI hackers to secure your apps"
 ---
 
-Strix are autonomous AI agents that act like real hackers—they run your code dynamically, find vulnerabilities, and validate them with proof-of-concepts. Built for developers and security teams who need fast, accurate security testing without the overhead of manual pentesting or the false positives of static analysis tools.
+amberowl runs autonomous AI agents that act like real hackers—they run your code dynamically, find vulnerabilities, and validate them with proof-of-concepts. Built for developers and security teams who need fast, accurate security testing without the overhead of manual pentesting or the false positives of static analysis tools.
 
-<Frame>
-  <img src="/images/screenshot.png" alt="Strix Demo" />
-</Frame>
+<Warning>
+Only test applications you own or have explicit, written permission to test. amberowl actively attacks its targets, and testing without permission can be a crime.
+</Warning>
 
 <CardGroup cols={2}>
   <Card title="Quick Start" icon="rocket" href="/quickstart">
@@ -40,7 +41,7 @@ Strix are autonomous AI agents that act like real hackers—they run your code d
 
 ## Security Tools
 
-Strix agents come equipped with a comprehensive toolkit:
+amberowl agents come equipped with a comprehensive toolkit:
 
 | Tool | Purpose |
 |------|---------|
@@ -65,7 +66,7 @@ Strix agents come equipped with a comprehensive toolkit:
 
 ## Multi-Agent Architecture
 
-Strix uses a graph of specialized agents for comprehensive security testing:
+amberowl uses a graph of specialized agents for comprehensive security testing:
 
 - **Distributed Workflows** — Specialized agents for different attacks and assets
 - **Scalable Testing** — Parallel execution for fast comprehensive coverage
@@ -99,17 +100,6 @@ amberowl --target ./your-app
 ```
 </CodeGroup>
 
-## Community
+## Origin
 
-<CardGroup cols={2}>
-  <Card title="Discord" icon="discord" href="https://discord.gg/strix-ai">
-    Join the community for help and discussion.
-  </Card>
-  <Card title="GitHub" icon="github" href="https://github.com/usestrix/strix">
-    Star the repo and contribute.
-  </Card>
-</CardGroup>
-
-<Warning>
-Only test applications you own or have explicit permission to test.
-</Warning>
+amberowl is based on [Strix](https://github.com/usestrix/strix), Copyright 2025 OmniSecure Inc., licensed under the Apache License 2.0. It is an independent project, not affiliated with or endorsed by Strix. The source code is on [GitHub](https://github.com/jakobkretz/amberowl).

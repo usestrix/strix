@@ -1,9 +1,10 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 title: "CI/CD Integration"
-description: "Run Strix in any CI/CD pipeline"
+description: "Run amberowl in any CI/CD pipeline"
 ---
 
-Strix runs in headless mode for automated pipelines.
+amberowl runs in headless mode for automated pipelines.
 
 ## Headless Mode
 
@@ -13,7 +14,7 @@ Use the `-n` or `--non-interactive` flag:
 amberowl -n --target ./app --scan-mode quick
 ```
 
-For pull-request style CI runs, Strix automatically scopes quick scans to changed files. You can force this behavior and set a base ref explicitly:
+For pull-request style CI runs, amberowl automatically scopes quick scans to changed files. You can force this behavior and set a base ref explicitly:
 
 ```bash
 amberowl -n --target ./app --scan-mode quick --scope-mode diff --diff-base origin/main
@@ -46,7 +47,7 @@ amberowl -n -t http://myapp.local:8000 --scan-mode quick
 
 Use the port that the app listens on inside its container, not the published port.
 
-If the app does not need a specific hostname, you can scan the published port instead. Strix rewrites `localhost` and `127.0.0.1` targets to the Docker host:
+If the app does not need a specific hostname, you can scan the published port instead. amberowl rewrites `localhost` and `127.0.0.1` targets to the Docker host:
 
 ```bash
 amberowl -n -t http://localhost:8080 --scan-mode quick
@@ -57,7 +58,7 @@ amberowl -n -t http://localhost:8080 --scan-mode quick
 This job starts the app with Docker Compose and scans it on the Compose network:
 
 ```yaml .github/workflows/strix-dast.yml
-name: Strix black-box scan
+name: amberowl black-box scan
 on: [pull_request]
 
 jobs:

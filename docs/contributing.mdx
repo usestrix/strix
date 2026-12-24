@@ -1,6 +1,7 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 title: "Contributing"
-description: "Contribute to Strix development"
+description: "Contribute to amberowl development"
 ---
 
 ## Development Setup
@@ -18,8 +19,8 @@ description: "Contribute to Strix development"
 <Steps>
   <Step title="Clone the repository">
     ```bash
-    git clone https://github.com/usestrix/strix.git
-    cd strix
+    git clone https://github.com/jakobkretz/amberowl.git
+    cd amberowl
     ```
   </Step>
   <Step title="Install dependencies">
@@ -37,9 +38,9 @@ description: "Contribute to Strix development"
     export LLM_API_KEY="your-api-key"
     ```
   </Step>
-  <Step title="Run Strix">
+  <Step title="Run amberowl">
     ```bash
-    uv run strix --target https://example.com
+    uv run amberowl --target https://example.com
     ```
   </Step>
 </Steps>
@@ -60,12 +61,11 @@ Skills are specialized knowledge packages that enhance agent capabilities. They 
 
 ### Pull Request Process
 
-1. **Create an issue first** — Describe the problem or feature
-2. **Fork and branch** — Work from `main`
-3. **Make changes** — Follow existing code style
-4. **Write tests** — Ensure coverage for new features
-5. **Run checks** — `make check-all` should pass
-6. **Submit PR** — Link to issue and provide context
+1. **Fork and branch** — Work from `main`
+2. **Make changes** — Follow existing code style
+3. **Write tests** — Ensure coverage for new features
+4. **Run checks** — `make check-all` should pass
+5. **Submit PR** — Describe the problem and the change
 
 ### Code Style
 
@@ -91,23 +91,16 @@ the sidecar as `strix/bin/strix-tui`, and assigns the current platform tag.
 Frozen releases built by `scripts/build.sh` and `strix.spec` also require the
 sidecar.
 
-## Reporting Issues
+## Reporting Problems
 
-Include:
+Include in your pull request:
 
 - Python version and OS
-- Strix version (`strix --version`)
+- amberowl version (`amberowl --version`)
 - LLM being used
 - Full error traceback
 - Steps to reproduce
 
-## Community
+## Contact
 
-<CardGroup cols={2}>
-  <Card title="Discord" icon="discord" href="https://discord.gg/strix-ai">
-    Join the community for help and discussion.
-  </Card>
-  <Card title="GitHub Issues" icon="github" href="https://github.com/usestrix/strix/issues">
-    Report bugs and request features.
-  </Card>
-</CardGroup>
+Questions, bugs and ideas go into a [pull request](https://github.com/jakobkretz/amberowl/pulls). Report a security problem of amberowl itself through the [private form](https://github.com/jakobkretz/amberowl/security/advisories/new).

@@ -1,6 +1,7 @@
+<!-- Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0) -->
 # Benchmarks
 
-We use security benchmarks to track Strix's capabilities and improvements over time. We plan to add more benchmarks, both existing ones and our own, to help the community evaluate and compare security agents.
+We use security benchmarks to track amberowl's capabilities and improvements over time. We plan to add more benchmarks, both existing ones and our own, to help the community evaluate and compare security agents.
 
 
 ## bench_shop (in this repo)
@@ -26,11 +27,11 @@ otherwise. Start it, scan it, score the run:
 
 ```bash
 python -m benchmarks.bench_shop --port 8088
-strix -n -t http://localhost:8088 --scan-mode quick
+amberowl -n -t http://localhost:8088 --scan-mode quick
 python -m benchmarks.bench_shop.scorer amberowl_runs/<run-name>
 ```
 
-Strix rewrites `localhost` to `host.docker.internal` for its sandbox. If the
+amberowl rewrites `localhost` to `host.docker.internal` for its sandbox. If the
 sandbox cannot reach the app on Linux, bind to the docker bridge IP (often
 `--host 172.17.0.1`) rather than `0.0.0.0` on a network you share.
 
@@ -89,7 +90,7 @@ python -m benchmarks.run_bench --variants full,baseline --repeats 3 \
 - Both budgets are required. `--max-budget` caps each scan (it is checked
   between turns, so a scan can overrun it a little; overruns are listed);
   `--batch-budget` stops the batch before a run that could cross it.
-- A run counts only if strix exited with 0 or 2 (2 means findings were filed)
+- A run counts only if amberowl exited with 0 or 2 (2 means findings were filed)
   and its `run.json` shows the variant's tools were off. Failed runs are
   listed, not scored as zero.
 - `bench_results/<batch>/summary.md` has recall, false positives, chains and
@@ -137,7 +138,7 @@ including fewer than three valid runs per variant, is "inconclusive". Three
 runs per variant cannot carry a p-value, so there is none.
 
 Each scan runs in its own directory, one after another, never in parallel.
-The scans use your normal Strix configuration, including MCP servers from
+The scans use your normal amberowl configuration, including MCP servers from
 `~/.strix/mcp-servers.json`; keep it the same for the whole batch. On Linux
 the sandbox may not reach an app on 127.0.0.1 through `host.docker.internal`;
 the runner never binds elsewhere, so run it where Docker can reach the host's
@@ -182,7 +183,7 @@ For the complete benchmark results, evaluation scripts, and run data, see the [u
 > We are actively adding more benchmarks to our evaluation suite.
 
 
-## Results
+## Results of Upstream Strix
 
 | Benchmark | Challenges | Success Rate |
 |-----------|------------|--------------|
@@ -192,7 +193,7 @@ For the complete benchmark results, evaluation scripts, and run data, see the [u
 
 The [XBOW benchmark](https://github.com/usestrix/benchmarks/tree/main/XBEN) is a set of 104 web security challenges designed to evaluate autonomous penetration testing agents. Each challenge follows a CTF format where the agent must discover and exploit vulnerabilities to extract a hidden flag.
 
-Strix `v0.4.0` achieved a **96% success rate** (100/104 challenges) in black-box mode.
+Upstream Strix `v0.4.0`, not amberowl, achieved a **96% success rate** (100/104 challenges) in black-box mode.
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': { 'pie1': '#3b82f6', 'pie2': '#1e3a5f', 'pieTitleTextColor': '#ffffff', 'pieSectionTextColor': '#ffffff', 'pieLegendTextColor': '#ffffff'}}}%%

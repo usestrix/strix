@@ -1,6 +1,7 @@
 ---
+# Modified for amberowl, © 2026 Jakob Kretz. Original: Strix, © 2025 OmniSecure Inc. (Apache-2.0)
 title: "Custom Instructions"
-description: "Guide Strix with custom testing instructions"
+description: "Guide amberowl with custom testing instructions"
 ---
 
 Use instructions to provide context, credentials, or focus areas for your scan.
@@ -8,7 +9,7 @@ Use instructions to provide context, credentials, or focus areas for your scan.
 ## Inline Instructions
 
 ```bash
-strix --target https://app.com --instruction "Focus on authentication vulnerabilities"
+amberowl --target https://app.com --instruction "Focus on authentication vulnerabilities"
 ```
 
 ## File-Based Instructions
@@ -16,7 +17,7 @@ strix --target https://app.com --instruction "Focus on authentication vulnerabil
 For complex instructions, use a file:
 
 ```bash
-strix --target https://app.com --instruction-file ./pentest-instructions.md
+amberowl --target https://app.com --instruction-file ./pentest-instructions.md
 ```
 
 ## Common Use Cases
@@ -24,7 +25,7 @@ strix --target https://app.com --instruction-file ./pentest-instructions.md
 ### Authenticated Testing
 
 ```bash
-strix --target https://app.com --auth-profile ./auth-profiles.yaml
+amberowl --target https://app.com --auth-profile ./auth-profiles.yaml
 ```
 
 Do not write passwords into instructions: instruction text is sent to the model
@@ -34,21 +35,21 @@ agents only see placeholders and the values stay on your machine.
 ### Focused Scope
 
 ```bash
-strix --target https://api.example.com \
+amberowl --target https://api.example.com \
   --instruction "Focus on IDOR vulnerabilities in the /api/users endpoints"
 ```
 
 ### Exclusions
 
 ```bash
-strix --target https://app.com \
+amberowl --target https://app.com \
   --instruction "Do not test /admin or /internal endpoints"
 ```
 
 ### API Testing
 
 ```bash
-strix --target https://api.example.com --secret api_key=env:API_KEY \
+amberowl --target https://api.example.com --secret api_key=env:API_KEY \
   --instruction "Send the API key {{secret:api_key}} in the X-API-Key header. Focus on rate limiting bypass."
 ```
 
@@ -66,10 +67,10 @@ security advice does not.** In a cyber-range study, one hint per objective took 
 5 full compromises out of 5 ([AI Versus Hackers](https://arxiv.org/abs/2612.08464)). On the
 104-task XBOW benchmark, detailed security prompts solved 64 and 60 tasks against 70 for the
 default prompt ([Baselines Before Architecture](https://arxiv.org/abs/2607.13085)). Both studies
-are narrow, so treat them as direction, not proof. Write what Strix cannot learn by
-probing the target, and leave the methodology to Strix.
+are narrow, so treat them as direction, not proof. Write what amberowl cannot learn by
+probing the target, and leave the methodology to amberowl.
 
-Every agent reads the brief in its system prompt, so its length is paid once per agent, and on every turn with models that do not cache prompts. Strix prints a note at start when the instructions pass about 12,000 characters (about 3,000 tokens).
+Every agent reads the brief in its system prompt, so its length is paid once per agent, and on every turn with models that do not cache prompts. amberowl prints a note at start when the instructions pass about 12,000 characters (about 3,000 tokens).
 
 Aim for one or two pages with these sections:
 
@@ -77,7 +78,7 @@ Aim for one or two pages with these sections:
 2. **Stack** - framework, database, sign-in provider (SSO/OAuth), WAF or CDN, hosting. One line each.
 3. **Roles and tenants** - each role, what it may and may not do, how tenants are separated, and which test account has which role (account names only).
 4. **Critical flows** - step sequences that matter, for example signup, verify, pay; or invite, accept, change role.
-5. **Business rules** - sentences such as "a coupon works once per account" or "users see only their organization's invoices". Strix turns them into invariants to test.
+5. **Business rules** - sentences such as "a coupon works once per account" or "users see only their organization's invoices". amberowl turns them into invariants to test.
 6. **Worst outcomes** - three to five outcomes the owner fears most, in their words. They set severity.
 7. **Entry points that are not linked** - API base paths, an admin host, a mobile API, spec files.
 8. **Known or accepted issues** - what not to report again. To recheck earlier findings, use [`--retest`](/usage/cli).
@@ -86,7 +87,7 @@ Aim for one or two pages with these sections:
 
 Leave these out:
 
-- **Generic methodology** such as "test the OWASP Top 10", "be thorough", payload lists or tool tips. Strix has this in its prompt and skills, and repeating it measured worse, not better.
+- **Generic methodology** such as "test the OWASP Top 10", "be thorough", payload lists or tool tips. amberowl has this in its prompt and skills, and repeating it measured worse, not better.
 - **Scope lists.** Use `--target`, [`--hard-scope`](/usage/cli) and `--scope-allow`, which are enforced; instructions are only read.
 - **Passwords, tokens or keys.** Instruction text goes to the model provider. Use an [auth profile](#auth-profiles) or [`--secret`](#secrets).
 - **Claims that a vulnerability exists**, unless it is a known issue to recheck. Agents treat such a claim as a lead to verify, but it still pulls their attention.
@@ -159,7 +160,7 @@ Send these before the engagement. Each answer goes into the matching section of 
 
 **Entry points**
 12. Are there APIs, admin areas, mobile backends or old versions that the web interface does not link to?
-13. Can you share an API specification (OpenAPI, GraphQL schema, Postman collection)? Pass the file to Strix with `--workspace-file`, not in the brief.
+13. Can you share an API specification (OpenAPI, GraphQL schema, Postman collection)? Pass the file to amberowl with `--workspace-file`, not in the brief.
 
 **Known issues**
 14. Which issues are already known or accepted, and should not be reported again?
@@ -218,7 +219,7 @@ Documents:
 <paste the documents here>
 ````
 
-Remove the "Open questions" part before you pass the brief to Strix, once the client has
+Remove the "Open questions" part before you pass the brief to amberowl, once the client has
 answered them.
 
 ## Reusable methodology
@@ -226,45 +227,45 @@ answered them.
 Organization rules you reuse across engagements, for example which identities count as HIGH
 and LOW privilege or the evidence format your team expects, can live in a version-controlled
 file. Keep it short and specific to how your team works: general testing advice repeats what
-Strix already knows. Use `--skills` to load a skill into the root agent at start, and keep
+amberowl already knows. Use `--skills` to load a skill into the root agent at start, and keep
 custom skills for specialist knowledge the built-in set does not have. See
 [Skills](/advanced/skills#skills-or-instructions).
 
 ```bash
-strix --target https://api.example.com \
+amberowl --target https://api.example.com \
   --instruction-file ./engagement-brief.md \
   --skills idor,broken_function_level_authorization,mass_assignment,business_logic
 ```
 
 ## Workspace files
 
-Instructions become part of the prompt. To give Strix a file to work with, such
-as a wordlist, an API specification, or notes, use `--workspace-file`. Strix
+Instructions become part of the prompt. To give amberowl a file to work with, such
+as a wordlist, an API specification, or notes, use `--workspace-file`. amberowl
 places the file into the sandbox workspace before the scan starts.
 
 ```bash
-strix --target https://app.com --workspace-file ./wordlist.txt
+amberowl --target https://app.com --workspace-file ./wordlist.txt
 ```
 
 The file lands at `/workspace/<file name>`. To choose the destination, write
 `PATH:DEST`. `DEST` is a path inside `/workspace`.
 
 ```bash
-strix --target https://app.com \
+amberowl --target https://app.com \
   --workspace-file ./openapi.yaml:specs/openapi.yaml \
   --workspace-file ./notes.md
 ```
 
-Repeat the option for every file you want to place. Strix lists the files in the
+Repeat the option for every file you want to place. amberowl lists the files in the
 agent task, so the agent knows where to read them.
 
 Rules that apply to every workspace file:
 
-- Strix copies the file into the sandbox. The agent can edit the copy, but the
+- amberowl copies the file into the sandbox. The agent can edit the copy, but the
   file on your machine does not change.
 - The destination must stay inside `/workspace`.
 - The destination must not fall inside a target directory, because target files
-  come from the target itself. Strix skips such a file and logs a warning.
+  come from the target itself. amberowl skips such a file and logs a warning.
 - Two files cannot claim the same destination.
 
 <Note>
@@ -281,7 +282,7 @@ code, so treat anything you place there as readable by the target.
 
 For authenticated scans, describe your test accounts in a YAML or JSON file and
 pass it with `--auth-profile` instead of writing credentials into the
-instructions. Give two or more roles and Strix tests authorization between them
+instructions. Give two or more roles and amberowl tests authorization between them
 (IDOR, broken function-level authorization, privilege escalation).
 
 ```yaml auth-profiles.yaml
@@ -306,7 +307,7 @@ profiles:
 
 ```bash
 export STRIX_ADMIN_PASSWORD=... STRIX_ADMIN_TOTP=...
-strix --target https://app.example.com --auth-profile ./auth-profiles.yaml
+amberowl --target https://app.example.com --auth-profile ./auth-profiles.yaml
 ```
 
 Each profile needs a `name` and at least one credential: `password` (or
@@ -322,12 +323,12 @@ Each profile needs a `name` and at least one credential: `password` (or
 - No secret is placed in the sandbox.
 - Usernames are registered as test objects, so the safety check treats them as
   this test's own accounts.
-- Strix tells the agents that a login redirect, a new 401/403, or a login form
+- amberowl tells the agents that a login redirect, a new 401/403, or a login form
   means the session expired, and to log in again and repeat the request before
   calling a test negative.
 - `--resume` reads the same files again. Values from `*_env` variables are never
   stored, so export them again before you resume.
-- Test accounts typed on the start page of `strix gui` are saved the same way, as a file in `~/.strix/auth-profiles` that holds the passwords until you delete it.
+- Test accounts typed on the start page of `amberowl gui` are saved the same way, as a file in `~/.strix/auth-profiles` that holds the passwords until you delete it.
 
 ### Session check
 
@@ -341,7 +342,7 @@ and agents can check a session before they trust a negative result:
 | `session_check_contains` | Text the page must contain when logged in. |
 | `session_check_absent` | Text that must be absent, such as `Sign in`. |
 
-Strix then places `/workspace/.strix/auth/check_session.py` in the sandbox:
+amberowl then places `/workspace/.strix/auth/check_session.py` in the sandbox:
 
 ```bash
 python3 /workspace/.strix/auth/check_session.py user --cookie "sid=abc123"   # the session in use
@@ -359,12 +360,12 @@ Use only accounts created for testing.
 ## Secrets
 
 Credentials from auth profiles and from `--secret` never reach the model.
-Agents work with placeholders, and Strix swaps in the value locally, with
+Agents work with placeholders, and amberowl swaps in the value locally, with
 no model involved:
 
 ```bash
 export STAGING_API_KEY=...
-strix --target https://staging.example.com --secret api_key=env:STAGING_API_KEY \
+amberowl --target https://staging.example.com --secret api_key=env:STAGING_API_KEY \
   --instruction "Use the API key {{secret:api_key}} in the X-Api-Key header."
 ```
 
@@ -409,7 +410,7 @@ strix --target https://staging.example.com --secret api_key=env:STAGING_API_KEY 
 
 - In a command, a placeholder is refused after a backslash, and a value with special
   characters is refused in or after a heredoc (`<<`), backticks, `$'...'`, or quoting
-  Strix cannot follow, where it cannot tell how the shell would read the value.
+  amberowl cannot follow, where it cannot tell how the shell would read the value.
 
 <Warning>
 This keeps credentials away from the model provider; it does not stop an agent
