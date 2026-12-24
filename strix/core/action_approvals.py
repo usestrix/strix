@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 ApprovalEventSink = Callable[[dict[str, Any]], None]
 ACTION_APPROVAL_TOOLS = frozenset(
-    {"exec_command", "write_stdin", "repeat_request", "call_mcp", "apply_patch"}
+    {"exec_command", "write_stdin", "repeat_request", "call_mcp", "apply_patch", "mcp_invoke"}
 )
 
 
@@ -288,9 +288,14 @@ def _action_text(tool: str, args: dict[str, Any]) -> str:
     if tool == "write_stdin":
         return str(args.get("chars", ""))
     # A person approves what the summary says, so it carries the call's own input.
-    if tool == "call_mcp":
+    # call_mcp names a registered connection + tool; mcp_invoke names a session + tool
+    # on a connection mcp_connect opened directly -- same shape, different field names.
+    if tool in ("call_mcp", "mcp_invoke"):
         arguments = json.dumps(args.get("arguments") or {}, ensure_ascii=False, default=str)
-        return f"{args.get('connection', '')}.{args.get('tool', '')} {arguments}"
+        conn_key, name_key = (
+            ("connection", "tool") if tool == "call_mcp" else ("session_id", "target_tool")
+        )
+        return f"{args.get(conn_key, '')}.{args.get(name_key, '')} {arguments}"
     request = f"{args.get('method', '')} {args.get('url', '')}"
     if forwarded := args.get("captured_credentials_sent_to_another_host"):
         request += (
