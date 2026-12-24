@@ -1004,12 +1004,18 @@ def _resolve_repo_diff_scope(
             "Ensure the base branch history is fetched and reachable."
         )
 
+    # ``--relative`` keeps the listing inside the targeted directory and reports
+    # paths relative to it, matching how the source is mounted at
+    # /workspace/<workspace_subdir>. Without it, targeting a subdirectory of a
+    # repository lists every changed file in the repository, at repo-root paths
+    # the sandbox does not have.
     diff_result = _run_git_command_raw(
         repo_path,
         [
             "diff",
             "--name-status",
             "-z",
+            "--relative",
             "--find-renames",
             "--find-copies",
             f"{merge_base}...HEAD",
