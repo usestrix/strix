@@ -12,6 +12,7 @@ import strix.tools.notes.tools as notes_tools
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 
 @pytest.fixture(autouse=True)
@@ -131,3 +132,11 @@ def test_list_notes_still_filters_on_real_values() -> None:
 
     result = notes_tools._list_notes_impl(category="findings")
     assert [n["title"] for n in result["notes"]] == ["recon"]
+
+
+def test_hydrate_invalid_utf8_starts_empty(tmp_path: Path) -> None:
+    (tmp_path / "notes.json").write_bytes(b'{"truncated": "\xff\xfe"}')
+
+    notes_tools.hydrate_notes_from_disk(tmp_path)
+
+    assert notes_tools._notes_storage == {}

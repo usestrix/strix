@@ -62,7 +62,7 @@ def hydrate_test_objects_from_disk(state_dir: Path) -> None:
             return
         try:
             data = json.loads(_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             logger.exception("test_objects.json at %s is unreadable; starting empty", _path)
             return
         # The file can sit where the agent writes, so nothing in it is taken as provisioned;
