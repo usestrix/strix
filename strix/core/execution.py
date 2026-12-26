@@ -22,7 +22,7 @@ from openai import (
     APITimeoutError,
 )
 
-from strix.config import codex
+from strix.config import codex, load_settings
 from strix.config.models import provider_quota_pause
 from strix.core.agent_processes import KEEP_PROCESSES_KEY, reap_agent_processes
 from strix.core.agents import ACTIVE_STATUSES
@@ -357,8 +357,9 @@ async def _run_agent_loop(
             await coordinator.reset_recovery(agent_id)
             await coordinator.reset_idle_resumes(agent_id)
         else:
+            _, max_idle_resumes = _waiting_auto_resume_policy()
             idle_resumes = await coordinator.record_idle_resume(agent_id)
-            if idle_resumes >= _MAX_IDLE_AUTO_RESUMES:
+            if max_idle_resumes is not None and idle_resumes >= max_idle_resumes:
                 logger.warning(
                     "agent %s auto-resumed %d times without hearing from anyone; "
                     "leaving it parked until a real message arrives",
@@ -739,6 +740,17 @@ _WAITING_AUTO_RESUME_TIMEOUT_S = 300.0
 _MAX_IDLE_AUTO_RESUMES = 3
 
 
+def _waiting_auto_resume_policy() -> tuple[float | None, int | None]:
+    """Return ``(timeout_s, max_idle_resumes)``, with ``None`` meaning disabled/unlimited."""
+    runtime = load_settings().runtime
+    timeout_s = runtime.waiting_auto_resume_timeout_s
+    max_idle_resumes = runtime.max_idle_auto_resumes
+    return (
+        None if timeout_s <= 0 else timeout_s,
+        None if max_idle_resumes <= 0 else max_idle_resumes,
+    )
+
+
 async def _plain_waiting_timeout(
     coordinator: AgentCoordinator,
     agent_id: str,
@@ -760,9 +772,12 @@ async def _plain_waiting_timeout(
         idle_resumes = coordinator.idle_resume_counts.get(agent_id, 0)
     if status != "waiting" or has_error or gated:
         return None
-    if wait_kind != "agents" or idle_resumes >= _MAX_IDLE_AUTO_RESUMES:
+    timeout_s, max_idle_resumes = _waiting_auto_resume_policy()
+    if wait_kind != "agents" or timeout_s is None:
         return None
-    return _WAITING_AUTO_RESUME_TIMEOUT_S
+    if max_idle_resumes is not None and idle_resumes >= max_idle_resumes:
+        return None
+    return timeout_s
 
 
 async def _run_cycle_parked(
