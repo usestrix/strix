@@ -66,6 +66,8 @@ class LLMUsageLedger:
         self._agent_usage: dict[str, Usage] = {}
         self._agent_metadata: dict[str, dict[str, str]] = {}
         self._agent_estimated_cost: dict[str, float] = {}
+        # Models LiteLLM has no price for.
+        self._unestimated_models: set[str] = set()
         self._agent_observed_cost: dict[str, dict[str, float]] = {}
         self._model_observed_cost: dict[str, float] = {}
         self._unattributed_observed_cost = 0.0
@@ -124,6 +126,8 @@ class LLMUsageLedger:
 
         if not self.zero_cost and not codex.subscription_model(model):
             estimated = _estimate_litellm_cost(usage, model)
+            if model and estimated is None and not _litellm_lists(model):
+                self._unestimated_models.add(model)
             if estimated:
                 self._agent_estimated_cost[normalized_agent_id] = (
                     self._agent_estimated_cost.get(normalized_agent_id, 0.0) + estimated
@@ -207,6 +211,28 @@ class LLMUsageLedger:
         model, prices = _configured_prices()
         _, total = self._resolve_costs(model, prices)
         return _round_cost(total + sum(period.total_cost for period in self._history))
+
+    @property
+    def unpriced_models(self) -> list[str]:
+        """Models that used tokens but whose cost is unknown, so it counts as $0."""
+        if self.zero_cost or self._has_unattributed_observed_cost:
+            return []
+        configured_model, prices = _configured_prices()
+        unpriced: set[str] = set()
+        for aid, usage in self._agent_usage.items():
+            model = self._agent_metadata.get(aid, {}).get("model")
+            if (
+                not model
+                or self._is_subscription_agent(aid)
+                or _resolve_total_tokens(usage) == 0
+                or (prices is not None and model == configured_model)
+                or self._observed_agent_cost(aid) is not None
+                or _normalize_model_key(model) in self._model_observed_cost
+                or model not in self._unestimated_models
+            ):
+                continue
+            unpriced.add(model)
+        return sorted(unpriced)
 
     def _is_subscription_agent(self, agent_id: str) -> bool:
         return bool(codex.subscription_model(self._agent_metadata.get(agent_id, {}).get("model")))
@@ -643,6 +669,12 @@ def _estimate_litellm_entry_cost(entry: Any, model: str) -> float | None:
             return float(cost)
     logger.debug("LiteLLM cost estimate unavailable for model %s", model)
     return None
+
+
+def _litellm_lists(model: str) -> bool:
+    """Whether LiteLLM lists the model, even as free."""
+    name = _litellm_model_name(model) or ""
+    return any(resolve_litellm_model(n) for n in {name, name.rsplit("/", 1)[-1]})
 
 
 def _litellm_model_name(model: str | None) -> str | None:

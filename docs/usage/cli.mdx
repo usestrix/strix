@@ -111,6 +111,13 @@ strix (--target <target> | --target-list <path>) [options]
   mode every agent uses the **70%, 85% and 95%** bands. Percentages shown in the
   warnings are the real cumulative spend against the full budget.
 
+  The budget can only count models whose price is known. If neither the provider
+  nor LiteLLM reports a price, the cost stays at `$0` and the scan is not stopped.
+  Strix then warns in the final summary (and in the live panel with `-n`) and saves
+  the text as `budget_warning` in `run.json`. Set
+  `STRIX_LLM_INPUT_COST_PER_MTOK` and `STRIX_LLM_OUTPUT_COST_PER_MTOK` to make the
+  budget work for your `STRIX_LLM` model.
+
   Must be greater than `0`. Omit the flag for no limit.
 
   **Limitations**
