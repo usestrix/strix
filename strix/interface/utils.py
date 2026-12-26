@@ -317,6 +317,12 @@ def has_model_response(report_state: Any) -> bool:
     return bool(usage) and _int_stat(usage, "requests") > 0
 
 
+def _budget_warning(report_state: Any) -> str | None:
+    record = getattr(report_state, "run_record", None)
+    warning = record.get("budget_warning") if isinstance(record, dict) else None
+    return sanitize_terminal_text(warning) if isinstance(warning, str) else None
+
+
 def _build_llm_usage_stats(
     stats_text: Text,
     report_state: Any,
@@ -366,6 +372,10 @@ def _build_llm_usage_stats(
         stats_text.append("  ·  ", style="dim white")
         stats_text.append("Cost ", style="dim")
         stats_text.append(f"${cost:.4f}", style="#fbbf24")
+
+    if warning := _budget_warning(report_state):
+        stats_text.append("\n")
+        stats_text.append(warning, style="#f59e0b")
 
 
 def build_final_stats_text(report_state: Any) -> Text:

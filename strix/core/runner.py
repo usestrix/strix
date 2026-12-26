@@ -548,6 +548,8 @@ async def run_strix_scan(
             record_tool_timings=settings.telemetry.run_record_timings,
         )
         coordinator.set_budget_limit_setter(hooks.set_max_budget_usd)
+        if (report_state := get_global_report_state()) is not None:
+            report_state.max_budget_usd = max_budget_usd
         if interactive and budget_policy != "pause":
             coordinator.set_budget_extender(hooks.extend_budget)
 
