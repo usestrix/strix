@@ -337,6 +337,8 @@ async def _run_agent_loop(
     await _reap_ended_child(coordinator, context, agent_id)
 
     while True:
+        # Parked: another sub-agent can use the slot until this one wakes up.
+        coordinator.agent_slots.release(agent_id)
         timeout = await _plain_waiting_timeout(coordinator, agent_id)
         try:
             woke = await coordinator.wait_for_message(agent_id, timeout=timeout)
@@ -1282,6 +1284,13 @@ async def _start_child_runner(
     # These replace what the copied context says about the parent's model.
     child_ctx.update(child_context or {})
 
+    # Persist the task now: a child still queued when the scan is interrupted would
+    # otherwise be resumed with an empty session and no idea what to do.
+    opening_input = await _seed_and_prepare_first_input(
+        session, initial_input, start_parked=start_parked
+    )
+    nested = parent_id is not None and coordinator.parent_of.get(parent_id) is not None
+
     async def _child_loop() -> None:
         # A budget stop is a clean scan-wide shutdown, not a child failure: the
         # child's status and parent notification are already settled in
@@ -1289,9 +1298,14 @@ async def _start_child_runner(
         # spurious "Task exception was never retrieved" warning. The root agent
         # hits the same limit on its next call and tears the scan down.
         try:
+            if not (start_parked and interactive) and not await coordinator.agent_slots.acquire(
+                child_id, nested=nested
+            ):
+                logger.info("child %s was stopped before it started", child_id)
+                return
             await run_agent_loop(
                 agent=child_agent,
-                initial_input=initial_input,
+                initial_input=opening_input,
                 run_config=run_config,
                 context=child_ctx,
                 max_turns=max_turns,
@@ -1308,6 +1322,7 @@ async def _start_child_runner(
         except SubagentBudgetReservedError:
             logger.info("child %s stopped at the sub-agent budget reserve", child_id)
         finally:
+            coordinator.agent_slots.release(child_id)
             if not coordinator.is_shutting_down:
                 await _notify_parent_on_exit(coordinator, child_id)
                 await _reap_ended_child(coordinator, child_ctx, child_id)

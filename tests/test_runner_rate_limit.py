@@ -50,7 +50,9 @@ async def test_persistent_rate_limit_stops_gracefully(
             extra_headers=None,
             extra_body=None,
         ),
-        runtime=types.SimpleNamespace(max_context_images=3),
+        runtime=types.SimpleNamespace(
+            max_context_images=3, max_active_agents=0, max_queued_agents=0
+        ),
         telemetry=types.SimpleNamespace(run_record_timings=False),
     )
     monkeypatch.setattr(runner, "load_settings", lambda: settings)

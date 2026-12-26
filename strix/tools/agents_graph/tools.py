@@ -137,11 +137,12 @@ async def view_agent_graph(ctx: RunContextWrapper) -> str:
         )
 
     parent_of, statuses, names, _ = await coordinator.graph_snapshot()
+    queued = set(coordinator.agent_slots.queued())
 
     lines: list[str] = []
 
     def render(aid: str, depth: int) -> None:
-        status = statuses.get(aid, "?")
+        status = "queued, not started" if aid in queued else statuses.get(aid, "?")
         marker = "  ← you" if aid == me else ""
         lines.append(f"{'  ' * depth}- {names.get(aid, aid)} ({aid}) [{status}]{marker}")
         for child, p in parent_of.items():
@@ -446,6 +447,8 @@ async def wait_for_agents(  # noqa: PLR0911
         )
 
     await coordinator.park_waiting(me, wait_kind="agents")
+    # The agents this one waits for may need its slot; the next turn takes it back.
+    coordinator.agent_slots.release(me)
     try:
         await asyncio.wait_for(coordinator.wait_for_message(me), timeout_seconds)
     except TimeoutError:
@@ -583,6 +586,23 @@ async def create_agent(
             default=str,
         )
 
+    slots = coordinator.agent_slots
+    if slots.queue_full and inner.get("parent_id") is None:
+        return json.dumps(
+            {
+                "success": False,
+                "error": (
+                    f"Not spawned: {slots.active} sub-agents are working and "
+                    f"{len(slots.queued())} more are waiting to start, which is the limit. "
+                    "Keep this task in your todos and call wait_for_agents; spawn it when a "
+                    "report arrives, using what that report found."
+                ),
+                "agent_id": None,
+            },
+            ensure_ascii=False,
+            default=str,
+        )
+
     parent_history = list(ctx.turn_input) if inherit_context and ctx.turn_input else []
     try:
         result = await spawner(
@@ -609,6 +629,18 @@ async def create_agent(
         len(skill_list),
         len(task or ""),
     )
+
+    # The child's task takes its slot, or its place in the queue, on its first step.
+    await asyncio.sleep(0)
+    if result.get("agent_id") in slots.queued():
+        result = {
+            **result,
+            "message": (
+                f"'{name}' ({result['agent_id']}) is queued. At most {slots.limit} sub-agents "
+                "work at once; it starts by itself when one of them finishes. Do not stop it, "
+                "message it to start, or spawn it again."
+            ),
+        }
 
     return json.dumps(
         result,

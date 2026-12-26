@@ -383,6 +383,8 @@ async def run_strix_scan(
         raise ValueError(f"unknown budget_policy: {budget_policy!r}")
     if coordinator is None:
         coordinator = AgentCoordinator()
+    coordinator.agent_slots.limit = settings.runtime.max_active_agents
+    coordinator.agent_slots.max_queued = settings.runtime.max_queued_agents
     coordinator.action_approvals = ActionApprovalGuard(
         action_approvals if action_approvals is not None else settings.action_approvals,
         event_sink=approval_event_sink,
