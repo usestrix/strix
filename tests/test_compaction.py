@@ -10,6 +10,7 @@ from litellm.exceptions import BadRequestError, ContextWindowExceededError, Rate
 from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 
 from strix.config import ContextSettings
+from strix.config.settings import ModelConnection
 from strix.llm import compaction
 
 
@@ -147,7 +148,14 @@ def _patch_budget(monkeypatch: pytest.MonkeyPatch, *, keep_tokens: int, window: 
     context.auto_compact = True
     settings = SimpleNamespace(
         context=context,
-        llm=SimpleNamespace(api_key=None, api_base=None, timeout=1, extra_headers=None),
+        llm=SimpleNamespace(
+            api_key=None,
+            api_base=None,
+            timeout=1,
+            extra_headers=None,
+            extra_body=None,
+            model_connections={},
+        ),
     )
     monkeypatch.setattr(compaction, "load_settings", lambda: settings)
 
@@ -219,8 +227,19 @@ async def test_maybe_compact_updates_previous_summary(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "headers", "body"),
+    [
+        ("litellm/openai/some-model", {"X-Feature-Key": "svc"}, {"service_tier": "flex"}),
+        ("openrouter/vendor/sub", {"X-Sub": "own"}, {"provider": {"sort": "price"}}),
+        ("openrouter/vendor/bare", None, None),
+    ],
+)
 async def test_summarize_routes_through_provider_with_settings(
     monkeypatch: pytest.MonkeyPatch,
+    model: str,
+    headers: dict[str, str] | None,
+    body: dict[str, Any] | None,
 ) -> None:
     _patch_budget(monkeypatch, keep_tokens=30, window=4_000)
     monkeypatch.setattr(
@@ -228,17 +247,34 @@ async def test_summarize_routes_through_provider_with_settings(
         "load_settings",
         lambda: SimpleNamespace(
             llm=SimpleNamespace(
-                api_key=None, api_base=None, timeout=1, extra_headers={"X-Feature-Key": "svc"}
+                api_key=None,
+                api_base=None,
+                timeout=1,
+                extra_headers={"X-Feature-Key": "svc"},
+                extra_body={"service_tier": "flex"},
+                model_connections={
+                    "openrouter/vendor/sub": ModelConnection(
+                        api_key="k",
+                        api_base="https://sub.example",
+                        extra_headers={"X-Sub": "own"},
+                        extra_body={"provider": {"sort": "price"}},
+                    ),
+                    "openrouter/vendor/bare": ModelConnection(
+                        api_key="k", api_base="https://sub.example"
+                    ),
+                },
             )
         ),
     )
+    monkeypatch.setattr("strix.core.inputs.attribution_headers", lambda _model: {})
     captured: dict[str, Any] = {}
     _patch_summary(monkeypatch, "S", captured)
 
-    assert await compaction._summarize("litellm/openai/some-model", "p", 64) == "S"
-    assert captured["model"] == "litellm/openai/some-model"
+    assert await compaction._summarize(model, "p", 64) == "S"
+    assert captured["model"] == model
     settings = captured["model_settings"]
-    assert settings.extra_headers == {"X-Feature-Key": "svc"}
+    assert settings.extra_headers == headers
+    assert settings.extra_body == body
     assert settings.max_tokens == 64
 
 

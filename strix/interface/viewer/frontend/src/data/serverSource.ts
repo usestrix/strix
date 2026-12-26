@@ -37,6 +37,70 @@ export interface TranscriptEvent {
 export interface Transcript {
   agents: TranscriptAgent[];
   events: TranscriptEvent[];
+  approval_history?: ApprovalHistoryEntry[];
+}
+
+export interface ApprovalHistoryEntry {
+  agent_id: string;
+  content: string;
+  timestamp: string;
+  summary?: string;
+}
+
+export interface PendingApproval {
+  approval_id: string;
+  agent_id: string;
+  agent_name: string;
+  reason: string | null;
+  summary: string;
+  expires_at: string;
+}
+
+export interface ApprovalState {
+  pending: PendingApproval[];
+  can_decide: boolean;
+  on_timeout?: string;
+}
+
+export async function fetchApprovals(runName?: string | null): Promise<ApprovalState> {
+  return await getJson("/api/approvals" + runQuery(runName)) as ApprovalState;
+}
+
+export async function decideApproval(approvalId: string, approved: boolean, runName?: string | null) {
+  return postJson("/api/approvals/decide", { approval_id: approvalId, approved, run: runName });
+}
+
+/**
+ * One MCP connection's non-secret status, as persisted to run.json by the
+ * engine under `mcp_connection_status` and surfaced verbatim by GET /api/run.
+ * Only name / provider / tool_count / dead ride here; never config, url, or
+ * token. `dead` means the connection's live session gave up reconnecting.
+ */
+export interface McpConnectionStatus {
+  name: string;
+  provider: string | null;
+  toolCount: number;
+  dead: boolean;
+}
+
+/**
+ * Read the MCP connection roster out of a raw run record. Tolerates the field
+ * being absent (older runs, or a run with no MCP) and any malformed entry,
+ * yielding an empty list rather than throwing.
+ */
+export function parseMcpConnectionStatus(raw: Record<string, unknown>): McpConnectionStatus[] {
+  const list = raw?.mcp_connection_status;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+    const record = entry as Record<string, unknown>;
+    const name = typeof record.name === "string" ? record.name.trim() : "";
+    if (!name) return [];
+    const provider = typeof record.provider === "string" && record.provider.trim() ? record.provider.trim() : null;
+    const toolCount = typeof record.tool_count === "number" ? record.tool_count : 0;
+    const dead = record.dead === true;
+    return [{ name, provider, toolCount, dead }];
+  });
 }
 
 export interface LoadedRun {
@@ -90,6 +154,7 @@ export async function fetchTranscript(runName?: string | null): Promise<Transcri
   return {
     agents: Array.isArray(obj?.agents) ? obj.agents : [],
     events: Array.isArray(obj?.events) ? obj.events : [],
+    approval_history: Array.isArray(obj?.approval_history) ? obj.approval_history : [],
   };
 }
 

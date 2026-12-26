@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import inspect
 import json
 import logging
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from agents.agent import ToolsToFinalOutputResult
 from agents.sandbox import SandboxAgent
 from agents.sandbox.capabilities import Filesystem, Shell
 from agents.sandbox.errors import InvalidManifestPathError
+from agents.sandbox.session.pty_types import PTY_YIELD_TIME_MS_MAX
 from agents.tool import CustomTool, FunctionTool, Tool
 from pydantic import ValidationError
 
 from strix.agents.prompt import render_system_prompt
 from strix.config import load_settings
+from strix.config.tool_call_arguments import describe_malformed_arguments
+from strix.core.action_approvals import check_action, separate_tool_timeout
+from strix.core.agent_processes import tag_command
 from strix.tools.agents_graph.tools import (
     agent_finish,
     create_agent,
@@ -29,6 +34,13 @@ from strix.tools.agents_graph.tools import (
 from strix.tools.coverage.tools import list_coverage, record_coverage, update_coverage
 from strix.tools.finish.tool import finish_scan
 from strix.tools.load_skill.tool import load_skill
+from strix.tools.mcp import (
+    call_mcp,
+    describe_mcp,
+    get_mcp_tool_schema,
+    list_mcps,
+    search_mcp_tools,
+)
 from strix.tools.notes.tools import (
     create_note,
     delete_note,
@@ -36,6 +48,7 @@ from strix.tools.notes.tools import (
     list_notes,
     update_note,
 )
+from strix.tools.nullish import is_nullish
 from strix.tools.output_store import bound_and_store, bound_text
 from strix.tools.proxy.tools import (
     list_requests,
@@ -48,10 +61,12 @@ from strix.tools.proxy.tools import (
 from strix.tools.reporting.tool import (
     create_dependency_report,
     create_vulnerability_report,
+    delete_vulnerability_report,
     get_report,
     list_reports,
+    update_vulnerability_report,
 )
-from strix.tools.respond.tool import respond_to_user
+from strix.tools.test_objects.tools import register_test_object, with_registration_reminder
 from strix.tools.thinking.tool import think
 from strix.tools.threat_model.tools import (
     amend_threat_model,
@@ -66,7 +81,8 @@ from strix.tools.todo.tools import (
     mark_todo_pending,
     update_todo,
 )
-from strix.tools.web_search.tool import web_search
+from strix.tools.wait_for_user.tool import wait_for_user
+from strix.tools.web_search.tool import web_get_contents, web_search
 
 
 if TYPE_CHECKING:
@@ -164,6 +180,28 @@ def _schema_types(spec: dict[str, Any]) -> set[str]:
     return types
 
 
+def _allows_null(spec: dict[str, Any]) -> bool:
+    raw = spec.get("type")
+    if raw == "null" or (isinstance(raw, list) and "null" in raw):
+        return True
+    return any(
+        isinstance(variant, dict) and _allows_null(variant) for variant in spec.get("anyOf") or ()
+    )
+
+
+def _is_nullable(key: str, spec: dict[str, Any], schema: dict[str, Any]) -> bool:
+    """Whether ``key`` may be ``None``.
+
+    Strict schemas list every property as required, so nullability shows up as a
+    ``null`` type variant; without a declared one, fall back to the property
+    being absent from a declared ``required`` list.
+    """
+    if _allows_null(spec):
+        return True
+    required = schema.get("required")
+    return isinstance(required, list) and key not in required
+
+
 def _decode_structured(value: str, types: set[str]) -> Any:
     stripped = value.strip()
     if not stripped:
@@ -178,9 +216,14 @@ def _decode_structured(value: str, types: set[str]) -> Any:
     return decoded if isinstance(decoded, wanted) else value
 
 
-def _coerce_argument(value: Any, spec: dict[str, Any]) -> Any:
+def _coerce_argument(value: Any, spec: dict[str, Any], *, nullable: bool = False) -> Any:
+    if value is None:
+        return value
+    if nullable and is_nullish(value):
+        # The model's stand-in for "no value"; as a filter it matches nothing.
+        return None
     types = _schema_types(spec)
-    if not types or value is None:
+    if not types:
         return value
     if isinstance(value, list | dict) and "string" in types and not types & {"array", "object"}:
         return json.dumps(value, ensure_ascii=False)
@@ -189,7 +232,12 @@ def _coerce_argument(value: Any, spec: dict[str, Any]) -> Any:
     return value
 
 
-def _coerce_arguments(raw_input: str, schema: dict[str, Any]) -> str:
+# Only query tools get nullish coercion: there a literal "null" is a filter that
+# matches nothing, while a tool that writes may well be given it as real content.
+_QUERY_TOOL_PREFIXES = ("list_", "search_", "view_", "get_")
+
+
+def _coerce_arguments(raw_input: str, schema: dict[str, Any], *, nullish: bool = False) -> str:
     properties = schema.get("properties")
     if not isinstance(properties, dict) or not properties:
         return raw_input
@@ -205,7 +253,9 @@ def _coerce_arguments(raw_input: str, schema: dict[str, Any]) -> str:
         spec = properties.get(key)
         if not isinstance(spec, dict):
             continue
-        coerced = _coerce_argument(value, spec)
+        coerced = _coerce_argument(
+            value, spec, nullable=nullish and _is_nullable(key, spec, schema)
+        )
         if coerced is not value:
             payload[key] = coerced
             changed = True
@@ -220,9 +270,14 @@ def _with_coerced_arguments(tool: FunctionTool) -> FunctionTool:
         return tool
     invoke_tool = tool.on_invoke_tool
     schema = tool.params_json_schema
+    nullish = tool.name.startswith(_QUERY_TOOL_PREFIXES)
 
     async def invoke(ctx: Any, raw_input: str) -> Any:
-        return await invoke_tool(ctx, _coerce_arguments(raw_input, schema))
+        malformed = describe_malformed_arguments(tool.name, raw_input)
+        if malformed is not None:
+            logger.debug("Tool %s got malformed arguments; asking the model to re-issue", tool.name)
+            return malformed
+        return await invoke_tool(ctx, _coerce_arguments(raw_input, schema, nullish=nullish))
 
     tool.on_invoke_tool = invoke
     tool._strix_coerced = True  # type: ignore[attr-defined]
@@ -303,10 +358,30 @@ def _bound_custom_tool(tool: CustomTool) -> CustomTool:
     return tool
 
 
+def _wrap_apply_patch(tool: CustomTool | FunctionTool) -> None:
+    invoke_tool = (
+        separate_tool_timeout(tool) if isinstance(tool, FunctionTool) else tool.on_invoke_tool
+    )
+
+    async def invoke(ctx: Any, raw_input: str) -> Any:
+        blocked = await check_action(
+            ctx,
+            "apply_patch",
+            {"input": raw_input},
+        )
+        if blocked is not None:
+            return blocked
+        return await invoke_tool(ctx, raw_input)
+
+    tool.on_invoke_tool = invoke
+
+
 def _configure_filesystem_tools(
     toolset: Any, *, chat_completions: bool, strict_schemas: bool = True
 ) -> None:
     for name, tool in vars(toolset).items():
+        if isinstance(tool, CustomTool | FunctionTool) and tool.name == "apply_patch":
+            _wrap_apply_patch(tool)
         if chat_completions:
             if isinstance(tool, CustomTool):
                 setattr(toolset, name, _custom_tool_as_function_tool(tool))
@@ -324,17 +399,21 @@ def _configure_filesystem_tools(
             setattr(
                 toolset,
                 name,
-                _with_bounded_result(
+                _function_tool_with_error_result(
                     _with_strictness(_with_coerced_arguments(tool), strict_schemas)
                 ),
             )
 
 
-def _make_filesystem_configurator(*, chat_completions: bool, strict_schemas: bool) -> Any:
+def _make_filesystem_configurator(
+    *, chat_completions: bool, strict_schemas: bool, supports_images: bool = True
+) -> Any:
     def configure(toolset: Any) -> None:
         _configure_filesystem_tools(
             toolset, chat_completions=chat_completions, strict_schemas=strict_schemas
         )
+        if not supports_images:
+            toolset.view_image.is_enabled = False
 
     return configure
 
@@ -387,8 +466,55 @@ def _apply_shell_output_cap(parsed: dict[str, Any]) -> None:
     )
 
 
+_EXEC_YIELD_CAP_S = PTY_YIELD_TIME_MS_MAX // 1000
+
+_EXEC_COMMAND_DESCRIPTION_NOTE = (
+    f"The wait for output is capped at {_EXEC_YIELD_CAP_S} s whatever yield_time_ms says. "
+    "A non-TTY command still running at the yield cannot be read later (write_stdin fails "
+    "on it and its output is lost): run anything longer in the background with its output "
+    "redirected to a file (`cmd > /tmp/out.log 2>&1 & echo $!`, then read the log and stop "
+    "the PID and any child processes when done), or start it with tty=true and poll with "
+    'write_stdin(session_id=<id>, chars="").'
+)
+
+_RUNNING_NON_TTY_NOTICE = (
+    "Note: this non-TTY process cannot be polled and its later output is lost. Wait for it "
+    "to finish or stop it before rerunning in the background (`cmd > /tmp/out.log 2>&1 & "
+    "echo $!`, then read the log and stop the PID and any child processes when done) or with "
+    "tty=true."
+)
+
+_PROCESS_RUNNING_RE = re.compile(r"^Process running with session ID \d+$", re.MULTILINE)
+_OUTPUT_HEADER_RE = re.compile(r"^Output:\n", re.MULTILINE)
+
+
+def _annotate_running_non_tty(parsed: dict[str, Any], result: Any) -> Any:
+    if parsed.get("tty") or not isinstance(result, str):
+        return result
+    header = _OUTPUT_HEADER_RE.search(result)
+    head_end = len(result) if header is None else header.start()
+    if _PROCESS_RUNNING_RE.search(result, 0, head_end) is None:
+        return result
+    notice = _RUNNING_NON_TTY_NOTICE
+    requested = parsed.get("yield_time_ms")
+    if isinstance(requested, int | float) and requested > PTY_YIELD_TIME_MS_MAX:
+        notice = (
+            f"Note: yield_time_ms={int(requested)} was capped at {PTY_YIELD_TIME_MS_MAX} "
+            f"({_EXEC_YIELD_CAP_S} s). " + notice.removeprefix("Note: ")
+        )
+    if header is None:
+        return f"{result}\n{notice}"
+    return f"{result[: header.end()]}{notice}\n{result[header.end() :]}"
+
+
+# Linux PATH_MAX. A longer workdir is a runaway model turn spilling into the
+# argument, which would otherwise overflow the sandbox's argument-size limit.
+_WORKDIR_MAX_CHARS = 4096
+
+
 def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
-    invoke_tool = tool.on_invoke_tool
+    invoke_tool = separate_tool_timeout(tool)
+    tool.description = f"{tool.description.rstrip()} {_EXEC_COMMAND_DESCRIPTION_NOTE}"
 
     async def invoke(ctx: Any, raw_input: str) -> Any:
         try:
@@ -399,9 +525,26 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
             if "shell" not in parsed:
                 parsed["shell"] = "bash"
             _apply_shell_output_cap(parsed)
+            workdir = parsed.get("workdir")
+            if isinstance(workdir, str) and len(workdir) > _WORKDIR_MAX_CHARS:
+                return (
+                    "exec_command: the call was not executed because workdir is "
+                    f"{len(workdir)} characters long, so the arguments were malformed. "
+                    "Re-issue the call with workdir set to a directory path only."
+                )
             raw_input = json.dumps(parsed)
+            blocked = await check_action(ctx, "exec_command", cast("dict[str, Any]", parsed))
+            if blocked is not None:
+                return blocked
+            if isinstance(parsed.get("cmd"), str):
+                context = getattr(ctx, "context", None)
+                agent_id = context.get("agent_id") if isinstance(context, dict) else None
+                login = parsed.get("login", True) is not False
+                tagged = tag_command(parsed["cmd"], parsed["shell"], agent_id, login=login)
+                if tagged != parsed["cmd"]:
+                    raw_input = json.dumps({**parsed, "cmd": tagged, "login": False})
         try:
-            return await invoke_tool(ctx, raw_input)
+            result = await invoke_tool(ctx, raw_input)
         except ValidationError as exc:
             return _format_validation_error(tool.name, exc)
         except InvalidManifestPathError as exc:
@@ -411,13 +554,17 @@ def _wrap_exec_command(tool: FunctionTool) -> FunctionTool:
                 "(or omitted to use the turn's cwd). "
                 f"Got: {rel!r}."
             )
+        result = with_registration_reminder(result)
+        if isinstance(parsed, dict):
+            return _annotate_running_non_tty(parsed, result)
+        return result
 
     tool.on_invoke_tool = invoke
     return tool
 
 
 def _wrap_write_stdin(tool: FunctionTool) -> FunctionTool:
-    invoke_tool = tool.on_invoke_tool
+    invoke_tool = separate_tool_timeout(tool)
 
     async def invoke(ctx: Any, raw_input: str) -> Any:
         try:
@@ -429,8 +576,12 @@ def _wrap_write_stdin(tool: FunctionTool) -> FunctionTool:
                 parsed["chars"] = _decode_chars_escape(parsed["chars"])
             _apply_shell_output_cap(parsed)
             raw_input = json.dumps(parsed)
+            if cast("dict[str, Any]", parsed).get("chars"):
+                blocked = await check_action(ctx, "write_stdin", cast("dict[str, Any]", parsed))
+                if blocked is not None:
+                    return blocked
         try:
-            return await invoke_tool(ctx, raw_input)
+            return with_registration_reminder(await invoke_tool(ctx, raw_input))
         except ValidationError as exc:
             return _format_validation_error(tool.name, exc)
 
@@ -438,9 +589,7 @@ def _wrap_write_stdin(tool: FunctionTool) -> FunctionTool:
     return tool
 
 
-def _configure_shell_tools(
-    toolset: Any, *, chat_completions: bool, strict_schemas: bool = True
-) -> None:
+def _configure_shell_tools(toolset: Any, *, strict_schemas: bool = True) -> None:
     for name, tool in vars(toolset).items():
         if not isinstance(tool, FunctionTool):
             continue
@@ -449,32 +598,36 @@ def _configure_shell_tools(
             wrapped = _wrap_exec_command(wrapped)
         elif tool.name == "write_stdin":
             wrapped = _wrap_write_stdin(wrapped)
-        if chat_completions:
-            wrapped = _function_tool_with_error_result(wrapped)
-        setattr(toolset, name, wrapped)
+        setattr(toolset, name, _function_tool_with_error_result(wrapped))
 
 
-def _make_shell_configurator(*, chat_completions: bool, strict_schemas: bool) -> Any:
+def _make_shell_configurator(*, strict_schemas: bool) -> Any:
     def configure(toolset: Any) -> None:
-        _configure_shell_tools(
-            toolset, chat_completions=chat_completions, strict_schemas=strict_schemas
-        )
+        _configure_shell_tools(toolset, strict_schemas=strict_schemas)
 
     return configure
 
 
 # Tools that hand control away by parking the agent rather than ending the scan.
-_PARKING_TOOLS: frozenset[str] = frozenset({"respond_to_user", "wait_for_agents"})
+_PARKING_TOOLS: frozenset[str] = frozenset({"wait_for_user", "wait_for_agents"})
+
+
+# Tools that end their agent's run, and the key each sets in its result to do so.
+_LIFECYCLE_TOOLS: dict[str, str] = {
+    "agent_finish": "agent_completed",
+    "finish_scan": "scan_completed",
+    # Registered by strix-pro.
+    "finish_pr_review": "review_completed",
+    "investigator_finish": "agent_completed",
+    "validator_finish": "agent_completed",
+    "reporter_finish": "agent_completed",
+}
 
 
 def _lifecycle_tool_completed(tool_name: str, output: Any) -> bool:
-    if tool_name == "agent_finish":
-        completion_key = "agent_completed"
-    elif tool_name == "finish_scan":
-        completion_key = "scan_completed"
-    else:
+    completion_key = _LIFECYCLE_TOOLS.get(tool_name)
+    if completion_key is None:
         return False
-
     if not isinstance(output, str):
         return False
     try:
@@ -520,6 +673,41 @@ def _finish_tool_use_behavior(
     return ToolsToFinalOutputResult(is_final_output=False, final_output=None)
 
 
+_COVERAGE_TOOLS: tuple[Tool, ...] = (record_coverage, update_coverage, list_coverage)
+_FINISH_SCAN_COVERAGE_STEP = re.compile(
+    r"\n5\. \*\*Coverage reconciliation\.\*\*.*?(?=\n\n)", re.DOTALL
+)
+
+
+def _without_coverage_step(tool: FunctionTool) -> FunctionTool:
+    description = _FINISH_SCAN_COVERAGE_STEP.sub("", tool.description)
+    return dataclasses.replace(tool, description=description)
+
+
+def _with_effort_scale(tool: FunctionTool, levels: int) -> FunctionTool:
+    """Require ``effort`` from 1 to ``levels``, or drop it when the scan has no scale."""
+    schema = copy.deepcopy(tool.params_json_schema)
+    required = [name for name in schema.get("required", []) if name != "effort"]
+    effort = schema["properties"].pop("effort")
+    if levels:
+        schema["properties"]["effort"] = {
+            "type": "integer",
+            "enum": list(range(1, levels + 1)),
+            "description": effort["description"],
+        }
+        required.append("effort")
+    schema["required"] = required
+    return dataclasses.replace(tool, params_json_schema=schema)
+
+
+_PROXY_TOOLS: tuple[Tool, ...] = (
+    list_requests,
+    view_request,
+    repeat_request,
+    list_sitemap,
+    view_sitemap_entry,
+    scope_rules,
+)
 _BASE_TOOLS: tuple[Tool, ...] = (
     think,
     load_skill,
@@ -534,6 +722,7 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     get_note,
     update_note,
     delete_note,
+    register_test_object,
     record_coverage,
     update_coverage,
     list_coverage,
@@ -541,8 +730,11 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     save_threat_model,
     amend_threat_model,
     web_search,
+    web_get_contents,
     create_vulnerability_report,
     create_dependency_report,
+    update_vulnerability_report,
+    delete_vulnerability_report,
     list_reports,
     get_report,
     list_requests,
@@ -551,6 +743,11 @@ _BASE_TOOLS: tuple[Tool, ...] = (
     list_sitemap,
     view_sitemap_entry,
     scope_rules,
+    list_mcps,
+    search_mcp_tools,
+    get_mcp_tool_schema,
+    describe_mcp,
+    call_mcp,
     view_agent_graph,
     send_message_to_agent,
     wait_for_agents,
@@ -610,11 +807,19 @@ def build_strix_agent(
     is_whitebox: bool = False,
     is_diff_scoped: bool = False,
     interactive: bool = False,
+    parallel_tool_calls: bool = False,
     chat_completions_tools: bool = False,
     strict_tool_schemas: bool = True,
     system_prompt_context: dict[str, Any] | None = None,
     extra_tools: Sequence[Tool] | None = None,
     instructions_override: str | None = None,
+    supports_images: bool = True,
+    finish_tool: Tool = finish_scan,
+    report_tool: Tool = create_vulnerability_report,
+    coverage_tools: bool = True,
+    proxy_tools: bool = True,
+    select_tools: Callable[..., Sequence[Tool]] | None = None,
+    effort_levels: int = 0,
 ) -> SandboxAgent[Any]:
     """Build a SandboxAgent for either root or child use.
 
@@ -627,6 +832,18 @@ def build_strix_agent(
             registered via ``register_agent_tools``.
         instructions_override: Use this verbatim as the system prompt instead
             of rendering the built-in scan prompt.
+        finish_tool: The tool that ends the run, given to the root agent.
+        report_tool: The tool every agent files findings with, in place of
+            ``create_vulnerability_report``.
+        coverage_tools: Give the agent the coverage ledger tools and the
+            prompt rules for them.
+        proxy_tools: Give the agent the Caido proxy tools and the prompt
+            rules for them.
+        select_tools: Called with ``is_root``, the agent's ``skills`` and its
+            default ``tools``; returns the tools to build it with instead.
+        effort_levels: When above zero, ``create_agent`` requires an effort
+            from 1 to this number for each child it spawns; otherwise it
+            takes none. Root and child agents get the same value.
     """
     if instructions_override is not None:
         instructions = instructions_override
@@ -638,17 +855,33 @@ def build_strix_agent(
             is_root=is_root,
             is_diff_scoped=is_diff_scoped,
             interactive=interactive,
+            parallel_tool_calls=parallel_tool_calls,
             system_prompt_context=system_prompt_context,
+            supports_images=supports_images,
+            report_tool=report_tool.name,
+            coverage_tools=coverage_tools,
+            proxy_tools=proxy_tools,
         )
 
     agent_tools = [*_EXTRA_TOOLS, *(extra_tools or [])]
     if interactive:
         # Yielding to the user is only meaningful when one is attached.
-        agent_tools.append(respond_to_user)
+        agent_tools.append(wait_for_user)
+    base_tools = [report_tool if t is create_vulnerability_report else t for t in _BASE_TOOLS]
+    if not coverage_tools:
+        base_tools = [t for t in base_tools if t not in _COVERAGE_TOOLS]
+        if finish_tool is finish_scan:
+            finish_tool = _without_coverage_step(finish_scan)
+    if not proxy_tools:
+        base_tools = [t for t in base_tools if t not in _PROXY_TOOLS]
+    spawn_tool = _with_effort_scale(create_agent, effort_levels)
+    base_tools = [spawn_tool if t is create_agent else t for t in base_tools]
     if is_root:
-        tools: list[Tool] = [*_BASE_TOOLS, *agent_tools, finish_scan]
+        tools: list[Tool] = [*base_tools, *agent_tools, finish_tool]
     else:
-        tools = [*_BASE_TOOLS, *agent_tools, agent_finish]
+        tools = [*base_tools, *agent_tools, agent_finish]
+    if select_tools is not None:
+        tools = list(select_tools(is_root=is_root, skills=list(skills or []), tools=tools))
     _ensure_unique_tool_names(tools)
     tools = [
         _with_bounded_result(_with_strictness(_with_coerced_arguments(tool), strict_tool_schemas))
@@ -678,11 +911,11 @@ def build_strix_agent(
                 configure_tools=_make_filesystem_configurator(
                     chat_completions=chat_completions_tools,
                     strict_schemas=strict_tool_schemas,
+                    supports_images=supports_images,
                 ),
             ),
             Shell(
                 configure_tools=_make_shell_configurator(
-                    chat_completions=chat_completions_tools,
                     strict_schemas=strict_tool_schemas,
                 ),
             ),
@@ -696,9 +929,16 @@ def make_child_factory(
     is_whitebox: bool = False,
     is_diff_scoped: bool = False,
     interactive: bool = False,
+    parallel_tool_calls: bool = False,
     chat_completions_tools: bool = False,
     strict_tool_schemas: bool = True,
     system_prompt_context: dict[str, Any] | None = None,
+    supports_images: bool = True,
+    report_tool: Tool = create_vulnerability_report,
+    coverage_tools: bool = True,
+    proxy_tools: bool = True,
+    select_tools: Callable[..., Sequence[Tool]] | None = None,
+    effort_levels: int = 0,
 ) -> Any:
     """Return the runner-owned builder used by ``spawn_child_agent``.
 
@@ -716,9 +956,16 @@ def make_child_factory(
             is_whitebox=is_whitebox,
             is_diff_scoped=is_diff_scoped,
             interactive=interactive,
+            parallel_tool_calls=parallel_tool_calls,
             chat_completions_tools=chat_completions_tools,
             strict_tool_schemas=strict_tool_schemas,
             system_prompt_context=system_prompt_context,
+            supports_images=supports_images,
+            report_tool=report_tool,
+            coverage_tools=coverage_tools,
+            proxy_tools=proxy_tools,
+            select_tools=select_tools,
+            effort_levels=effort_levels,
         )
 
     return _factory

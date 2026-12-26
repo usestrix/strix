@@ -19,6 +19,8 @@ from rich.panel import Panel
 from rich.text import Text
 
 from strix.config import load_settings
+from strix.interface.terminal_text import sanitize_terminal_text
+from strix.telemetry import report_error
 from strix.utils.api_spec import detect_spec_format
 
 
@@ -355,7 +357,7 @@ def _build_llm_usage_stats(
     stats_text.append("Output Tokens ", style="dim")
     stats_text.append(format_token_count(output_tokens), style="white")
 
-    if subscription:
+    if subscription and cost == 0:
         stats_text.append("  ·  ", style="dim white")
         stats_text.append("Cost ", style="dim")
         stats_text.append("$0.00", style="#22c55e")
@@ -382,13 +384,17 @@ def build_live_stats_text(report_state: Any) -> Text:
     if not report_state:
         return stats_text
 
-    model = load_settings().llm.model or "unknown"
+    llm = load_settings().llm
     stats_text.append("Model ", style="dim")
-    stats_text.append(str(model), style="white")
+    stats_text.append(sanitize_terminal_text(llm.model or "unknown"), style="white")
     if is_subscription_run(report_state):
         stats_text.append("  ·  ", style="dim white")
         stats_text.append("ChatGPT subscription", style="#22c55e")
     stats_text.append("\n")
+    if llm.effort_models:
+        stats_text.append("Sub-agent models ", style="dim")
+        stats_text.append(", ".join(map(sanitize_terminal_text, llm.effort_models)), style="white")
+        stats_text.append("\n")
 
     vuln_count = len(report_state.vulnerability_reports)
     stats_text.append("Vulnerabilities ", style="dim")
@@ -443,7 +449,7 @@ def build_tui_stats_text(report_state: Any) -> Text:
             style="white",
         )
         cost = _float_stat(usage, "cost")
-        if subscription:
+        if subscription and cost == 0:
             stats_text.append(" · ", style="white")
             stats_text.append("$0.00", style="white")
         elif cost > 0:
@@ -1237,7 +1243,7 @@ def read_target_list_file(path_str: str) -> list[str]:
     try:
         targets = [
             target
-            for line in path.read_text(encoding="utf-8").splitlines()
+            for line in path.read_text(encoding="utf-8-sig").splitlines()
             if (target := line.strip()) and not target.startswith("#")
         ]
     except UnicodeDecodeError as e:
@@ -1322,6 +1328,7 @@ def collect_local_sources(targets_info: list[dict[str, Any]]) -> list[dict[str, 
                     "source_path": details["target_path"],
                     "workspace_subdir": workspace_subdir,
                     "protect_metadata": True,
+                    "read_only": bool(details.get("read_only")),
                 }
             )
 
@@ -1597,19 +1604,21 @@ def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None)
 
 
 def check_docker_connection() -> Any:
-    import docker
-    from docker.errors import DockerException
+    from strix.runtime.docker_connection import DockerConnectionError, connect_docker
 
     try:
-        return docker.from_env()
-    except DockerException:
+        return connect_docker()
+    except DockerConnectionError as exc:
+        report_error("docker_unavailable", exc.cause)
         console = Console()
         error_text = Text()
         error_text.append("DOCKER NOT AVAILABLE", style="bold red")
         error_text.append("\n\n", style="white")
-        error_text.append("Cannot connect to Docker daemon.\n", style="white")
+        error_text.append(f"Cannot connect to Docker at {exc.endpoint.label}.\n", style="white")
+        error_text.append(f"{exc.detail}\n\n", style="dim red")
         error_text.append(
-            "Please ensure Docker Desktop is installed and running, and try running strix again.\n",
+            "Make sure Docker is running. If `docker info` works in this shell, strix uses "
+            "the same daemon. Otherwise set DOCKER_HOST.\n",
             style="white",
         )
 
@@ -1621,7 +1630,7 @@ def check_docker_connection() -> Any:
             padding=(1, 2),
         )
         console.print("\n", panel, "\n")
-        raise RuntimeError("Docker not available") from None
+        sys.exit(1)
 
 
 def image_exists(client: Any, image_name: str) -> bool:

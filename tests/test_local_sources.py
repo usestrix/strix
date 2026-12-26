@@ -30,7 +30,26 @@ def _local_target(target_path: str) -> dict[str, Any]:
 def test_collect_local_sources_protects_the_users_own_git() -> None:
     sources = collect_local_sources([_local_target("/code")])
     assert sources == [
-        {"source_path": "/code", "workspace_subdir": "repo", "protect_metadata": True}
+        {
+            "source_path": "/code",
+            "workspace_subdir": "repo",
+            "protect_metadata": True,
+            "read_only": False,
+        }
+    ]
+
+
+def test_collect_local_sources_forwards_read_only() -> None:
+    target = _local_target("/layout")
+    target["details"]["read_only"] = True
+    sources = collect_local_sources([target])
+    assert sources == [
+        {
+            "source_path": "/layout",
+            "workspace_subdir": "repo",
+            "protect_metadata": True,
+            "read_only": True,
+        }
     ]
 
 
@@ -205,6 +224,13 @@ def test_read_target_list_file_ignores_comment_lines(tmp_path: Path) -> None:
         "https://test1.com/",
         "http://test2.com:5789/",
     ]
+
+
+def test_read_target_list_file_drops_a_byte_order_mark(tmp_path: Path) -> None:
+    target_list = tmp_path / "targets.txt"
+    target_list.write_text("example.com\nhttps://test1.com/\n", encoding="utf-8-sig")
+
+    assert read_target_list_file(str(target_list)) == ["example.com", "https://test1.com/"]
 
 
 def test_read_target_list_file_rejects_empty_file(tmp_path: Path) -> None:

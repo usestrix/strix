@@ -4,12 +4,133 @@ import argparse
 import asyncio
 import os
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from agents import RunContextWrapper
 
 from strix.config import apply_config_override, loader
-from strix.config.settings import DEFAULT_MAX_TURNS
+from strix.config.settings import DEFAULT_MAX_TURNS, ActionApprovalSettings
+from strix.core.action_approvals import ActionApprovalGuard
+from strix.core.agents import AgentCoordinator
 from strix.interface.tui.backend.controller import TuiController
+
+
+class _SendingCoordinator:
+    def __init__(self, delivered: bool = True) -> None:
+        self.delivered = delivered
+        self.messages: list[tuple[str, dict[str, object]]] = []
+
+    async def send(self, agent_id: str, message: dict[str, object]) -> bool:
+        self.messages.append((agent_id, message))
+        return self.delivered
+
+
+@pytest.mark.parametrize("on_timeout", ["block", "allow"])
+def test_approval_projection_is_bounded_sanitized_and_excludes_arguments(
+    on_timeout: str,
+) -> None:
+    pending = [
+        {
+            "approval_id": str(index),
+            "agent_id": "agent",
+            "agent_name": "agent\x1b[31m",
+            "tool": "exec_command",
+            "summary": "\x1b[31m" + "x" * 2000,
+            "risky": True,
+            "category": "deletes_data",
+            "expires_at": "2030-01-01T00:00:00Z",
+            "arguments": {"secret": "not for projection"},
+        }
+        for index in range(20)
+    ]
+    controller = TuiController(
+        args(),
+        coordinator=SimpleNamespace(
+            action_approvals=SimpleNamespace(
+                pending=lambda: pending, settings=SimpleNamespace(on_timeout=on_timeout)
+            ),
+        ),
+    )
+    projected = controller.snapshot()["pending_approvals"]
+    assert len(projected) == 8
+    assert controller.snapshot()["pending_approval_count"] == 20
+    assert controller.snapshot()["approval_on_timeout"] == on_timeout
+    assert projected[0]["approval_id"] == "0"
+    assert "arguments" not in projected[0]
+    assert "\x1b" not in projected[0]["summary"]
+    assert projected[0]["summary"] == "x" * 2000
+    assert projected[0]["truncated"] is False
+    assert projected[1]["truncated"] is True
+    assert len(projected[1]["summary"]) < 650
+    assert TuiController(args()).snapshot()["pending_approvals"] == []
+    assert TuiController(args()).snapshot()["approval_on_timeout"] == "block"
+    controller.live_view.upsert_agent("agent", name="agent")
+    assert controller.collection("agents")[0]["approval_pending"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approved", [True, False])
+@pytest.mark.parametrize("cross_loop", [True, False])
+async def test_approval_decision_resolves_on_scan_loop(
+    approved: bool, cross_loop: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    coordinator = AgentCoordinator()
+    guard = ActionApprovalGuard(
+        ActionApprovalSettings.model_validate({"enabled": True, "mode": "ask"})
+    )
+    coordinator.action_approvals = guard
+    requested = asyncio.Event()
+    events: list[dict[str, Any]] = []
+
+    def capture(event: dict[str, Any]) -> None:
+        events.append(event)
+        if event["type"] == "requested":
+            requested.set()
+
+    async def evaluate(_state: dict[str, Any]) -> tuple[bool, str, str]:
+        return True, "deletes_data", "Deletes target data."
+
+    guard.event_sink = capture
+    monkeypatch.setattr(guard.judge, "evaluate", evaluate)
+    ctx = RunContextWrapper(context={"agent_id": "agent", "coordinator": coordinator})
+    task = asyncio.create_task(guard.check(ctx, "exec_command", {"cmd": "test"}))
+    await asyncio.wait_for(requested.wait(), 1)
+    controller = TuiController(args(), coordinator=coordinator)
+    controller.scan_loop = asyncio.get_running_loop()
+    approval_id = controller.snapshot()["pending_approvals"][0]["approval_id"]
+    payload = {"approval_id": approval_id, "approved": approved}
+    if cross_loop:
+        result = await asyncio.to_thread(
+            lambda: asyncio.run(controller.handle("approval.decide", payload))
+        )
+    else:
+        result = await controller.handle("approval.decide", payload)
+    assert result == payload
+    assert ((await task) is None) is approved
+    assert events[1]["decided_by"] == "terminal"
+    assert not controller.snapshot()["pending_approvals"]
+    with pytest.raises(ValueError, match="unknown or has expired"):
+        await controller.handle("approval.decide", payload)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approved", ["true", 1, None])
+async def test_approval_decision_requires_boolean(approved: Any) -> None:
+    controller = TuiController(args())
+    with pytest.raises(TypeError, match="boolean"):
+        await controller.handle("approval.decide", {"approval_id": "missing", "approved": approved})
+
+
+@pytest.mark.asyncio
+async def test_unknown_approval_returns_command_error() -> None:
+    coordinator = AgentCoordinator()
+    coordinator.action_approvals = ActionApprovalGuard(ActionApprovalSettings())
+    controller = TuiController(args(), coordinator=coordinator)
+    controller.scan_loop = asyncio.get_running_loop()
+    with pytest.raises(ValueError, match="unknown or has expired"):
+        await controller.handle("approval.decide", {"approval_id": "missing", "approved": True})
 
 
 def args() -> argparse.Namespace:
@@ -62,6 +183,25 @@ async def test_setup_state_is_serializable() -> None:
 
 
 @pytest.mark.asyncio
+async def test_connections_snapshot_reflects_the_pushed_mcp_roster() -> None:
+    controller = TuiController(args())
+    # A run with no MCP connections carries an empty roster, so the sidebar
+    # omits the panel entirely.
+    assert controller.snapshot()["connections"] == []
+
+    controller.set_mcp_connections(
+        [
+            {"name": "supabase", "tool_count": 3, "dead": False},
+            {"name": "vercel", "tool_count": 1, "dead": True},
+        ]
+    )
+    assert controller.snapshot()["connections"] == [
+        {"name": "supabase", "tool_count": 3, "dead": False},
+        {"name": "vercel", "tool_count": 1, "dead": True},
+    ]
+
+
+@pytest.mark.asyncio
 async def test_setup_instruction_starts_from_cli_and_can_be_cleared() -> None:
     setup_args = args()
     setup_args.instruction = "  CLI instruction  "
@@ -100,16 +240,6 @@ async def test_large_target_list_reports_truncated_snapshot_count() -> None:
     assert len(snapshot["targets"]) == 16
 
 
-def test_state_populates_model_warning_for_non_frontier_model() -> None:
-    os.environ["STRIX_LLM"] = "openai/gpt-3.5-turbo"
-    loader._cached = None
-
-    warning = TuiController(args()).snapshot()["model_warning"]
-
-    assert "openai/gpt-3.5-turbo" in warning
-    assert "not a recommended frontier model" in warning
-
-
 def test_setup_restores_prepared_cli_targets() -> None:
     setup_args = args()
     setup_args.targets_info = [
@@ -126,7 +256,7 @@ def test_setup_restores_prepared_cli_targets() -> None:
 async def test_start_validates_model_before_callback() -> None:
     started = False
 
-    async def start(_verify: bool = True) -> None:
+    async def start() -> None:
         nonlocal started
         started = True
 
@@ -141,7 +271,7 @@ async def test_start_validates_model_before_callback() -> None:
 async def test_start_launches_with_a_configured_model() -> None:
     started = False
 
-    async def start(_verify: bool = True) -> None:
+    async def start() -> None:
         nonlocal started
         started = True
 
@@ -160,7 +290,7 @@ async def test_start_launches_with_a_configured_model() -> None:
 async def test_start_without_target_requires_mount_consent() -> None:
     started = False
 
-    async def start(_verify: bool = True) -> None:
+    async def start() -> None:
         nonlocal started
         started = True
 
@@ -171,7 +301,7 @@ async def test_start_without_target_requires_mount_consent() -> None:
 
     # Mounting the working directory is never silent.
     with pytest.raises(ValueError, match="No target set"):
-        await controller.handle("setup.start", {"verify": False})
+        await controller.handle("setup.start", {})
     assert started is False
     assert controller.targets == []
     assert controller.workspace_mount is None
@@ -182,7 +312,7 @@ async def test_target_less_start_enters_live_view_and_waits_for_the_mount() -> N
     """Nothing is prepared until the live-view confirmation is answered."""
     started = False
 
-    async def start(_verify: bool = True) -> None:
+    async def start() -> None:
         nonlocal started
         started = True
 
@@ -191,7 +321,7 @@ async def test_target_less_start_enters_live_view_and_waits_for_the_mount() -> N
     loader._cached = None
     controller = TuiController(args(), on_start=start)
 
-    result = await controller.handle("setup.start", {"verify": False, "mount_working_dir": True})
+    result = await controller.handle("setup.start", {"mount_working_dir": True})
 
     assert result == {"started": True}
     # The live view is up so the prompt can be shown there, but the scan has not
@@ -207,26 +337,23 @@ async def test_target_less_start_enters_live_view_and_waits_for_the_mount() -> N
 @pytest.mark.asyncio
 async def test_confirming_the_mount_starts_the_scan_without_a_target() -> None:
     started = False
-    seen_verify: bool | None = None
 
-    async def start(verify: bool = True) -> None:
-        nonlocal started, seen_verify
+    async def start() -> None:
+        nonlocal started
         started = True
-        seen_verify = verify
 
     os.environ["STRIX_LLM"] = "anthropic/claude-sonnet-4"
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
     loader._cached = None
     controller = TuiController(args(), on_start=start)
-    await controller.handle("setup.start", {"verify": False, "mount_working_dir": True})
+    await controller.handle("setup.start", {"mount_working_dir": True})
 
     result = await controller.handle("setup.confirm_mount", {"approved": True})
 
     assert result == {"approved": True}
     assert started is True
-    # Launched optimistically, and mounted as a workspace: the scan genuinely
-    # has no target, so the instruction is the only source of truth.
-    assert seen_verify is False
+    # Mounted as a workspace: the scan genuinely has no target, so the
+    # instruction is the only source of truth.
     assert controller.workspace_mount == str(Path.cwd())
     assert controller.targets == []
     assert controller.scan_state == "running"
@@ -235,22 +362,23 @@ async def test_confirming_the_mount_starts_the_scan_without_a_target() -> None:
 
 @pytest.mark.asyncio
 async def test_declining_the_mount_runs_without_one() -> None:
-    started: list[bool] = []
+    started = 0
 
-    async def start(verify: bool = True) -> None:
-        started.append(verify)
+    async def start() -> None:
+        nonlocal started
+        started += 1
 
     os.environ["STRIX_LLM"] = "anthropic/claude-sonnet-4"
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
     loader._cached = None
     controller = TuiController(args(), on_start=start)
-    await controller.handle("setup.start", {"verify": False, "mount_working_dir": True})
+    await controller.handle("setup.start", {"mount_working_dir": True})
 
     result = await controller.handle("setup.confirm_mount", {"approved": False})
 
     assert result == {"approved": False}
     # Declining skips the directory; it does not abandon the scan.
-    assert started == [False]
+    assert started == 1
     assert controller.workspace_mount is None
     assert controller.pending_workspace_mount is None
     assert controller.setup_mode is False
@@ -260,21 +388,22 @@ async def test_declining_the_mount_runs_without_one() -> None:
 
 @pytest.mark.asyncio
 async def test_approving_the_mount_runs_with_it() -> None:
-    started: list[bool] = []
+    started = 0
 
-    async def start(verify: bool = True) -> None:
-        started.append(verify)
+    async def start() -> None:
+        nonlocal started
+        started += 1
 
     os.environ["STRIX_LLM"] = "anthropic/claude-sonnet-4"
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
     loader._cached = None
     controller = TuiController(args(), on_start=start)
-    await controller.handle("setup.start", {"verify": False, "mount_working_dir": True})
+    await controller.handle("setup.start", {"mount_working_dir": True})
 
     result = await controller.handle("setup.confirm_mount", {"approved": True})
 
     assert result == {"approved": True}
-    assert started == [False]
+    assert started == 1
     assert controller.workspace_mount == str(Path.cwd())
     assert controller.scan_state == "running"
 
@@ -295,23 +424,119 @@ def test_snapshot_exposes_working_directory() -> None:
 
 
 @pytest.mark.asyncio
-async def test_start_forwards_verify_flag_by_default() -> None:
-    seen_verify: bool | None = None
+async def test_user_message_updates_live_agent_projection_immediately() -> None:
+    coordinator = _SendingCoordinator()
+    controller = TuiController(args(), coordinator=coordinator)
+    controller.setup_mode = False
+    controller.scan_started = True
+    controller.scan_loop = asyncio.get_running_loop()
+    controller.live_view.upsert_agent(
+        "root",
+        name="Strix",
+        status="failed",
+        error_message="provider rejected request",
+    )
 
-    async def start(verify: bool = True) -> None:
-        nonlocal seen_verify
-        seen_verify = verify
+    result = await controller.handle(
+        "agent.send_message",
+        {"agent_id": "root", "message": "try again"},
+    )
+
+    assert result == {"sent": True}
+    assert coordinator.messages == [
+        ("root", {"from": "user", "content": "try again", "type": "instruction"})
+    ]
+    agent = controller.live_view.agents["root"]
+    assert agent["status"] == "waiting"
+    assert "error_message" not in agent
+
+
+@pytest.mark.asyncio
+async def test_start_verifies_the_model_before_a_targeted_launch() -> None:
+    order: list[str] = []
+
+    async def verify() -> None:
+        order.append("verify")
+
+    async def start() -> None:
+        order.append("start")
+
+    os.environ["STRIX_LLM"] = "anthropic/claude-sonnet-4"
+    os.environ["ANTHROPIC_API_KEY"] = "test-key"
+    loader._cached = None
+    controller = TuiController(args(), on_start=start, on_verify=verify)
+    await controller.handle("setup.add_target", {"target": "https://example.com"})
+
+    await controller.handle("setup.start", {})
+
+    assert order == ["verify", "start"]
+
+
+@pytest.mark.asyncio
+async def test_start_verifies_the_model_before_a_bare_prompt_leaves_setup() -> None:
+    """A bare prompt gets the same model check as a named target, while the
+    setup log is still on screen to show the outcome."""
+    verified = 0
+
+    async def verify() -> None:
+        nonlocal verified
+        verified += 1
+
+    async def start() -> None:
+        return None
+
+    os.environ["STRIX_LLM"] = "anthropic/claude-sonnet-4"
+    os.environ["ANTHROPIC_API_KEY"] = "test-key"
+    loader._cached = None
+    controller = TuiController(args(), on_start=start, on_verify=verify)
+
+    await controller.handle("setup.start", {"mount_working_dir": True})
+
+    assert verified == 1
+    assert controller.setup_mode is False
+    assert controller.pending_workspace_mount == str(Path.cwd())
+
+
+@pytest.mark.asyncio
+async def test_failed_model_check_keeps_the_start_screen() -> None:
+    async def verify() -> None:
+        raise RuntimeError("Model connection failed: timed out")
+
+    async def start() -> None:
+        pytest.fail("the scan must not start when the model check fails")
+
+    os.environ["STRIX_LLM"] = "anthropic/claude-sonnet-4"
+    os.environ["ANTHROPIC_API_KEY"] = "test-key"
+    loader._cached = None
+    controller = TuiController(args(), on_start=start, on_verify=verify)
+
+    with pytest.raises(RuntimeError, match="Model connection failed"):
+        await controller.handle("setup.start", {"mount_working_dir": True})
+
+    # Still on the start screen, so the error lands in the setup log and the
+    # user can retry; no run was prepared behind a stuck live view.
+    assert controller.setup_mode is True
+    assert controller.scan_started is False
+    assert controller.scan_state == "setup"
+    assert controller.pending_workspace_mount is None
+
+
+@pytest.mark.asyncio
+async def test_confirmed_mount_launch_failure_is_reported_in_the_live_view() -> None:
+    async def start() -> None:
+        raise ValueError("Scan preparation failed")
 
     os.environ["STRIX_LLM"] = "anthropic/claude-sonnet-4"
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
     loader._cached = None
     controller = TuiController(args(), on_start=start)
-    await controller.handle("setup.add_target", {"target": "https://example.com"})
+    await controller.handle("setup.start", {"mount_working_dir": True})
 
-    # A named target keeps the upfront model check.
-    await controller.handle("setup.start", {})
+    with pytest.raises(ValueError, match="Scan preparation failed"):
+        await controller.handle("setup.confirm_mount", {"approved": True})
 
-    assert seen_verify is True
+    assert controller.scan_state == "failed"
+    assert controller.error == "Scan preparation failed"
 
 
 @pytest.mark.asyncio
@@ -319,7 +544,7 @@ async def test_start_rejects_concurrent_and_repeated_submissions() -> None:
     entered = asyncio.Event()
     release = asyncio.Event()
 
-    async def start(_verify: bool = True) -> None:
+    async def start() -> None:
         entered.set()
         await release.wait()
 

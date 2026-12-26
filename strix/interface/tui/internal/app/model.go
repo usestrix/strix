@@ -63,6 +63,7 @@ const (
 	modalQuit
 	modalStop
 	modalConfirmMount
+	modalApproval
 	modalVulnerability
 )
 
@@ -73,6 +74,7 @@ const (
 	focusChat
 	focusAgents
 	focusVulnerabilities
+	focusMcp
 )
 
 type scrollbarTarget int
@@ -82,13 +84,17 @@ const (
 	scrollbarTrace
 	scrollbarAgents
 	scrollbarFindings
+	scrollbarMcp
 )
 
 type Model struct {
 	client                 *Client
 	width, height          int
 	snapshot               protocol.Snapshot
+	windowTitle            string
 	input                  textarea.Model
+	agentPrompts           map[string]agentPrompt
+	historyOffset          int
 	viewport               viewport.Model
 	viewportContent        string
 	vulnViewport           viewport.Model
@@ -98,6 +104,9 @@ type Model struct {
 	filtered               []string
 	cursor                 int
 	collapsedAgents        map[string]bool
+	collapsedPanels        map[sidebarPanel]bool
+	zoomedPanel            sidebarPanel
+	sidebarHidden          bool
 	expandedEvents         map[string]bool
 	blockCache             map[string]renderedBlock
 	eventSpans             []eventSpan
@@ -109,7 +118,11 @@ type Model struct {
 	selectedVuln           int
 	agentOffset            int
 	vulnOffset             int
+	mcpOffset              int
 	modalChoice            int
+	approvalID             string
+	approvalSending        bool
+	approvalNow            time.Time
 	reportFocus            string
 	ready                  bool
 	quitting               bool
@@ -275,7 +288,7 @@ func New(client *Client) Model {
 	input.Focus()
 	return Model{
 		client: client, input: input, viewport: viewport.New(80, 20), vulnViewport: viewport.New(80, 20),
-		collapsedAgents: map[string]bool{}, expandedEvents: map[string]bool{}, blockCache: map[string]renderedBlock{}, showSplash: true, splashStarted: time.Now(), followOutput: true,
+		collapsedAgents: map[string]bool{}, collapsedPanels: map[sidebarPanel]bool{}, zoomedPanel: panelNone, expandedEvents: map[string]bool{}, blockCache: map[string]renderedBlock{}, showSplash: true, splashStarted: time.Now(), followOutput: true,
 		collectionRevisions: map[string]int{}, collectionAssemblies: map[string]*collectionAssembly{}, resyncRequested: map[string]bool{}, resyncRequests: map[string]string{},
 		seenMessages: map[string]bool{},
 	}
@@ -317,6 +330,12 @@ func send(client *Client, command string, payload any) tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	switch msg := msg.(type) {
+	case approvalTickMsg:
+		if m.modal == modalApproval {
+			m.approvalNow = time.Time(msg)
+			return m, approvalTick()
+		}
+		return m, nil
 	case splashTickMsg:
 		m.splashFrame++
 		if m.showSplash && time.Since(m.splashStarted) >= 4500*time.Millisecond {
@@ -356,7 +375,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.resyncRequested[msg.collection] = false
 			}
 		} else if msg.command == "collection.resync" && msg.requestID != "" && msg.collection != "" {
-			m.resyncRequests[msg.requestID] = msg.collection
+			if m.resyncRequested[msg.collection] {
+				m.resyncRequests[msg.requestID] = msg.collection
+			}
 		}
 	case selectionCopiedMsg:
 		text := "Copied to clipboard"
@@ -379,7 +400,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.vulnerabilityCopyError = msg.err.Error()
 		}
 		return m, nil
+	case tea.ResumeMsg:
+		// Suspend turns mouse tracking off with the rest of the terminal state,
+		// but the restore brings back only the alt screen, so turn it back on.
+		return m, tea.EnableMouseCellMotion
 	case tea.KeyMsg:
+		// Raw mode clears ISIG, so ctrl+z arrives as a key instead of SIGTSTP.
+		// Suspend on every screen, the way a shell job would.
+		if msg.Type == tea.KeyCtrlZ {
+			return m, tea.Suspend
+		}
 		if m.showSplash {
 			switch msg.String() {
 			case "ctrl+c", "ctrl+q", "q", "esc":
