@@ -150,12 +150,8 @@ class RunMeta:
     targets: list[str]
     status: str
     raw_targets: list[str] = field(compare=False, repr=False)
-    #: Per-target-entry sets of normalized unredacted target identities from
-    #: ``targets_info``; never exposed in output.
-    target_groups: tuple[frozenset[str], ...] = field(
-        default_factory=tuple, compare=False, repr=False
-    )
-    #: Union of all normalized unredacted target identities recorded by this run.
+    #: Resolved unredacted identity of each target in ``targets_info`` (see
+    #: :func:`_scanned_identity`); never exposed in output.
     tested_targets: frozenset[str] = field(default_factory=frozenset, compare=False, repr=False)
     #: Whether ``diff_scope.active`` was true in ``run.json``.
     diff_scope_active: bool = field(default=False, compare=False, repr=False)
@@ -375,15 +371,11 @@ def _covers_scan_mode(current: str, baseline: str) -> bool:
 
 def _covers_targets(current: RunMeta, baseline: RunMeta) -> bool:
     """Whether *current* covers every recorded target in *baseline*."""
-    if not baseline.target_groups or not current.tested_targets:
-        return False
-    return all(bool(group & current.tested_targets) for group in baseline.target_groups)
+    return bool(baseline.tested_targets) and baseline.tested_targets <= current.tested_targets
 
 
 def _targets_differ(baseline: RunMeta, current: RunMeta) -> bool:
-    if not baseline.target_groups and not current.target_groups:
-        return False
-    return not _covers_targets(current, baseline) or not _covers_targets(baseline, current)
+    return baseline.tested_targets != current.tested_targets
 
 
 def _narrowed_diff_scope(current: RunMeta, baseline: RunMeta) -> bool:
@@ -645,7 +637,7 @@ def _location(report: dict[str, Any]) -> str:
 
 
 def _meta(run_dir: Path, record: dict[str, Any]) -> RunMeta:
-    raw_targets, target_groups, tested_targets = _extract_targets(record)
+    raw_targets, tested_targets = _extract_targets(record)
     coverage_complete, coverage_gap_kinds = _coverage_record(run_dir)
     return RunMeta(
         coverage_complete=coverage_complete,
@@ -658,7 +650,6 @@ def _meta(run_dir: Path, record: dict[str, Any]) -> RunMeta:
         targets=[_redact_target(target) for target in raw_targets],
         status=str(record.get("status") or ""),
         raw_targets=raw_targets,
-        target_groups=target_groups,
         tested_targets=tested_targets,
         diff_scope_active=_diff_scope_active(record),
         withdrawn_titles=Counter(
@@ -811,34 +802,37 @@ def _target_detail_value(entry: dict[str, Any]) -> str | None:
     return None
 
 
-def _extract_targets(
-    record: dict[str, Any],
-) -> tuple[list[str], tuple[frozenset[str], ...], frozenset[str]]:
-    targets = _json_objects(record.get("targets_info"))
-    if not targets:
-        return [], (), frozenset()
+def _scanned_identity(entry: dict[str, Any]) -> str | None:
+    """Identify a target entry by what the scan resolved it to.
+
+    The text the user typed is not an identity: ``openapi.json`` names a
+    different file in each directory. A collection fetched from Postman is
+    identified by its collection and environment ids, because its staged file
+    path is the same for every environment. The typed text is used only when
+    the entry has no resolved value.
+    """
+    details = entry.get("details")
+    if isinstance(details, dict) and details.get("collection_uid"):
+        environment = details.get("environment_uid") or ""
+        return f"postman://{details['collection_uid']}?env={environment}"
+    return _normalize_target(_target_detail_value(entry)) or _normalize_target(
+        entry.get("original")
+    )
+
+
+def _extract_targets(record: dict[str, Any]) -> tuple[list[str], frozenset[str]]:
     raw_targets: list[str] = []
-    groups: list[frozenset[str]] = []
     tested: set[str] = set()
-    for entry in targets:
+    for entry in _json_objects(record.get("targets_info")) or []:
         original = entry.get("original")
         raw_original = original if isinstance(original, str) and original.strip() else None
-        detail_value = _target_detail_value(entry)
-        raw = raw_original or detail_value
-        if not raw:
-            continue
-        raw_targets.append(raw)
-        entry_ids: set[str] = set()
-        if (norm_raw := _normalize_target(raw)) is not None:
-            entry_ids.add(norm_raw)
-        if detail_value is not None:
-            norm_detail = _normalize_target(detail_value)
-            if norm_detail is not None:
-                entry_ids.add(norm_detail)
-        if entry_ids:
-            groups.append(frozenset(entry_ids))
-            tested.update(entry_ids)
-    return raw_targets, tuple(groups), frozenset(tested)
+        raw = raw_original or _target_detail_value(entry)
+        if raw:
+            raw_targets.append(raw)
+        identity = _scanned_identity(entry)
+        if identity is not None:
+            tested.add(identity)
+    return raw_targets, frozenset(tested)
 
 
 def _target_aliases(record: dict[str, Any]) -> dict[str, str]:
@@ -850,11 +844,14 @@ def _target_aliases(record: dict[str, Any]) -> dict[str, str]:
     """
     candidates: dict[str, set[str]] = {}
     for entry in _json_objects(record.get("targets_info")) or []:
-        original = _normalize_target(entry.get("original"))
-        scanned = _normalize_target(_target_detail_value(entry)) or original
+        scanned = _scanned_identity(entry)
         if scanned is None:
             continue
-        spellings = {scanned, original} - {None}
+        spellings = {
+            scanned,
+            _normalize_target(entry.get("original")),
+            _normalize_target(_target_detail_value(entry)),
+        }
         if _BARE_HOST_URL_RE.fullmatch(scanned):
             spellings.add(urlsplit(scanned).netloc)
         for spelling in spellings:

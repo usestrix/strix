@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from strix.interface.diff_cli import _new_findings_fail
+from strix.interface.diff_cli import _new_findings_fail, run_diff
 from strix.report.coverage import build_coverage_document, write_coverage
 from strix.report.diff import (
     DiffError,
@@ -2088,3 +2088,64 @@ def test_bare_target_that_fits_two_scanned_urls_stays_unresolved(tmp_path: Path)
 
     assert len(diff.new) == 1
     assert diff.still_present == []
+
+
+def _postman_info(environment: str) -> dict[str, Any]:
+    return {
+        "type": "api_spec",
+        "original": f"postman://1234-abcd?env={environment}",
+        "details": {
+            "target_spec": "/staging/strix_api_specs/fetched/1234-abcd.postman_collection.json",
+            "source": "postman_api",
+            "collection_uid": "1234-abcd",
+            "environment_uid": environment,
+        },
+    }
+
+
+def _spec_file_info(directory: str, original: str = "openapi.json") -> dict[str, Any]:
+    return {
+        "type": "api_spec",
+        "original": original,
+        "details": {"target_spec": f"{directory}/openapi.json", "spec_format": "openapi"},
+    }
+
+
+@pytest.mark.parametrize("finding_target", [None, "original", "target_spec"])
+@pytest.mark.parametrize(
+    ("before_info", "after_info", "same_target"),
+    [
+        (_postman_info("production"), _postman_info("staging"), False),
+        (_postman_info("production"), _postman_info("production"), True),
+        (_spec_file_info("/work/billing"), _spec_file_info("/work/orders"), False),
+        (
+            _spec_file_info("/work/billing"),
+            _spec_file_info("/work/billing", "./openapi.json"),
+            True,
+        ),
+    ],
+    ids=["postman-other-env", "postman-same-env", "spec-other-dir", "spec-same-file"],
+)
+def test_api_spec_retest_counts_only_for_the_same_resolved_target(
+    tmp_path: Path,
+    before_info: dict[str, Any],
+    after_info: dict[str, Any],
+    same_target: bool,
+    finding_target: str | None,
+) -> None:
+    finding = sample_finding("vuln-0001", "SQL Injection in get_user")
+    if finding_target == "original":
+        finding["target"] = before_info["original"]
+    elif finding_target == "target_spec":
+        finding["target"] = before_info["details"]["target_spec"]
+    before = write_fixture_run(tmp_path, "before", [finding], targets_info=[before_info])
+    after = write_fixture_run(tmp_path, "after", [], targets_info=[after_info])
+
+    diff = compare_runs(before, after)
+
+    assert [item.id_baseline for item in diff.fixed] == (["vuln-0001"] if same_target else [])
+    assert [item.id_baseline for item in diff.not_rechecked] == (
+        [] if same_target else ["vuln-0001"]
+    )
+    assert diff.scope_narrowed is not same_target
+    assert run_diff([str(before), str(after), "--fail-on-new", "high"]) == (0 if same_target else 1)
