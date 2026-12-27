@@ -54,6 +54,7 @@ __all__ = [
     "BudgetExceededError",
     "BudgetPausedError",
     "BudgetPolicy",
+    "DurationExceededError",
     "ReportUsageHooks",
     "SubagentBudgetReservedError",
     "recomputed_budget_flags",
@@ -61,6 +62,7 @@ __all__ = [
 
 _STAGE_LABELS: tuple[str, ...] = ("NOTICE", "URGENT", "CRITICAL")
 _TURN_WARN_BANDS: tuple[float, ...] = (0.70, 0.85, 0.95)
+_DURATION_WARN_BANDS: tuple[float, ...] = (0.70, 0.85, 0.95)
 _ROOT_BUDGET_WARN_BANDS: tuple[float, ...] = (0.70, 0.85, 0.95)
 _SUBAGENT_BUDGET_WARN_BANDS: tuple[float, ...] = (0.75, 0.80, 0.85)
 _SUBAGENT_BUDGET_RESERVE = 0.90
@@ -68,6 +70,14 @@ _SUBAGENT_BUDGET_RESERVE = 0.90
 
 class BudgetExceededError(RuntimeError):
     """Raised when the accumulated LLM cost reaches the configured budget."""
+
+
+class DurationExceededError(BudgetExceededError):
+    """Raised when the scan's wall-clock time reaches ``max_duration_seconds``.
+
+    A subclass of :class:`BudgetExceededError` so every existing scan-stop path
+    handles a time limit the same way as a cost stop.
+    """
 
 
 class SubagentBudgetReservedError(RuntimeError):
@@ -92,6 +102,24 @@ class BudgetPausedError(RuntimeError):
 def _validate_budget(max_budget_usd: float | None) -> None:
     if max_budget_usd is not None and (not math.isfinite(max_budget_usd) or max_budget_usd <= 0):
         raise ValueError("max_budget_usd must be a finite number greater than 0")
+
+
+def _validate_duration(max_duration_seconds: float | None) -> None:
+    if max_duration_seconds is not None and (
+        not math.isfinite(max_duration_seconds) or max_duration_seconds <= 0
+    ):
+        raise ValueError("max_duration_seconds must be a finite number greater than 0")
+
+
+def _format_duration(seconds: float) -> str:
+    total = max(0, round(seconds))
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours}h{minutes:02d}m"
+    if minutes:
+        return f"{minutes}m{secs:02d}s"
+    return f"{secs}s"
 
 
 def recomputed_budget_flags(
@@ -178,7 +206,7 @@ def _urgency(stage: int) -> str:
 
 
 class ReportUsageHooks(RunHooks[dict[str, Any]]):
-    """Persist SDK-native usage and warn/stop as turn and cost budgets are consumed."""
+    """Persist SDK-native usage and warn/stop as turn, cost, and time limits are consumed."""
 
     def __init__(
         self,
@@ -189,8 +217,10 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         interactive: bool = False,
         budget_policy: BudgetPolicy = "stop",
         record_tool_timings: bool = False,
+        max_duration_seconds: float | None = None,
     ) -> None:
         _validate_budget(max_budget_usd)
+        _validate_duration(max_duration_seconds)
         if max_turns is not None and max_turns <= 0:
             raise ValueError("max_turns must be a positive integer")
         if budget_policy not in ("stop", "pause"):
@@ -202,11 +232,35 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         self._interactive = interactive
         self._budget_policy: BudgetPolicy = budget_policy
         self._record_tool_timings = record_tool_timings
+        self._max_duration_seconds = max_duration_seconds
+        self._duration_started_at: float | None = (
+            time.monotonic() if max_duration_seconds is not None else None
+        )
         self._tool_starts: dict[str, tuple[datetime, float]] = {}
 
     @property
     def max_budget_usd(self) -> float | None:
         return self._max_budget_usd
+
+    @property
+    def max_duration_seconds(self) -> float | None:
+        return self._max_duration_seconds
+
+    def elapsed_seconds(self) -> float:
+        """Wall-clock seconds since the scan's time limit started, or 0 without one."""
+        if self._duration_started_at is None:
+            return 0.0
+        return max(0.0, time.monotonic() - self._duration_started_at)
+
+    def _raise_if_duration_exceeded(self) -> None:
+        if self._max_duration_seconds is None:
+            return
+        elapsed = self.elapsed_seconds()
+        if elapsed >= self._max_duration_seconds:
+            raise DurationExceededError(
+                f"Scan time limit of {_format_duration(self._max_duration_seconds)} reached "
+                f"(elapsed {_format_duration(elapsed)})"
+            )
 
     @property
     def budget_policy(self) -> BudgetPolicy:
@@ -233,10 +287,12 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         if self._budget_policy == "pause":
             self._pause_if_limited(context)
         context.context[LLM_TURN_KEY] = int(context.context.get(LLM_TURN_KEY, 0)) + 1
+        self._raise_if_duration_exceeded()
         try:
             self._maybe_warn_turns(context, input_items)
             self._maybe_warn_soft_turn_limit(context, input_items)
             self._maybe_warn_budget(context, input_items)
+            self._maybe_warn_duration(context, input_items)
         except Exception:
             logger.exception("budget/turn warning injection failed")
 
@@ -379,6 +435,27 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
             )
         input_items.append({"role": "user", "content": content})
 
+    def _maybe_warn_duration(
+        self,
+        context: RunContextWrapper[dict[str, Any]],
+        input_items: list[TResponseInputItem],
+    ) -> None:
+        if self._max_duration_seconds is None:
+            return
+        elapsed = self.elapsed_seconds()
+        stage = _crossed_stage(elapsed / self._max_duration_seconds, _DURATION_WARN_BANDS)
+        if stage is None:
+            return
+        pct = round(100 * elapsed / self._max_duration_seconds)
+        content = (
+            f"[{_urgency(stage)}] Scan time limit: {_format_duration(elapsed)} of "
+            f"{_format_duration(self._max_duration_seconds)} elapsed ({pct}%). This limit "
+            "applies to the whole scan; when it is reached the whole scan is stopped "
+            "immediately and any work still in progress is discarded. "
+            f"{_wrapup_directive(context, stage)}"
+        )
+        input_items.append({"role": "user", "content": content})
+
     async def on_tool_start(
         self,
         context: RunContextWrapper[dict[str, Any]],
@@ -437,6 +514,8 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
             )
         except Exception:
             logger.exception("failed to record SDK usage for agent %s", agent_id)
+
+        self._raise_if_duration_exceeded()
 
         if self._budget_policy == "pause":
             # The finished call is paid for and its tool calls still run for free;
