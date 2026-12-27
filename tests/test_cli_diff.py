@@ -1026,7 +1026,7 @@ def test_different_targets_warning_does_not_refuse(
     assert any("run-a" in line and redacted in line for line in output.splitlines())
     assert f"Warning: targets differ ({redacted} vs" in output
     assert "Warning: scan modes differ" in output
-    assert "0 new, 1 fixed, 1 still present" in output
+    assert "0 new, 0 fixed, 1 still present, 1 not re-checked" in output
     assert any(
         "Open redirect in login" in line and redacted in line for line in output.splitlines()
     )
@@ -1036,7 +1036,8 @@ def test_different_targets_warning_does_not_refuse(
     assert secret not in output
     payload = json.loads(output)
     assert payload["baseline"]["targets"] == [redacted]
-    assert payload["fixed"][0]["location"] == redacted
+    assert payload["fixed"] == []
+    assert payload["not_rechecked"][0]["location"] == redacted
     assert f"targets differ ({redacted} vs https://staging.example.com)" in payload["warnings"]
 
 
@@ -1179,3 +1180,88 @@ def test_partial_coverage_current_fails_gate_when_every_baseline_finding_matches
     monkeypatch.chdir(tmp_path)
 
     assert run_diff(["before", "after-partial", "--fail-on-new", "high"]) == 1
+
+
+def test_fail_on_new_high_for_dropped_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_fixture_run(
+        tmp_path,
+        "before",
+        [
+            {
+                **sample_finding("vuln-0001", "SQL Injection on host B"),
+                "target": "https://b.example.com",
+            }
+        ],
+        targets=["https://a.example.com", "https://b.example.com"],
+    )
+    write_fixture_run(tmp_path, "after", [], targets=["https://a.example.com"])
+    monkeypatch.chdir(tmp_path)
+
+    assert run_diff(["before", "after", "--fail-on-new", "high"]) == 1
+    output = capsys.readouterr().out
+    assert "0 new, 0 fixed, 0 still present, 1 not re-checked" in output
+
+
+def test_fail_on_new_high_for_diff_scoped_retest_of_full_baseline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_fixture_run(
+        tmp_path,
+        "before",
+        [sample_finding("vuln-0001", "SQL Injection in get_user")],
+        targets=["/work/repo"],
+        diff_scope={"active": False, "mode": "full"},
+    )
+    write_fixture_run(
+        tmp_path,
+        "after",
+        [],
+        targets=["/work/repo"],
+        diff_scope={"active": True, "mode": "diff"},
+    )
+    monkeypatch.chdir(tmp_path)
+
+    assert run_diff(["before", "after", "--fail-on-new", "high"]) == 1
+    output = capsys.readouterr().out
+    assert "diff-scoped" in output
+    assert "0 new, 0 fixed, 0 still present, 1 not re-checked" in output
+
+
+def test_fail_on_new_high_for_same_endpoint_on_different_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    targets = ["https://a.example.com", "https://b.example.com"]
+    write_fixture_run(
+        tmp_path,
+        "before",
+        [
+            {
+                **sample_finding("vuln-0001", "IDOR in user profile", cwe="CWE-639"),
+                "code_locations": [],
+                "method": "GET",
+                "endpoint": "/api/users/42",
+                "target": "https://a.example.com",
+            }
+        ],
+        targets=targets,
+    )
+    write_fixture_run(
+        tmp_path,
+        "after",
+        [
+            {
+                **sample_finding("vuln-0002", "IDOR in user profile", cwe="CWE-639"),
+                "code_locations": [],
+                "method": "GET",
+                "endpoint": "/api/users/42",
+                "target": "https://b.example.com",
+            }
+        ],
+        targets=targets,
+    )
+    monkeypatch.chdir(tmp_path)
+
+    assert run_diff(["before", "after", "--fail-on-new", "high"]) == 1
+    assert "1 new, 1 fixed, 0 still present" in capsys.readouterr().out

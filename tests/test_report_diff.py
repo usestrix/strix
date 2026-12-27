@@ -61,6 +61,9 @@ def write_fixture_run(
     *,
     under_strix_runs: bool = True,
     targets: list[str] | None = None,
+    targets_info: list[dict[str, Any]] | None = None,
+    omit_targets_info: bool = False,
+    diff_scope: dict[str, Any] | None = None,
     scan_mode: str | None = "quick",
     omit_scan_mode: bool = False,
     start_time: str = "2026-11-01T10:00:00+00:00",
@@ -69,20 +72,23 @@ def write_fixture_run(
     """Write a run directory with the real artifact writers."""
     run_dir = parent / "strix_runs" / name if under_strix_runs else parent / name
     run_dir.mkdir(parents=True, exist_ok=True)
-    write_run_record(
-        run_dir,
-        {
-            "run_id": name,
-            "run_name": name,
-            "start_time": start_time,
-            "end_time": start_time if status == "completed" else None,
-            "status": status,
-            **({} if omit_scan_mode else {"scan_mode": scan_mode}),
-            "targets_info": [
-                {"original": target} for target in (targets or ["https://app.example.com"])
-            ],
-        },
-    )
+    record: dict[str, Any] = {
+        "run_id": name,
+        "run_name": name,
+        "start_time": start_time,
+        "end_time": start_time if status == "completed" else None,
+        "status": status,
+        **({} if omit_scan_mode else {"scan_mode": scan_mode}),
+    }
+    if not omit_targets_info:
+        if targets_info is not None:
+            record["targets_info"] = targets_info
+        else:
+            resolved_targets = ["https://app.example.com"] if targets is None else targets
+            record["targets_info"] = [{"original": target} for target in resolved_targets]
+    if diff_scope is not None:
+        record["diff_scope"] = diff_scope
+    write_run_record(run_dir, record)
     # A real clean completed run does not write vulnerabilities.json.
     if reports:
         write_vulnerabilities(run_dir, reports, set())
@@ -711,7 +717,23 @@ def test_class_fingerprint_without_cwe_or_cve_keeps_classes_apart() -> None:
         ("ssh://git@github.com/org/repo.git", "ssh://git@github.com/org/repo.git"),
         ("https://alice@example.com/app", "https://alice@example.com/app"),
         ("https://ghp_example@github.com/org/repo.git", "https://***@github.com/org/repo.git"),
+        (
+            "https://ghp_example:x-oauth-basic@github.com/org/repo.git",
+            "https://***:***@github.com/org/repo.git",
+        ),
+        (
+            "https://glpat-secret:@gitlab.com/org/repo.git",
+            "https://***:***@gitlab.com/org/repo.git",
+        ),
+        (
+            "https://x-access-token:ghs_secret@github.com/org/repo.git",
+            "https://***:***@github.com/org/repo.git",
+        ),
         ("https://aZ0bY1cX2dW3eV4fU5gT@[::1]:8443/app", "https://***@[::1]:8443/app"),
+        (
+            "https://aZ0bY1cX2dW3eV4fU5gT:p4ss@[::1]:8443/app",
+            "https://***:***@[::1]:8443/app",
+        ),
         (
             "https://example.com/app?token=one&access_token=two&API_KEY=three&view=full#top",
             "https://example.com/app?token=***&access_token=***&API_KEY=***&view=full#top",
@@ -742,6 +764,11 @@ def test_redact_target(target: str, expected: str) -> None:
     ("target", "secret", "redacted"),
     [
         ("https://admin:{}@example.com/app", "s3cret", "https://admin:***@example.com/app"),
+        (
+            "https://{}:x-oauth-basic@example.com/app",
+            "ghp_example",
+            "https://***:***@example.com/app",
+        ),
         ("https://{}@example.com/app", "ghp_example", "https://***@example.com/app"),
         ("https://example.com/app?token={}", "query-secret", "https://example.com/app?token=***"),
         (
@@ -775,8 +802,12 @@ def test_compare_runs_redacts_target_credentials(
     metadata = diff.baseline.to_json()
     assert metadata["targets"] == [redacted]
     assert diff.current.to_json()["targets"] == [redacted]
-    assert diff.fixed[0].location == redacted
-    assert secret not in dumps_diff(diff)
+    assert diff.fixed == []
+    assert diff.not_rechecked[0].location == redacted
+    assert diff.scope_narrowed
+    serialized = dumps_diff(diff)
+    assert secret not in serialized
+    assert f"{secret}-changed" not in serialized
     assert diff.warnings == [f"targets differ ({redacted} vs {redacted})"]
 
 
@@ -856,12 +887,12 @@ def test_compare_runs_redacts_still_present_baseline_and_current_locations(
     baseline_target_finding = {
         **sample_finding("vuln-0003", "Cross-site scripting in portal", cwe="CWE-79"),
         "code_locations": [],
-        "target": "https://admin:old-target-pass@example.com/portal",
+        "target": "https://admin:target-pass@Example.COM/portal/",
     }
     current_target_finding = {
         **sample_finding("vuln-0004", "Cross-site scripting in portal", cwe="CWE-79"),
         "code_locations": [],
-        "target": "https://admin:new-target-pass@example.com/portal-v2",
+        "target": "https://admin:target-pass@example.com/portal",
     }
 
     baseline = write_fixture_run(
@@ -887,9 +918,9 @@ def test_compare_runs_redacts_still_present_baseline_and_current_locations(
     assert endpoint_item.location == "GET https://user:***@example.com/v2/search?token=***"
 
     target_item = by_title["Cross-site scripting in portal"]
-    assert target_item.location_baseline == "https://admin:***@example.com/portal"
-    assert target_item.location_current == "https://admin:***@example.com/portal-v2"
-    assert target_item.location == "https://admin:***@example.com/portal-v2"
+    assert target_item.location_baseline == "https://admin:***@Example.COM/portal/"
+    assert target_item.location_current == "https://admin:***@example.com/portal"
+    assert target_item.location == "https://admin:***@example.com/portal"
 
     serialized = dumps_diff(diff)
     for leaked in (
@@ -897,8 +928,7 @@ def test_compare_runs_redacts_still_present_baseline_and_current_locations(
         "base-tok",
         "curr-pass",
         "curr-tok",
-        "old-target-pass",
-        "new-target-pass",
+        "target-pass",
     ):
         assert leaked not in serialized
     payload = json.loads(serialized)
@@ -913,11 +943,11 @@ def test_compare_runs_redacts_still_present_baseline_and_current_locations(
     )
     assert (
         still_by_title["Cross-site scripting in portal"]["location_baseline"]
-        == "https://admin:***@example.com/portal"
+        == "https://admin:***@Example.COM/portal/"
     )
     assert (
         still_by_title["Cross-site scripting in portal"]["location_current"]
-        == "https://admin:***@example.com/portal-v2"
+        == "https://admin:***@example.com/portal"
     )
 
 
@@ -1590,3 +1620,405 @@ def test_load_run_invalid_utf8_run_json(tmp_path: Path) -> None:
     (run_dir / "run.json").write_bytes(b"\xff\xfe not utf-8")
     with pytest.raises(DiffError, match="unreadable"):
         load_run(run_dir)
+
+
+def test_redact_target_masks_token_or_opaque_username_with_password() -> None:
+    assert (
+        _redact_target("https://ghp_secret123:x-oauth-basic@github.com/org/repo.git")
+        == "https://***:***@github.com/org/repo.git"
+    )
+    assert (
+        _redact_target("https://aZ0bY1cX2dW3eV4fU5gT:p4ss@example.com/app")
+        == "https://***:***@example.com/app"
+    )
+    assert (
+        _redact_target("https://alice:p4ss@example.com/app") == "https://alice:***@example.com/app"
+    )
+
+
+def test_compare_runs_dropped_target_marks_uncovered_findings_not_rechecked(
+    tmp_path: Path,
+) -> None:
+    on_a = {
+        **sample_finding("vuln-0001", "SQL Injection on host A", file="a.py"),
+        "target": "https://A.Example.COM/",
+    }
+    on_b = {
+        **sample_finding("vuln-0002", "XSS on host B", file="b.py", cwe="CWE-79"),
+        "target": "https://b.example.com",
+    }
+    without_target = sample_finding(
+        "vuln-0003", "CSRF without recorded target", file="c.py", cwe="CWE-352"
+    )
+    baseline = write_fixture_run(
+        tmp_path,
+        "before",
+        [on_a, on_b, without_target],
+        targets=["https://a.example.com", "https://b.example.com"],
+    )
+    current = write_fixture_run(tmp_path, "after", [], targets=["https://a.example.com"])
+
+    diff = compare_runs(baseline, current)
+
+    assert diff.scope_narrowed
+    assert [item.id_baseline for item in diff.fixed] == ["vuln-0001"]
+    assert {item.id_baseline for item in diff.not_rechecked} == {"vuln-0002", "vuln-0003"}
+    assert any(warning.startswith("targets differ") for warning in diff.warnings)
+
+
+def test_compare_runs_diff_scoped_retest_of_full_baseline_marks_not_rechecked(
+    tmp_path: Path,
+) -> None:
+    finding = {
+        **sample_finding("vuln-0001", "SQL Injection in get_user"),
+        "target": "/work/repo",
+    }
+    baseline = write_fixture_run(
+        tmp_path,
+        "full-baseline",
+        [finding],
+        targets=["/work/repo"],
+        diff_scope={"active": False, "mode": "full"},
+    )
+    current = write_fixture_run(
+        tmp_path,
+        "diff-retest",
+        [],
+        targets=["/work/repo"],
+        diff_scope={
+            "active": True,
+            "mode": "diff",
+            "repos": [{"source_path": "/work/repo", "analyzable_files": ["other.py"]}],
+        },
+    )
+
+    diff = compare_runs(baseline, current)
+
+    assert diff.scope_narrowed
+    assert diff.fixed == []
+    assert [item.id_baseline for item in diff.not_rechecked] == ["vuln-0001"]
+    assert any("diff-scoped" in warning for warning in diff.warnings)
+
+
+def test_compare_runs_full_or_matching_diff_scope_retest_still_gives_fixed(
+    tmp_path: Path,
+) -> None:
+    finding = sample_finding("vuln-0001", "SQL Injection in get_user")
+    baseline_diff = write_fixture_run(
+        tmp_path,
+        "diff-baseline",
+        [finding],
+        targets=["/work/repo"],
+        diff_scope={"active": True, "mode": "diff"},
+    )
+    current_full = write_fixture_run(
+        tmp_path,
+        "full-retest",
+        [],
+        targets=["/work/repo"],
+        diff_scope={"active": False, "mode": "full"},
+    )
+    current_diff = write_fixture_run(
+        tmp_path,
+        "diff-retest",
+        [],
+        targets=["/work/repo"],
+        diff_scope={"active": True, "mode": "diff"},
+    )
+
+    for current in (current_full, current_diff):
+        diff = compare_runs(baseline_diff, current)
+        assert not diff.scope_narrowed
+        assert [item.id_baseline for item in diff.fixed] == ["vuln-0001"]
+        assert diff.not_rechecked == []
+
+
+def test_compare_runs_same_targets_still_give_fixed(tmp_path: Path) -> None:
+    finding = sample_finding("vuln-0001", "SQL Injection in get_user")
+    baseline = write_fixture_run(
+        tmp_path,
+        "before",
+        [finding],
+        targets=["https://App.Example.COM/"],
+    )
+    current = write_fixture_run(
+        tmp_path,
+        "after",
+        [],
+        targets=["https://app.example.com"],
+    )
+
+    diff = compare_runs(baseline, current)
+
+    assert not diff.scope_narrowed
+    assert [item.id_baseline for item in diff.fixed] == ["vuln-0001"]
+    assert diff.not_rechecked == []
+    assert diff.warnings == []
+
+
+@pytest.mark.parametrize(
+    ("omit_baseline", "omit_current"),
+    [(True, False), (False, True), (True, True)],
+    ids=["missing-baseline", "missing-current", "missing-both"],
+)
+def test_compare_runs_missing_targets_info_is_conservative(
+    tmp_path: Path, omit_baseline: bool, omit_current: bool
+) -> None:
+    finding = sample_finding("vuln-0001", "SQL Injection in get_user")
+    baseline = write_fixture_run(
+        tmp_path,
+        "before",
+        [finding],
+        omit_targets_info=omit_baseline,
+    )
+    current = write_fixture_run(
+        tmp_path,
+        "after",
+        [],
+        omit_targets_info=omit_current,
+    )
+
+    diff = compare_runs(baseline, current)
+
+    assert diff.scope_narrowed
+    assert diff.fixed == []
+    assert [item.id_baseline for item in diff.not_rechecked] == ["vuln-0001"]
+
+
+def test_compare_runs_reads_real_targets_info_details_shape(tmp_path: Path) -> None:
+    finding = {
+        **sample_finding("vuln-0001", "SQL Injection in search"),
+        "target": "https://example.com",
+    }
+    baseline = write_fixture_run(
+        tmp_path,
+        "before",
+        [finding],
+        targets_info=[
+            {
+                "type": "web_application",
+                "original": "example.com",
+                "details": {"target_url": "https://example.com"},
+            }
+        ],
+    )
+    current = write_fixture_run(
+        tmp_path,
+        "after",
+        [],
+        targets_info=[
+            {
+                "type": "web_application",
+                "original": "https://example.com",
+                "details": {"target_url": "https://example.com"},
+            }
+        ],
+    )
+
+    diff = compare_runs(baseline, current)
+
+    assert not diff.scope_narrowed
+    assert [item.id_baseline for item in diff.fixed] == ["vuln-0001"]
+    assert diff.not_rechecked == []
+    assert diff.warnings == []
+
+
+@pytest.mark.parametrize("match", ["strict", "class"])
+def test_pairing_same_title_method_and_endpoint_on_different_hosts_stays_new(
+    tmp_path: Path, match: MatchMode
+) -> None:
+    host_a = {
+        **sample_finding("vuln-0001", "IDOR in user profile", cwe="CWE-639"),
+        "code_locations": [],
+        "method": "GET",
+        "endpoint": "/api/users/42",
+        "target": "https://a.example.com",
+    }
+    host_b = {
+        **sample_finding("vuln-0002", "IDOR in user profile", cwe="CWE-639"),
+        "code_locations": [],
+        "method": "GET",
+        "endpoint": "/api/users/42",
+        "target": "https://b.example.com",
+    }
+    assert fingerprints_for_finding(host_a).primary == fingerprints_for_finding(host_b).primary
+    targets = ["https://a.example.com", "https://b.example.com"]
+    baseline = write_fixture_run(tmp_path, "before", [host_a], targets=targets)
+    current = write_fixture_run(tmp_path, "after", [host_b], targets=targets)
+
+    diff = compare_runs(baseline, current, match=match)
+
+    assert diff.still_present == []
+    assert [item.id_current for item in diff.new] == ["vuln-0002"]
+    assert [item.id_baseline for item in diff.fixed] == ["vuln-0001"]
+
+
+@pytest.mark.parametrize("cwe", ["CWE-89", None])
+def test_pairing_line_move_on_different_hosts_stays_new(tmp_path: Path, cwe: str | None) -> None:
+    host_a = {
+        **sample_finding(
+            "vuln-0001", "SQL Injection in search", line=40, cwe=cwe, snippet="sink(value)"
+        ),
+        "method": "GET",
+        "endpoint": "/search",
+        "target": "https://a.example.com",
+    }
+    host_b = {
+        **sample_finding(
+            "vuln-0002", "SQL Injection in search", line=52, cwe=cwe, snippet="sink(value)"
+        ),
+        "method": "GET",
+        "endpoint": "/search",
+        "target": "https://b.example.com",
+    }
+    targets = ["https://a.example.com", "https://b.example.com"]
+    baseline = write_fixture_run(tmp_path, "before", [host_a], targets=targets)
+    current = write_fixture_run(tmp_path, "after", [host_b], targets=targets)
+
+    diff = compare_runs(baseline, current, match="strict")
+
+    assert diff.still_present == []
+    assert [item.id_current for item in diff.new] == ["vuln-0002"]
+    assert [item.id_baseline for item in diff.fixed] == ["vuln-0001"]
+
+
+def test_pairing_class_mode_lone_leftover_on_different_hosts_stays_new(tmp_path: Path) -> None:
+    host_a = {
+        **sample_finding(
+            "vuln-0001", "Open redirect in login callback", file="auth/a.py", line=10, cwe=None
+        ),
+        "target": "https://a.example.com",
+    }
+    host_b = {
+        **sample_finding(
+            "vuln-0002",
+            "Open redirect in authentication callback",
+            file="auth/b.py",
+            line=30,
+            cwe=None,
+        ),
+        "target": "https://b.example.com",
+    }
+    targets = ["https://a.example.com", "https://b.example.com"]
+    baseline = write_fixture_run(tmp_path, "before", [host_a], targets=targets)
+    current = write_fixture_run(tmp_path, "after", [host_b], targets=targets)
+
+    diff = compare_runs(baseline, current, match="class")
+
+    assert diff.still_present == []
+    assert [item.id_current for item in diff.new] == ["vuln-0002"]
+    assert [item.id_baseline for item in diff.fixed] == ["vuln-0001"]
+
+
+@pytest.mark.parametrize("match", ["strict", "class"])
+def test_pairing_cosmetic_target_differences_do_not_split_pair(
+    tmp_path: Path, match: MatchMode
+) -> None:
+    before = {
+        **sample_finding("vuln-0001", "SQL Injection in search", line=40, snippet="sink(value)"),
+        "method": "GET",
+        "endpoint": "/search",
+        "target": "HTTPS://App.Example.COM:443/api/",
+    }
+    after = {
+        **sample_finding(
+            "vuln-0002",
+            "SQL Injection in search",
+            line=52 if match == "strict" else 40,
+            snippet="sink(value)",
+        ),
+        "method": "GET",
+        "endpoint": "/search",
+        "target": "https://app.example.com/api",
+    }
+    baseline = write_fixture_run(tmp_path, "before", [before])
+    current = write_fixture_run(tmp_path, "after", [after])
+
+    diff = compare_runs(baseline, current, match=match)
+
+    assert diff.new == []
+    assert diff.fixed == []
+    assert [(item.id_baseline, item.id_current) for item in diff.still_present] == [
+        ("vuln-0001", "vuln-0002")
+    ]
+
+
+@pytest.mark.parametrize("match", ["strict", "class"])
+@pytest.mark.parametrize(
+    ("baseline_target", "current_target"),
+    [
+        ("https://a.example.com", None),
+        (None, "https://a.example.com"),
+        (None, None),
+    ],
+    ids=["missing-current", "missing-baseline", "missing-both"],
+)
+def test_pairing_missing_target_still_pairs(
+    tmp_path: Path,
+    match: MatchMode,
+    baseline_target: str | None,
+    current_target: str | None,
+) -> None:
+    before: dict[str, Any] = {
+        **sample_finding("vuln-0001", "IDOR in user profile", cwe="CWE-639"),
+        "code_locations": [],
+        "method": "GET",
+        "endpoint": "/api/users/42",
+    }
+    after: dict[str, Any] = {
+        **sample_finding("vuln-0002", "IDOR in user profile", cwe="CWE-639"),
+        "code_locations": [],
+        "method": "GET",
+        "endpoint": "/api/users/42",
+    }
+    if baseline_target is not None:
+        before["target"] = baseline_target
+    if current_target is not None:
+        after["target"] = current_target
+    baseline = write_fixture_run(tmp_path, "before", [before])
+    current = write_fixture_run(tmp_path, "after", [after])
+
+    diff = compare_runs(baseline, current, match=match)
+
+    assert diff.new == []
+    assert diff.fixed == []
+    assert [(item.id_baseline, item.id_current) for item in diff.still_present] == [
+        ("vuln-0001", "vuln-0002")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("baseline_target", "current_target"),
+    [
+        ("https://a.example.com", None),
+        (None, "https://a.example.com"),
+    ],
+    ids=["missing-current", "missing-baseline"],
+)
+def test_pairing_line_move_missing_target_still_pairs(
+    tmp_path: Path, baseline_target: str | None, current_target: str | None
+) -> None:
+    before: dict[str, Any] = {
+        **sample_finding("vuln-0001", "SQL Injection in search", line=40, snippet="sink(value)"),
+        "method": "GET",
+        "endpoint": "/search",
+    }
+    after: dict[str, Any] = {
+        **sample_finding("vuln-0002", "SQL Injection in search", line=52, snippet="sink(value)"),
+        "method": "GET",
+        "endpoint": "/search",
+    }
+    if baseline_target is not None:
+        before["target"] = baseline_target
+    if current_target is not None:
+        after["target"] = current_target
+    baseline = write_fixture_run(tmp_path, "before", [before])
+    current = write_fixture_run(tmp_path, "after", [after])
+
+    diff = compare_runs(baseline, current, match="strict")
+
+    assert diff.new == []
+    assert diff.fixed == []
+    assert [(item.id_baseline, item.id_current) for item in diff.still_present] == [
+        ("vuln-0001", "vuln-0002")
+    ]
