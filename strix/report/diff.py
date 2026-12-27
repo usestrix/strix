@@ -86,6 +86,7 @@ _TARGET_DETAIL_KEYS: dict[str, str] = {
     "api_spec": "target_spec",
 }
 _BARE_HOST_RE = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?")
+_BARE_HOST_URL_RE = re.compile(r"https?://" + _BARE_HOST_RE.pattern)
 _SCP_REPO_RE = re.compile(r"([^@/\s]+)@([^:/\s]+):(.+)")
 
 
@@ -293,7 +294,8 @@ def load_run(run_dir: Path) -> tuple[RunMeta, list[FindingSnapshot]]:
         raise DiffError(message) from exc
     items = _finding_objects(raw, findings_path)
 
-    findings = [_snapshot(item) for item in items]
+    target_aliases = _target_aliases(record)
+    findings = [_snapshot(item, target_aliases) for item in items]
     return meta, findings
 
 
@@ -564,11 +566,12 @@ def _looks_like_path(spec: str, expanded: Path) -> bool:
     return spec.startswith(("~", ".", "/", "\\")) or "/" in spec or "\\" in spec
 
 
-def _snapshot(report: dict[str, Any]) -> FindingSnapshot:
+def _snapshot(report: dict[str, Any], target_aliases: dict[str, str]) -> FindingSnapshot:
     fingerprints = fingerprints_for_finding(report)
     locations, _ = _build_physical_locations(report.get("code_locations"))
     title = str(report.get("title") or "Untitled")
     weakness = _weakness_id(report)
+    target = _normalize_target(report.get("target"))
     move_key = None
     move_key_without_weakness = None
     if locations:
@@ -590,7 +593,7 @@ def _snapshot(report: dict[str, Any]) -> FindingSnapshot:
         move_key=move_key,
         move_key_without_weakness=move_key_without_weakness,
         weakness=weakness,
-        target=_normalize_target(report.get("target")),
+        target=target_aliases.get(target, target) if target is not None else None,
     )
 
 
@@ -836,6 +839,32 @@ def _extract_targets(
             groups.append(frozenset(entry_ids))
             tested.update(entry_ids)
     return raw_targets, tuple(groups), frozenset(tested)
+
+
+def _target_aliases(record: dict[str, Any]) -> dict[str, str]:
+    """Map each spelling of a scanned target to the form the scan used.
+
+    A finding may name ``example.com`` where the run scanned
+    ``https://example.com``. A spelling that fits two scanned targets maps to
+    neither.
+    """
+    candidates: dict[str, set[str]] = {}
+    for entry in _json_objects(record.get("targets_info")) or []:
+        original = _normalize_target(entry.get("original"))
+        scanned = _normalize_target(_target_detail_value(entry)) or original
+        if scanned is None:
+            continue
+        spellings = {scanned, original} - {None}
+        if _BARE_HOST_URL_RE.fullmatch(scanned):
+            spellings.add(urlsplit(scanned).netloc)
+        for spelling in spellings:
+            if spelling is not None:
+                candidates.setdefault(spelling, set()).add(scanned)
+    return {
+        spelling: next(iter(scanned))
+        for spelling, scanned in candidates.items()
+        if len(scanned) == 1
+    }
 
 
 def _diff_scope_active(record: dict[str, Any]) -> bool:

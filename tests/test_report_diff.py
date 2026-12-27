@@ -2022,3 +2022,69 @@ def test_pairing_line_move_missing_target_still_pairs(
     assert [(item.id_baseline, item.id_current) for item in diff.still_present] == [
         ("vuln-0001", "vuln-0002")
     ]
+
+
+_DOMAIN_INFO = {
+    "type": "web_application",
+    "details": {"target_url": "https://app.example.com"},
+    "original": "app.example.com",
+}
+_URL_INFO = {**_DOMAIN_INFO, "original": "https://app.example.com"}
+
+
+@pytest.mark.parametrize(
+    ("before_target", "before_info", "after_target", "after_info"),
+    [
+        ("app.example.com", _DOMAIN_INFO, "https://app.example.com", _URL_INFO),
+        ("https://app.example.com", _URL_INFO, "app.example.com", _DOMAIN_INFO),
+        ("app.example.com", _URL_INFO, "https://app.example.com/", _URL_INFO),
+    ],
+)
+def test_domain_and_url_spellings_of_one_target_match(
+    tmp_path: Path,
+    before_target: str,
+    before_info: dict[str, Any],
+    after_target: str,
+    after_info: dict[str, Any],
+) -> None:
+    kept = sample_finding("vuln-0001", "SQL Injection in get_user", cwe="CWE-89")
+    gone = sample_finding("vuln-0002", "CSRF on settings form", file="settings.py", cwe="CWE-352")
+    before = write_fixture_run(
+        tmp_path,
+        "before",
+        [{**kept, "target": before_target}, {**gone, "target": before_target}],
+        targets_info=[before_info],
+    )
+    after = write_fixture_run(
+        tmp_path, "after", [{**kept, "target": after_target}], targets_info=[after_info]
+    )
+
+    diff = compare_runs(before, after)
+
+    assert diff.new == []
+    assert [item.title for item in diff.still_present] == ["SQL Injection in get_user"]
+    assert [item.title for item in diff.fixed] == ["CSRF on settings form"]
+    assert diff.not_rechecked == []
+
+
+def test_bare_target_that_fits_two_scanned_urls_stays_unresolved(tmp_path: Path) -> None:
+    infos = [
+        {
+            "type": "web_application",
+            "details": {"target_url": f"{scheme}://app.example.com"},
+            "original": f"{scheme}://app.example.com",
+        }
+        for scheme in ("http", "https")
+    ]
+    finding = sample_finding("vuln-0001", "SQL Injection in get_user", cwe="CWE-89")
+    before = write_fixture_run(
+        tmp_path, "before", [{**finding, "target": "app.example.com"}], targets_info=infos
+    )
+    after = write_fixture_run(
+        tmp_path, "after", [{**finding, "target": "https://app.example.com"}], targets_info=infos
+    )
+
+    diff = compare_runs(before, after)
+
+    assert len(diff.new) == 1
+    assert diff.still_present == []
