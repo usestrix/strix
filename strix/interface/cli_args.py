@@ -546,6 +546,12 @@ def load_resume_state(args: argparse.Namespace) -> None:
     if not args.skills:
         stored_skills = cast("list[str]", state.get("skills") or [])
         args.skills = [str(name) for name in stored_skills if str(name).strip()]
+        # run.json is writable from inside the sandbox when the run directory
+        # sits under a mounted tree, so the recorded skill list gets the same
+        # validation --skills gets on the command line. An unknown or traversing
+        # name would otherwise inline a host .md file into the root agent prompt.
+        if skills_error := validate_requested_skills(args.skills, max_skills=None):
+            raise ResumeError(f"--resume {args.resume}: stored skills: {skills_error}")
     if not getattr(args, "user_instruction", None):
         args.user_instruction = state.get("user_instruction") or None
     args.local_sources = collect_local_sources(args.targets_info)

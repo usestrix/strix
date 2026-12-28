@@ -245,3 +245,60 @@ def test_resume_non_object_run_json_exits(
     captured = capsys.readouterr()
     assert "run.json unreadable" in captured.err
     assert "not an object" in captured.err
+
+
+def test_resume_rejects_a_stored_skill_with_a_traversing_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The skill list in run.json is sandbox-writable. A stored name that is not
+    a known skill (here a traversal) must be refused, the way --skills is, so it
+    cannot inline a host .md file into the root agent's system prompt."""
+    work = tmp_path / "project"
+    work.mkdir()
+    monkeypatch.chdir(tmp_path)
+    _write_run_record(
+        tmp_path / "strix_runs",
+        "pentest_skills",
+        {
+            "run_name": "pentest_skills",
+            "targets_info": [],
+            "local_sources": [],
+            "workspace_mount": str(work),
+            "instruction": "continue",
+            "scan_mode": "deep",
+            "skills": ["../../../../etc/passwd"],
+        },
+    )
+    monkeypatch.setattr(sys, "argv", ["strix", "--resume", "pentest_skills"])
+
+    with pytest.raises(SystemExit):
+        cli_main.parse_arguments()
+
+    assert "stored skills" in capsys.readouterr().err
+
+
+def test_resume_restores_a_valid_stored_skill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recorded skill that is a real built-in still resumes unchanged."""
+    work = tmp_path / "project"
+    work.mkdir()
+    monkeypatch.chdir(tmp_path)
+    _write_run_record(
+        tmp_path / "strix_runs",
+        "pentest_ok_skills",
+        {
+            "run_name": "pentest_ok_skills",
+            "targets_info": [],
+            "local_sources": [],
+            "workspace_mount": str(work),
+            "instruction": "continue",
+            "scan_mode": "deep",
+            "skills": ["active_directory"],
+        },
+    )
+    monkeypatch.setattr(sys, "argv", ["strix", "--resume", "pentest_ok_skills"])
+
+    args = cli_main.parse_arguments()
+
+    assert args.skills == ["active_directory"]
