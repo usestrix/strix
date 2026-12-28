@@ -1259,6 +1259,11 @@ def read_target_list_file(path_str: str) -> list[str]:
 
 def sanitize_name(name: str) -> str:
     sanitized = re.sub(r"[^A-Za-z0-9._-]", "-", name.strip())
+    # A value made only of dots (".", "..", ...) is a path-traversal segment,
+    # not a usable directory name: collapse it to a safe fallback so callers
+    # that turn it into a filesystem path component stay inside their parent.
+    if sanitized.strip(".") == "":
+        return "target"
     return sanitized or "target"
 
 
@@ -1573,6 +1578,16 @@ def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None)
         repo_name = Path(repo_url).stem if repo_url.endswith(".git") else Path(repo_url).name
 
     clone_path = temp_dir / repo_name
+
+    # repo_name is derived from the operator-supplied repository URL. A ".."
+    # segment would make clone_path resolve to the shared strix_repos parent,
+    # and the rmtree below would then wipe every other run's clone. Refuse any
+    # name that does not resolve to a direct child of this run clone directory.
+    if clone_path.resolve().parent != temp_dir.resolve():
+        raise ValueError(
+            f"Refusing to clone into {clone_path}: destination escapes the "
+            f"run clone directory {temp_dir}"
+        )
 
     if clone_path.exists():
         shutil.rmtree(clone_path)
