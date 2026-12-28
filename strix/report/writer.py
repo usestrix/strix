@@ -138,7 +138,7 @@ def write_run_record(run_dir: Path, run_record: dict[str, Any]) -> None:
 
 def write_executive_report(run_dir: Path, final_scan_result: str) -> None:
     path = run_dir / "penetration_test_report.md"
-    with path.open("w", encoding="utf-8") as f:
+    with path.open("w", encoding="utf-8", errors="backslashreplace") as f:
         f.write("# Security Penetration Test Report\n\n")
         f.write(f"**Generated:** {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}\n\n")
         f.write(f"{final_scan_result}\n")
@@ -204,11 +204,15 @@ def atomic_write_text(path: Path, payload: str) -> None:
     ``newline=""`` disables newline translation so *payload* lands byte-for-byte:
     the CSV index carries its own ``\\r\\n`` terminators, which text mode would turn
     into ``\\r\\r\\n`` on Windows.
+
+    Model output can hold lone surrogates, which UTF-8 cannot encode. They are
+    written as ``\\udXXX``, which is also a valid JSON escape.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
         mode="w",
         encoding="utf-8",
+        errors="backslashreplace",
         newline="",
         dir=str(path.parent),
         prefix=f".{path.name}.",

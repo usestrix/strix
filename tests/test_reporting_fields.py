@@ -75,6 +75,40 @@ def report_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReportState
     return state
 
 
+def test_finding_with_lone_surrogate_does_not_block_saving(report_state: ReportState) -> None:
+    """A model can emit half of an emoji's surrogate pair, which UTF-8 cannot encode."""
+    description = json.loads('"Reflected \\ud83d in the response."')
+    report_state.add_vulnerability_report(
+        title="Reflected XSS", severity="high", description=description
+    )
+    report_state.add_vulnerability_report(title="Open redirect", severity="low")
+    report_state.update_scan_final_fields(
+        executive_summary=description,
+        methodology="Manual testing.",
+        technical_analysis="See findings.",
+        recommendations="Encode output.",
+    )
+
+    run_dir = report_state.get_run_dir()
+    findings = json.loads((run_dir / "vulnerabilities.json").read_text(encoding="utf-8"))
+    assert [f["title"] for f in findings] == ["Reflected XSS", "Open redirect"]
+    assert "Reflected \\ud83d in" in (run_dir / "vulnerabilities" / "vuln-0001.md").read_text(
+        encoding="utf-8"
+    )
+    assert (run_dir / "vulnerabilities" / "vuln-0002.md").exists()
+    assert "Reflected \\ud83d in" in (run_dir / "penetration_test_report.md").read_text(
+        encoding="utf-8"
+    )
+    sarif = json.loads((run_dir / "findings.sarif").read_text(encoding="utf-8"))
+    assert len(sarif["runs"][0]["results"]) == 2
+    assert json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["status"] == "completed"
+
+    resumed = ReportState(run_name="test-run")
+    resumed.hydrate_from_run_dir()
+    assert resumed.vulnerability_reports == report_state.vulnerability_reports
+    resumed.save_run_data()
+
+
 def test_record_mcp_connection_status_persists_and_dedupes(
     report_state: ReportState, monkeypatch: pytest.MonkeyPatch
 ) -> None:

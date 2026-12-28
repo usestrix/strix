@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+import pytest
+
 from strix.report.sarif import write_sarif
 
 
@@ -417,3 +419,21 @@ def test_calibration_metadata_survives_into_result_properties(tmp_path: Path) ->
     assert strix["confidence_rationale"] == "Reproduced once out of three attempts."
     assert strix["severity_change_conditions"] == "Critical if the WAF rule is removed."
     assert strix["fix_verification"] == "Not retested."
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"description": "Reflected \ud83d in the response."},
+        {"title": "Odd \ud83d behaviour"},
+        {"endpoint": "/search?q=\ud83d"},
+        {"code_locations": [{"file": "src/\ud83d.py", "start_line": 4}]},
+    ],
+    ids=["description", "title", "endpoint", "file"],
+)
+def test_write_sarif_accepts_lone_surrogates(tmp_path: Path, overrides: dict[str, Any]) -> None:
+    write_sarif(tmp_path, [_finding(**overrides), _finding(id="vuln-0002", cwe="CWE-78")])
+
+    results = _read(tmp_path)["runs"][0]["results"]
+    assert len(results) == 2
+    assert all(result["partialFingerprints"] for result in results)
