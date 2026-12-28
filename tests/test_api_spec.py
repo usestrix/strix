@@ -288,3 +288,31 @@ def test_fetch_then_resolve_from_environment(monkeypatch: pytest.MonkeyPatch) ->
     collection = fetch_postman_collection("coll-1", "PMAK-xyz")
     variables = fetch_postman_environment("env-1", "PMAK-xyz")
     assert spec_base_urls(collection, extra_variables=variables) == ["https://api.env.test"]
+
+
+def test_fetch_postman_collection_rejects_non_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    called = False
+
+    def fake_get(*_a: Any, **_k: Any) -> _FakeResponse:
+        nonlocal called
+        called = True
+        return _FakeResponse(200, {"collection": {}})
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    with pytest.raises(SpecParseError, match="Invalid Postman collection id"):
+        fetch_postman_collection("../../admin", "PMAK-xyz")
+    assert called is False  # no authenticated request is ever sent
+
+
+def test_fetch_postman_does_not_follow_redirects(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_get(url: str, headers: dict[str, str], **kwargs: Any) -> _FakeResponse:
+        captured["url"] = url
+        captured["headers"] = headers
+        captured["kwargs"] = kwargs
+        return _FakeResponse(200, {"collection": POSTMAN_WITH_VARS})
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    fetch_postman_collection("abc-123", "PMAK-xyz")
+    assert captured["kwargs"]["allow_redirects"] is False
