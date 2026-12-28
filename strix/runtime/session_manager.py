@@ -1,4 +1,29 @@
-"""Per-scan sandbox session lifecycle."""
+"""Per-scan sandbox session lifecycle.
+
+Confinement model (read before changing the mount list below).
+
+The agent runs target-influenced shell commands, so what confines those
+commands is a security boundary. In this runtime it is exactly two things:
+
+1. the Docker container itself, and
+2. the host directories :func:`build_bind_mounts` grants into it.
+
+The OpenAI Agents SDK sandbox layer can add a second line of defence, a
+dedicated unprivileged ``run_as`` user, SDK ``Mount`` entries, and
+``extra_path_grants`` validated by its ``WorkspacePathPolicy``, but Strix does
+not use it here, and deliberately so: the sandbox is a Kali pentest image whose
+tools need root (raw sockets, low ports, package installs) via the container's
+passwordless-sudo ``pentester`` user, and the SDK path policy is in any case
+applied only to a shell command's ``workdir``, not to the command text or the
+paths it touches. The manifest below therefore leaves ``users``, ``groups`` and
+``extra_path_grants`` empty and no ``run_as`` is set on the ``SandboxAgent``.
+
+The practical consequence: :func:`build_bind_mounts` is the trust boundary.
+A directory added there is reachable (and, unless ``read_only``, writable) by
+agent commands with container-root privileges, with no SDK-level check behind
+it. Review every change to that list, and to the ``read_only`` flags, as a
+change to what the agent can reach on the host.
+"""
 
 from __future__ import annotations
 
@@ -79,6 +104,15 @@ def _proxy_env(caido_url: str, *, enabled: bool) -> dict[str, str]:
 
 
 def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Host directories mounted into the sandbox for a scan.
+
+    This list is the sandbox's trust boundary (see the module docstring): the
+    agent runs with container-root privileges and there is no SDK path policy
+    behind these mounts, so every entry here, and its ``read_only`` flag, is
+    directly what the agent can reach and change on the host. Keep it to the
+    scanned sources, and mark ``read_only`` wherever the scan does not need to
+    write.
+    """
     bind_mounts: list[dict[str, Any]] = []
     for src in local_sources:
         ws_subdir = src.get("workspace_subdir") or ""
@@ -359,6 +393,9 @@ async def create_or_reuse(
     # agent-browser CDP daemon's localhost traffic from looping back
     # through Caido.
     container_caido_url = f"http://127.0.0.1:{_CONTAINER_CAIDO_PORT}"
+    # No sandbox users/groups, extra_path_grants or run_as are declared (see the
+    # module docstring): confinement here is the container plus build_bind_mounts,
+    # not the SDK path policy. Do not add host paths here without reviewing that.
     manifest = Manifest(
         entries=entries,
         environment=Environment(
