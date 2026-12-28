@@ -15,6 +15,8 @@ A chain is two or more weaknesses where exploiting one creates, exposes, or depe
 
 Phases like initial access, credential access, discovery, lateral movement, privilege escalation, and impact are useful shorthand for describing where a chain is and what is missing — they are not a quota to fill on every engagement. Most chains touch two or three phases, not all of them. For the mechanics of a specific phase, defer to the skill that owns it: `lateral_movement` for host-to-host pivoting and credential reuse, `active_directory` for domain-specific privilege escalation, the individual vulnerability skills for the initial weakness itself.
 
+When a step maps cleanly onto a named MITRE ATT&CK technique, cite its ID in the finding alongside the phase — e.g. T1190 (exploit public-facing application) for the initial weakness, T1552 (unsecured credentials) or T1003 (OS credential dumping) for what the harvesting step produced, T1021 (remote services) or T1570 (lateral tool transfer) for the pivot itself, T1078 (valid accounts) for credential reuse. A technique ID is a citation for a step you have already proven, the same as a CVE or a CWE — never assign one to a step you have only assumed, and never let hunting for the "correct" ID substitute for the proof itself.
+
 ## Every Hop Needs Its Own Proof
 
 The counterevidence discipline applies per hop, not just to the chain's headline finding. Reachability of host B from host A is not compromise of host B; a credential found is not a credential proven to work; an SSRF reaching an internal IP is not SSRF reaching a secret. A chain is only as strong as its weakest unproven link — do not let a confirmed first step and a confirmed last step stand in for a middle step you only assumed.

@@ -85,6 +85,8 @@ Stand up a tunnel only once a specific next target justifies it — an open SOCK
 
 Record every foothold with `create_note`/`update_note`: the host or asset, the access level obtained, how it was obtained (the finding id or technique), the credential and its confirmed scope, and when. The next agent — or the root agent deciding whether to spawn a dedicated pivot specialist — reads this instead of rediscovering it. See the attack-chaining discipline for how this feeds the overall chain and its reporting.
 
+Lead each note with a short, typed key for what it holds — `host.user.name`, `host.cred.ssh_key`, `cloud.role.token`, `file.sensitive.path` — rather than a prose paragraph the next agent has to parse to find the one fact it needs. The description can stay prose; the key is what makes a growing pile of notes searchable once a chain runs through several hosts.
+
 ## Validation and Minimal Impact
 
 Prove each hop with the smallest action that demonstrates the access, not the most:
