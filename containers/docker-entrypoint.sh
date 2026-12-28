@@ -17,6 +17,28 @@ if [ -n "${STRIX_HOST_UID:-}" ] && [ "${STRIX_HOST_UID}" != "0" ] && [ "${STRIX_
   ' "$0" "$(id -u)" "$(id -g)" "$PATH" "$@"
 fi
 
+# Block cloud instance-metadata endpoints from inside the sandbox unless the
+# operator opts out with STRIX_ALLOW_METADATA=1. The agent runs shell commands
+# influenced by target content; without this rule, injected instructions can
+# make it read the host's short-lived cloud credentials (AWS/Azure IMDS at
+# 169.254.169.254, GCP at 169.254.169.253, ECS at 169.254.170.2, IPv6 IMDS at
+# fd00:ec2::254) over the container's normal egress path, with no container
+# escape. The REJECT on OUTPUT also covers requests relayed by the in-container
+# proxy, since it dials the metadata address from this same network namespace.
+if [ "${STRIX_ALLOW_METADATA:-}" != "1" ]; then
+  if command -v iptables >/dev/null 2>&1; then
+    for _md_addr in 169.254.169.254 169.254.169.253 169.254.170.2; do
+      sudo iptables -I OUTPUT -d "$_md_addr" -j REJECT 2>/dev/null \
+        || echo "WARNING: could not block cloud metadata egress to $_md_addr"
+    done
+  else
+    echo "WARNING: iptables unavailable; cloud metadata egress is NOT blocked"
+  fi
+  if command -v ip6tables >/dev/null 2>&1; then
+    sudo ip6tables -I OUTPUT -d fd00:ec2::254 -j REJECT 2>/dev/null || true
+  fi
+fi
+
 if [ "${STRIX_DISABLE_PROXY:-}" = "1" ]; then
   echo "Proxy disabled — skipping Caido and proxy configuration."
 else
