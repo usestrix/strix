@@ -1,6 +1,6 @@
 ---
 name: xss
-description: XSS and HTML injection testing covering reflected, stored, DOM-based, and normalization-dependent vectors
+description: XSS and HTML injection testing covering reflected, stored, DOM-based, blind/victim-triggered out-of-band, and normalization-dependent vectors
 ---
 
 # XSS
@@ -75,7 +75,7 @@ Report a bypass only when normalization creates dangerous syntax that reaches an
 
 ### Second-Order Rendering
 
-Follow stored values into previews, administrative pages, email, exports, and hydration. Record which stage transforms and parses the value.
+Follow stored values into previews, administrative pages, email, exports, and hydration. Record which stage transforms and parses the value. When that later stage renders in another role's browser you cannot see, treat it as blind stored XSS — see *Blind / Out-of-Band Stored XSS*.
 
 ### DOM XSS
 
@@ -121,6 +121,38 @@ Server or client templates evaluating expressions (AngularJS legacy, Handlebars 
 
 - Custom policies returning unsanitized strings; abuse policy whitelists
 - Sinks not covered by Trusted Types (CSS, URL handlers) and pivot via gadgets
+
+## Blind / Out-of-Band Stored XSS (Victim-Triggered)
+
+The dangerous sink for stored input is often a page **you cannot see**: an admin panel, a moderation or review queue, a support-desk back-office, an emailed notification, or a server-side PDF/report render. The value executes later, in another role's authenticated browser, triggered by that actor — not in your own session. **Absence of execution in your session is not evidence of safety**, and an ACL that hides the staff/admin view from your account does not mean the payload will not run there. When your input is stored and rendered to someone else, treat it as a live blind-XSS candidate and prove it out-of-band.
+
+### Find the victim
+
+- Look for state that hands your input to another role: "under review / pending approval" states, staff/admin/moderation/support queues, `/review`, `/admin`, `/support`, notification or digest emails, export/PDF generators, webhook previews.
+- Automated viewers are common and run on a schedule — a reviewer or triage worker that polls a queue every few seconds, a mailbox that auto-opens messages, a thumbnailer. The delay is the poll/visit interval; the callback is not immediate.
+- Record the exact rendered field and the role that reads it (e.g. a rich-text field stored without sanitization and shown on an internal-only review page).
+
+### Payload: use the victim's session, do not alert
+
+A reflected `alert()` proves nothing here — the victim is not you. Plant a payload that runs in the victim context and acts with the victim's privileges: read the artifact that context is authorized for and you are not (a session/token endpoint, a privileged API response, a non-`HttpOnly` cookie, a CSRF token, the victim-only DOM), then get it back to you. Prefer `fetch`/`navigator.sendBeacon` over image beacons. If CSP blocks inline handlers, pivot to an allowed gadget (see CSP Bypass) or exfiltrate scriptlessly via a dangling-markup / form-target leak.
+
+### Pick an exfiltration channel the victim can actually reach
+
+Do not assume the victim can connect to a host you control — a bot on a segmented internal network usually cannot reach your sandbox or the public internet. Choose the channel by what the victim can reach:
+
+- **Through the application (most reliable; needs no inbound reachability).** Have the victim's own session write the stolen secret into a resource *you* can read back — a comment/reply, a profile or notes field, a new ticket, any record the victim can create and your account can view. You both already reach the app, so this crosses network segments that a direct callback cannot. Then poll that resource and read the secret out.
+- **External callback (only when the victim can reach you).** For an internet-facing victim, use OAST — `interactsh-client -v` — put the generated domain in the payload and watch its stdout for the DNS/HTTP hit (the pattern the `ssrf` and `xxe` skills use). For an internal victim that can reach your sandbox, host your own listener on a victim-reachable interface and use that address in the payload:
+  ```bash
+  ip -4 addr                     # your reachable address on the target network
+  python3 -m http.server 8000    # or: nc -lkp 8000
+  ```
+  Confirm reachability before relying on it (e.g. point a known server-side SSRF at the listener); if nothing arrives, fall back to the application channel.
+
+### Trigger, wait, then pivot
+
+1. Submit/queue the item carrying the payload.
+2. **Wait and poll for the result.** Poll the resource you exfiltrated into (or the listener). The result arrives after the victim's next visit/poll cycle, not instantly — do not conclude failure before at least one full interval, and re-trigger if the queue item was skipped or its state reset.
+3. On the callback, take the captured artifact (token/cookie/response) and **replay it** against what the victim could reach — the privileged API behind that session is usually the real objective. Completing that replay is the exploitation to prove and report, not the stored-markup PoC alone.
 
 ## Polyglot Payloads
 
@@ -204,6 +236,7 @@ Keep a compact set tuned per context:
 ## False Positives
 
 - Reflected content safely encoded in the exact context
+- (Stored input only) safe encoding in *your* view does not clear it — the value may still render raw to an admin/review/support actor; confirm out-of-band before dismissing (see *Blind / Out-of-Band Stored XSS*)
 - CSP with nonces/hashes and no inline/event handlers
 - Trusted Types enforced on sinks; DOMPurify in strict mode with URI allowlists
 - Scriptable contexts disabled (no HTML pass-through, safe URL schemes enforced)
