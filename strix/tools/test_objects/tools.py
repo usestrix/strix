@@ -65,10 +65,20 @@ def hydrate_test_objects_from_disk(state_dir: Path) -> None:
         except (OSError, json.JSONDecodeError):
             logger.exception("test_objects.json at %s is unreadable; starting empty", _path)
             return
-        # The file can sit where the agent writes, so nothing in it is taken as provisioned;
-        # the scan seeds its provisioned accounts again on every start.
+        # The file can sit where the agent writes (strix_runs/ is inside the
+        # writable sandbox mount for local and whitebox scans), so an agent-sourced
+        # entry must not be reloaded: the action-approval judge is told that
+        # registered objects are the test's own and safe to manipulate, and a
+        # destructive action naming an identifier the agent planted here would
+        # then be judged as acting on test data. Only entries that were recorded
+        # as provisioned are reloaded, and the scan re-seeds provisioned accounts
+        # from the operator instruction on every start regardless.
         for identifier, entry in data.items() if isinstance(data, dict) else ():
-            if isinstance(entry, dict) and _ISSUED_IDENTIFIER_RE.search(str(identifier)):
+            if (
+                isinstance(entry, dict)
+                and entry.get("source") == "provisioned"
+                and _ISSUED_IDENTIFIER_RE.search(str(identifier))
+            ):
                 _objects[str(identifier)] = {**entry, "source": "agent"}
 
 

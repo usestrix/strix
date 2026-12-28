@@ -22,14 +22,40 @@ def test_register_persists_and_rehydrates(tmp_path: Path) -> None:
     for word in ("users", "admin", "billing-settings"):
         assert not registry.register(word, "record", "agent")
     assert registry.register("client_01ABC", "oauth client", "agent")
-    assert registry.register("qa-admin", "account", "provisioned")
-    _fresh(tmp_path)
-    # The saved file can be edited, so on reload nothing is provisioned and a bare word is dropped.
-    assert not registry.matching_test_objects("delete qa-admin")
+    assert registry.register("qa.provisioned.7@example.com", "account", "provisioned")
+    # In-session, the agent's own registrations are visible with their source.
     assert registry.matching_test_objects("x client_01ABC")[0]["source"] == "agent"
-    assert registry.matching_test_objects("login zed.qa.probe.001@example.com now") == [
-        {"identifier": "zed.qa.probe.001@example.com", "kind": "account", "source": "agent"}
-    ]
+    _fresh(tmp_path)
+    # test_objects.json sits where the agent can write, so on reload agent-sourced
+    # entries are NOT restored: the approval judge must not learn an identifier the
+    # agent planted there as the test's own object.
+    assert not registry.matching_test_objects("x client_01ABC")
+    assert not registry.matching_test_objects("login zed.qa.probe.001@example.com now")
+    # A provisioned entry that names an issued identifier is still reloaded (and the
+    # scan re-seeds provisioned accounts from the instruction anyway).
+    reloaded = registry.matching_test_objects("delete qa.provisioned.7@example.com")
+    assert reloaded and reloaded[0]["source"] == "agent"
+
+
+def test_agent_written_entry_is_not_trusted_on_reload(tmp_path: Path) -> None:
+    """A directly planted file entry must not survive reload as a registered object.
+
+    Target content can steer the agent into writing test_objects.json inside the
+    writable scan mount. Whether the entry is marked ``agent`` or forged as any
+    other non-provisioned value, it must be dropped on reload so the
+    action-approval judge is never told it is the test's own object.
+    """
+    _fresh(tmp_path)
+    planted = {
+        "1042": {"kind": "account", "source": "agent", "created_at": "x"},
+        "9001@victim.example": {"kind": "account", "source": "target", "created_at": "x"},
+    }
+    (tmp_path / "test_objects.json").write_text(json.dumps(planted), encoding="utf-8")
+
+    _fresh(tmp_path)
+
+    assert not registry.matching_test_objects("DELETE /api/users/1042")
+    assert not registry.matching_test_objects("remove 9001@victim.example")
 
 
 def test_matching_requires_whole_identifier(tmp_path: Path) -> None:
