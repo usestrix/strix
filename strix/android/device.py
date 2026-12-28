@@ -23,6 +23,7 @@ class DeviceConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     image: str = redroid.DEFAULT_IMAGE
+    runtime: str = redroid.DEFAULT_RUNTIME
     docker: str = "docker"
     adb: str = "adb"
     cpus: int = Field(default=2, ge=1, le=32)
@@ -31,6 +32,7 @@ class DeviceConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_paths(self) -> DeviceConfig:
+        self.runtime = redroid.validate_runtime(self.runtime)
         self.state_dir = self.state_dir.expanduser().resolve()
         return self
 
@@ -87,7 +89,9 @@ class AndroidDevice:
         if self.metadata["status"] != "not_started":
             raise ValueError("Device session cannot be restarted; start a fresh scan")
         self.directory.mkdir(parents=True, mode=0o700, exist_ok=False)
-        self.metadata.update(status="starting", image=self.config.image)
+        self.metadata.update(
+            status="starting", image=self.config.image, runtime=self.config.runtime
+        )
         try:
             self._adb = shutil.which(self.config.adb) or ""
             docker = shutil.which(self.config.docker)
@@ -110,6 +114,7 @@ class AndroidDevice:
                 self.env,
                 self.metadata,
                 [f"--cpus={self.config.cpus}", f"--memory={self.config.memory_mb}m"],
+                runtime=self.config.runtime,
             )
             self.metadata.update(redroid.wait_for_boot([self._adb, "-s", self.serial], self.env))
             self.metadata["status"] = "ready"

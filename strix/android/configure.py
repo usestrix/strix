@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from strix.android.device import DeviceConfig
-from strix.android.redroid import DEFAULT_IMAGE
+from strix.android.redroid import DEFAULT_IMAGE, DEFAULT_RUNTIME
 from strix.tools.mcp.config import McpConnectionConfig
 
 
@@ -53,6 +53,11 @@ def write_config(config: DeviceConfig, shared_dir: Path, output: Path) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default=DEFAULT_IMAGE, help="Locally available redroid image")
+    parser.add_argument(
+        "--runtime",
+        default=DEFAULT_RUNTIME,
+        help="MicroVM OCI runtime for the device (default: Kata Containers)",
+    )
     parser.add_argument("--shared-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--state-dir", type=Path, default=Path.home() / ".strix/android")
@@ -61,6 +66,7 @@ def main() -> None:
     args = parser.parse_args()
     config = DeviceConfig(
         image=args.image,
+        runtime=args.runtime,
         state_dir=args.state_dir,
         docker=args.docker,
         adb=args.adb,

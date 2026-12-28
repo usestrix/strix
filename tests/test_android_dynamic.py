@@ -27,6 +27,7 @@ from strix.tools.mcp.loader import load_user_mcp_configs
 
 SERIAL = "127.0.0.1:45678"
 IMAGE = "redroid/redroid@sha256:" + "ab" * 32
+GUEST_BOOT_ID = "11111111-2222-3333-4444-555555555555"
 
 
 @pytest.fixture
@@ -42,9 +43,7 @@ def commands(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     def run(args: list[str], _env: dict[str, str], _timeout: int = 30) -> str:
         calls.append(args)
         if args[1] == "run":
-            return (
-                "236 binder\n   7       0 loop0 0 0\n   7       1 loop1 0 0\n 252       0 dm-0 0 0"
-            )
+            return f"236 binder\n{GUEST_BOOT_ID}\n"
         if args[1] == "inspect":
             return "sha256:" + "cd" * 32
         if args[1] == "port":
@@ -83,29 +82,23 @@ def test_redroid_lifetime_is_owned_and_persistent(
     session = AndroidDevice(config)
     info = session.start()
     assert info["sdk"] == "36"
+    assert info["runtime"] == redroid.DEFAULT_RUNTIME
     assert info["image"] == IMAGE and info["image_id"] == "sha256:" + "cd" * 32
-    assert (
-        commands[0][:4] == ["/fake/docker", "run", "--rm", "--pull=never"] and IMAGE in commands[0]
-    )
-    assert "--privileged" not in commands[1] and "--cap-drop=ALL" in commands[1]
-    assert "--security-opt=seccomp=unconfined" not in commands[1]
+    assert commands[0][:5] == [
+        "/fake/docker",
+        "run",
+        "--rm",
+        f"--runtime={redroid.DEFAULT_RUNTIME}",
+        "--pull=never",
+    ]
+    assert IMAGE in commands[0]
     assert commands[1] == [
         "/fake/docker",
         "create",
         "--name",
         session.run_id,
-        "--cap-drop=ALL",
-        *(f"--cap-add={capability}" for capability in redroid.CAPABILITIES),
-        "--security-opt=apparmor=unconfined",
-        "--cgroupns=private",
-        "--tmpfs=/sys/fs/cgroup",
-        "--volume=/sys/devices/virtual/block:/sys/devices/virtual/block",
-        "--device-cgroup-rule=c 236:* rwm",
-        "--device-cgroup-rule=b 7:* rwm",
-        "--device=/dev/kmsg",
-        "--device=/dev/loop-control",
-        "--device=/dev/loop0",
-        "--device=/dev/loop1",
+        f"--runtime={redroid.DEFAULT_RUNTIME}",
+        "--privileged",
         "--pull=never",
         "--publish",
         "127.0.0.1::5555",
@@ -360,7 +353,7 @@ async def test_real_stdio_mcp_starts_device_and_cleans_on_disconnect(
     docker.write_text(
         f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
         "args=sys.argv[1:]\n"
-        "if args[0] == 'run': print('236 binder')\n"
+        f"if args[0] == 'run': print('236 binder\\n{GUEST_BOOT_ID}')\n"
         "elif args[0] == 'inspect': print('sha256:fixture')\n"
         f"elif args[0] == 'port': print({SERIAL!r})\n"
         f"elif args[0] == 'rm': Path({str(removed)!r}).write_text(args[-1])\n"
@@ -467,3 +460,76 @@ def test_host_children_ignore_a_strix_package_in_the_scan_directory(
     for args in ([connection["command"], *connection["args"][:3], "--help"], launched[0][:4]):
         result = subprocess.run(args, capture_output=True, text=True, check=False)  # noqa: S603
         assert "planted" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "bad_runtime",
+    [
+        "",
+        "   ",
+        "runc",
+        "RUNC",
+        "crun",
+        "youki",
+        "nvidia",
+        "sysbox-runc",
+        "runsc",
+        "io.containerd.runc.v2",
+        "io.containerd.runsc.v1",
+        "--privileged",
+        "kata;id",
+    ],
+)
+def test_device_config_rejects_non_microvm_runtimes(bad_runtime: str, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="microVM"):
+        DeviceConfig(image=IMAGE, runtime=bad_runtime, state_dir=tmp_path / "state")
+
+
+@pytest.mark.parametrize(
+    "good_runtime",
+    ["io.containerd.kata.v2", "kata", "kata-qemu", "kata-clh", "io.containerd.kata-fc.v2"],
+)
+def test_device_config_accepts_microvm_runtimes(good_runtime: str, tmp_path: Path) -> None:
+    cfg = DeviceConfig(image=IMAGE, runtime=good_runtime, state_dir=tmp_path / "state")
+    assert cfg.runtime == good_runtime
+
+
+def test_probe_rejects_runtime_sharing_host_kernel(monkeypatch: pytest.MonkeyPatch) -> None:
+    host_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    monkeypatch.setattr(redroid, "host_boot_id", lambda: host_id)
+    monkeypatch.setattr(redroid, "command", lambda *_a, **_k: f"236 binder\n{host_id}\n")
+    with pytest.raises(ValueError, match="shares the host kernel"):
+        redroid.probe_guest_kernel("/fake/docker", IMAGE, "kata-alias", {})
+
+
+def test_probe_rejects_missing_guest_boot_id_on_linux(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(redroid, "host_boot_id", lambda: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+    monkeypatch.setattr(redroid, "command", lambda *_a, **_k: "236 binder\n")
+    with pytest.raises(ValueError, match="shares the host kernel"):
+        redroid.probe_guest_kernel("/fake/docker", IMAGE, redroid.DEFAULT_RUNTIME, {})
+
+
+def test_probe_rejects_guest_kernel_without_binder(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(redroid, "host_boot_id", lambda: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+    monkeypatch.setattr(redroid, "command", lambda *_a, **_k: f"1 mem\n{GUEST_BOOT_ID}\n")
+    with pytest.raises(ValueError, match="does not provide Android binder"):
+        redroid.probe_guest_kernel("/fake/docker", IMAGE, redroid.DEFAULT_RUNTIME, {})
+
+
+def test_custom_runtime_is_persisted_and_passed_to_docker(
+    tmp_path: Path, commands: list[list[str]]
+) -> None:
+    custom = DeviceConfig(image=IMAGE, runtime="kata-clh", state_dir=tmp_path / "state")
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    write_config(custom, shared, tmp_path / "connection")
+    saved = json.loads((tmp_path / "connection" / "device.json").read_text())
+    assert saved["runtime"] == "kata-clh"
+    session = AndroidDevice(custom)
+    try:
+        info = session.start()
+        assert info["runtime"] == "kata-clh"
+        assert "--runtime=kata-clh" in commands[0]
+        assert "--runtime=kata-clh" in commands[1]
+    finally:
+        session.close()

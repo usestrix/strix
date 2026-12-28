@@ -48,27 +48,37 @@ controlled HTTP receiver. It never exposes a host shell to the agent.
 
 ### Prerequisites
 
-Redroid is the only supported device backend. The kernel running the Docker
-daemon must provide Android binder and memfd; follow the
-[redroid setup instructions](https://github.com/remote-android/redroid-doc).
+Redroid is the only supported device backend, and it runs inside a microVM using
+an OCI microVM runtime such as **Kata Containers** (default
+`io.containerd.kata.v2`, configurable via `--runtime` / `device.json`). The
+**guest** kernel inside the microVM must provide Android binder, loop devices,
+and `memfd` — Kata's stock guest kernel does not enable binder by default, so
+build or configure Kata with the kernel options in
+`containers/android/kata-binder.config`. The host kernel itself does not need
+`binder_linux` loaded, only hardware virtualization (`/dev/kvm` on Linux).
+
 Install Android platform-tools (`adb`) on the host that runs Strix, and pull an
 image matching the APK's native ABI, for example
 `docker pull redroid/redroid:16.0.0-latest`. The connector never pulls
-implicitly and records the image ID it booted. It shares the Docker daemon with
-the Strix analysis sandbox; allocate resources for both. The default device
-allocation is 2 CPUs and 3072 MiB RAM, configurable in `device.json`.
+implicitly and records the image ID and runtime it booted. It shares the Docker
+daemon with the Strix analysis sandbox; allocate resources for both. The default
+device allocation is 2 CPUs and 3072 MiB RAM, configurable in `device.json`.
 
 ### Device isolation
 
-The device container is not `--privileged`. It keeps Docker's seccomp profile and
-gets only what Android's init needs: a fixed capability list, the host's binder
-and loop devices, the kernel log, a writable `/sys/devices/virtual/block`, and
-its own cgroup tree. It has no access to host disks and cannot load kernel
-modules.
+Each redroid device runs `--privileged` inside its own disposable microVM with
+a dedicated guest kernel, rather than sharing the host kernel through `runc`.
+Before booting Android, the connector verifies that the configured runtime is
+not a host-kernel runtime, checks on Linux that the container's
+`/proc/sys/kernel/random/boot_id` differs from the host's (preventing
+misconfigured runtime aliases from silently running `--privileged` against the
+host kernel), and confirms that the guest kernel provides Android binder.
 
-That list still includes `CAP_SYS_ADMIN` with AppArmor unconfined, because init
-mounts APEX images, binderfs, and cgroups itself. Root inside the device can
-therefore still reach the host kernel, so use a dedicated test host.
+Because Android's `init` needs root privileges (`CAP_SYS_ADMIN`, mounts, loop
+devices, and binderfs), isolating the container inside a microVM confines those
+privileges to the guest kernel. Configure Kata / containerd so host devices are
+not hot-plugged into privileged guests (for example
+`privileged_without_host_devices = true` in containerd where supported).
 
 ### Configure a scan workspace
 
@@ -82,6 +92,7 @@ cp /path/to/release.apk android-scan/target/input.apk
 
 uv run python -m strix.android.configure \
   --image redroid/redroid:16.0.0-latest \
+  --runtime io.containerd.kata.v2 \
   --shared-dir android-scan/target \
   --output android-scan/connection
 

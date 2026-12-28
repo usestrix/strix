@@ -14,31 +14,53 @@ if TYPE_CHECKING:
 
 
 DEFAULT_IMAGE = "redroid/redroid:16.0.0-latest"
-# Android's init and the services it starts keep these; a missing one stops the boot.
-# SYS_ADMIN is irreducible: init mounts /apex, binderfs and cgroups and labels its files.
-CAPABILITIES = (
-    "BLOCK_SUSPEND",
-    "CHOWN",
-    "DAC_OVERRIDE",
-    "DAC_READ_SEARCH",
-    "FOWNER",
-    "FSETID",
-    "IPC_LOCK",
-    "KILL",
-    "MKNOD",
-    "NET_ADMIN",
-    "NET_BIND_SERVICE",
-    "NET_RAW",
-    "SETGID",
-    "SETPCAP",
-    "SETUID",
-    "SYS_ADMIN",
-    "SYS_CHROOT",
-    "SYS_NICE",
-    "SYS_RESOURCE",
-    "WAKE_ALARM",
+DEFAULT_RUNTIME = "io.containerd.kata.v2"
+# Host-kernel or non-microVM OCI runtimes that must not run redroid's root/SYS_ADMIN init.
+HOST_KERNEL_RUNTIMES = frozenset(
+    {
+        "runc",
+        "crun",
+        "youki",
+        "nvidia",
+        "sysbox-runc",
+        "runsc",
+        "io.containerd.runc.v1",
+        "io.containerd.runc.v2",
+        "io.containerd.runsc.v1",
+    }
 )
-LOOP_BLOCK = "/sys/devices/virtual/block"
+RUNTIME_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
+BOOT_ID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def validate_runtime(runtime: str) -> str:
+    """Require an explicit microVM OCI runtime name; reject host-kernel runtimes."""
+    cleaned = runtime.strip()
+    if not cleaned or not RUNTIME_NAME_RE.fullmatch(cleaned):
+        raise ValueError(
+            "Configure a valid microVM OCI runtime name (for example io.containerd.kata.v2)"
+        )
+    lowered = cleaned.lower()
+    if lowered in HOST_KERNEL_RUNTIMES or ".runc." in lowered or ".runsc." in lowered:
+        raise ValueError(
+            f"Runtime {cleaned!r} does not isolate redroid in a microVM; "
+            f"use a microVM runtime such as Kata Containers ({DEFAULT_RUNTIME})"
+        )
+    return cleaned
+
+
+def host_boot_id() -> str | None:
+    """Read the Linux host kernel boot_id when available, or None on non-Linux hosts."""
+    try:
+        raw = BOOT_ID_PATH.read_text().strip()
+    except OSError:
+        return None
+    match = BOOT_ID_RE.fullmatch(raw)
+    return match[0].lower() if match else None
 
 
 def run(args: list[str], env: dict[str, str], timeout: int = 30, detail_chars: int = 800) -> bytes:
@@ -82,24 +104,26 @@ def connect_device(
         except (ValueError, subprocess.TimeoutExpired) as exc:
             detail = str(exc)
         if alive is not None and not alive():
-            # Android's init exits at once when the Docker host kernel lacks binder.
+            # Android's init exits at once when the microVM guest kernel lacks binder.
             raise ValueError(
-                "redroid container exited during boot; check that the Docker host kernel "
-                "provides Android binder support"
+                "redroid container exited during boot; check that the microVM guest kernel "
+                "provides Android binder and loop support"
             )
         time.sleep(1)
     raise ValueError(f"Timed out connecting to redroid at {serial}: {detail}")
 
 
-def device_access(docker: str, image: str, env: dict[str, str]) -> list[str]:
-    """Grant only the host devices Android needs: binder, loop devices for APEX, kernel log."""
-    # The image's bootstrap linker runs toybox before /apex exists, so the daemon's kernel
-    # is read without a helper image. Binder's major number is assigned per host.
+def probe_guest_kernel(docker: str, image: str, runtime: str, env: dict[str, str]) -> None:
+    """Verify the runtime boots an isolated guest kernel with Android binder support."""
+    runtime = validate_runtime(runtime)
+    # The image's bootstrap linker runs toybox before /apex exists, so the microVM's guest
+    # kernel is inspected without a helper image.
     listing = command(
         [
             docker,
             "run",
             "--rm",
+            f"--runtime={runtime}",
             "--pull=never",
             "--network=none",
             "--entrypoint=/system/bin/bootstrap/linker64",
@@ -109,23 +133,24 @@ def device_access(docker: str, image: str, env: dict[str, str]) -> list[str]:
             "/system/bin/toybox",
             "cat",
             "/proc/devices",
-            "/proc/diskstats",
+            "/proc/sys/kernel/random/boot_id",
         ],
         env,
         120,
     )
-    binder = re.search(r"^\s*(\d+) binder$", listing, re.MULTILINE)
-    if not binder:
-        raise ValueError("The Docker daemon's kernel does not provide Android binder")
-    loops = re.findall(r"^\s*7\s+\d+ (loop\d+) ", listing, re.MULTILINE)
-    return [
-        f"--device-cgroup-rule=c {binder[1]}:* rwm",
-        # Idle loop devices are passed in; init creates nodes for any it has to add.
-        "--device-cgroup-rule=b 7:* rwm",
-        "--device=/dev/kmsg",
-        "--device=/dev/loop-control",
-        *(f"--device=/dev/{loop}" for loop in loops),
-    ]
+    host_id = host_boot_id()
+    if host_id is not None:
+        guest_match = BOOT_ID_RE.search(listing)
+        if not guest_match or guest_match[0].lower() == host_id:
+            raise ValueError(
+                f"Runtime {runtime!r} shares the host kernel; configure a microVM runtime "
+                f"such as Kata Containers ({DEFAULT_RUNTIME})"
+            )
+    if not re.search(r"^\s*\d+ binder$", listing, re.MULTILINE):
+        raise ValueError(
+            f"The {runtime!r} guest kernel does not provide Android binder; "
+            "configure Kata Containers with a binder-enabled guest kernel"
+        )
 
 
 def start_device(
@@ -136,24 +161,19 @@ def start_device(
     env: dict[str, str],
     record: dict[str, Any],
     options: Sequence[str] = (),
+    runtime: str = DEFAULT_RUNTIME,
 ) -> str:
-    """Boot one uniquely named redroid container; return its loopback-only ADB serial."""
-    access = device_access(docker, image, env)
+    """Boot one uniquely named redroid microVM container; return its loopback-only ADB serial."""
+    runtime = validate_runtime(runtime)
+    probe_guest_kernel(docker, image, runtime, env)
     command(
         [
             docker,
             "create",
             "--name",
             name,
-            "--cap-drop=ALL",
-            *(f"--cap-add={capability}" for capability in CAPABILITIES),
-            # Docker's default AppArmor profile denies every mount; seccomp stays on.
-            "--security-opt=apparmor=unconfined",
-            # Android mounts its own cgroup tree, scoped to this container.
-            "--cgroupns=private",
-            "--tmpfs=/sys/fs/cgroup",
-            f"--volume={LOOP_BLOCK}:{LOOP_BLOCK}",
-            *access,
+            f"--runtime={runtime}",
+            "--privileged",
             "--pull=never",
             "--publish",
             "127.0.0.1::5555",
