@@ -5,8 +5,8 @@ description: Use the sandbox JADX CLI to decode Android APK manifests/resources 
 
 # JADX CLI Playbook
 
-JADX is available only in the experimental Android sandbox image. Invoke it
-through the existing terminal tool; no GUI or host-side APK parsing is needed.
+Invoke the preinstalled `jadx` CLI through the existing terminal tool; no GUI or
+host-side APK parsing is needed.
 Official documentation: https://github.com/skylot/jadx
 Pair with `android_static` for security methodology and reporting boundaries.
 
