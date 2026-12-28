@@ -307,3 +307,31 @@ def test_get_valid_token_raises_when_not_signed_in() -> None:
     with pytest.raises(codex.CodexAuthError) as exc:
         codex.get_valid_token()
     assert exc.value.code == "not_authenticated"
+
+
+def test_post_form_disables_redirects() -> None:
+    resp = mock.MagicMock()
+    resp.status_code = 200
+    resp.content = b'{"access_token": "tok"}'
+    resp.__enter__.return_value = resp
+
+    with mock.patch.object(requests, "post", return_value=resp) as post:
+        codex._post_form({"grant_type": "refresh_token"})
+
+    assert post.call_args.kwargs["allow_redirects"] is False
+
+
+def test_post_form_rejects_redirect() -> None:
+    resp = mock.MagicMock()
+    resp.status_code = 302
+    resp.content = b""
+    resp.text = ""
+    resp.__enter__.return_value = resp
+
+    with (
+        mock.patch.object(requests, "post", return_value=resp),
+        pytest.raises(codex.CodexAuthError) as exc,
+    ):
+        codex._post_form({"grant_type": "refresh_token"})
+
+    assert exc.value.code == "unexpected_redirect"

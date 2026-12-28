@@ -223,9 +223,17 @@ def _post_form(payload: dict[str, str]) -> dict[str, Any]:
             data=payload,
             headers={"Accept": "application/json"},
             timeout=_TOKEN_TIMEOUT,
+            # Do not follow redirects: on 307/308 requests would re-send the
+            # OAuth code / refresh token in the body to the redirect target.
+            allow_redirects=False,
         ) as response:
             status_code = response.status_code
             body = response.content
+            if 300 <= status_code < 400:
+                raise CodexAuthError(
+                    "unexpected_redirect",
+                    f"token endpoint returned an unexpected redirect (HTTP {status_code})",
+                )
             if status_code >= 400:
                 detail = response.text[:300]
     except requests.RequestException as exc:

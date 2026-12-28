@@ -147,7 +147,13 @@ def _post_json(path: str, payload: dict[str, Any], *, timeout: int) -> tuple[int
             json=payload,
             headers={"Accept": "application/json"},
             timeout=timeout,
+            # Do not follow redirects: requests re-sends the request (and, on
+            # 307/308, the body carrying the viewer session token and the
+            # encrypted report) to the redirect target, possibly another host.
+            allow_redirects=False,
         ) as response:
+            if 300 <= response.status_code < 400:
+                raise RelayError("unavailable")
             return response.status_code, _parse_body(response.content)
     except requests.RequestException as exc:
         logger.warning("relay request to %s failed: %s", path, exc)
