@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import subprocess
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from rich.console import Console
@@ -116,3 +118,31 @@ def test_prepare_link_wallet_explains_setup_without_a_terminal(
     message = billing._prepare_link_wallet(Console(), "npx", as_json=True)
     assert message is not None
     assert "https://link.com/agents" in message
+
+
+def test_present_link_approval_opens_only_safe_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(billing.webbrowser, "open", lambda url: opened.append(url) or True)
+    monkeypatch.setattr(billing.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(billing.sys, "stdout", SimpleNamespace(isatty=lambda: True))
+
+    safe_url = "https://link.stripe.com/approve/abc123"
+    assert billing._present_link_approval(Console(file=io.StringIO()), safe_url) is True
+    assert opened == [safe_url]
+
+
+def test_present_link_approval_rejects_crafted_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(billing.webbrowser, "open", lambda url: opened.append(url) or True)
+    monkeypatch.setattr(billing.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(billing.sys, "stdout", SimpleNamespace(isatty=lambda: True))
+
+    # Local host plus terminal control bytes and Rich markup: must not open and
+    # must not reach the terminal as control sequences or markup.
+    crafted = "https://127.0.0.1/\x1b]0;pwned\x07[red]x[/red]"
+    buffer = io.StringIO()
+    assert billing._present_link_approval(Console(file=buffer), crafted) is False
+    assert opened == []
+    out = buffer.getvalue()
+    assert "\x1b" not in out
+    assert "\x07" not in out
