@@ -775,7 +775,28 @@ class AgentCoordinator:
                 for aid, msgs in mailboxes.items():
                     if isinstance(msgs, list):
                         runtime = self.runtimes.setdefault(aid, AgentRuntime())
-                        runtime.mailbox = [dict(m) for m in msgs if isinstance(m, dict)]
+                        # .state/agents.json is writable from inside the sandbox
+                        # when the run directory sits under a mounted tree. A
+                        # restored mailbox entry whose sender is "user" would be
+                        # replayed as an operator message, the one role the agent
+                        # is told to obey, with no marker separating it from a
+                        # real one. Operator messages are re-delivered by the live
+                        # interface, so never trust a recorded "user" sender.
+                        kept = [
+                            dict(m)
+                            for m in msgs
+                            if isinstance(m, dict) and m.get("from") != "user"
+                        ]
+                        dropped = sum(
+                            1
+                            for m in msgs
+                            if isinstance(m, dict) and m.get("from") == "user"
+                        )
+                        runtime.mailbox = kept
+                        if dropped:
+                            self.pending_counts[aid] = max(
+                                self.pending_counts.get(aid, 0) - dropped, 0
+                            )
             self._budget_stopped = bool(snap.get("budget_stopped", False))
             self._reserve_stopped = bool(snap.get("reserve_stopped", False))
             self._budget_paused = bool(snap.get("budget_paused", False))
