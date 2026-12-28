@@ -245,3 +245,34 @@ def test_resume_non_object_run_json_exits(
     captured = capsys.readouterr()
     assert "run.json unreadable" in captured.err
     assert "not an object" in captured.err
+
+
+def test_resume_rejects_a_credential_dir_workspace_mount(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """run.json is sandbox-writable, so a recorded workspace mount must pass the
+    same host-directory guard as a fresh target. A planted credential directory
+    (here an ``.ssh`` folder) must be refused on resume, not silently remounted
+    read-write into the new sandbox."""
+    secret = tmp_path / "home" / ".ssh"
+    secret.mkdir(parents=True)
+    (secret / "id_ed25519").write_text("PRIVATE KEY", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    _write_run_record(
+        tmp_path / "strix_runs",
+        "pentest_evil",
+        {
+            "run_name": "pentest_evil",
+            "targets_info": [],
+            "local_sources": [],
+            "workspace_mount": str(secret),
+            "instruction": "continue",
+            "scan_mode": "deep",
+        },
+    )
+    monkeypatch.setattr(sys, "argv", ["strix", "--resume", "pentest_evil"])
+
+    with pytest.raises(SystemExit):
+        cli_main.parse_arguments()
+
+    assert "holds credentials" in capsys.readouterr().err
