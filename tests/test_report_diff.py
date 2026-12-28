@@ -2111,6 +2111,10 @@ def _spec_file_info(directory: str, original: str = "openapi.json") -> dict[str,
     }
 
 
+def _with_base_urls(info: dict[str, Any], *base_urls: str) -> dict[str, Any]:
+    return {**info, "details": {**info["details"], "base_urls": list(base_urls)}}
+
+
 @pytest.mark.parametrize("finding_target", [None, "original", "target_spec"])
 @pytest.mark.parametrize(
     ("before_info", "after_info", "same_target"),
@@ -2123,8 +2127,35 @@ def _spec_file_info(directory: str, original: str = "openapi.json") -> dict[str,
             _spec_file_info("/work/billing", "./openapi.json"),
             True,
         ),
+        (
+            _with_base_urls(_spec_file_info("/work/billing"), "https://old.shop.test/v1"),
+            _with_base_urls(_spec_file_info("/work/billing"), "https://new.shop.test/v1"),
+            False,
+        ),
+        (
+            _with_base_urls(_postman_info("production"), "https://old.shop.test"),
+            _with_base_urls(_postman_info("production"), "https://new.shop.test"),
+            False,
+        ),
+        (
+            _with_base_urls(
+                _spec_file_info("/work/billing"), "https://eu.shop.test", "https://us.shop.test"
+            ),
+            _with_base_urls(
+                _spec_file_info("/work/billing"), "https://us.shop.test/", "https://EU.shop.test"
+            ),
+            True,
+        ),
     ],
-    ids=["postman-other-env", "postman-same-env", "spec-other-dir", "spec-same-file"],
+    ids=[
+        "postman-other-env",
+        "postman-same-env",
+        "spec-other-dir",
+        "spec-same-file",
+        "spec-other-host",
+        "postman-other-host",
+        "spec-same-hosts-reordered",
+    ],
 )
 def test_api_spec_retest_counts_only_for_the_same_resolved_target(
     tmp_path: Path,

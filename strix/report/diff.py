@@ -810,14 +810,24 @@ def _scanned_identity(entry: dict[str, Any]) -> str | None:
     identified by its collection and environment ids, because its staged file
     path is the same for every environment. The typed text is used only when
     the entry has no resolved value.
+
+    An API spec also carries the base URLs it resolved to, because the same
+    file or collection can point at another host after an edit.
     """
-    details = entry.get("details")
-    if isinstance(details, dict) and details.get("collection_uid"):
+    raw_details = entry.get("details")
+    details = raw_details if isinstance(raw_details, dict) else {}
+    if details.get("collection_uid"):
         environment = details.get("environment_uid") or ""
-        return f"postman://{details['collection_uid']}?env={environment}"
-    return _normalize_target(_target_detail_value(entry)) or _normalize_target(
-        entry.get("original")
-    )
+        identity: str | None = f"postman://{details['collection_uid']}?env={environment}"
+    else:
+        identity = _normalize_target(_target_detail_value(entry)) or _normalize_target(
+            entry.get("original")
+        )
+    base_urls = details.get("base_urls")
+    if identity is None or not isinstance(base_urls, list):
+        return identity
+    hosts = sorted({url for url in map(_normalize_target, base_urls) if url is not None})
+    return "\n".join([identity, *hosts])
 
 
 def _extract_targets(record: dict[str, Any]) -> tuple[list[str], frozenset[str]]:
