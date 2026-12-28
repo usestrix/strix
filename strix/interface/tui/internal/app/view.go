@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	neturl "net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -181,7 +182,30 @@ func wrapBlock(value string, width int) string {
 // as an OSC 8 hyperlink to the whole URL. Terminals that linkify by text only
 // see the first line of a wrapped URL, which for the viewer meant opening it
 // with a truncated token.
+// safeHyperlinkURL neutralises a URL before it is concatenated into an OSC 8
+// hyperlink escape sequence. It returns ok=false when the value does not parse
+// as an http/https URL (including when it carries raw control bytes, which
+// net/url rejects), so the caller can fall back to plain text instead of
+// emitting a hyperlink to an attacker-chosen or control-laden target. The
+// returned URL has ';' (the OSC 8 parameter separator) and any remaining
+// control characters stripped so it cannot terminate the sequence early or add
+// OSC parameters.
+func safeHyperlinkURL(raw string) (string, bool) {
+	u, err := neturl.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", false
+	}
+	return render.StripControls(strings.ReplaceAll(raw, ";", "")), true
+}
+
 func hyperlinkBlock(url string, width int, style lipgloss.Style) string {
+	clean, ok := safeHyperlinkURL(url)
+	if !ok {
+		// Not a safe http(s) URL: render it as plain, control-stripped text
+		// rather than emitting an OSC 8 hyperlink.
+		return wrapBlock(render.StripControls(url), width)
+	}
+	url = clean
 	lines := strings.Split(wrapBlock(url, width), "\n")
 	for i, line := range lines {
 		lines[i] = ansi.SetHyperlink(url) + style.Render(line) + ansi.ResetHyperlink()

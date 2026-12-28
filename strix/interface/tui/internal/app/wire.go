@@ -132,9 +132,17 @@ func (m *Model) handleEnvelope(envelope protocol.Envelope) tea.Cmd {
 
 // tea.SetWindowTitle only sends OSC 2 (window title); iTerm tabs show the OSC 1
 // icon name, which shells usually set, so send OSC 0 to set both.
+// sanitizeTitle neutralises a string before it is concatenated into an OSC 0
+// window-title escape sequence: ';' (which could add OSC parameters) and any
+// control characters (ESC/BEL, which could terminate the sequence early and
+// inject further terminal commands) are removed.
+func sanitizeTitle(title string) string {
+	return render.StripControls(strings.ReplaceAll(title, ";", ""))
+}
+
 func setTerminalTitle(title string) tea.Cmd {
 	return func() tea.Msg {
-		_, _ = os.Stdout.WriteString(ansi.SetIconNameWindowTitle(title))
+		_, _ = os.Stdout.WriteString(ansi.SetIconNameWindowTitle(sanitizeTitle(title)))
 		return nil
 	}
 }
