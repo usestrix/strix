@@ -549,9 +549,10 @@ def load_resume_state(args: argparse.Namespace) -> None:
     if not getattr(args, "user_instruction", None):
         args.user_instruction = state.get("user_instruction") or None
     args.local_sources = collect_local_sources(args.targets_info)
-    # Remount the workspace the run was started with. The user already confirmed
-    # this directory, so the target mount guard does not apply to it; it only has
-    # to still be there.
+    # Remount the workspace the run was started with. run.json lives under the
+    # scanned project tree and is writable from inside the sandbox, so the
+    # recorded path is untrusted and must pass the same host-directory guard as
+    # a fresh target before it is mounted read-write into the new container.
     args.workspace_mount = workspace_mount
 
     # Replace the workspace files the run started with, unless this resume names
@@ -571,11 +572,16 @@ def load_resume_state(args: argparse.Namespace) -> None:
         except ValueError as error:
             raise ResumeError(f"--resume {args.resume}: invalid workspace file: {error}") from error
     if workspace_mount:
-        if not Path(workspace_mount).expanduser().is_dir():
+        mount_path = Path(workspace_mount).expanduser()
+        if not mount_path.is_dir():
             raise ResumeError(
                 f"--resume {args.resume}: the working directory {workspace_mount} "
                 f"is missing. Restore it before resuming, or start a fresh run."
             )
+        try:
+            check_mountable_dir(mount_path)
+        except ValueError as exc:
+            raise ResumeError(f"--resume {args.resume}: {exc}") from exc
         attach_workspace_mount(args)
     if state.get("diff_scope"):
         args.diff_scope = state.get("diff_scope")
