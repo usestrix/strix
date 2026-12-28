@@ -372,12 +372,29 @@ def test_feedback_records_telemetry_on_success(
         httpd.server_close()
 
 
+# Sentinel: default the request Origin to the viewer's own origin (``url``),
+# the browser's behaviour for a same-origin POST. Pass ``origin=None`` to omit
+# the header, or a string to simulate another origin.
+_ORIGIN_FROM_URL = object()
+
+
 def _post(
-    url: str, path: str, payload: Mapping[str, object], *, cookie: str | None = None
+    url: str,
+    path: str,
+    payload: Mapping[str, object],
+    *,
+    cookie: str | None = None,
+    origin: object = _ORIGIN_FROM_URL,
+    content_type: str | None = "application/json",
 ) -> tuple[int, bytes]:
-    headers = {"Content-Type": "application/json"}
+    headers: dict[str, str] = {}
+    if content_type is not None:
+        headers["Content-Type"] = content_type
     if cookie:
         headers["Cookie"] = cookie
+    resolved_origin = url if origin is _ORIGIN_FROM_URL else origin
+    if resolved_origin is not None:
+        headers["Origin"] = str(resolved_origin)
     req = urllib.request.Request(  # noqa: S310 - localhost test server
         url + path, data=json.dumps(payload).encode(), headers=headers, method="POST"
     )
@@ -768,6 +785,55 @@ def test_server_rejects_path_traversal(tmp_path: Path, monkeypatch: pytest.Monke
         # A traversal target must never leak the file; it falls back to index.html.
         _, _, body = _get(f"{url}/..%2f..%2fsecret.txt")
         assert b"top secret" not in body
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_post_rejected_without_matching_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The session cookie is SameSite=Strict, but another loopback port is
+    # same-site, so a page there would have the cookie attached. State-changing
+    # POSTs must additionally come from the viewer's own origin.
+    run_dir = _make_run(tmp_path, "csrforigin", status="running", end_time=None)
+    _bundle(tmp_path, monkeypatch)
+    monkeypatch.setattr("strix.interface.viewer.auth.feedback_submit", lambda *_a: None)
+
+    httpd, url, token = serve(run_dir, open_browser=False)
+    try:
+        cookie = _session_cookie(url, token)
+        body = {"email": "a@b.com", "message": "hi"}
+
+        # No Origin header at all: rejected.
+        assert _post(url, "/api/feedback", body, cookie=cookie, origin=None)[0] == 403
+
+        # Origin from another loopback port (same-site, not same-origin): rejected.
+        other = f"http://127.0.0.1:{(urlsplit(url).port or 0) + 1}"
+        assert _post(url, "/api/feedback", body, cookie=cookie, origin=other)[0] == 403
+
+        # The viewer's own origin is accepted.
+        assert _post(url, "/api/feedback", body, cookie=cookie)[0] == 200
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_post_requires_json_content_type(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Requiring application/json forces a cross-origin attempt through a CORS
+    # preflight the server never answers (no "simple" text/plain POST).
+    run_dir = _make_run(tmp_path, "csrfct", status="running", end_time=None)
+    _bundle(tmp_path, monkeypatch)
+    monkeypatch.setattr("strix.interface.viewer.auth.feedback_submit", lambda *_a: None)
+
+    httpd, url, token = serve(run_dir, open_browser=False)
+    try:
+        cookie = _session_cookie(url, token)
+        body = {"email": "a@b.com", "message": "hi"}
+        status, _ = _post(url, "/api/feedback", body, cookie=cookie, content_type="text/plain")
+        assert status == 415
     finally:
         httpd.shutdown()
         httpd.server_close()

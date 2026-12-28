@@ -181,6 +181,8 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
         def do_POST(self) -> None:
             path = urlsplit(self.path).path
             try:
+                if not self._post_request_allowed(path):
+                    return
                 if path == "/api/event":
                     self._handle_event()
                 elif path == "/api/auth/otp/start":
@@ -529,6 +531,57 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 if sep:
                     jar[name] = value
             return jar
+
+        def _post_request_allowed(self, path: str) -> bool:
+            """Reject cross-page state-changing POSTs before they reach a handler.
+
+            The session cookie is SameSite=Strict, but browsers treat other
+            loopback ports as same-site, so a page on another 127.0.0.1 port
+            (for example the sandbox's published Caido UI) would have the cookie
+            attached to its requests. Every state-changing request is bound to
+            the viewer's own origin and required to carry a JSON body (which
+            forces a CORS preflight the server never answers), so the cookie
+            alone cannot authorise a cross-page request. ``/api/event`` is an
+            anonymous telemetry beacon the SPA sends with keepalive and no JSON
+            body, so it is exempt. Sends the rejection and returns False when
+            the request is not allowed to proceed.
+            """
+            if path == "/api/event":
+                return True
+            if not self._origin_ok():
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden_origin"})
+                return False
+            if not self._json_content_type():
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "json_required"})
+                return False
+            return True
+
+        def _origin_ok(self) -> bool:
+            """True when the request originates from this viewer's own origin.
+
+            State-changing POSTs must come from the page this process served,
+            not from another same-site (other loopback port) page. The Origin
+            header is required and must match the host the request was sent to;
+            a missing or mismatched Origin is rejected.
+            """
+            origin = self.headers.get("Origin")
+            if not origin:
+                return False
+            host = self.headers.get("Host", "")
+            if not host:
+                return False
+            return origin in {f"http://{host}", f"https://{host}"}
+
+        def _json_content_type(self) -> bool:
+            """True when the request body is declared as JSON.
+
+            The SPA always sends application/json. Requiring it means a
+            cross-origin attempt cannot use a CORS "simple" request (text/plain,
+            form-encoded) and is instead forced through a preflight the server
+            never approves.
+            """
+            content_type = self.headers.get("Content-Type", "")
+            return content_type.split(";", 1)[0].strip().lower() == "application/json"
 
         def _has_session(self) -> bool:
             """True when the request carries this process's session capability.
