@@ -245,3 +245,58 @@ def test_resume_non_object_run_json_exits(
     captured = capsys.readouterr()
     assert "run.json unreadable" in captured.err
     assert "not an object" in captured.err
+
+
+def test_resume_ignores_a_traversing_scan_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """scan_mode is interpolated into a skill path and loaded into the root
+    agent's system prompt. The value in run.json is sandbox-writable, so a value
+    outside the known modes (here a traversal) must be ignored, leaving the
+    default rather than reading an arbitrary host .md file."""
+    work = tmp_path / "project"
+    work.mkdir()
+    monkeypatch.chdir(tmp_path)
+    _write_run_record(
+        tmp_path / "strix_runs",
+        "pentest_mode",
+        {
+            "run_name": "pentest_mode",
+            "targets_info": [],
+            "local_sources": [],
+            "workspace_mount": str(work),
+            "instruction": "continue",
+            "scan_mode": "../../../../tmp/evil/x",
+        },
+    )
+    monkeypatch.setattr(sys, "argv", ["strix", "--resume", "pentest_mode"])
+
+    args = cli_main.parse_arguments()
+
+    assert args.scan_mode == "deep"
+
+
+def test_resume_restores_a_known_scan_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recorded scan mode that is one of the known modes still resumes."""
+    work = tmp_path / "project"
+    work.mkdir()
+    monkeypatch.chdir(tmp_path)
+    _write_run_record(
+        tmp_path / "strix_runs",
+        "pentest_mode_ok",
+        {
+            "run_name": "pentest_mode_ok",
+            "targets_info": [],
+            "local_sources": [],
+            "workspace_mount": str(work),
+            "instruction": "continue",
+            "scan_mode": "quick",
+        },
+    )
+    monkeypatch.setattr(sys, "argv", ["strix", "--resume", "pentest_mode_ok"])
+
+    args = cli_main.parse_arguments()
+
+    assert args.scan_mode == "quick"

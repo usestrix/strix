@@ -579,8 +579,12 @@ def load_resume_state(args: argparse.Namespace) -> None:
         attach_workspace_mount(args)
     if state.get("diff_scope"):
         args.diff_scope = state.get("diff_scope")
+    # scan_mode is interpolated into a skill path (scan_modes/<scan_mode>) and
+    # loaded into the root agent's system prompt. run.json is writable from
+    # inside the sandbox, so accept only the known modes argparse allows; an
+    # unknown or traversing value is ignored, leaving the default in place.
     persisted_scan_mode = state.get("scan_mode")
-    if persisted_scan_mode and args.scan_mode == "deep":
+    if persisted_scan_mode in {"quick", "standard", "deep"} and args.scan_mode == "deep":
         args.scan_mode = persisted_scan_mode
     agents_path = runtime_state_dir(run_dir) / "agents.json"
     if not agents_path.exists():
