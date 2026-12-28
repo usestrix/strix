@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import json
 import sys
+import tempfile
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -245,3 +246,81 @@ def test_resume_non_object_run_json_exits(
     captured = capsys.readouterr()
     assert "run.json unreadable" in captured.err
     assert "not an object" in captured.err
+
+
+def test_resume_rejects_a_repo_clone_path_outside_the_clone_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A repository target's cloned_repo_path is sandbox-writable in run.json.
+    A path that clone_repository could not have produced (here a credential
+    directory) must pass the host-directory guard, not just exist, before it is
+    mounted writable into the resumed sandbox."""
+    secret = tmp_path / "home" / ".ssh"
+    secret.mkdir(parents=True)
+    (secret / "id_ed25519").write_text("PRIVATE KEY", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    _write_run_record(
+        tmp_path / "strix_runs",
+        "pentest_repo",
+        {
+            "run_name": "pentest_repo",
+            "targets_info": [
+                {
+                    "type": "repository",
+                    "details": {
+                        "target_repo": "git@host:org/repo.git",
+                        "cloned_repo_path": str(secret),
+                        "workspace_subdir": "repo",
+                    },
+                }
+            ],
+            "local_sources": [],
+            "instruction": "continue",
+            "scan_mode": "deep",
+        },
+    )
+    monkeypatch.setattr(sys, "argv", ["strix", "--resume", "pentest_repo"])
+
+    with pytest.raises(SystemExit):
+        cli_main.parse_arguments()
+
+    assert "holds credentials" in capsys.readouterr().err
+
+
+def test_resume_allows_a_clone_under_the_managed_temp_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A clone that still sits under <tempdir>/strix_repos/<run> resumes without
+    the guard and stays writable with no metadata protection, exactly as a fresh
+    clone does."""
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path / "tmp"))
+    clone = tmp_path / "tmp" / "strix_repos" / "pentest_ok" / "repo"
+    clone.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    _write_run_record(
+        tmp_path / "strix_runs",
+        "pentest_ok",
+        {
+            "run_name": "pentest_ok",
+            "targets_info": [
+                {
+                    "type": "repository",
+                    "details": {
+                        "target_repo": "git@host:org/repo.git",
+                        "cloned_repo_path": str(clone),
+                        "workspace_subdir": "repo",
+                    },
+                }
+            ],
+            "local_sources": [],
+            "instruction": "continue",
+            "scan_mode": "deep",
+        },
+    )
+    monkeypatch.setattr(sys, "argv", ["strix", "--resume", "pentest_ok"])
+
+    args = cli_main.parse_arguments()
+
+    assert args.local_sources == [
+        {"source_path": str(clone), "workspace_subdir": "repo", "protect_metadata": False}
+    ]

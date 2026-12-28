@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import cast
 
@@ -534,12 +535,25 @@ def load_resume_state(args: argparse.Namespace) -> None:
         cloned = details.get("cloned_repo_path")
         if not cloned:
             continue
-        if not Path(cloned).expanduser().exists():
+        cloned_path = Path(cloned).expanduser().resolve()
+        if not cloned_path.exists():
             raise ResumeError(
                 f"--resume {args.resume}: cloned repo at {cloned} is missing. "
                 f"It was deleted between runs. Pick a fresh --run-name to "
                 f"re-clone, or restore the directory before resuming."
             )
+        # run.json is writable from inside the sandbox when the run directory
+        # sits under a mounted tree, so the recorded clone path is untrusted.
+        # Only a path clone_repository could have produced (under its own temp
+        # root) is mounted without the directory guard; anything else is
+        # re-checked like a fresh target and mounted with metadata protection.
+        clone_root = (Path(tempfile.gettempdir()) / "strix_repos" / args.resume).resolve()
+        if not cloned_path.is_relative_to(clone_root):
+            try:
+                check_mountable_dir(cloned_path)
+            except ValueError as exc:
+                raise ResumeError(f"--resume {args.resume}: {exc}") from exc
+            details["protect_metadata"] = True
 
     if args.instruction is None:
         args.instruction = state.get("instruction")

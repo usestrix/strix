@@ -1337,7 +1337,12 @@ def collect_local_sources(targets_info: list[dict[str, Any]]) -> list[dict[str, 
                 {
                     "source_path": details["cloned_repo_path"],
                     "workspace_subdir": workspace_subdir,
-                    "protect_metadata": False,
+                    # A clone kept under the Strix-managed temp root mounts
+                    # writable with no metadata protection, as a fresh clone
+                    # does. A resume that re-checked a path outside that root
+                    # (edited run.json) sets this so .git/.agents/.codex are
+                    # re-mounted read-only like a local-code target.
+                    "protect_metadata": bool(details.get("protect_metadata")),
                 }
             )
 
