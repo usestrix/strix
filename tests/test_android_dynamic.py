@@ -526,6 +526,41 @@ def test_docker_vm_hosts_use_the_default_runtime(
         session.close()
 
 
+def test_boot_wait_retries_adb_commands_dropped_before_adbd_is_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    replies: list[str | ValueError] = [
+        "",
+        ValueError("adb exited 1: error: closed"),
+        "1",
+        "package:/system",
+    ]
+
+    def command(args: list[str], _env: dict[str, str], _timeout: int = 30) -> str:
+        if args[1:3] == ["shell", "getprop"] and args[3] != "sys.boot_completed":
+            return "35"
+        reply = replies.pop(0)
+        if isinstance(reply, ValueError):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(redroid, "command", command)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    assert redroid.wait_for_boot(["adb"], {})["sdk"] == "35"
+
+
+def test_reaper_cleans_up_when_its_stdin_lifetime_pipe_closes(tmp_path: Path) -> None:
+    state = tmp_path / "device.json"
+    state.write_text(json.dumps({"cleanup_command": [sys.executable, "-c", "pass"]}))
+    session = AndroidDevice(DeviceConfig(image=IMAGE, state_dir=tmp_path / "state"))
+    session.directory = tmp_path
+    session._start_reaper()
+    assert session._reaper is not None and session._reaper.poll() is None
+    os.close(session._lifetime_fd or -1)
+    assert session._reaper.wait(timeout=30) == 0
+    assert json.loads(state.read_text())["cleanup"] == "removed"
+
+
 def test_install_bypasses_low_target_sdk_block_only_on_android_14_plus() -> None:
     assert redroid.install_flags("35") == ["-r", "--bypass-low-target-sdk-block"]
     assert redroid.install_flags("33") == ["-r"]

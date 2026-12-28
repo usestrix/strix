@@ -66,13 +66,13 @@ class AndroidDevice:
                         "-P",
                         "-m",
                         "strix.android.reaper",
-                        str(read_fd),
                         str(self.directory / "device.json"),
                     ],
                     env=self.env,
-                    pass_fds=(read_fd,),
+                    # The lifetime pipe is the reaper's stdin: pass_fds is POSIX-only.
+                    stdin=read_fd,
                     start_new_session=True,
-                    stdin=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
                     stdout=log,
                     stderr=subprocess.STDOUT,
                 )

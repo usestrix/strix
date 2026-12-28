@@ -12,12 +12,11 @@ from strix.android.redroid import command
 from strix.report.writer import atomic_write_text
 
 
-def reap(read_fd: int, state: Path) -> int:
+def reap(state: Path) -> int:
     # EOF means the owner closed its writer or died. The reaper is in a separate
     # process group, so the MCP client's short SIGTERM/SIGKILL grace cannot kill it.
-    with os.fdopen(read_fd, "rb") as pipe:
-        while pipe.read(1):
-            pass
+    while os.read(0, 1):
+        pass
     metadata = json.loads(state.read_text())
     metadata.update(status="closing", cleanup="pending")
     atomic_write_text(state, json.dumps(metadata, indent=2))
@@ -34,4 +33,4 @@ def reap(read_fd: int, state: Path) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(reap(int(sys.argv[1]), Path(sys.argv[2])))
+    sys.exit(reap(Path(sys.argv[1])))

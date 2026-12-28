@@ -253,14 +253,20 @@ def wait_for_boot(adb: list[str], env: dict[str, str]) -> dict[str, Any]:
 
     call("wait-for-device", timeout=90)
     deadline = time.monotonic() + 90
+    detail = ""
     while time.monotonic() < deadline:
-        if call("shell", "getprop", "sys.boot_completed") == "1" and "package:" in call(
-            "shell", "pm", "path", "android"
-        ):
-            break
+        # Docker's port proxy can accept ADB before adbd is up, which drops early commands
+        # ("error: closed"); keep polling until the deadline instead of failing the boot.
+        try:
+            if call("shell", "getprop", "sys.boot_completed") == "1" and "package:" in call(
+                "shell", "pm", "path", "android"
+            ):
+                break
+        except ValueError as error:
+            detail = f": {error}"
         time.sleep(1)
     else:
-        raise ValueError("Timed out waiting for Android package manager")
+        raise ValueError(f"Timed out waiting for Android package manager{detail}")
     return {
         "fingerprint": call("shell", "getprop", "ro.build.fingerprint"),
         "abis": call("shell", "getprop", "ro.product.cpu.abilist").split(","),

@@ -61,7 +61,14 @@ the machine that runs Strix:
 - **macOS and Windows:** Docker already runs every container inside its own
   Linux VM, so that VM is the isolation boundary and no Kata install is needed.
   Leave `--runtime` unset to use the Docker VM's default runtime. The Docker VM
-  kernel must provide Android binder.
+  kernel must provide Android binder, which stock VM kernels usually lack:
+  - **Windows (Docker Desktop, WSL2 backend):** the stock WSL2 kernel is built
+    without `CONFIG_ANDROID_BINDER_IPC`. Build the same WSL2 kernel tag with the
+    options in `containers/android/kata-binder.config` and point `.wslconfig`
+    at it with `kernel=` and `kernelModules=`.
+  - **macOS (Linux VM such as Colima):** install and load the binder module in
+    the VM after each VM start, for example
+    `sudo modprobe binder_linux devices=binder,hwbinder,vndbinder`.
 
 Install Android platform-tools (`adb`) on the host that runs Strix, and pull an
 image matching the APK's native ABI, for example
