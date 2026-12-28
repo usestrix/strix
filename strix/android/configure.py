@@ -56,7 +56,10 @@ def main() -> None:
     parser.add_argument(
         "--runtime",
         default=DEFAULT_RUNTIME,
-        help="MicroVM OCI runtime for the device (default: Kata Containers)",
+        help=(
+            "OCI runtime for the device: a microVM runtime on Linux (default: Kata Containers); "
+            "empty on macOS and Windows uses the Docker VM's default runtime"
+        ),
     )
     parser.add_argument("--shared-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)

@@ -19,7 +19,7 @@ import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from strix.android import device, mcp, redroid
+from strix.android import mcp, redroid
 from strix.android.configure import write_config
 from strix.android.device import AndroidDevice, DeviceConfig
 from strix.tools.mcp.loader import load_user_mcp_configs
@@ -98,16 +98,21 @@ def test_redroid_lifetime_is_owned_and_persistent(
         "--name",
         session.run_id,
         f"--runtime={redroid.DEFAULT_RUNTIME}",
-        "--privileged",
+        "--cap-add=ALL",
+        "--tmpfs=/data:rw,exec,suid,dev",
+        f"--entrypoint={redroid.BOOTSTRAP_LINKER}",
+        "--env=LD_LIBRARY_PATH=/system/lib64/bootstrap",
         "--pull=never",
         "--publish",
         "127.0.0.1::5555",
-        "--volume",
-        "/data",
         "--cpus=2",
         "--memory=3072m",
         "--",
         IMAGE,
+        "/system/bin/sh",
+        "-c",
+        redroid.GUEST_INIT,
+        "init",
         "androidboot.use_memfd=1",
         "androidboot.redroid_gpu_mode=guest",
     ]
@@ -200,7 +205,12 @@ def test_install_is_snapshotted_and_only_reads_shared_files(
     apk = tools.shared_dir / "input.apk"
     apk.write_bytes(b"fixture")
     calls = []
-    monkeypatch.setattr(tools.device, "adb", lambda *a, **_k: calls.append(a) or b"Success\n")
+
+    def adb(*args: Any, **_kwargs: Any) -> bytes:
+        calls.append(args)
+        return b"Success\n"
+
+    monkeypatch.setattr(tools.device, "adb", adb)
     result = tools.install("input.apk")
     assert result["sha256"] == hashlib.sha256(b"fixture").hexdigest()
     assert Path(result["snapshot"]).read_bytes() == b"fixture"
@@ -222,7 +232,7 @@ def test_adb_shell_is_serial_scoped_and_never_a_host_shell(
         calls.append((args, kwargs))
         return subprocess.CompletedProcess(args, 0, stdout=b"device output", stderr=b"")
 
-    monkeypatch.setattr(device.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     try:
         assert session.adb("shell", "echo hi; id") == b"device output"
         assert calls[0][0] == ["/fake/adb", "-s", session.serial, "shell", "echo hi; id"]
@@ -249,7 +259,7 @@ def test_adb_failure_includes_exit_code_and_available_output(
 ) -> None:
     session = AndroidDevice(config)
     monkeypatch.setattr(
-        device.subprocess,
+        subprocess,
         "run",
         lambda args, **_kwargs: subprocess.CompletedProcess(args, 1, stdout, stderr),
     )
@@ -265,7 +275,12 @@ def test_controlled_capture_and_reverse(
     tools: mcp.DeviceTools, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = []
-    monkeypatch.setattr(tools.device, "adb", lambda *a, **_k: calls.append(a) or b"")
+
+    def adb(*args: Any, **_kwargs: Any) -> bytes:
+        calls.append(args)
+        return b""
+
+    monkeypatch.setattr(tools.device, "adb", adb)
     try:
         url = tools.capture_start()["device_url"]
         assert tools.capture_start()["device_url"] == url
@@ -302,6 +317,7 @@ async def test_mcp_tools_use_existing_discovery_and_image_contract(
         "android_capture_requests",
     }
     result = await server.call_tool("android_screenshot", {})
+    assert not isinstance(result, dict)
     assert result[0].type == "image"
     assert list(tools.device.directory.glob("screenshot-*.png"))
 
@@ -492,6 +508,28 @@ def test_device_config_rejects_non_microvm_runtimes(bad_runtime: str, tmp_path: 
 def test_device_config_accepts_microvm_runtimes(good_runtime: str, tmp_path: Path) -> None:
     cfg = DeviceConfig(image=IMAGE, runtime=good_runtime, state_dir=tmp_path / "state")
     assert cfg.runtime == good_runtime
+
+
+def test_docker_vm_hosts_use_the_default_runtime(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, commands: list[list[str]]
+) -> None:
+    monkeypatch.setattr(redroid, "DOCKER_VM_HOST", True)
+    monkeypatch.setattr(redroid, "host_boot_id", lambda: None)
+    assert redroid.validate_runtime("runc") == "runc"
+    session = AndroidDevice(DeviceConfig(image=IMAGE, runtime="", state_dir=tmp_path / "state"))
+    try:
+        assert session.start()["runtime"] == ""
+        assert not any(arg.startswith("--runtime") for arg in commands[0] + commands[1])
+        assert "--privileged" in commands[1] and "--volume=/data" in commands[1]
+        assert redroid.GUEST_INIT not in commands[1]
+    finally:
+        session.close()
+
+
+def test_install_bypasses_low_target_sdk_block_only_on_android_14_plus() -> None:
+    assert redroid.install_flags("35") == ["-r", "--bypass-low-target-sdk-block"]
+    assert redroid.install_flags("33") == ["-r"]
+    assert redroid.install_flags("") == ["-r"]
 
 
 def test_probe_rejects_runtime_sharing_host_kernel(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -13,8 +14,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 
-DEFAULT_IMAGE = "redroid/redroid:16.0.0-latest"
-DEFAULT_RUNTIME = "io.containerd.kata.v2"
+DEFAULT_IMAGE = "redroid/redroid:15.0.0_64only-latest"
+KATA_RUNTIME = "io.containerd.kata.v2"
+# Docker on macOS and Windows already runs every container inside its own Linux VM, so the
+# daemon's default runtime ("") is the isolation boundary there; Linux needs a microVM runtime.
+DOCKER_VM_HOST = sys.platform in {"darwin", "win32"}
+DEFAULT_RUNTIME = "" if DOCKER_VM_HOST else KATA_RUNTIME
 # Host-kernel or non-microVM OCI runtimes that must not run redroid's root/SYS_ADMIN init.
 HOST_KERNEL_RUNTIMES = frozenset(
     {
@@ -30,6 +35,19 @@ HOST_KERNEL_RUNTIMES = frozenset(
     }
 )
 RUNTIME_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+BOOTSTRAP_LINKER = "/system/bin/bootstrap/linker64"
+# Kata rejects --privileged (it replays every host device node into the guest), so a microVM
+# device gets capabilities only and builds its own /dev from the guest kernel before Android's init.
+# /data is guest tmpfs: virtiofs-shared volumes lack the POSIX ACLs vold needs for user storage.
+GUEST_INIT = (
+    f'T="{BOOTSTRAP_LINKER} /system/bin/toybox"; '
+    "$T mount -o remount,rw /sys && $T mount -o remount,rw /sys/fs/cgroup && "
+    "$T mount -t devtmpfs devtmpfs /dev && $T mkdir -p /dev/binderfs && "
+    "$T mount -t binder binder /dev/binderfs || exit 1; "
+    "for b in binder hwbinder vndbinder; do "
+    "$T chmod 0666 /dev/binderfs/$b && $T ln -s /dev/binderfs/$b /dev/$b || exit 1; done; "
+    'unset LD_LIBRARY_PATH; exec /init qemu=1 androidboot.hardware=redroid "$@"'
+)
 BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
 BOOT_ID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -38,19 +56,27 @@ BOOT_ID_RE = re.compile(
 
 
 def validate_runtime(runtime: str) -> str:
-    """Require an explicit microVM OCI runtime name; reject host-kernel runtimes."""
+    """Require a microVM OCI runtime on Linux; "" selects the Docker VM's default elsewhere."""
     cleaned = runtime.strip()
+    if DOCKER_VM_HOST and not cleaned:
+        return ""
     if not cleaned or not RUNTIME_NAME_RE.fullmatch(cleaned):
-        raise ValueError(
-            "Configure a valid microVM OCI runtime name (for example io.containerd.kata.v2)"
-        )
+        raise ValueError(f"Configure a valid microVM OCI runtime name (for example {KATA_RUNTIME})")
     lowered = cleaned.lower()
-    if lowered in HOST_KERNEL_RUNTIMES or ".runc." in lowered or ".runsc." in lowered:
+    host_kernel = lowered in HOST_KERNEL_RUNTIMES or ".runc." in lowered or ".runsc." in lowered
+    if host_kernel and not DOCKER_VM_HOST:
         raise ValueError(
             f"Runtime {cleaned!r} does not isolate redroid in a microVM; "
-            f"use a microVM runtime such as Kata Containers ({DEFAULT_RUNTIME})"
+            f"use a microVM runtime such as Kata Containers ({KATA_RUNTIME})"
         )
     return cleaned
+
+
+def is_microvm(runtime: str) -> bool:
+    lowered = runtime.lower()
+    return bool(lowered) and not (
+        lowered in HOST_KERNEL_RUNTIMES or ".runc." in lowered or ".runsc." in lowered
+    )
 
 
 def host_boot_id() -> str | None:
@@ -123,10 +149,10 @@ def probe_guest_kernel(docker: str, image: str, runtime: str, env: dict[str, str
             docker,
             "run",
             "--rm",
-            f"--runtime={runtime}",
+            *([f"--runtime={runtime}"] if runtime else []),
             "--pull=never",
             "--network=none",
-            "--entrypoint=/system/bin/bootstrap/linker64",
+            f"--entrypoint={BOOTSTRAP_LINKER}",
             "--env=LD_LIBRARY_PATH=/system/lib64/bootstrap",
             "--",
             image,
@@ -144,12 +170,13 @@ def probe_guest_kernel(docker: str, image: str, runtime: str, env: dict[str, str
         if not guest_match or guest_match[0].lower() == host_id:
             raise ValueError(
                 f"Runtime {runtime!r} shares the host kernel; configure a microVM runtime "
-                f"such as Kata Containers ({DEFAULT_RUNTIME})"
+                f"such as Kata Containers ({KATA_RUNTIME})"
             )
     if not re.search(r"^\s*\d+ binder$", listing, re.MULTILINE):
+        where = f"The {runtime!r} guest kernel" if runtime else "The Docker VM kernel"
         raise ValueError(
-            f"The {runtime!r} guest kernel does not provide Android binder; "
-            "configure Kata Containers with a binder-enabled guest kernel"
+            f"{where} does not provide Android binder; configure a binder-enabled kernel "
+            "(Kata guest kernel on Linux, the Docker VM kernel on macOS and Windows)"
         )
 
 
@@ -166,24 +193,37 @@ def start_device(
     """Boot one uniquely named redroid microVM container; return its loopback-only ADB serial."""
     runtime = validate_runtime(runtime)
     probe_guest_kernel(docker, image, runtime, env)
+    boot = ["androidboot.use_memfd=1", "androidboot.redroid_gpu_mode=guest"]
+    if is_microvm(runtime):
+        isolation = [
+            f"--runtime={runtime}",
+            "--cap-add=ALL",
+            "--tmpfs=/data:rw,exec,suid,dev",
+            f"--entrypoint={BOOTSTRAP_LINKER}",
+            "--env=LD_LIBRARY_PATH=/system/lib64/bootstrap",
+        ]
+        boot = ["/system/bin/sh", "-c", GUEST_INIT, "init", *boot]
+    else:
+        # Docker's own VM (macOS, Windows) is the boundary; its runc boots redroid directly.
+        isolation = [
+            *([f"--runtime={runtime}"] if runtime else []),
+            "--privileged",
+            "--volume=/data",
+        ]
     command(
         [
             docker,
             "create",
             "--name",
             name,
-            f"--runtime={runtime}",
-            "--privileged",
+            *isolation,
             "--pull=never",
             "--publish",
             "127.0.0.1::5555",
-            "--volume",
-            "/data",
             *options,
             "--",
             image,
-            "androidboot.use_memfd=1",
-            "androidboot.redroid_gpu_mode=guest",
+            *boot,
         ],
         env,
         300,
@@ -198,6 +238,11 @@ def start_device(
 
     connect_device(adb, serial, env, alive)
     return serial
+
+
+def install_flags(sdk: str) -> list[str]:
+    """Android 14+ refuses old targetSdk APKs (common pentest targets) unless told otherwise."""
+    return ["-r", "--bypass-low-target-sdk-block"] if sdk.isdigit() and int(sdk) >= 34 else ["-r"]
 
 
 def wait_for_boot(adb: list[str], env: dict[str, str]) -> dict[str, Any]:

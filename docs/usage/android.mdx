@@ -48,37 +48,47 @@ controlled HTTP receiver. It never exposes a host shell to the agent.
 
 ### Prerequisites
 
-Redroid is the only supported device backend, and it runs inside a microVM using
-an OCI microVM runtime such as **Kata Containers** (default
-`io.containerd.kata.v2`, configurable via `--runtime` / `device.json`). The
-**guest** kernel inside the microVM must provide Android binder, loop devices,
-and `memfd` — Kata's stock guest kernel does not enable binder by default, so
-build or configure Kata with the kernel options in
-`containers/android/kata-binder.config`. The host kernel itself does not need
-`binder_linux` loaded, only hardware virtualization (`/dev/kvm` on Linux).
+Redroid is the only supported device backend, and it never runs on the kernel of
+the machine that runs Strix:
+
+- **Linux:** the device runs inside a microVM using an OCI microVM runtime such
+  as **Kata Containers** (default `io.containerd.kata.v2`, configurable via
+  `--runtime` / `device.json`). The **guest** kernel must provide Android binder,
+  loop devices, and `memfd` — Kata's stock guest kernel does not enable binder,
+  so build Kata's kernel with the options in
+  `containers/android/kata-binder.config`. The host kernel does not need
+  `binder_linux`, only hardware virtualization (`/dev/kvm`).
+- **macOS and Windows:** Docker already runs every container inside its own
+  Linux VM, so that VM is the isolation boundary and no Kata install is needed.
+  Leave `--runtime` unset to use the Docker VM's default runtime. The Docker VM
+  kernel must provide Android binder.
 
 Install Android platform-tools (`adb`) on the host that runs Strix, and pull an
 image matching the APK's native ABI, for example
-`docker pull redroid/redroid:16.0.0-latest`. The connector never pulls
+`docker pull redroid/redroid:15.0.0_64only-latest`. Android 16 redroid images
+need an Android kernel with the ashmem-on-memfd compatibility shim and do not
+boot on mainline kernels such as Kata's. The connector never pulls
 implicitly and records the image ID and runtime it booted. It shares the Docker
 daemon with the Strix analysis sandbox; allocate resources for both. The default
 device allocation is 2 CPUs and 3072 MiB RAM, configurable in `device.json`.
+In a microVM the device's `/data` is guest memory (tmpfs), so size `memory_mb`
+for the apps and data you install.
 
 ### Device isolation
 
-Each redroid device runs `--privileged` inside its own disposable microVM with
-a dedicated guest kernel, rather than sharing the host kernel through `runc`.
+On Linux each redroid device runs in its own disposable microVM with a
+dedicated guest kernel, rather than sharing the host kernel through `runc`.
 Before booting Android, the connector verifies that the configured runtime is
-not a host-kernel runtime, checks on Linux that the container's
-`/proc/sys/kernel/random/boot_id` differs from the host's (preventing
-misconfigured runtime aliases from silently running `--privileged` against the
-host kernel), and confirms that the guest kernel provides Android binder.
+not a host-kernel runtime, checks that the container's
+`/proc/sys/kernel/random/boot_id` differs from the host's (so a misconfigured
+runtime alias cannot run Android's root `init` against the host kernel), and
+confirms that the guest kernel provides Android binder.
 
-Because Android's `init` needs root privileges (`CAP_SYS_ADMIN`, mounts, loop
-devices, and binderfs), isolating the container inside a microVM confines those
-privileges to the guest kernel. Configure Kata / containerd so host devices are
-not hot-plugged into privileged guests (for example
-`privileged_without_host_devices = true` in containerd where supported).
+Android's `init` needs root privileges (`CAP_SYS_ADMIN`, mounts, loop devices,
+and binderfs). In a microVM the container gets all capabilities but not
+`--privileged`, so no host device node is passed into the guest; it mounts the
+guest kernel's own devtmpfs and binderfs before starting `init`. On macOS and
+Windows the device runs `--privileged` inside the Docker VM.
 
 ### Configure a scan workspace
 
@@ -91,8 +101,7 @@ mkdir -p android-scan/target
 cp /path/to/release.apk android-scan/target/input.apk
 
 uv run python -m strix.android.configure \
-  --image redroid/redroid:16.0.0-latest \
-  --runtime io.containerd.kata.v2 \
+  --image redroid/redroid:15.0.0_64only-latest \
   --shared-dir android-scan/target \
   --output android-scan/connection
 

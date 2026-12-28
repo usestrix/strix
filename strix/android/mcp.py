@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from mcp.server.fastmcp import FastMCP, Image
 
+from strix.android import redroid
 from strix.android.device import AndroidDevice, DeviceConfig
 
 
@@ -110,7 +111,8 @@ class DeviceTools:
             raise ValueError("APK exceeds 512 MiB limit")
         snapshot = self.device.directory / f"install-{uuid4().hex}.apk"
         snapshot.write_bytes(data)
-        output = self.device.adb("install", "-r", str(snapshot), timeout=120)
+        flags = redroid.install_flags(str(self.device.metadata.get("sdk", "")))
+        output = self.device.adb("install", *flags, str(snapshot), timeout=120)
         result = output.decode(errors="replace")
         if "Success" not in result.splitlines():
             raise ValueError(f"Android installation did not succeed: {result}")
