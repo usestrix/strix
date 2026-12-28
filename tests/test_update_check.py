@@ -4,6 +4,7 @@ import json
 import platform
 import time
 from pathlib import Path
+from typing import Self
 
 import pytest
 from rich.console import Console
@@ -223,3 +224,42 @@ def test_self_update_uses_linux_arm64_release(monkeypatch: pytest.MonkeyPatch) -
 
     assert update_check.self_update(Console(file=io.StringIO()), version="1.1.0") is True
     assert requested_update == [("1.1.0", "linux-arm64")]
+
+
+def test_download_and_replace_refuses_without_checksum(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A self-update with no published checksum must fail closed.
+
+    When the release API publishes no digest for the archive, the updater can
+    no longer establish that the downloaded binary came from the maintainers,
+    so it must raise instead of overwriting the running executable.
+    """
+    current_exe = tmp_path / "strix"
+    current_exe.write_text("ORIGINAL", encoding="utf-8")
+    monkeypatch.setattr(update_check.sys, "executable", str(current_exe))
+
+    class _FakeResponse:
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_exc: object) -> bool:
+            return False
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_content(self, chunk_size: int) -> list[bytes]:  # noqa: ARG002
+            return [b"tampered-archive-bytes"]
+
+    monkeypatch.setattr(update_check.requests, "get", lambda *_a, **_k: _FakeResponse())
+    monkeypatch.setattr(update_check, "_fetch_asset_digest", lambda _v, _f: None)
+
+    with pytest.raises(RuntimeError, match="no published checksum"):
+        update_check._download_and_replace(
+            "1.1.0", "linux-x86_64", Console(file=io.StringIO())
+        )
+
+    # The running executable must be left untouched.
+    assert current_exe.read_text(encoding="utf-8") == "ORIGINAL"
+    assert not current_exe.with_name(current_exe.name + ".new").exists()
