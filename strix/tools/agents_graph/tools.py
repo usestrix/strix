@@ -12,6 +12,7 @@ from typing import Any, Literal, get_args
 
 from agents import RunContextWrapper, function_tool
 
+from strix.config import RuntimeSettings, load_settings
 from strix.core.agent_processes import KEEP_PROCESSES_KEY
 from strix.core.agents import ACTIVE_STATUSES, Status, coordinator_from_context
 from strix.core.execution import notify_parent_on_terminal, reap_stopped_agents
@@ -284,14 +285,28 @@ def _session_items_payload(items: list[Any]) -> list[dict[str, Any]]:
 
 
 _WAIT_DEFAULT_TIMEOUT_S = 300
-# Enforced by the SDK around the whole tool call, so it caps an oversized
-# ``timeout_seconds`` the model asks for. One second of headroom lets the
-# tool's own timeout fire first and return a clean result.
-_WAIT_HARD_CEILING_S = _WAIT_DEFAULT_TIMEOUT_S + 1
 _WAITED_TURN_KEY = "waited_llm_turn"
 
 
-@function_tool(timeout=_WAIT_HARD_CEILING_S)
+def _resolve_non_interactive_wait_policy(
+    timeout_seconds: int,
+) -> tuple[float | None, int | None]:
+    """Return ``(effective_timeout_s, max_idle_resumes)`` for headless ``wait_for_agents``."""
+    runtime = load_settings().runtime
+    configured = runtime.waiting_auto_resume_timeout_s
+    max_idle = runtime.max_idle_auto_resumes
+    max_idle_resumes = None if max_idle <= 0 else max_idle
+    if configured <= 0:
+        return None, max_idle_resumes
+    if (
+        timeout_seconds == _WAIT_DEFAULT_TIMEOUT_S
+        and configured != RuntimeSettings.model_fields["waiting_auto_resume_timeout_s"].default
+    ):
+        return configured, max_idle_resumes
+    return min(float(max(timeout_seconds, 0)), configured), max_idle_resumes
+
+
+@function_tool
 async def wait_for_agents(  # noqa: PLR0911
     ctx: RunContextWrapper,
     reason: str = "Waiting for messages from other agents",
@@ -394,6 +409,7 @@ async def wait_for_agents(  # noqa: PLR0911
 
     pending, items = await coordinator.consume_pending(me, include_items=True)
     if pending > 0:
+        await coordinator.reset_idle_resumes(me)
         await coordinator.mark_running(me)
         return json.dumps(
             {
@@ -445,16 +461,26 @@ async def wait_for_agents(  # noqa: PLR0911
             default=str,
         )
 
+    effective_timeout, max_idle_resumes = _resolve_non_interactive_wait_policy(timeout_seconds)
+    async with coordinator._lock:
+        prior_idle_resumes = coordinator.idle_resume_counts.get(me, 0)
+    if max_idle_resumes is not None and prior_idle_resumes >= max_idle_resumes:
+        effective_timeout = None
+
     await coordinator.park_waiting(me, wait_kind="agents")
     try:
-        await asyncio.wait_for(coordinator.wait_for_message(me), timeout_seconds)
+        if effective_timeout is None:
+            await coordinator.wait_for_message(me)
+        else:
+            await asyncio.wait_for(coordinator.wait_for_message(me), effective_timeout)
     except TimeoutError:
+        await coordinator.record_idle_resume(me)
         await coordinator.mark_running(me)
         return json.dumps(
             {
                 "success": True,
                 "wait_outcome": "timeout",
-                "timeout_seconds": timeout_seconds,
+                "timeout_seconds": effective_timeout,
                 "reason": reason,
                 "note": "No messages within timeout — continue work or call agent_finish.",
             },
@@ -477,6 +503,7 @@ async def wait_for_agents(  # noqa: PLR0911
         )
 
     pending, items = await coordinator.consume_pending(me, include_items=True)
+    await coordinator.reset_idle_resumes(me)
     await coordinator.mark_running(me)
 
     return json.dumps(
