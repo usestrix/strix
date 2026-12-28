@@ -1,0 +1,63 @@
+---
+title: "Sidehop"
+description: "Configure Strix with open and uncensored models on Sidehop"
+---
+
+[Sidehop](https://sidehop.com/) runs open models, including uncensored ones, behind one OpenAI-compatible API.
+
+## Setup
+
+```bash
+export STRIX_LLM="openai/deepseek-v4.1-flash-1214-uncensored"
+export LLM_API_KEY="your-sidehop-api-key"
+export LLM_API_BASE="https://api.sidehop.com/v1"
+```
+
+## Example Models
+
+Use any Sidehop model that supports tool calling with the format `openai/<model>`:
+
+| Model | Configuration |
+|-------|---------------|
+| DeepSeek V4.1 Flash 1214 Uncensored | `openai/deepseek-v4.1-flash-1214-uncensored` |
+| GLM-5.3 Flash Uncensored | `openai/glm-5.3-flash-uncensored` |
+| GLM-5.4 Uncensored | `openai/glm-5.4-uncensored` |
+| Kimi K3.1 Pro Abliterated | `openai/kimi-k3.1-pro-abliterated` |
+| GLM-5.3 | `openai/glm-5.3` |
+| Kimi K3.1 Pro | `openai/kimi-k3.1-pro` |
+| DeepSeek V4 Pro | `openai/deepseek-v4-pro` |
+
+Uncensored models are open models with their refusals removed, so they are less likely to turn down security work. Any account with credit can call them. Only test systems you own or are authorized to test.
+
+The full list, with prices, is on the [models page](https://sidehop.com/models/).
+
+## Zero Data Retention
+
+Zero data retention (ZDR) is off by default. To use it for a whole scan, switch on **Zero data retention** for your API key in the Sidehop dashboard. Requests with that key only go to companies that have committed to keep no prompts or answers. If none can take a request, it returns an error.
+
+The uncensored models above support ZDR at their normal price. Some other models cost more with it, and some don't support it. See the [ZDR docs](https://sidehop.com/docs/api/zero-data-retention/).
+
+## Cost Tracking
+
+LiteLLM may not have prices for these models. Set the model's prices, in USD per 1M tokens, so that reports and `--max-budget` count the cost:
+
+```bash
+export STRIX_LLM_INPUT_COST_PER_MTOK="0.12"
+export STRIX_LLM_CACHED_INPUT_COST_PER_MTOK="0.009"
+export STRIX_LLM_OUTPUT_COST_PER_MTOK="0.51"
+```
+
+These are the prices of `deepseek-v4.1-flash-1214-uncensored` in December 2026. Check the models page for current ones.
+
+## Get API Key
+
+1. Sign up at [sidehop.com](https://sidehop.com/signup/) and add credit
+2. Open [API keys](https://sidehop.com/dashboard/settings/keys/) in the dashboard
+3. Create a new key and copy it
+
+## Benefits
+
+- **Uncensored models**: Fewer refusals during authorized testing
+- **OpenAI-compatible**: No code changes, only `LLM_API_BASE`
+- **Zero data retention**: Optional, set per API key
+- **Tool calling**: All models listed above support it
