@@ -331,9 +331,22 @@ class ReportState:
                     r["title"] = _clean_title(title)
                     stale_md = r["title"] != title
                 rid = r.get("id")
+                # The id is used to build the finding's markdown path on disk, so
+                # a resumed record whose id is not a plain vuln-NNNN allocation
+                # (for example a traversal like "../../README") would write or
+                # delete a file outside the run directory. vulnerabilities.json is
+                # writable from inside the sandbox, so treat the id as untrusted
+                # and fail loud rather than resume partially trusted state.
+                if not isinstance(rid, str) or not re.fullmatch(r"vuln-\d+", rid):
+                    raise RuntimeError(
+                        f"vulnerabilities.json at {json_path} holds a report id "
+                        f"{rid!r} that is not a vuln-NNNN id; refusing to resume "
+                        f"because the id is used as a file path. Inspect or delete "
+                        f"the run dir, or pick a fresh --run-name.",
+                    )
                 # A finding already on disk keeps its markdown, unless cleaning
                 # changed the title: the heading on disk then needs a rewrite.
-                if isinstance(rid, str) and not stale_md:
+                if not stale_md:
                     self._saved_vuln_ids.add(rid)
             logger.info(
                 "report state hydrated %d vulnerability report(s)",

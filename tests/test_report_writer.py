@@ -265,3 +265,12 @@ def test_render_vulnerability_md_surfaces_calibration_metadata() -> None:
     assert "## Confidence Rationale" in md
     assert "## What Would Change This Severity" in md
     assert "## Fix Verification" in md
+
+
+def test_write_vulnerabilities_refuses_a_traversing_id(tmp_path: Path) -> None:
+    """A finding id is used as a file name, so write_vulnerabilities must refuse
+    an id that would place the markdown outside the vulnerabilities directory."""
+    report = _sample_report(id="../../evil")
+    with pytest.raises(ValueError, match="outside"):
+        write_vulnerabilities(tmp_path, [report], set())
+    assert not (tmp_path.parent.parent / "evil.md").exists()
