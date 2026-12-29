@@ -45,8 +45,8 @@ APKs; the host-side MCP process manages one Android Emulator (AVD) or attaches t
 an existing ADB device, exposing device-only shell commands, emulator console
 controls (GPS, SMS, biometrics, sensors), single and split APK installation, UI
 hierarchy, screenshots, logcat, file upload, an HTTP/HTTPS intercepting network
-capture proxy, and a controlled HTTP callback receiver. It never exposes a host
-shell to the agent.
+capture proxy, Frida runtime instrumentation, and a controlled HTTP callback
+receiver. It never exposes a host shell to the agent.
 
 ### Prerequisites
 
@@ -69,8 +69,8 @@ Two device backends are supported:
       "system-images;android-35;google_apis;arm64-v8a"   # or x86_64 on x86_64 hosts
     ```
   - Create a **`google_apis` (`userdebug`)** AVD (avoid `google_apis_playstore`,
-    which is a locked `user` build without `adb root`, required for CA injection).
-    Note that `android emulator create <profile>` currently chooses a
+    which is a locked `user` build without `adb root`, required for CA injection
+    and Frida). Note that `android emulator create <profile>` currently chooses a
     default system image without a `-k` image-package flag; to guarantee a
     rootable `google_apis` (`userdebug`) image, create the AVD in Android Studio's
     Device Manager (choosing a **Google APIs**, non-Play-Store image) or point the
@@ -83,8 +83,8 @@ Two device backends are supported:
   already-running emulator, Genymotion VM, or USB-attached rooted physical phone
   (from `adb devices`). Useful when an app enforces hardware-backed attestation or
   Play Integrity checks that require a physical device. Strix never kills or wipes
-  an attached device on exit — it only clears `global http_proxy` and removes
-  its ADB port reverses.
+  an attached device on exit — it only detaches Frida, clears `global http_proxy`,
+  and removes its ADB port forwards/reverses.
 
 ### Quick start with `--android-avd` or `--android-serial`
 
@@ -109,13 +109,13 @@ STRIX_IMAGE=strix-sandbox:local uv run strix -n \
 
 This automatically stages the APK for both the sandbox and the Android connector,
 generates the run's MCP config under `strix_runs/<run-name>/android/connection/`,
-stores all Android evidence (screenshots, `proxy-traffic.jsonl`, `device.json`,
-`emulator.log`) under `strix_runs/<run-name>/android/`, chains Android proxy
-traffic into the scan's Caido proxy, and preserves the connection across
-`--resume`. Pass `--android-window` to watch the emulator GUI or
-`--android-snapshot NAME` to boot from a pre-logged-in snapshot read-only.
-Combine with additional `--target` URLs or backend repos for full-stack mobile
-+ API scans.
+stores all Android evidence (screenshots, `proxy-traffic.jsonl`, `frida-*.jsonl`,
+`device.json`, `emulator.log`) under `strix_runs/<run-name>/android/`, chains
+Android proxy traffic into the scan's Caido proxy, and preserves the connection
+across `--resume`. Pass `--android-window` to watch the emulator GUI,
+`--android-snapshot NAME` to boot from a pre-logged-in snapshot read-only, or
+`--android-frida-server PATH` for Frida instrumentation. Combine with additional
+`--target` URLs or backend repos for full-stack mobile + API scans.
 
 ### Manual workspace setup (`strix.android.configure`)
 
@@ -148,7 +148,7 @@ For attacker apps, build in the sandbox and copy the resulting APK into its moun
 target directory; pass the corresponding relative path to `android_install`.
 The connector cannot read arbitrary host paths or sandbox-only paths.
 
-### Network capture
+### Network capture and Frida instrumentation
 
 - **HTTP/HTTPS network capture (`android_proxy_start`, `android_proxy_requests`,
   `android_proxy_view`, `android_proxy_stop`):** binds a loopback-only MITM
@@ -162,7 +162,17 @@ The connector cannot read arbitrary host paths or sandbox-only paths.
 - **Controlled HTTP callback receiver (`android_capture_start`,
   `android_capture_requests`):** binds host loopback and uses `adb reverse` to
   supply a device-accessible loopback URL for observing OOB/callback requests.
+- **Frida runtime instrumentation (`android_frida_ps`, `android_frida_start`,
+  `android_frida_messages`, `android_frida_stop`):** optional. Install the Python
+  `frida` package in the host environment (`uv pip install frida`) and supply a
+  matching decompressed `frida-server` binary (or directory of ABI-keyed
+  binaries) via `--android-frida-server PATH` (or `--frida-server PATH` in
+  `strix.android.configure`). The connector pushes `frida-server` to
+  `/data/local/tmp/strix-frida-server` on demand, binds it to device loopback
+  `127.0.0.1:27042`, and connects over `adb forward`. Sessions stay active while
+  the agent interacts with the UI or captures traffic, writing `frida-<id>.jsonl`
+  into the device state directory.
 
 Respect app network policies and challenge restrictions; a privileged ADB
-command or injected test CA must not substitute for an exploit that requires
-ordinary user input.
+command, injected test CA, or Frida hook must not substitute for an exploit
+that requires ordinary user input.

@@ -72,6 +72,7 @@ _EXTRA_RISK_SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
         "apk",
         "emulator",
         "avd",
+        "frida",
         "exported component",
         "intent",
         "deep link",

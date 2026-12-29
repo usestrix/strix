@@ -24,6 +24,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from strix.android import emulator, mcp, proxy
+from strix.android import frida as android_frida
 from strix.android.configure import write_config
 from strix.android.device import AndroidDevice, DeviceConfig
 from strix.tools.mcp.loader import load_user_mcp_configs
@@ -439,6 +440,10 @@ async def test_mcp_tools_use_existing_discovery_and_image_contract(
         "android_proxy_stop",
         "android_proxy_requests",
         "android_proxy_view",
+        "android_frida_ps",
+        "android_frida_start",
+        "android_frida_messages",
+        "android_frida_stop",
     }
     result = await server.call_tool("android_screenshot", {})
     assert not isinstance(result, dict)
@@ -636,13 +641,17 @@ def test_install_bypasses_low_target_sdk_block_only_on_android_14_plus() -> None
     assert emulator.install_flags("") == ["-r"]
 
 
-def test_device_config_validates_upstream_proxy(tmp_path: Path) -> None:
+def test_device_config_validates_upstream_proxy_and_frida_server(tmp_path: Path) -> None:
+    server_bin = tmp_path / "frida-server-android-arm64"
+    server_bin.write_bytes(b"ELF")
     cfg = DeviceConfig(
         avd=AVD_NAME,
         state_dir=tmp_path / "state",
+        frida_server=server_bin,
         upstream_proxy="http://127.0.0.1:48080/",
     )
     assert cfg.upstream_proxy == "127.0.0.1:48080"
+    assert cfg.frida_server == server_bin.resolve()
     for bad in ("not-a-proxy", "127.0.0.1:0", "127.0.0.1:70000", "bad host:8080"):
         with pytest.raises(ValueError, match="upstream_proxy"):
             DeviceConfig(
@@ -815,3 +824,178 @@ def test_proxy_manager_wires_adb_reverse_ca_and_global_proxy(
         assert ("reverse", "--remove", f"tcp:{port}") in adb_calls
     finally:
         tools.close()
+
+
+def test_frida_resolve_server_handles_file_dir_and_compressed(tmp_path: Path) -> None:
+    compressed = tmp_path / "frida-server-16.5.9-android-arm64.xz"
+    compressed.write_bytes(b"xz")
+    with pytest.raises(ValueError, match="compressed"):
+        android_frida.resolve_frida_server(compressed, ["arm64-v8a"])
+
+    bins_dir = tmp_path / "frida-bins"
+    bins_dir.mkdir()
+    (bins_dir / "frida-server-16.5.9-android-arm64.xz").write_bytes(b"xz")
+    arm64_bin = bins_dir / "frida-server-16.5.9-android-arm64"
+    x86_bin = bins_dir / "frida-server-16.5.9-android-x86_64"
+    arm64_bin.write_bytes(b"elf64")
+    x86_bin.write_bytes(b"elfx64")
+
+    assert android_frida.resolve_frida_server(bins_dir, ["arm64-v8a", "armeabi-v7a"]) == arm64_bin
+    assert android_frida.resolve_frida_server(bins_dir, ["x86_64"]) == x86_bin
+    with pytest.raises(ValueError, match="android-x86"):
+        android_frida.resolve_frida_server(bins_dir, ["x86"])
+
+
+def test_frida_missing_host_package_gives_clear_error(
+    tools: mcp.DeviceTools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing(_name: str) -> Any:
+        raise ImportError("No module named 'frida'")
+
+    monkeypatch.setattr(android_frida.importlib, "import_module", missing)
+    with pytest.raises(ValueError, match="Install the Python 'frida' package"):
+        tools.frida_ps()
+
+
+def _make_fake_frida() -> tuple[Any, Any, list[str]]:
+    class FakeScript:
+        def __init__(self, source: str) -> None:
+            self.source = source
+            self.handlers: dict[str, Any] = {}
+            self.unloaded = False
+
+        def on(self, event: str, callback: Any) -> None:
+            self.handlers[event] = callback
+
+        def load(self) -> None:
+            cb = self.handlers.get("message")
+            if cb:
+                cb({"type": "send", "payload": {"hook": self.source}}, b"\xde\xad")
+
+        def unload(self) -> None:
+            self.unloaded = True
+
+    class FakeSession:
+        def __init__(self, pid: int) -> None:
+            self.pid = pid
+            self.handlers: dict[str, Any] = {}
+            self.detached = False
+            self.scripts: list[FakeScript] = []
+
+        def on(self, event: str, callback: Any) -> None:
+            self.handlers[event] = callback
+
+        def create_script(self, source: str) -> FakeScript:
+            script = FakeScript(source)
+            self.scripts.append(script)
+            return script
+
+        def detach(self) -> None:
+            self.detached = True
+
+    class FakeRemote:
+        def __init__(self) -> None:
+            self.resumed: list[int] = []
+            self.sessions: list[FakeSession] = []
+
+        def enumerate_processes(self) -> list[Any]:
+            return [
+                SimpleNamespace(pid=420, name="target.app", identifier="com.example.target"),
+                SimpleNamespace(pid=1, name="init", identifier=None),
+            ]
+
+        def spawn(self, argv: list[str]) -> int:
+            assert argv == ["com.example.target"]
+            return 9001
+
+        def attach(self, target: Any) -> FakeSession:
+            pid = target if isinstance(target, int) else 420
+            sess = FakeSession(pid)
+            self.sessions.append(sess)
+            return sess
+
+        def resume(self, pid: int) -> None:
+            self.resumed.append(pid)
+
+    fake_remote = FakeRemote()
+    removed_addresses: list[str] = []
+
+    class FakeManager:
+        def add_remote_device(self, address: str) -> FakeRemote:
+            assert address.startswith("127.0.0.1:")
+            return fake_remote
+
+        def remove_remote_device(self, address: str) -> None:
+            removed_addresses.append(address)
+
+    fake_mod = SimpleNamespace(__version__="16.5.9", get_device_manager=FakeManager)
+    return fake_mod, fake_remote, removed_addresses
+
+
+def test_frida_lifecycle_ps_spawn_attach_messages_and_cleanup(
+    tools: mcp.DeviceTools, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frida_bin = tmp_path / "frida-server-16.5.9-android-arm64"
+    frida_bin.write_bytes(b"ELF")
+    tools.device.config.frida_server = frida_bin
+    tools.device.metadata["abis"] = ["arm64-v8a"]
+
+    adb_calls: list[tuple[Any, ...]] = []
+    server_started = False
+
+    def fake_adb(*args: Any, **_kwargs: Any) -> bytes:
+        nonlocal server_started
+        adb_calls.append(args)
+        if args[0] == "shell" and "/proc/net/tcp" in str(args[1]):
+            return b"listening\n" if server_started else b""
+        if args[0] == "shell" and "strix-frida-server" in str(args[1]):
+            server_started = True
+        return b""
+
+    monkeypatch.setattr(tools.device, "adb", fake_adb)
+    fake_frida_mod, fake_remote, removed_addresses = _make_fake_frida()
+    monkeypatch.setattr(android_frida.importlib, "import_module", lambda _name: fake_frida_mod)
+
+    try:
+        procs = tools.frida_ps()
+        assert [p["pid"] for p in procs] == [1, 420]
+        assert procs[1]["identifier"] == "com.example.target"
+        assert ("push", str(frida_bin), android_frida.DEVICE_FRIDA_PATH) in adb_calls
+
+        spawned = tools.frida_start(
+            "com.example.target", script="send('spawned')", mode="spawn", wait_seconds=0
+        )
+        assert spawned["pid"] == 9001
+        assert fake_remote.resumed == [9001]
+        assert spawned["messages"][0]["payload"] == {"hook": "send('spawned')"}
+        assert spawned["messages"][0]["data_hex"] == "dead"
+        evidence = Path(spawned["evidence_path"])
+        assert evidence.is_file()
+
+        script_file = tools.shared_dir / "hook.js"
+        script_file.write_text("send('attached')")
+        attached = tools.frida_start(
+            "com.example.target", script_path="hook.js", mode="attach", wait_seconds=0
+        )
+        assert attached["pid"] == 420
+
+        with pytest.raises(ValueError, match="relative"):
+            tools.frida_start("com.example.target", script_path="../escape.js")
+        with pytest.raises(ValueError, match="exactly one"):
+            tools.frida_start("com.example.target", script="a", script_path="hook.js")
+
+        cleared = tools.frida_messages(spawned["session_id"], clear=True)
+        assert len(cleared["messages"]) == 1
+        assert tools.frida_messages(spawned["session_id"])["messages"] == []
+        # Evidence on disk remains intact after clearing the in-memory queue.
+        assert json.loads(evidence.read_text().splitlines()[0])["data_hex"] == "dead"
+
+        stopped = tools.frida_stop(spawned["session_id"])
+        assert stopped == {"stopped": [spawned["session_id"]]}
+        assert fake_remote.sessions[0].detached is True
+    finally:
+        tools.close()
+
+    assert fake_remote.sessions[1].detached is True
+    assert removed_addresses and removed_addresses[0].startswith("127.0.0.1:")
+    assert any(call[:2] == ("forward", "--remove") for call in adb_calls)
