@@ -16,6 +16,7 @@ from strix.config import load_settings
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.agents import AgentCoordinator
 from strix.core.runner import run_strix_scan
+from strix.interface.terminal_text import sanitize_terminal_text
 from strix.report.state import ReportState, set_global_report_state
 from strix.runtime import session_manager
 
@@ -282,11 +283,18 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         final_report_text = Text()
         final_report_text.append("Penetration test summary", style="bold #60a5fa")
 
+        # The final summary is authored by the agent and quotes target
+        # responses, so render each line through sanitize_terminal_text to make
+        # any control bytes visible instead of letting them drive the terminal.
+        summary_text = "\n".join(
+            sanitize_terminal_text(line)
+            for line in str(report_state.final_scan_result).split("\n")
+        )
         final_report_panel = Panel(
             Text.assemble(
                 final_report_text,
                 "\n\n",
-                report_state.final_scan_result,
+                summary_text,
             ),
             title="[bold white]STRIX",
             title_align="left",

@@ -69,7 +69,7 @@ def format_vulnerability_report(report: dict[str, Any]) -> Text:  # noqa: PLR091
         text.append("Vulnerability Report", style="bold #ea580c")
         text.append("\n\n")
         text.append("Title: ", style=field_style)
-        text.append(title)
+        text.append(sanitize_terminal_text(title))
 
     severity = report.get("severity", "")
     if severity:
@@ -89,25 +89,25 @@ def format_vulnerability_report(report: dict[str, Any]) -> Text:  # noqa: PLR091
     if target:
         text.append("\n\n")
         text.append("Target: ", style=field_style)
-        text.append(target)
+        text.append(sanitize_terminal_text(target))
 
     endpoint = report.get("endpoint")
     if endpoint:
         text.append("\n\n")
         text.append("Endpoint: ", style=field_style)
-        text.append(endpoint)
+        text.append(sanitize_terminal_text(endpoint))
 
     method = report.get("method")
     if method:
         text.append("\n\n")
         text.append("Method: ", style=field_style)
-        text.append(method)
+        text.append(sanitize_terminal_text(method))
 
     cve = report.get("cve")
     if cve:
         text.append("\n\n")
         text.append("CVE: ", style=field_style)
-        text.append(cve)
+        text.append(sanitize_terminal_text(cve))
 
     cvss_breakdown = report.get("cvss_breakdown", {})
     if cvss_breakdown:
@@ -152,42 +152,42 @@ def format_vulnerability_report(report: dict[str, Any]) -> Text:  # noqa: PLR091
             text.append("\n\n")
             text.append("Contextual CVSS Reasoning", style=field_style)
             text.append("\n")
-            text.append(contextual_reasoning)
+            text.append(sanitize_terminal_text(contextual_reasoning))
 
     description = report.get("description")
     if description:
         text.append("\n\n")
         text.append("Description", style=field_style)
         text.append("\n")
-        text.append(description)
+        text.append(sanitize_terminal_text(description))
 
     impact = report.get("impact")
     if impact:
         text.append("\n\n")
         text.append("Impact", style=field_style)
         text.append("\n")
-        text.append(impact)
+        text.append(sanitize_terminal_text(impact))
 
     technical_analysis = report.get("technical_analysis")
     if technical_analysis:
         text.append("\n\n")
         text.append("Technical Analysis", style=field_style)
         text.append("\n")
-        text.append(technical_analysis)
+        text.append(sanitize_terminal_text(technical_analysis))
 
     poc_description = report.get("poc_description")
     if poc_description:
         text.append("\n\n")
         text.append("PoC Description", style=field_style)
         text.append("\n")
-        text.append(poc_description)
+        text.append(sanitize_terminal_text(poc_description))
 
     poc_script_code = report.get("poc_script_code")
     if poc_script_code:
         text.append("\n\n")
         text.append("PoC Code", style=field_style)
         text.append("\n")
-        text.append(poc_script_code, style="dim")
+        text.append(sanitize_terminal_text(poc_script_code), style="dim")
 
     code_locations = report.get("code_locations")
     if code_locations:
@@ -196,7 +196,7 @@ def format_vulnerability_report(report: dict[str, Any]) -> Text:  # noqa: PLR091
         for i, loc in enumerate(code_locations):
             text.append("\n\n")
             text.append(f"  Location {i + 1}: ", style="dim")
-            text.append(loc.get("file", "unknown"), style="bold")
+            text.append(sanitize_terminal_text(loc.get("file", "unknown")), style="bold")
             start = loc.get("start_line")
             end = loc.get("end_line")
             if start is not None:
@@ -205,25 +205,25 @@ def format_vulnerability_report(report: dict[str, Any]) -> Text:  # noqa: PLR091
                 else:
                     text.append(f":{start}")
             if loc.get("label"):
-                text.append(f"\n  {loc['label']}", style="italic dim")
+                text.append("\n  " + sanitize_terminal_text(loc["label"]), style="italic dim")
             if loc.get("snippet"):
                 text.append("\n  ")
-                text.append(loc["snippet"], style="dim")
+                text.append(sanitize_terminal_text(loc["snippet"]), style="dim")
             if loc.get("fix_before") or loc.get("fix_after"):
                 text.append("\n  Fix:")
                 if loc.get("fix_before"):
                     text.append("\n  - ", style="dim")
-                    text.append(loc["fix_before"], style="dim")
+                    text.append(sanitize_terminal_text(loc["fix_before"]), style="dim")
                 if loc.get("fix_after"):
                     text.append("\n  + ", style="dim")
-                    text.append(loc["fix_after"], style="dim")
+                    text.append(sanitize_terminal_text(loc["fix_after"]), style="dim")
 
     remediation_steps = report.get("remediation_steps")
     if remediation_steps:
         text.append("\n\n")
         text.append("Remediation", style=field_style)
         text.append("\n")
-        text.append(remediation_steps)
+        text.append(sanitize_terminal_text(remediation_steps))
 
     return text
 
