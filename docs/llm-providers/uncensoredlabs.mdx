@@ -1,0 +1,43 @@
+---
+title: "UncensoredLabs"
+description: "Configure Strix with abliterated and open-weight models via UncensoredLabs"
+---
+
+[UncensoredLabs](https://uncensoredlabs.dev) provides an OpenAI-compatible inference API serving abliterated and standard open-weight models with zero data retention.
+
+## Setup
+
+```bash
+export STRIX_LLM="openai/glm-5.3-abliterated"
+export LLM_API_KEY="your-uncensoredlabs-api-key"
+export LLM_API_BASE="https://uncensoredlabs.dev/v1"
+```
+
+## Example Models
+
+Use any model on UncensoredLabs with the format `openai/<model>` (full live catalog at [uncensoredlabs.dev/v1/models](https://uncensoredlabs.dev/v1/models)):
+
+| Model | Configuration |
+|-------|---------------|
+| GLM-5.3 Abliterated | `openai/glm-5.3-abliterated` |
+| GLM-5.3 Flash Abliterated | `openai/glm-5.3-flash-abliterated` |
+| DeepSeek V4.1 Flash 1214 Abliterated | `openai/deepseek-v4.1-flash-1214-abliterated` |
+| Kimi K3.1 Pro Abliterated | `openai/kimi-k3.1-pro-abliterated` |
+| Qwen4 35B A3B Abliterated | `openai/qwen4-35b-a3b-abliterated` |
+| Mistral 5 Nano Abliterated | `openai/mistral-5-nano-abliterated` |
+| DeepSeek V4.1 Flash 1214 | `openai/deepseek-v4.1-flash-1214` |
+| Kimi K3.1 Pro | `openai/kimi-k3.1-pro` |
+| MiniMax M3.1 Flash | `openai/minimax-m3.1-flash` |
+
+## Get API Key
+
+1. Sign up at [uncensoredlabs.dev](https://uncensoredlabs.dev)
+2. Navigate to **API Keys** in your dashboard
+3. Create a new key and copy it
+
+## Benefits
+
+- **Abliterated models** — Uncensored open-weight models suited for authorized penetration testing without refusal bottlenecks
+- **Zero data retention** — Prompts and responses are not stored or logged
+- **OpenAI-compatible** — Drop-in setup via `LLM_API_BASE` (`/v1/chat/completions` and `/v1/responses`)
+- **1M context & tool calling** — All listed models support 1M token context windows and structured tool/function calling
