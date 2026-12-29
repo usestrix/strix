@@ -155,11 +155,17 @@ def write_vulnerabilities(
 
     new_reports = [r for r in vulnerability_reports if r["id"] not in saved_vuln_ids]
 
+    vuln_dir_resolved = vuln_dir.resolve()
     for report in new_reports:
-        atomic_write_text(
-            vuln_dir / f"{report['id']}.md",
-            render_vulnerability_md(report),
-        )
+        # Defence in depth: a finding id is also a file name here, so refuse any
+        # id that would place the markdown outside the vulnerabilities directory.
+        md_path = (vuln_dir / f"{report['id']}.md").resolve()
+        if md_path.parent != vuln_dir_resolved:
+            raise ValueError(
+                f"refusing to write a vulnerability report outside {vuln_dir}: "
+                f"report id {report['id']!r}"
+            )
+        atomic_write_text(md_path, render_vulnerability_md(report))
         saved_vuln_ids.add(report["id"])
 
     sorted_reports = sorted(
