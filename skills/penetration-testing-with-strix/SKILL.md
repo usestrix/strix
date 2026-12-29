@@ -58,13 +58,13 @@ Always use `-n` (non-interactive/headless) — the default TUI blocks agents. Al
 
 ```bash
 # Local code (white-box)
-strix -n -t ./ --scan-mode standard --max-budget 10
+strix -n -t ./ --scan-mode standard --scope-mode full --max-budget 10
 
 # Deployed app / API (black-box)
 strix -n -t https://staging.example.com --max-budget 20
 
 # Repo + deployed app together (best coverage)
-strix -n -t https://github.com/org/app -t https://staging.example.com
+strix -n -t https://github.com/org/app --scope-mode full -t https://staging.example.com
 
 # Focused testing with credentials or scope hints
 strix -n -t https://app.example.com \
@@ -96,7 +96,7 @@ Key flags:
 | `--max-turns N` | Per-agent turn cap (default 500). |
 | `--fail-on SEVERITY` | Headless only: exit `2` only for findings at or above `critical`/`high`/`medium`/`low`/`info`. Default: any finding. |
 | `-r`, `--resume RUN_NAME` | Resume a prior run from `strix_runs/`, with its agent history and targets. Cannot be combined with `-t`. |
-| `--scope-mode` | For code targets: `auto` (diff-scope in CI/headless), `diff` (force changed files only), `full` (whole tree). |
+| `--scope-mode` | For code targets: `auto` (default; changed files only when a headless run has a CI variable set and is for a PR or on a non-default branch, otherwise whole tree), `diff` (force changed files only), `full` (whole tree). |
 | `--diff-base REF` | Branch or commit that `diff` scope compares against. Defaults to the repo's default branch. |
 
 Scans take minutes (`quick`) to hours (`deep`). Run them in the background and poll for completion rather than blocking.
