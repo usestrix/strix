@@ -188,6 +188,31 @@ def test_resume_binds_local_paths_and_access_to_the_original_run(
         )
 
 
+def test_resume_accepts_an_approval_saved_before_reports_were_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    target = {
+        "type": "local_code",
+        "details": {"target_path": str(project), "workspace_subdir": "project"},
+    }
+    _start(target)
+    approval = next((tmp_path / "approvals").glob("*.json"))
+    assert json.loads(approval.read_text(encoding="utf-8"))["entries"] == [
+        {
+            "source_path": str(project),
+            "workspace_subdir": "project",
+            "protect_metadata": True,
+            "read_only": False,
+        }
+    ]
+
+    args = _resume(tmp_path, monkeypatch, targets_info=[target])
+
+    assert args.local_sources[0]["hide_runs"]
+
+
 def test_legacy_mount_requires_one_interactive_approval(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
