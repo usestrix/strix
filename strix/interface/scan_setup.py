@@ -344,11 +344,19 @@ def _configure_android_device(args: argparse.Namespace) -> None:
     android_dir = run_dir / "android"
     android_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
 
-    config_kwargs: dict[str, Any] = {"state_dir": android_dir}
-    if image := getattr(args, "android_image", None):
-        config_kwargs["image"] = image
-    if (runtime := getattr(args, "android_runtime", None)) is not None:
-        config_kwargs["runtime"] = runtime
+    config_kwargs: dict[str, Any] = {
+        "state_dir": android_dir,
+        "headless": not bool(getattr(args, "android_window", False)),
+    }
+    if avd := getattr(args, "android_avd", None):
+        config_kwargs["backend"] = "avd"
+        config_kwargs["avd"] = avd
+    if serial := getattr(args, "android_serial", None):
+        config_kwargs["serial"] = serial
+        if not avd:
+            config_kwargs["backend"] = "adb"
+    if snapshot := getattr(args, "android_snapshot", None):
+        config_kwargs["snapshot"] = snapshot
     if frida_server := getattr(args, "android_frida_server", None):
         config_kwargs["frida_server"] = Path(frida_server)
 

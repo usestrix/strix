@@ -187,7 +187,7 @@ class FridaSession:
 
 
 class FridaManager:
-    """Manage frida-server on one redroid device and live host-side sessions."""
+    """Manage frida-server on one Android device and live host-side sessions."""
 
     def __init__(self, device: AndroidDevice) -> None:
         self.device = device

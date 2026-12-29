@@ -1,15 +1,17 @@
 ---
 name: android_dynamic
-description: Iterative Android APK testing on a scan-owned redroid device through the android MCP connection, including UI, intents, logs, screenshots, HTTP/HTTPS network capture proxy, Frida instrumentation, and controlled HTTP capture.
+description: Iterative Android APK testing on an Android Emulator (AVD) or attached ADB device through the android MCP connection, including UI, intents, emulator console controls, logs, screenshots, HTTP/HTTPS network capture proxy, Frida instrumentation, and controlled HTTP capture.
 ---
 
 # Android device testing
 
 Use the standard Strix analysis tools and the `android` MCP connection together.
-Call `android_status` first. Record the actual SDK, ABI and fingerprint; do not
-substitute Python/java.net URI behavior for Android's implementation. Install
-the provided APK with `android_install`, using its path relative to the shared
-target directory. The device belongs to this scan and is removed on exit.
+Call `android_status` first. Record the actual SDK, ABI, fingerprint, and whether
+`adbd` is rooted; do not substitute Python/java.net URI behavior for Android's
+implementation. Install the provided APK (or a directory of split APKs) with
+`android_install`, using its path relative to the shared target directory. An
+owned AVD runs read-only and is shut down on exit; an attached ADB device is
+only detached.
 
 ## Work loop
 
@@ -20,8 +22,10 @@ target directory. The device belongs to this scan and is removed on exit.
    failed hypotheses. A shell command's success is not the challenge's success.
 4. Use `android_ui` and `android_screenshot` to locate and observe controls.
    `android_shell` can run `am start`, `input tap`, `input text`, `pm clear`, and
-   other commands **on this Android device**. Use `android_logs` to diagnose
-   rejected intents, crashes, permission failures, and missing components.
+   other commands **on this Android device**. Use `android_emu` on AVDs for
+   biometrics (`finger touch 1`), GPS (`geo fix <lon> <lat>`), SMS (`sms send`),
+   and sensor/network controls. Use `android_logs` to diagnose rejected intents,
+   crashes, permission failures, and missing components.
 5. **Network capture (HTTP/HTTPS proxy):** call `android_proxy_start` before
    launching the app to route device HTTP/HTTPS traffic through a loopback
    intercepting proxy (and install the scan's disposable Root CA into Android's

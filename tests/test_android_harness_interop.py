@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any
 
 from strix.agents.prompt import render_system_prompt
 from strix.android import mcp as android_mcp
-from strix.android import redroid
 from strix.android.configure import write_config
 from strix.android.device import DeviceConfig
 from strix.core.action_approvals import build_execution_facts
@@ -39,14 +38,12 @@ def _make_apk(path: Path) -> Path:
 
 
 def test_runner_enriches_android_mcp_with_caido_upstream_and_run_state_dir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(redroid, "DOCKER_VM_HOST", False)
     shared = tmp_path / "shared"
     shared.mkdir()
     cfg = DeviceConfig(
-        image="redroid/redroid:15.0.0_64only-latest",
-        runtime=redroid.KATA_RUNTIME,
+        avd="Pixel_API_35",
         state_dir=tmp_path / "default-state",
     )
     mcp_json = write_config(cfg, shared, tmp_path / "conn")
@@ -69,12 +66,10 @@ def test_runner_enriches_android_mcp_with_caido_upstream_and_run_state_dir(
 def test_android_mcp_env_overrides_apply_safely_and_reject_shared_dir_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(redroid, "DOCKER_VM_HOST", False)
     shared = tmp_path / "shared"
     shared.mkdir()
     base = DeviceConfig(
-        image="redroid/redroid:15.0.0_64only-latest",
-        runtime=redroid.KATA_RUNTIME,
+        avd="Pixel_API_35",
         state_dir=tmp_path / "orig",
     )
 
@@ -136,7 +131,6 @@ def test_viewer_android_artifacts_list_and_resolve_safely(tmp_path: Path) -> Non
 def test_prepare_run_and_resume_with_android_device_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(redroid, "DOCKER_VM_HOST", False)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(utils.tempfile, "gettempdir", lambda: str(tmp_path / "tmp"))
     monkeypatch.delenv("STRIX_MCP_CONFIG", raising=False)
@@ -166,8 +160,10 @@ def test_prepare_run_and_resume_with_android_device_flag(
         skills=[],
         mcp_config=None,
         android_device=True,
-        android_image="redroid/redroid:15.0.0_64only-latest",
-        android_runtime=redroid.KATA_RUNTIME,
+        android_avd="Pixel_API_35",
+        android_serial=None,
+        android_window=False,
+        android_snapshot=None,
         android_frida_server=None,
     )
     scan_setup.build_targets_info(args)

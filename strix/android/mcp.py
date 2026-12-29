@@ -8,6 +8,7 @@ import functools
 import hashlib
 import json
 import os
+import shlex
 import signal
 import threading
 from collections import deque
@@ -19,7 +20,7 @@ from uuid import uuid4
 
 from mcp.server.fastmcp import FastMCP, Image
 
-from strix.android import redroid
+from strix.android import emulator
 from strix.android.device import AndroidDevice, DeviceConfig
 from strix.android.frida import MAX_SCRIPT_BYTES, FridaManager
 from strix.android.proxy import ProxyManager, validate_upstream_proxy
@@ -36,6 +37,7 @@ MAX_TEXT_CHARS = 32000
 TOOL_METHODS = (
     "status",
     "shell",
+    "emu",
     "install",
     "screenshot",
     "ui",
@@ -102,6 +104,20 @@ class DeviceTools:
         output = self.device.adb("shell", command, timeout=timeout)
         return self.save_text("shell", output)
 
+    def emu(self, command: str) -> str:
+        """Run an Android Emulator console command (geo, sms, finger, sensor, power, network).
+
+        Example: ``finger touch 1``, ``geo fix -122.084 37.422``, or ``sms send 5551234 123456``.
+        """
+        if not command.strip() or "\0" in command or any(ord(ch) < 32 for ch in command):
+            raise ValueError("Provide a valid Android Emulator console command")
+        parts = shlex.split(command)
+        if not parts or parts[0].lower() not in emulator.EMU_ALLOWED_COMMANDS:
+            allowed = ", ".join(sorted(emulator.EMU_ALLOWED_COMMANDS))
+            raise ValueError(f"Unsupported emulator console command; allowed: {allowed}")
+        output = self.device.adb("emu", *parts, timeout=30)
+        return self.save_text("emu", output)
+
     def save_text(self, name: str, output: bytes) -> str:
         path = self.device.directory / f"{name}-{uuid4().hex}.txt"
         path.write_bytes(output)
@@ -110,30 +126,55 @@ class DeviceTools:
             text = text[:MAX_TEXT_CHARS] + "\n[output truncated; full output saved]"
         return f"Evidence: {path}\n{text}"
 
-    def install(self, relative_apk: str) -> dict[str, str]:
-        """Install a target or built attacker APK from a path relative to the shared target dir.
-
-        Build attacker apps in the Linux sandbox, then copy the APK into that directory.
-        """
-        source = self.shared_path(relative_apk)
-        if source.suffix.lower() != ".apk" or not source.is_file():
-            raise ValueError("Installation requires an APK inside shared-dir")
-        self.device.start()
-        # Snapshot before install so a concurrent sandbox write cannot change recorded evidence.
+    def _snapshot_apk(self, source: Path, label: str) -> tuple[Path, str]:
         with source.open("rb") as stream:
             data = stream.read(MAX_TRANSFER_BYTES + 1)
         if len(data) > MAX_TRANSFER_BYTES:
             raise ValueError("APK exceeds 512 MiB limit")
-        snapshot = self.device.directory / f"install-{uuid4().hex}.apk"
+        snapshot = self.device.directory / f"install-{label}-{uuid4().hex}.apk"
         snapshot.write_bytes(data)
-        flags = redroid.install_flags(str(self.device.metadata.get("sdk", "")))
+        return snapshot, hashlib.sha256(data).hexdigest()
+
+    def install(self, relative_apk: str) -> dict[str, Any]:
+        """Install a target or built attacker APK (or directory of split APKs) from shared-dir.
+
+        Build attacker apps in the Linux sandbox, then copy the APK into that directory.
+        Pass a relative directory containing split APKs to install via ``adb install-multiple``.
+        """
+        source = self.shared_path(relative_apk)
+        self.device.start()
+        flags = emulator.install_flags(str(self.device.metadata.get("sdk", "")))
+        if source.is_dir():
+            apks = sorted(p for p in source.glob("*.apk") if p.is_file() and not p.is_symlink())
+            if not apks:
+                raise ValueError("Split APK directory contains no .apk files")
+            snapshots: list[tuple[Path, str]] = [
+                self._snapshot_apk(apk, f"split-{idx}") for idx, apk in enumerate(apks)
+            ]
+            output = self.device.adb(
+                "install-multiple", *flags, *(str(snap) for snap, _ in snapshots), timeout=180
+            )
+            result = output.decode(errors="replace")
+            if "Success" not in result.splitlines():
+                raise ValueError(f"Android installation did not succeed: {result}")
+            return {
+                "result": result,
+                "sha256s": {
+                    apk.name: digest for apk, (_, digest) in zip(apks, snapshots, strict=True)
+                },
+                "snapshots": [str(snap) for snap, _ in snapshots],
+            }
+        if source.suffix.lower() != ".apk" or not source.is_file():
+            raise ValueError("Installation requires an APK file or split-APK dir inside shared-dir")
+        # Snapshot before install so a concurrent sandbox write cannot change recorded evidence.
+        snapshot, digest = self._snapshot_apk(source, "single")
         output = self.device.adb("install", *flags, str(snapshot), timeout=120)
         result = output.decode(errors="replace")
         if "Success" not in result.splitlines():
             raise ValueError(f"Android installation did not succeed: {result}")
         return {
             "result": result,
-            "sha256": hashlib.sha256(data).hexdigest(),
+            "sha256": digest,
             "snapshot": str(snapshot),
         }
 

@@ -1,4 +1,4 @@
-"""Persistent Android lifecycle and the normal Strix MCP integration."""
+"""Persistent Android AVD / ADB lifecycle and Strix MCP integration tests."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import hashlib
 import http.client
 import json
 import os
-import shutil
 import socket
 import ssl
 import subprocess
@@ -24,53 +23,56 @@ import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from strix.android import emulator, mcp, proxy
 from strix.android import frida as android_frida
-from strix.android import mcp, proxy, redroid
 from strix.android.configure import write_config
 from strix.android.device import AndroidDevice, DeviceConfig
 from strix.tools.mcp.loader import load_user_mcp_configs
 
 
-SERIAL = "127.0.0.1:45678"
-IMAGE = "redroid/redroid@sha256:" + "ab" * 32
-GUEST_BOOT_ID = "11111111-2222-3333-4444-555555555555"
-
-
-@pytest.fixture(autouse=True)
-def linux_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Runtime rules depend on the host OS; pin the Linux (microVM) rules for every test."""
-    monkeypatch.setattr(redroid, "DOCKER_VM_HOST", False)
+AVD_NAME = "Pixel_API_35"
+PORT = 5560
+SERIAL = f"emulator-{PORT}"
 
 
 @pytest.fixture
 def config(tmp_path: Path) -> DeviceConfig:
-    return DeviceConfig(image=IMAGE, runtime=redroid.KATA_RUNTIME, state_dir=tmp_path / "state")
+    return DeviceConfig(avd=AVD_NAME, state_dir=tmp_path / "state")
 
 
 @pytest.fixture
-def commands(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+def avd_runtime(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     calls: list[list[str]] = []
-    monkeypatch.setattr(shutil, "which", lambda name: f"/fake/{name}")
+    launched: list[list[str]] = []
+    ports = iter([5560, 5562, 5564])
 
-    def run(args: list[str], _env: dict[str, str], _timeout: int = 30) -> str:
+    monkeypatch.setattr(
+        emulator,
+        "find_sdk_tool",
+        lambda name, **_kwargs: f"/fake/{Path(name).name}",
+    )
+    monkeypatch.setattr(emulator, "allocate_emulator_port", lambda: next(ports))
+
+    def fake_command(args: list[str], _env: dict[str, str], timeout: int = 30) -> str:
+        assert timeout > 0
         calls.append(args)
-        if args[1] == "run":
-            return f"236 binder\n{GUEST_BOOT_ID}\n"
-        if args[1] == "inspect":
-            return "sha256:" + "cd" * 32
-        if args[1] == "port":
-            return SERIAL
-        if args[1] == "connect":
-            return f"connected to {SERIAL}"
+        if "-list-avds" in args:
+            return f"{AVD_NAME}\nOther_AVD\n"
         return ""
 
-    monkeypatch.setattr(redroid, "command", run)
+    monkeypatch.setattr(emulator, "command", fake_command)
+
+    def fake_popen(args: list[str], **_kwargs: Any) -> Any:
+        launched.append(args)
+        return SimpleNamespace(pid=424242, poll=lambda: None, wait=lambda **_k: 0)
+
+    monkeypatch.setattr(emulator.subprocess, "Popen", fake_popen)
 
     def start_reaper(session: AndroidDevice) -> None:
         def wait(timeout: int) -> int:
             assert timeout == 130 and session._stop
             try:
-                redroid.command(session._stop, session.env, 120)
+                emulator.command(session._stop, session.env, 60)
                 session.metadata.update(status="closed", cleanup="removed")
             except ValueError as error:
                 session.metadata.update(cleanup="unconfirmed", cleanup_error=str(error))
@@ -81,98 +83,127 @@ def commands(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
     monkeypatch.setattr(AndroidDevice, "_start_reaper", start_reaper)
     monkeypatch.setattr(
-        redroid,
+        emulator,
         "wait_for_boot",
-        lambda *_a: {"fingerprint": "fixture", "abis": ["arm64-v8a"], "sdk": "36"},
+        lambda *_a, **_k: {
+            "fingerprint": "google/sdk_gphone64_arm64",
+            "abis": ["arm64-v8a"],
+            "sdk": "35",
+            "rooted": True,
+        },
     )
-    return calls
+    return {"calls": calls, "launched": launched}
 
 
-def test_redroid_lifetime_is_owned_and_persistent(
-    config: DeviceConfig, commands: list[list[str]]
+def test_avd_lifetime_is_owned_read_only_and_persistent(
+    config: DeviceConfig, avd_runtime: dict[str, Any]
 ) -> None:
     session = AndroidDevice(config)
     info = session.start()
-    assert info["sdk"] == "36"
-    assert info["runtime"] == redroid.KATA_RUNTIME
-    assert info["image"] == IMAGE and info["image_id"] == "sha256:" + "cd" * 32
-    assert commands[0][:5] == [
-        "/fake/docker",
-        "run",
-        "--rm",
-        f"--runtime={redroid.KATA_RUNTIME}",
-        "--pull=never",
+    assert info["sdk"] == "35"
+    assert info["avd"] == AVD_NAME
+    assert info["rooted"] is True
+    assert info["serial"] == SERIAL
+    assert info["console_port"] == PORT
+    assert avd_runtime["launched"][0] == [
+        "/fake/emulator",
+        "-avd",
+        AVD_NAME,
+        "-port",
+        str(PORT),
+        "-no-audio",
+        "-no-boot-anim",
+        "-no-snapshot-save",
+        "-read-only",
+        "-no-window",
+        "-no-snapshot-load",
+        "-gpu",
+        "auto",
+        "-memory",
+        "3072",
+        "-cores",
+        "2",
     ]
-    assert IMAGE in commands[0]
-    assert commands[1] == [
-        "/fake/docker",
-        "create",
-        "--name",
-        session.run_id,
-        f"--runtime={redroid.KATA_RUNTIME}",
-        "--cap-add=ALL",
-        "--tmpfs=/data:rw,exec,suid,dev",
-        f"--entrypoint={redroid.BOOTSTRAP_LINKER}",
-        "--env=LD_LIBRARY_PATH=/system/lib64/bootstrap",
-        "--pull=never",
-        "--publish",
-        "127.0.0.1::5555",
-        "--cpus=2",
-        "--memory=3072m",
-        "--",
-        IMAGE,
-        "/system/bin/sh",
-        "-c",
-        redroid.GUEST_INIT,
-        "init",
-        "androidboot.use_memfd=1",
-        "androidboot.redroid_gpu_mode=guest",
-    ]
-    assert commands[-1] == ["/fake/adb", "connect", SERIAL]
-    assert session.serial == SERIAL
-    started = len(commands)
-    assert session.start() is info and len(commands) == started
+    started = len(avd_runtime["calls"])
+    assert session.start() is info and len(avd_runtime["calls"]) == started
     session.close()
-    assert commands[-2:] == [
-        ["/fake/adb", "disconnect", SERIAL],
-        ["/fake/docker", "rm", "--force", "--volumes", session.run_id],
-    ]
+    assert avd_runtime["calls"][-1] == ["/fake/adb", "-s", SERIAL, "emu", "kill"]
     assert json.loads((session.directory / "device.json").read_text())["cleanup"] == "removed"
     session.close()
-    assert len(commands) == started + 2
+    assert len(avd_runtime["calls"]) == started + 1
     with pytest.raises(ValueError, match="fresh scan"):
         session.start()
 
 
-def test_concurrent_scans_own_separate_containers(
-    config: DeviceConfig, commands: list[list[str]]
+def test_concurrent_scans_own_separate_avd_ports(
+    config: DeviceConfig, avd_runtime: dict[str, Any]
 ) -> None:
     first, second = AndroidDevice(config), AndroidDevice(config)
     first.start()
     second.start()
+    assert first.serial == "emulator-5560"
+    assert second.serial == "emulator-5562"
     first.close()
-    assert commands[-1][-1] == first.run_id != second.run_id
+    assert avd_runtime["calls"][-1] == ["/fake/adb", "-s", "emulator-5560", "emu", "kill"]
     assert second.metadata["status"] == "ready"
     second.close()
-    assert commands[-1][-1] == second.run_id
+    assert avd_runtime["calls"][-1] == ["/fake/adb", "-s", "emulator-5562", "emu", "kill"]
 
 
-def test_failed_boot_cleans_owned_device(
-    config: DeviceConfig, commands: list[list[str]], monkeypatch: pytest.MonkeyPatch
+def test_adb_attach_backend_never_kills_existing_device(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(*_args: Any) -> None:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(emulator, "find_sdk_tool", lambda name, **_k: f"/fake/{name}")
+
+    replies_by_tail: dict[tuple[str, ...], str] = {
+        ("get-state",): "device",
+        ("sys.boot_completed",): "1",
+        ("pm", "path", "android"): "package:/system/framework/framework-res.apk",
+        ("root",): "restarting adbd as root",
+        ("id", "-u"): "0",
+        ("ro.build.version.sdk",): "35",
+        ("ro.product.cpu.abilist",): "arm64-v8a",
+        ("ro.build.fingerprint",): "google/husky",
+    }
+
+    def fake_command(args: list[str], _env: dict[str, str], timeout: int = 30) -> str:
+        assert timeout > 0
+        calls.append(args)
+        for suffix, response in replies_by_tail.items():
+            if tuple(args[-len(suffix) :]) == suffix:
+                return response
+        return ""
+
+    monkeypatch.setattr(emulator, "command", fake_command)
+    cfg = DeviceConfig(serial="38291FDH200ABC", state_dir=tmp_path / "state")
+    assert cfg.backend == "adb"
+    session = AndroidDevice(cfg)
+    info = session.start()
+    assert info["owned"] is False
+    assert info["serial"] == "38291FDH200ABC"
+    assert info["rooted"] is True
+    session.close()
+    assert json.loads((session.directory / "device.json").read_text())["cleanup"] == "detached"
+    assert not any("kill" in call for call in calls)
+
+
+def test_failed_boot_cleans_owned_avd(
+    config: DeviceConfig, avd_runtime: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: Any, **_kwargs: Any) -> None:
         raise ValueError("boot failed")
 
-    monkeypatch.setattr(redroid, "wait_for_boot", fail)
+    monkeypatch.setattr(emulator, "wait_for_boot", fail)
     session = AndroidDevice(config)
     with pytest.raises(ValueError, match="boot failed"):
         session.start()
-    assert commands[-1] == ["/fake/docker", "rm", "--force", "--volumes", session.run_id]
+    assert avd_runtime["calls"][-1] == ["/fake/adb", "-s", SERIAL, "emu", "kill"]
     assert session.metadata["error"] == "boot failed"
 
 
 def test_failed_cleanup_is_explicit(
-    config: DeviceConfig, commands: list[list[str]], monkeypatch: pytest.MonkeyPatch
+    config: DeviceConfig, avd_runtime: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session = AndroidDevice(config)
     session.start()
@@ -180,24 +211,71 @@ def test_failed_cleanup_is_explicit(
     def fail(*_args: Any, **_kwargs: Any) -> str:
         raise ValueError("stop failed")
 
-    monkeypatch.setattr(redroid, "command", fail)
+    monkeypatch.setattr(emulator, "command", fail)
     with pytest.raises(ValueError, match="stop failed"):
         session.close()
     assert session.metadata["cleanup"] == "unconfirmed"
-    assert session.metadata["cleanup_command"][-1] == session.run_id
-    assert commands
+    assert session.metadata["cleanup_command"] == ["/fake/adb", "-s", SERIAL, "emu", "kill"]
+    assert avd_runtime["calls"]
 
 
-@pytest.mark.parametrize("missing", ["adb", "docker"])
-def test_missing_tools_never_removes_a_container(
-    missing: str, config: DeviceConfig, commands: list[list[str]], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("missing", ["adb", "emulator"])
+def test_missing_sdk_tools_fails_before_launching(
+    missing: str, config: DeviceConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(shutil, "which", lambda name: None if name == missing else f"/fake/{name}")
+    monkeypatch.setattr(
+        emulator,
+        "find_sdk_tool",
+        lambda name, **_k: "" if name == missing else f"/fake/{name}",
+    )
     session = AndroidDevice(config)
-    with pytest.raises(ValueError, match=f"{missing} is missing"):
+    with pytest.raises(ValueError, match=f"{missing}.*missing"):
         session.start()
     session.close()
-    assert not commands
+
+
+def test_find_sdk_tool_checks_android_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sdk = tmp_path / "android-sdk"
+    emu_dir = sdk / "emulator"
+    emu_dir.mkdir(parents=True)
+    emu_bin = emu_dir / ("emulator.exe" if os.name == "nt" else "emulator")
+    emu_bin.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(emulator.shutil, "which", lambda *_a, **_k: None)
+    found = emulator.find_sdk_tool(
+        "emulator", sdk_subdir="emulator", env={"ANDROID_HOME": str(sdk)}
+    )
+    assert found == str(emu_bin.resolve())
+
+
+def test_start_avd_reports_available_avds_when_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(emulator, "list_avds", lambda *_a: ["Pixel_8_API_34", "Pixel_9_API_35"])
+    with pytest.raises(ValueError, match="Pixel_9_API_35"):
+        emulator.start_avd("/fake/emulator", "Missing_AVD", tmp_path / "emu.log", {})
+
+
+def test_build_avd_command_supports_snapshot_and_window() -> None:
+    cmd = emulator.build_avd_command(
+        "/fake/emulator",
+        AVD_NAME,
+        5556,
+        headless=False,
+        gpu="swiftshader_indirect",
+        memory_mb=4096,
+        cores=4,
+        snapshot="logged_in",
+    )
+    assert "-no-window" not in cmd
+    assert "-no-snapshot-load" not in cmd
+    assert cmd[cmd.index("-snapshot") : cmd.index("-snapshot") + 2] == ["-snapshot", "logged_in"]
+    assert "-read-only" in cmd and "-no-snapshot-save" in cmd
+
+
+def test_allocate_emulator_port_returns_even_loopback_port() -> None:
+    port = emulator.allocate_emulator_port()
+    assert emulator.EMULATOR_PORT_MIN <= port < emulator.EMULATOR_PORT_MAX
+    assert port % 2 == 0
 
 
 @pytest.fixture
@@ -205,18 +283,22 @@ def tools(config: DeviceConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     session = AndroidDevice(config)
     session.directory.mkdir(parents=True)
     session.serial = SERIAL
-    monkeypatch.setattr(session, "start", lambda: {"status": "ready", "sdk": "36"})
+    monkeypatch.setattr(session, "start", lambda: {"status": "ready", "sdk": "35", "rooted": True})
     shared = tmp_path / "shared"
     shared.mkdir()
     return mcp.DeviceTools(session, shared)
 
 
-def test_install_is_snapshotted_and_only_reads_shared_files(
+def test_install_supports_single_and_split_apks_and_confines_to_shared_dir(
     tools: mcp.DeviceTools, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     apk = tools.shared_dir / "input.apk"
     apk.write_bytes(b"fixture")
-    calls = []
+    split_dir = tools.shared_dir / "splits"
+    split_dir.mkdir()
+    (split_dir / "base.apk").write_bytes(b"base-bytes")
+    (split_dir / "config.arm64.apk").write_bytes(b"arm64-bytes")
+    calls: list[tuple[Any, ...]] = []
 
     def adb(*args: Any, **_kwargs: Any) -> bytes:
         calls.append(args)
@@ -227,6 +309,12 @@ def test_install_is_snapshotted_and_only_reads_shared_files(
     assert result["sha256"] == hashlib.sha256(b"fixture").hexdigest()
     assert Path(result["snapshot"]).read_bytes() == b"fixture"
     assert calls[0][:2] == ("install", "-r")
+
+    split_result = tools.install("splits")
+    assert calls[1][0] == "install-multiple"
+    assert set(split_result["sha256s"]) == {"base.apk", "config.arm64.apk"}
+    assert len(split_result["snapshots"]) == 2
+
     with pytest.raises(ValueError, match="relative"):
         tools.install("../private.apk")
     (tools.shared_dir / "outside.apk").symlink_to(tools.shared_dir.parent / "private.apk")
@@ -234,11 +322,31 @@ def test_install_is_snapshotted_and_only_reads_shared_files(
         tools.install("outside.apk")
 
 
+def test_emu_command_allowlist_and_execution(
+    tools: mcp.DeviceTools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[Any, ...]] = []
+
+    def adb(*args: Any, **_kwargs: Any) -> bytes:
+        calls.append(args)
+        return b"OK\n"
+
+    monkeypatch.setattr(tools.device, "adb", adb)
+    output = tools.emu("finger touch 1")
+    assert "OK" in output
+    assert calls == [("emu", "finger", "touch", "1")]
+
+    with pytest.raises(ValueError, match="Unsupported emulator console command"):
+        tools.emu("kill")
+    with pytest.raises(ValueError, match="Unsupported emulator console command"):
+        tools.emu("avd snapshot save evil")
+
+
 def test_adb_shell_is_serial_scoped_and_never_a_host_shell(
-    config: DeviceConfig, commands: list[list[str]], monkeypatch: pytest.MonkeyPatch
+    config: DeviceConfig, avd_runtime: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session = AndroidDevice(config)
-    calls = []
+    calls: list[tuple[list[str], dict[str, Any]]] = []
 
     def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         calls.append((args, kwargs))
@@ -251,7 +359,7 @@ def test_adb_shell_is_serial_scoped_and_never_a_host_shell(
         assert "shell" not in calls[0][1]
     finally:
         session.close()
-    assert commands
+    assert avd_runtime["calls"]
 
 
 @pytest.mark.parametrize(
@@ -263,7 +371,7 @@ def test_adb_shell_is_serial_scoped_and_never_a_host_shell(
 )
 def test_adb_failure_includes_exit_code_and_available_output(
     config: DeviceConfig,
-    commands: list[list[str]],
+    avd_runtime: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
     stdout: bytes,
     stderr: bytes,
@@ -280,13 +388,13 @@ def test_adb_failure_includes_exit_code_and_available_output(
             session.adb("shell", "test-command")
     finally:
         session.close()
-    assert commands
+    assert avd_runtime["calls"]
 
 
 def test_controlled_capture_and_reverse(
     tools: mcp.DeviceTools, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls = []
+    calls: list[tuple[Any, ...]] = []
 
     def adb(*args: Any, **_kwargs: Any) -> bytes:
         calls.append(args)
@@ -321,6 +429,7 @@ async def test_mcp_tools_use_existing_discovery_and_image_contract(
         "android_status",
         "android_install",
         "android_shell",
+        "android_emu",
         "android_screenshot",
         "android_ui",
         "android_logs",
@@ -380,37 +489,38 @@ async def test_mcp_actions_are_serialized(
     assert peak == 1
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="fake docker and adb are POSIX scripts")
-async def test_real_stdio_mcp_starts_device_and_cleans_on_disconnect(
+@pytest.mark.skipif(sys.platform == "win32", reason="fake emulator and adb are POSIX scripts")
+async def test_real_stdio_mcp_starts_avd_and_cleans_on_disconnect(
     config: DeviceConfig, tmp_path: Path
 ) -> None:
-    """Real server process and protocol; fake external executables, no model calls."""
-    removed = tmp_path / "removed"
-    docker = tmp_path / "docker"
-    docker.write_text(
-        f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
-        "args=sys.argv[1:]\n"
-        f"if args[0] == 'run': print('236 binder\\n{GUEST_BOOT_ID}')\n"
-        "elif args[0] == 'inspect': print('sha256:fixture')\n"
-        f"elif args[0] == 'port': print({SERIAL!r})\n"
-        f"elif args[0] == 'rm': Path({str(removed)!r}).write_text(args[-1])\n"
+    """Real server process and protocol; fake SDK executables, no model calls."""
+    killed = tmp_path / "killed"
+    emu_script = tmp_path / "emulator"
+    emu_script.write_text(
+        f"#!{sys.executable}\nimport sys, time\n"
+        "args = sys.argv[1:]\n"
+        f"if '-list-avds' in args: print({AVD_NAME!r})\n"
+        "else: time.sleep(60)\n"
     )
-    adb = tmp_path / "adb"
-    adb.write_text(
-        f"#!{sys.executable}\nimport sys\n"
-        "args=sys.argv[1:]\n"
-        "if args[0] == 'connect': print('connected to ' + args[1])\n"
+    adb_script = tmp_path / "adb"
+    adb_script.write_text(
+        f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
+        "args = sys.argv[1:]\n"
+        "if args[-1:] == ['get-state']: print('device')\n"
         "elif args[-1:] == ['sys.boot_completed']: print('1')\n"
-        "elif args[-3:] == ['pm','path','android']: print('package:android')\n"
-        "elif args[-1:] == ['ro.build.version.sdk']: print('36')\n"
+        "elif args[-3:] == ['pm', 'path', 'android']: print('package:android')\n"
+        "elif args[-1:] == ['root']: print('adbd is already running as root')\n"
+        "elif args[-2:] == ['id', '-u']: print('0')\n"
+        "elif args[-1:] == ['ro.build.version.sdk']: print('35')\n"
         "elif args[-1:] == ['ro.product.cpu.abilist']: print('arm64-v8a')\n"
-        "elif args[-1:] == ['ro.build.fingerprint']: print('fixture')\n"
+        "elif args[-1:] == ['ro.build.fingerprint']: print('google/pixel')\n"
         "elif 'install' in args: print('Success')\n"
+        f"elif args[-2:] == ['emu', 'kill']: Path({str(killed)!r}).write_text(args[1])\n"
         "else: print('ok')\n"
     )
-    for executable in (docker, adb):
+    for executable in (emu_script, adb_script):
         executable.chmod(0o700)
-    config.docker, config.adb = str(docker), str(adb)
+    config.emulator, config.adb = str(emu_script), str(adb_script)
     shared = tmp_path / "shared"
     shared.mkdir()
     (shared / "input.apk").write_bytes(b"fixture")
@@ -427,54 +537,12 @@ async def test_real_stdio_mcp_starts_device_and_cleans_on_disconnect(
         await session.initialize()
         status = await session.call_tool("android_status", {})
         assert not status.isError
-        assert status.structuredContent and status.structuredContent["sdk"] == "36"
+        assert status.structuredContent and status.structuredContent["sdk"] == "35"
+        assert status.structuredContent["serial"].startswith("emulator-")
         installed = await session.call_tool("android_install", {"relative_apk": "input.apk"})
         assert not installed.isError
-        assert status.structuredContent["serial"] == SERIAL
-        assert not removed.exists()
-    assert removed.read_text().startswith("strix")
-
-
-@pytest.mark.parametrize("raw", ["0.0.0.0:5555", "127.0.0.1:0", "127.0.0.1:65536", ""])
-def test_redroid_rejects_invalid_adb_binding(raw: str) -> None:
-    with pytest.raises(ValueError, match="loopback-only"):
-        redroid.instance_serial(raw)
-
-
-def test_redroid_waits_for_adb(monkeypatch: pytest.MonkeyPatch) -> None:
-    responses: list[str | ValueError] = [
-        ValueError("connection refused"),
-        "not ready",
-        "connected to 127.0.0.1:5555",
-    ]
-    replies = iter(responses)
-
-    def command(args: list[str], _env: dict[str, str], _timeout: int) -> str:
-        assert args == ["adb", "connect", "127.0.0.1:5555"]
-        reply = next(replies)
-        if isinstance(reply, Exception):
-            raise reply
-        return reply
-
-    monkeypatch.setattr(redroid, "command", command)
-    monkeypatch.setattr(time, "sleep", lambda _: None)
-    redroid.connect_device("adb", "127.0.0.1:5555", {})
-
-
-def test_redroid_reports_exited_container(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(time, "sleep", lambda _: None)
-    monkeypatch.setattr(redroid, "command", lambda *_args: "connection refused")
-    with pytest.raises(ValueError, match="binder"):
-        redroid.connect_device("adb", "127.0.0.1:5555", {}, lambda: False)
-
-
-def test_redroid_connect_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = iter([0, 0, 91])
-    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(time, "sleep", lambda _: None)
-    monkeypatch.setattr(redroid, "command", lambda *_args: "connection refused")
-    with pytest.raises(ValueError, match="Timed out connecting to redroid"):
-        redroid.connect_device("adb", "127.0.0.1:5555", {})
+        assert not killed.exists()
+    assert killed.read_text().startswith("emulator-")
 
 
 def test_host_children_ignore_a_strix_package_in_the_scan_directory(
@@ -499,145 +567,85 @@ def test_host_children_ignore_a_strix_package_in_the_scan_directory(
         assert "planted" not in result.stdout + result.stderr
 
 
-@pytest.mark.parametrize(
-    "bad_runtime",
-    [
-        "",
-        "   ",
-        "runc",
-        "RUNC",
-        "crun",
-        "youki",
-        "nvidia",
-        "sysbox-runc",
-        "runsc",
-        "io.containerd.runc.v2",
-        "io.containerd.runsc.v1",
-        "--privileged",
-        "kata;id",
-    ],
-)
-def test_device_config_rejects_non_microvm_runtimes(bad_runtime: str, tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="microVM"):
-        DeviceConfig(image=IMAGE, runtime=bad_runtime, state_dir=tmp_path / "state")
+@pytest.mark.parametrize("bad_avd", ["", "   ", "../evil", "bad;id", "has space"])
+def test_device_config_rejects_invalid_avd_names(bad_avd: str, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="AVD"):
+        DeviceConfig(avd=bad_avd, state_dir=tmp_path / "state")
 
 
-@pytest.mark.parametrize(
-    "good_runtime",
-    ["io.containerd.kata.v2", "kata", "kata-qemu", "kata-clh", "io.containerd.kata-fc.v2"],
-)
-def test_device_config_accepts_microvm_runtimes(good_runtime: str, tmp_path: Path) -> None:
-    cfg = DeviceConfig(image=IMAGE, runtime=good_runtime, state_dir=tmp_path / "state")
-    assert cfg.runtime == good_runtime
+def test_device_config_requires_avd_or_serial(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="Configure an Android AVD name"):
+        DeviceConfig(state_dir=tmp_path / "state")
 
 
-def test_docker_vm_hosts_use_the_default_runtime(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, commands: list[list[str]]
-) -> None:
-    monkeypatch.setattr(redroid, "DOCKER_VM_HOST", True)
-    monkeypatch.setattr(redroid, "host_boot_id", lambda: None)
-    assert redroid.validate_runtime("runc") == "runc"
-    session = AndroidDevice(DeviceConfig(image=IMAGE, runtime="", state_dir=tmp_path / "state"))
-    try:
-        assert session.start()["runtime"] == ""
-        assert not any(arg.startswith("--runtime") for arg in commands[0] + commands[1])
-        assert "--privileged" in commands[1] and "--volume=/data" in commands[1]
-        assert redroid.GUEST_INIT not in commands[1]
-    finally:
-        session.close()
-
-
-def test_boot_wait_retries_adb_commands_dropped_before_adbd_is_up(
-    monkeypatch: pytest.MonkeyPatch,
+def test_boot_wait_retries_until_boot_completed_and_reports_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     replies: list[str | Exception] = [
-        "",
-        ValueError("adb exited 1: error: closed"),
-        subprocess.TimeoutExpired(["adb"], 30),
+        ValueError("adb exited 1: device offline"),
+        subprocess.TimeoutExpired(["adb"], 10),
+        "device",
         "1",
         "package:/system",
+        "adbd is already running as root",
+        "",
+        "0",
+        "google/pixel",
+        "arm64-v8a",
+        "35",
     ]
 
-    def command(args: list[str], _env: dict[str, str], _timeout: int = 30) -> str:
-        if args[1:3] == ["shell", "getprop"] and args[3] != "sys.boot_completed":
-            return "35"
+    def fake_command(_args: list[str], _env: dict[str, str], timeout: int = 30) -> str:
+        assert timeout > 0
         reply = replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
         return reply
 
-    monkeypatch.setattr(redroid, "command", command)
+    monkeypatch.setattr(emulator, "command", fake_command)
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
-    assert redroid.wait_for_boot(["adb"], {})["sdk"] == "35"
+    info = emulator.wait_for_boot(["adb", "-s", SERIAL], {})
+    assert info["sdk"] == "35" and info["rooted"] is True
+
+    log = tmp_path / "emulator.log"
+    log.write_text("FATAL: KVM permission denied\n")
+    dead_proc: Any = SimpleNamespace(poll=lambda: 1, returncode=1)
+    with pytest.raises(ValueError, match="KVM permission denied"):
+        emulator.wait_for_boot(["adb", "-s", SERIAL], {}, proc=dead_proc, log_path=log)
 
 
 def test_reaper_cleans_up_when_its_stdin_lifetime_pipe_closes(tmp_path: Path) -> None:
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     state = tmp_path / "device.json"
-    state.write_text(json.dumps({"cleanup_command": [sys.executable, "-c", "pass"]}))
-    session = AndroidDevice(
-        DeviceConfig(image=IMAGE, runtime=redroid.KATA_RUNTIME, state_dir=tmp_path / "state")
+    state.write_text(
+        json.dumps(
+            {
+                "cleanup_command": [sys.executable, "-c", "pass"],
+                "emulator_pid": sleeper.pid,
+            }
+        )
     )
+    session = AndroidDevice(DeviceConfig(avd=AVD_NAME, state_dir=tmp_path / "state"))
     session.directory = tmp_path
     session._start_reaper()
     assert session._reaper is not None and session._reaper.poll() is None
     os.close(session._lifetime_fd or -1)
     assert session._reaper.wait(timeout=30) == 0
+    assert sleeper.wait(timeout=10) != 0
     assert json.loads(state.read_text())["cleanup"] == "removed"
 
 
 def test_install_bypasses_low_target_sdk_block_only_on_android_14_plus() -> None:
-    assert redroid.install_flags("35") == ["-r", "--bypass-low-target-sdk-block"]
-    assert redroid.install_flags("33") == ["-r"]
-    assert redroid.install_flags("") == ["-r"]
-
-
-def test_probe_rejects_runtime_sharing_host_kernel(monkeypatch: pytest.MonkeyPatch) -> None:
-    host_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-    monkeypatch.setattr(redroid, "host_boot_id", lambda: host_id)
-    monkeypatch.setattr(redroid, "command", lambda *_a, **_k: f"236 binder\n{host_id}\n")
-    with pytest.raises(ValueError, match="shares the host kernel"):
-        redroid.probe_guest_kernel("/fake/docker", IMAGE, "kata-alias", {})
-
-
-def test_probe_rejects_missing_guest_boot_id_on_linux(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(redroid, "host_boot_id", lambda: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
-    monkeypatch.setattr(redroid, "command", lambda *_a, **_k: "236 binder\n")
-    with pytest.raises(ValueError, match="shares the host kernel"):
-        redroid.probe_guest_kernel("/fake/docker", IMAGE, redroid.KATA_RUNTIME, {})
-
-
-def test_probe_rejects_guest_kernel_without_binder(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(redroid, "host_boot_id", lambda: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
-    monkeypatch.setattr(redroid, "command", lambda *_a, **_k: f"1 mem\n{GUEST_BOOT_ID}\n")
-    with pytest.raises(ValueError, match="does not provide Android binder"):
-        redroid.probe_guest_kernel("/fake/docker", IMAGE, redroid.KATA_RUNTIME, {})
-
-
-def test_custom_runtime_is_persisted_and_passed_to_docker(
-    tmp_path: Path, commands: list[list[str]]
-) -> None:
-    custom = DeviceConfig(image=IMAGE, runtime="kata-clh", state_dir=tmp_path / "state")
-    shared = tmp_path / "shared"
-    shared.mkdir()
-    write_config(custom, shared, tmp_path / "connection")
-    saved = json.loads((tmp_path / "connection" / "device.json").read_text())
-    assert saved["runtime"] == "kata-clh"
-    session = AndroidDevice(custom)
-    try:
-        info = session.start()
-        assert info["runtime"] == "kata-clh"
-        assert "--runtime=kata-clh" in commands[0]
-        assert "--runtime=kata-clh" in commands[1]
-    finally:
-        session.close()
+    assert emulator.install_flags("35") == ["-r", "--bypass-low-target-sdk-block"]
+    assert emulator.install_flags("33") == ["-r"]
+    assert emulator.install_flags("") == ["-r"]
 
 
 def test_device_config_validates_upstream_proxy_and_frida_server(tmp_path: Path) -> None:
     server_bin = tmp_path / "frida-server-android-arm64"
     server_bin.write_bytes(b"ELF")
     cfg = DeviceConfig(
-        image=IMAGE,
-        runtime=redroid.KATA_RUNTIME,
+        avd=AVD_NAME,
         state_dir=tmp_path / "state",
         frida_server=server_bin,
         upstream_proxy="http://127.0.0.1:48080/",
@@ -647,8 +655,7 @@ def test_device_config_validates_upstream_proxy_and_frida_server(tmp_path: Path)
     for bad in ("not-a-proxy", "127.0.0.1:0", "127.0.0.1:70000", "bad host:8080"):
         with pytest.raises(ValueError, match="upstream_proxy"):
             DeviceConfig(
-                image=IMAGE,
-                runtime=redroid.KATA_RUNTIME,
+                avd=AVD_NAME,
                 state_dir=tmp_path / "state",
                 upstream_proxy=bad,
             )

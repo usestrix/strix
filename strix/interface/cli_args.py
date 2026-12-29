@@ -298,28 +298,45 @@ Strix Cloud:
         "--android-device",
         action="store_true",
         help=(
-            "Attach a scan-owned redroid Android device via MCP for dynamic APK testing. "
-            "Works with both APK file targets and local directory targets."
+            "Attach an Android Emulator (AVD) or existing ADB device via MCP for dynamic "
+            "APK testing. Combine with --android-avd or --android-serial."
         ),
     )
 
     parser.add_argument(
-        "--android-image",
+        "--android-avd",
         type=str,
         default=None,
-        metavar="IMAGE",
-        help="Locally available redroid Docker image for --android-device.",
-    )
-
-    parser.add_argument(
-        "--android-runtime",
-        type=str,
-        default=None,
-        metavar="RUNTIME",
+        metavar="NAME",
         help=(
-            "OCI runtime for --android-device (e.g. io.containerd.kata.v2 on Linux; "
-            "empty string on macOS/Windows uses the Docker VM default)."
+            "Android AVD name to boot headlessly (from `emulator -list-avds`, recommended: "
+            "a google_apis userdebug image). Implies --android-device."
         ),
+    )
+
+    parser.add_argument(
+        "--android-serial",
+        type=str,
+        default=None,
+        metavar="SERIAL",
+        help=(
+            "Attach to an already-running emulator or physical device by ADB serial "
+            "(from `adb devices`). Implies --android-device."
+        ),
+    )
+
+    parser.add_argument(
+        "--android-window",
+        action="store_true",
+        help="Show the Android Emulator GUI window instead of running headless (-no-window).",
+    )
+
+    parser.add_argument(
+        "--android-snapshot",
+        type=str,
+        default=None,
+        metavar="NAME",
+        help="Optional AVD snapshot name to load on boot (read-only; never saved back).",
     )
 
     parser.add_argument(
@@ -383,7 +400,13 @@ Strix Cloud:
     args.diff_scope = {"active": False}
     args.run_name = None
     args.android_mcp_config = None
-    if args.android_image or args.android_runtime is not None or args.android_frida_server:
+    if (
+        args.android_avd
+        or args.android_serial
+        or args.android_window
+        or args.android_snapshot
+        or args.android_frida_server
+    ):
         args.android_device = True
 
     if args.config:

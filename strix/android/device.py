@@ -1,41 +1,59 @@
-"""A scan-owned redroid device, kept alive for iterative agent testing."""
+"""A scan-owned Android Emulator (AVD) or attached ADB device for dynamic testing."""
 
 from __future__ import annotations
 
 import contextlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from strix.android import redroid
+from strix.android import emulator
 from strix.android.proxy import validate_upstream_proxy
 from strix.report.writer import atomic_write_text
 
 
 class DeviceConfig(BaseModel):
-    """Operator-owned image and resource controls; never populated by model tool calls."""
+    """Operator-owned Android device controls; never populated by model tool calls."""
 
     model_config = ConfigDict(extra="forbid")
-    image: str = redroid.DEFAULT_IMAGE
-    runtime: str = redroid.DEFAULT_RUNTIME
-    docker: str = "docker"
+    backend: Literal["avd", "adb"] = "avd"
+    avd: str | None = None
+    serial: str | None = None
+    emulator: str = "emulator"
     adb: str = "adb"
-    cpus: int = Field(default=2, ge=1, le=32)
+    headless: bool = True
+    gpu: str = "auto"
+    snapshot: str | None = None
+    cores: int = Field(default=2, ge=1, le=32)
     memory_mb: int = Field(default=3072, ge=1024, le=32768)
+    root: bool = True
     state_dir: Path = Field(default_factory=lambda: Path.home() / ".strix/android")
     frida_server: Path | None = None
     upstream_proxy: str | None = None
 
     @model_validator(mode="after")
-    def validate_paths(self) -> DeviceConfig:
-        self.runtime = redroid.validate_runtime(self.runtime)
+    def validate_config(self) -> DeviceConfig:
+        if self.serial is not None and self.avd is None:
+            self.backend = "adb"
+        if self.backend == "avd":
+            if not self.avd:
+                raise ValueError(
+                    "Configure an Android AVD name (--avd / --android-avd) "
+                    "or attach an existing device (--serial / --android-serial)"
+                )
+            self.avd = emulator.validate_avd_name(self.avd)
+            self.gpu = emulator.validate_gpu(self.gpu)
+            self.snapshot = emulator.validate_snapshot(self.snapshot)
+        else:
+            if not self.serial:
+                raise ValueError("Configure an ADB serial when backend='adb'")
+            self.serial = emulator.validate_serial(self.serial)
         self.state_dir = self.state_dir.expanduser().resolve()
         if self.frida_server is not None:
             self.frida_server = self.frida_server.expanduser().resolve()
@@ -44,18 +62,23 @@ class DeviceConfig(BaseModel):
 
 
 class AndroidDevice:
-    """Own exactly one device. Failed cleanup retains state and is reported as an error."""
+    """Own one AVD instance (or attach to one existing ADB serial) for a scan."""
 
     def __init__(self, config: DeviceConfig) -> None:
         self.config = config
         self.run_id = "strix" + uuid4().hex[:16]
         self.directory = config.state_dir / "runs" / self.run_id
         self.serial: str | None = None
-        self.metadata: dict[str, Any] = {"run_id": self.run_id, "status": "not_started"}
+        self.metadata: dict[str, Any] = {
+            "run_id": self.run_id,
+            "backend": config.backend,
+            "status": "not_started",
+        }
         self.env = dict(os.environ)
         self._stop: list[str] | None = None
         self._attempted = False
         self._adb = ""
+        self._emulator_proc: subprocess.Popen[bytes] | None = None
         self._reaper: subprocess.Popen[bytes] | None = None
         self._lifetime_fd: int | None = None
 
@@ -95,34 +118,19 @@ class AndroidDevice:
         if self.metadata["status"] != "not_started":
             raise ValueError("Device session cannot be restarted; start a fresh scan")
         self.directory.mkdir(parents=True, mode=0o700, exist_ok=False)
-        self.metadata.update(
-            status="starting", image=self.config.image, runtime=self.config.runtime
-        )
+        self.metadata.update(status="starting", backend=self.config.backend)
         try:
-            self._adb = shutil.which(self.config.adb) or ""
-            docker = shutil.which(self.config.docker)
-            if not self._adb:
-                raise ValueError("Install Android platform-tools; adb is missing")  # noqa: TRY301
-            if not docker:
-                raise ValueError("Install Docker; docker is missing")  # noqa: TRY301
-            # The container name is unique to this session, so cleanup cannot reach another
-            # scan's device. Persist ownership before launch to diagnose an interrupted start.
-            self._stop = [docker, "rm", "--force", "--volumes", self.run_id]
-            self.metadata["cleanup_command"] = self._stop
-            self._record()
-            self._start_reaper()
-            self._attempted = True
-            self.serial = redroid.start_device(
-                docker,
-                self._adb,
-                self.run_id,
-                self.config.image,
-                self.env,
-                self.metadata,
-                [f"--cpus={self.config.cpus}", f"--memory={self.config.memory_mb}m"],
-                runtime=self.config.runtime,
+            self._adb = emulator.find_sdk_tool(
+                self.config.adb, sdk_subdir="platform-tools", env=self.env
             )
-            self.metadata.update(redroid.wait_for_boot([self._adb, "-s", self.serial], self.env))
+            if not self._adb:
+                raise ValueError(  # noqa: TRY301
+                    "Install Android platform-tools; adb is missing"
+                )
+            if self.config.backend == "adb":
+                self._start_adb()
+            else:
+                self._start_avd()
             self.metadata["status"] = "ready"
             self._record()
         except BaseException as error:
@@ -132,23 +140,83 @@ class AndroidDevice:
             raise
         return self.metadata
 
+    def _start_adb(self) -> None:
+        serial = str(self.config.serial)
+        self.serial = serial
+        self.metadata.update(serial=serial, owned=False)
+        self._record()
+        self._attempted = True
+        info = emulator.attach_existing_device(
+            self._adb, serial, self.env, try_root=self.config.root
+        )
+        self.metadata.update(info)
+
+    def _start_avd(self) -> None:
+        emulator_bin = emulator.find_sdk_tool(
+            self.config.emulator, sdk_subdir="emulator", env=self.env
+        )
+        if not emulator_bin:
+            raise ValueError(
+                "Install the Android SDK Emulator; 'emulator' binary is missing "
+                "(check PATH or ANDROID_HOME)"
+            )
+        avd = str(self.config.avd)
+        log_path = self.directory / "emulator.log"
+        self.metadata.update(avd=avd, owned=True, emulator_log=str(log_path))
+        serial, port, proc = emulator.start_avd(
+            emulator_bin,
+            avd,
+            log_path,
+            self.env,
+            headless=self.config.headless,
+            gpu=self.config.gpu,
+            memory_mb=self.config.memory_mb,
+            cores=self.config.cores,
+            snapshot=self.config.snapshot,
+        )
+        self.serial = serial
+        self._emulator_proc = proc
+        self._stop = [self._adb, "-s", serial, "emu", "kill"]
+        self.metadata.update(
+            serial=serial,
+            console_port=port,
+            emulator_pid=proc.pid,
+            cleanup_command=self._stop,
+        )
+        self._record()
+        self._start_reaper()
+        self._attempted = True
+        info = emulator.wait_for_boot(
+            [self._adb, "-s", serial],
+            self.env,
+            proc=proc,
+            log_path=log_path,
+            try_root=self.config.root,
+        )
+        self.metadata.update(info)
+
     def adb(self, *args: str, timeout: int = 30) -> bytes:
         self.start()
         # The model never chooses an ADB server or serial and cannot run host shell commands.
-        return redroid.run([self._adb, "-s", str(self.serial), *args], self.env, timeout, 4000)
+        return emulator.run([self._adb, "-s", str(self.serial), *args], self.env, timeout, 4000)
 
     def close(self) -> None:
-        if not self._attempted or not self._stop:
+        if not self._attempted:
             return
-        if serial := self.metadata.get("serial"):
-            # Best effort: the ADB server drops the transport anyway once the container is gone.
-            with contextlib.suppress(OSError, ValueError, subprocess.TimeoutExpired):
-                redroid.command([self._adb, "disconnect", serial], self.env)
+        if self.config.backend == "adb":
+            self.metadata.update(status="closed", cleanup="detached")
+            self._record()
+            self._attempted = False
+            return
         if self._lifetime_fd is not None:
             os.close(self._lifetime_fd)
             self._lifetime_fd = None
         if self._reaper is not None:
             self._reaper.wait(timeout=130)
+        if self._emulator_proc is not None:
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                self._emulator_proc.wait(timeout=5)
+            self._emulator_proc = None
         self.metadata = json.loads((self.directory / "device.json").read_text())
         self._attempted = False
         if self.metadata.get("cleanup") != "removed":

@@ -70,7 +70,8 @@ _EXTRA_RISK_SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
     "android_dynamic": (
         "android",
         "apk",
-        "redroid",
+        "emulator",
+        "avd",
         "frida",
         "exported component",
         "intent",

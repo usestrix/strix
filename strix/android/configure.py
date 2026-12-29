@@ -8,7 +8,6 @@ import sys
 from pathlib import Path
 
 from strix.android.device import DeviceConfig
-from strix.android.redroid import DEFAULT_IMAGE, DEFAULT_RUNTIME
 from strix.tools.mcp.config import McpConnectionConfig
 
 
@@ -47,11 +46,11 @@ def write_config(config: DeviceConfig, shared_dir: Path, output: Path) -> Path:
             "android_frida_start",
         ],
         notes=(
-            "Dedicated redroid Android device for this scan. Start with android_status. "
+            "Dedicated Android device for this scan. Start with android_status. "
             "Install APKs by path relative to the shared target directory. "
-            "Supports UI/ADB interaction, HTTP/HTTPS network capture proxy, and Frida "
-            "runtime instrumentation. Use device feedback to revise exploits; preserve "
-            "challenge restrictions."
+            "Supports UI/ADB interaction, AVD console controls (GPS/SMS/biometrics), "
+            "HTTP/HTTPS network capture proxy, and Frida runtime instrumentation. "
+            "Use device feedback to revise exploits; preserve challenge restrictions."
         ),
     )
     mcp = output / "mcp.json"
@@ -61,20 +60,37 @@ def write_config(config: DeviceConfig, shared_dir: Path, output: Path) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", default=DEFAULT_IMAGE, help="Locally available redroid image")
     parser.add_argument(
-        "--runtime",
-        default=DEFAULT_RUNTIME,
-        help=(
-            "OCI runtime for the device: a microVM runtime on Linux (default: Kata Containers); "
-            "empty on macOS and Windows uses the Docker VM's default runtime"
-        ),
+        "--avd",
+        default=None,
+        help="Android AVD name to boot headlessly (from `emulator -list-avds`)",
+    )
+    parser.add_argument(
+        "--serial",
+        default=None,
+        help="Attach to an already-running emulator or physical device by ADB serial",
     )
     parser.add_argument("--shared-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--state-dir", type=Path, default=Path.home() / ".strix/android")
-    parser.add_argument("--docker", default="docker")
+    parser.add_argument("--emulator", default="emulator")
     parser.add_argument("--adb", default="adb")
+    parser.add_argument("--snapshot", default=None, help="Optional AVD snapshot name to load")
+    parser.add_argument(
+        "--window",
+        action="store_true",
+        help="Show the Android Emulator GUI window instead of running headless (-no-window)",
+    )
+    parser.add_argument("--gpu", default="auto", help="Android Emulator GPU mode (default: auto)")
+    parser.add_argument("--cores", type=int, default=2, help="Virtual CPU cores (default: 2)")
+    parser.add_argument(
+        "--memory-mb", type=int, default=3072, help="Emulator RAM in MiB (default: 3072)"
+    )
+    parser.add_argument(
+        "--no-root",
+        action="store_true",
+        help="Skip attempting `adb root` after boot",
+    )
     parser.add_argument(
         "--frida-server",
         type=Path,
@@ -91,11 +107,18 @@ def main() -> None:
     )
     args = parser.parse_args()
     config = DeviceConfig(
-        image=args.image,
-        runtime=args.runtime,
-        state_dir=args.state_dir,
-        docker=args.docker,
+        backend="adb" if args.serial and not args.avd else "avd",
+        avd=args.avd,
+        serial=args.serial,
+        emulator=args.emulator,
         adb=args.adb,
+        headless=not args.window,
+        gpu=args.gpu,
+        snapshot=args.snapshot,
+        cores=args.cores,
+        memory_mb=args.memory_mb,
+        root=not args.no_root,
+        state_dir=args.state_dir,
         frida_server=args.frida_server,
         upstream_proxy=args.upstream_proxy,
     )
