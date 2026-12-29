@@ -23,6 +23,7 @@ from strix.core.execution import (
     _notify_root_on_budget_reserve,
     notify_parent_on_terminal,
 )
+from strix.core.hooks import BudgetPausedError
 from strix.core.sessions import seed_initial_input
 from strix.tools.agents_graph.tools import agent_finish, stop_agent
 from strix.tools.finish.tool import finish_scan
@@ -1031,6 +1032,70 @@ async def _drive(
         event_sink=None,
         hooks=None,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stop_during_drain", "expected_calls", "expected_status"),
+    [(True, 1, "stopped"), (False, 2, "completed")],
+)
+async def test_budget_resume_preserves_stop_during_pending_session_write(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    stop_during_drain: bool,
+    expected_calls: int,
+    expected_status: str,
+) -> None:
+    coordinator = AgentCoordinator()
+    coordinator.set_budget_policy("pause")
+    await coordinator.register("root", "strix", parent_id=None)
+
+    class _StopDuringAddSession(SQLiteSession):
+        async def add_items(self, items: list[Any]) -> None:
+            await coordinator.request_stop("root")
+            await super().add_items(items)
+
+    session_type = _StopDuringAddSession if stop_during_drain else SQLiteSession
+    session = session_type("root", tmp_path / "agents.db")
+    await coordinator.attach_runtime("root", session=session)
+    assert await coordinator.send("root", {"from": "child", "content": "queued"}) is True
+
+    calls = 0
+
+    async def _cycle(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise BudgetPausedError("paused", resume_epoch=coordinator.resume_epoch)
+        await coordinator.mark_running("root")
+        await coordinator.set_status("root", "completed")
+        return MagicMock(final_output="completed")
+
+    async def _resume(_agent_id: str, *, parked_epoch: int) -> None:
+        del parked_epoch
+
+    monkeypatch.setattr(execution, "_run_cycle", _cycle)
+    monkeypatch.setattr(coordinator, "wait_for_budget_resume", _resume)
+
+    await execution._run_until_lifecycle(
+        MagicMock(),
+        coordinator,
+        "root",
+        initial_input=[],
+        run_config=MagicMock(),
+        context={"agent_id": "root", "parent_id": None},
+        max_turns=5,
+        session=session,
+        interactive=False,
+        event_sink=None,
+        hooks=None,
+    )
+
+    assert calls == expected_calls
+    assert coordinator.statuses["root"] == expected_status
+    stored = [cast("dict[str, Any]", item) for item in await session.get_items()]
+    assert any(str(item.get("content", "")).endswith("queued") for item in stored)
+    session.close()
 
 
 @pytest.mark.asyncio
