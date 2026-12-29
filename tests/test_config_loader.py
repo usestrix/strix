@@ -256,6 +256,22 @@ def test_section_telemetry_choice_still_applies_without_explicit_preference(
     assert loader.load_settings().telemetry.enabled is False
 
 
+@pytest.mark.parametrize(("section", "expected"), [(None, True), ('{"enabled":false}', False)])
+def test_empty_telemetry_env_clears_saved_preference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, section: str | None, expected: bool
+) -> None:
+    target = tmp_path / "settings.json"
+    target.write_text(json.dumps({"env": {"STRIX_TELEMETRY": "0"}}), encoding="utf-8")
+    loader.apply_config_override(target)
+    if section is not None:
+        monkeypatch.setenv("TELEMETRY", section)
+    monkeypatch.setenv("STRIX_TELEMETRY", "")
+
+    assert loader.load_settings().telemetry.enabled is expected
+    loader.persist_current()
+    assert json.loads(target.read_text(encoding="utf-8")) == {"env": {}}
+
+
 def test_mixed_case_telemetry_choice_survives_reload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

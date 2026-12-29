@@ -58,8 +58,8 @@ def load_settings() -> Settings:
         telemetry = init_kwargs.get("telemetry", {})
         if "enabled" in telemetry:
             telemetry["STRIX_TELEMETRY"] = telemetry.pop("enabled")
-        if preference := _telemetry_env():
-            init_kwargs.setdefault("telemetry", {}).update(preference)
+        if preference := _telemetry_env().get("STRIX_TELEMETRY"):
+            init_kwargs.setdefault("telemetry", {})["STRIX_TELEMETRY"] = preference
 
         _cached = Settings(**init_kwargs)
         logger.debug(
