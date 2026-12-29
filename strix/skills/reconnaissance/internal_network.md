@@ -7,7 +7,7 @@ description: Internal corporate network penetration testing — host and service
 
 Corporate networks connect employee workstations, domain controllers, file servers, business applications, and management infrastructure. The useful attack paths often cross these roles: a printer exposes a service account, a readable deployment share contains credentials, or a database link reaches a restricted server. Discover the services, identify the principal behind each connection, and prove the access that follows.
 
-Use this skill from an authorized office LAN, corporate VPN, jump host, or internal foothold. Pair with `active_directory` for Kerberos, AD CS, relay, and domain privilege escalation, and `weak_password_detection` for scoped credential testing with lockout controls. Use `nmap`, `naabu`, `httpx`, and `nuclei` for tool details while retaining the scope and coverage constraints below.
+Use this skill from an authorized office LAN, corporate VPN, jump host, or internal foothold. Pair with `active_directory` for Kerberos, AD CS, relay, and domain privilege escalation, `lateral_movement` for generic credential harvesting/reuse and tunneling once you hold a foothold, and `weak_password_detection` for scoped credential testing with lockout controls. Use `nmap`, `naabu`, `httpx`, and `nuclei` for tool details while retaining the scope and coverage constraints below.
 
 ## Attack Surface
 

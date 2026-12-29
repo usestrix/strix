@@ -194,7 +194,7 @@ Confirm with a version/patch check before firing — these are destructive.
 
 - Full domain (and often forest) compromise: read/modify all objects, all credentials, all data.
 - Persistent, patch-surviving access via golden tickets, forged certificates, or SID history.
-- Lateral movement to every domain-joined host (file servers, databases, hypervisors).
+- Lateral movement to every domain-joined host (file servers, databases, hypervisors). For non-domain hosts the foothold also reaches, switch to `lateral_movement` for generic credential reuse and tunneling.
 - Ransomware blast radius — DA is the standard pivot for domain-wide deployment.
 
 ## Pro Tips

@@ -110,6 +110,7 @@ _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
     ),
     "insecure_deserialization": ("deserialization",),
     "insecure_file_uploads": ("file upload",),
+    "lateral_movement": ("lateral movement", "pivot", "pivoting", "credential reuse"),
     "llm_prompt_injection": ("prompt injection",),
     "mass_assignment": ("mass assignment", "parameter binding"),
     "nosql_injection": ("nosql",),
