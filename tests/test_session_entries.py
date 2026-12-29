@@ -63,44 +63,6 @@ def test_git_dir_is_remounted_read_only_when_protected(tmp_path: Path) -> None:
     ]
 
 
-def _run_mounts(tree: Path) -> list[dict[str, Any]]:
-    return build_bind_mounts([{**_source("repo", str(tree)), "hide_runs": True}])[1:]
-
-
-def test_own_reports_are_hidden_from_a_scan(tmp_path: Path) -> None:
-    (tmp_path / "strix_runs" / "app_1234").mkdir(parents=True)
-
-    assert _run_mounts(tmp_path) == [{"type": "tmpfs", "target": "/workspace/repo/strix_runs"}]
-
-
-def test_reports_written_below_the_target_are_hidden(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (tmp_path / "ci" / "strix_runs").mkdir(parents=True)
-    monkeypatch.chdir(tmp_path / "ci")
-
-    assert _run_mounts(tmp_path) == [{"type": "tmpfs", "target": "/workspace/repo/ci/strix_runs"}]
-
-
-def test_reports_outside_the_target_add_no_mount(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (tmp_path / "strix_runs").mkdir()
-    (tmp_path / "app").mkdir()
-    monkeypatch.chdir(tmp_path)
-
-    assert _run_mounts(tmp_path / "app") == []
-
-
-def test_a_runs_folder_can_itself_be_the_target(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (tmp_path / "strix_runs").mkdir()
-    monkeypatch.chdir(tmp_path)
-
-    assert _run_mounts(tmp_path / "strix_runs") == []
-
-
 def test_agent_instruction_dirs_are_protected_too(tmp_path: Path) -> None:
     (tmp_path / ".agents").mkdir()
     (tmp_path / ".codex").mkdir()
@@ -661,3 +623,79 @@ def test_user_settings_stay_read_only_in_a_home_workspace(
         ("/workspace/home", False),
         ("/workspace/home/.strix", True),
     ]
+
+
+def _hidden_run_targets(tree: Path) -> list[str]:
+    mounts = build_bind_mounts([{**_source("repo", str(tree)), "hide_runs": True}])
+    assert len({m["target"] for m in mounts}) == len(mounts)
+    assert all(m["read_only"] and "source" not in m for m in mounts[1:])
+    assert all(m["type"] == "tmpfs" for m in mounts[1:])
+    return [m["target"] for m in mounts[1:]]
+
+
+def test_own_reports_are_hidden_from_a_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "strix_runs" / "app_1234").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+
+    assert _hidden_run_targets(tmp_path) == ["/workspace/repo/strix_runs"]
+
+
+def test_nested_reports_are_hidden_from_a_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "strix_runs").mkdir()
+    (tmp_path / "services" / "api" / "strix_runs").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+
+    assert _hidden_run_targets(tmp_path) == [
+        "/workspace/repo/services/api/strix_runs",
+        "/workspace/repo/strix_runs",
+    ]
+
+
+def test_reports_inside_hidden_reports_need_no_second_mount(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started_in = tmp_path / "strix_runs" / "app_1234"
+    (started_in / "strix_runs").mkdir(parents=True)
+    monkeypatch.chdir(started_in)
+
+    assert _hidden_run_targets(tmp_path) == ["/workspace/repo/strix_runs"]
+
+
+def test_a_target_without_reports_gets_no_extra_mount(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "strix_runs").mkdir()
+    (tmp_path / "app").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    assert _hidden_run_targets(tmp_path / "app") == []
+
+
+def test_a_past_run_stays_readable_as_the_target(tmp_path: Path) -> None:
+    prior_run = tmp_path / "strix_runs" / "prior_run"
+    prior_run.mkdir(parents=True)
+
+    mounts = build_bind_mounts([{**_source("prior_run", str(prior_run)), "hide_runs": True}])
+
+    assert mounts == [
+        {"source": str(prior_run), "target": "/workspace/prior_run", "read_only": True}
+    ]
+
+
+def test_hiding_reports_leaves_user_settings_mounted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    (tmp_path / ".strix").mkdir()
+
+    mounts = build_bind_mounts([{**_source("home", str(tmp_path)), "hide_runs": True}])
+
+    assert mounts[1] == {
+        "source": str(tmp_path / ".strix"),
+        "target": "/workspace/home/.strix",
+        "read_only": True,
+    }

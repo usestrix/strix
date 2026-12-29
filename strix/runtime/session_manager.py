@@ -82,7 +82,8 @@ def _proxy_env(caido_url: str, *, enabled: bool) -> dict[str, str]:
 def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     bind_mounts: list[dict[str, Any]] = []
     # Protect the host's approvals even for an explicitly mounted home directory.
-    protected = (runs_base_dir().resolve(), (Path.home() / ".strix").resolve())
+    settings_dir = (Path.home() / ".strix").resolve()
+    protected = (runs_base_dir().resolve(), settings_dir)
     for src in local_sources:
         ws_subdir = src.get("workspace_subdir") or ""
         host_path = src.get("source_path") or ""
@@ -99,24 +100,23 @@ def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any
         if read_only:
             continue
         for directory in _protected_run_dirs(resolved, protected):
-            relative = directory.relative_to(resolved).as_posix()
-            bind_mounts.append(
-                {"source": str(directory), "target": f"{target}/{relative}", "read_only": True}
-            )
+            relative = directory.relative_to(resolved)
+            mount: dict[str, Any] = {
+                "target": f"{target}/{relative.as_posix()}",
+                "read_only": True,
+            }
+            if src.get("hide_runs") and directory != settings_dir:
+                # An empty mount, so a scan never tests Strix's own reports. It
+                # already covers any records nested inside it.
+                if RUNS_DIR_NAME in relative.parts[:-1]:
+                    continue
+                mount["type"] = "tmpfs"
+            else:
+                mount["source"] = str(directory)
+            bind_mounts.append(mount)
         if src.get("protect_metadata"):
             bind_mounts.extend(_metadata_mounts(resolved, target))
-        if src.get("hide_runs"):
-            bind_mounts.extend(_hidden_run_mounts(resolved, target))
     return bind_mounts
-
-
-def _hidden_run_mounts(tree: Path, target: str) -> list[dict[str, Any]]:
-    """Empty mounts over Strix's own output, so a scan never tests its own reports."""
-    return [
-        {"type": "tmpfs", "target": f"{target}/{runs.relative_to(tree).as_posix()}"}
-        for runs in sorted({tree / RUNS_DIR_NAME, runs_base_dir().resolve()})
-        if runs != tree and runs.is_relative_to(tree) and runs.is_dir() and not runs.is_symlink()
-    ]
 
 
 def build_manifest_entries(local_sources: list[dict[str, Any]]) -> dict[str | Path, BaseEntry]:

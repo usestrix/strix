@@ -26,8 +26,12 @@ def mount_entries(
     sources: list[dict[str, Any]], files: list[dict[str, str]]
 ) -> list[dict[str, Any]]:
     # Resolve at approval time so redirecting a symlink cannot change the grant.
+    # Hiding run records grants nothing, so it must not invalidate older approvals.
     return [
-        {**entry, "source_path": str(Path(entry["source_path"]).expanduser().resolve())}
+        {
+            **{key: value for key, value in entry.items() if key != "hide_runs"},
+            "source_path": str(Path(entry["source_path"]).expanduser().resolve()),
+        }
         for entry in [*sources, *files]
     ]
 
