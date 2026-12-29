@@ -28,3 +28,25 @@ Security testing with Claude needs the [Cyber Verification Program](https://supp
 1. Go to [console.anthropic.com](https://console.anthropic.com)
 2. Navigate to API Keys
 3. Create a new key
+
+## Workload Identity Federation (Keyless)
+
+Use Anthropic OIDC Workload Identity Federation (WIF) to authenticate without a static API key. Strix reads an OIDC token, exchanges it at `https://api.anthropic.com/v1/oauth/token`, and refreshes the short-lived credential automatically during long scans.
+
+Set the four Anthropic federation variables:
+
+```bash
+export STRIX_LLM="anthropic/claude-sonnet-5-5"
+export ANTHROPIC_FEDERATION_RULE_ID="fdrl_..."
+export ANTHROPIC_ORGANIZATION_ID="..."
+export ANTHROPIC_SERVICE_ACCOUNT_ID="svac_..."
+export ANTHROPIC_WORKSPACE_ID="wrkspc_..."
+```
+
+Provide one OIDC token source:
+
+- **Token file (Kubernetes or mounted secret)**: set `ANTHROPIC_ID_TOKEN_FILE=/var/run/secrets/anthropic/token`. Strix reads the file on each refresh so rotated tokens take effect automatically.
+- **Inline token**: set `ANTHROPIC_ID_TOKEN="<jwt>"` for short-lived runs.
+- **GitHub Actions OIDC**: grant `id-token: write` in your workflow so `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` are present. Optionally set `ANTHROPIC_OIDC_AUDIENCE` to match your federation rule audience.
+
+Leave `LLM_API_KEY` and `ANTHROPIC_API_KEY` unset when using WIF. If you set a static API key, Strix uses that key instead of WIF.
