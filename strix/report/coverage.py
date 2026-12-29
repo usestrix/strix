@@ -231,10 +231,27 @@ def _skill_phrasings(skill: str) -> list[list[str]]:
     return [terms for phrase in phrasings if (terms := _normalized(phrase).split())]
 
 
+def _term_starts_word(term: str, haystack: str) -> bool:
+    """True when ``term`` occurs in ``haystack`` starting at a word boundary.
+
+    Every non-alphanumeric character became a space in :func:`_normalized`, so a
+    word boundary is the start of the string or a preceding space. Plain
+    substring matching let short terms fire inside unrelated words ("rce" in
+    "source", "bola" in "ebola"), which silently hid real coverage gaps. A
+    word-start match still covers inflections ("password" in "passwords").
+    """
+    start = 0
+    while (index := haystack.find(term, start)) != -1:
+        if index == 0 or haystack[index - 1] == " ":
+            return True
+        start = index + 1
+    return False
+
+
 def _entry_is_about(entry: dict[str, Any], phrasings: list[list[str]]) -> bool:
     """True when a ledger row plausibly concerns any phrasing of a risk class."""
     haystack = _normalized(f"{entry.get('risk_area', '')} {entry.get('surface', '')}")
-    return any(all(term in haystack for term in terms) for terms in phrasings)
+    return any(all(_term_starts_word(term, haystack) for term in terms) for terms in phrasings)
 
 
 def skill_coverage_gaps(

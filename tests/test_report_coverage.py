@@ -100,6 +100,48 @@ def test_synonym_phrasing_counts_as_recorded_coverage() -> None:
     assert not [gap for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
 
 
+def test_short_phrasing_does_not_match_inside_an_unrelated_word() -> None:
+    """A row about "source review" is not coverage of RCE ("rce" is in "source")."""
+    doc = _document(
+        entries=[_entry(risk_area="Source review", surface="GET /source")],
+        agent_graph=_graph(metadata={"agent-1": {"skills": ["rce"]}}),
+    )
+
+    gaps = [gap for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
+    assert [gap["risk_area"] for gap in gaps] == ["rce"]
+
+
+def test_bola_phrasing_does_not_match_inside_an_unrelated_word() -> None:
+    """A row mentioning "ebola" is not IDOR coverage through the "bola" synonym."""
+    doc = _document(
+        entries=[_entry(risk_area="Ebola response plan", surface="GET /health")],
+        agent_graph=_graph(metadata={"agent-1": {"skills": ["idor"]}}),
+    )
+
+    gaps = [gap for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
+    assert [gap["risk_area"] for gap in gaps] == ["idor"]
+
+
+def test_word_start_matching_still_accepts_inflected_phrasings() -> None:
+    """Matching from a word start keeps "password" covering "passwords"."""
+    doc = _document(
+        entries=[_entry(risk_area="Weak passwords permitted", surface="POST /login")],
+        agent_graph=_graph(metadata={"agent-1": {"skills": ["weak_password_detection"]}}),
+    )
+
+    assert not [gap for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
+
+
+def test_risk_class_named_after_a_hyphenated_term_counts() -> None:
+    """Hyphens normalize to spaces, so "cross-site scripting" still matches XSS."""
+    doc = _document(
+        entries=[_entry(risk_area="Cross-site scripting", surface="GET /search?q=")],
+        agent_graph=_graph(metadata={"agent-1": {"skills": ["xss"]}}),
+    )
+
+    assert not [gap for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
+
+
 def test_non_risk_skills_carry_no_coverage_obligation() -> None:
     """Tooling skills describe how an agent works, not what it hunts."""
     doc = _document(agent_graph=_graph(metadata={"agent-1": {"skills": ["idor", "caido"]}}))
