@@ -231,6 +231,19 @@ class RuntimeSettings(BaseSettings):
     backend: str = Field(default="docker", alias="STRIX_RUNTIME_BACKEND")
     # Max screenshot/image tool outputs kept live per agent context (0 = none).
     max_context_images: int = Field(default=3, ge=0, alias="STRIX_MAX_CONTEXT_IMAGES")
+    # Parked wait_for_agents auto-resume timeout in seconds (0 = wait indefinitely).
+    waiting_auto_resume_timeout_s: float = Field(
+        default=300.0,
+        ge=0,
+        allow_inf_nan=False,
+        alias="STRIX_WAITING_AUTO_RESUME_TIMEOUT_S",
+    )
+    # Max idle auto-resumes before leaving the agent parked for a real message (0 = unlimited).
+    max_idle_auto_resumes: int = Field(
+        default=3,
+        ge=0,
+        alias="STRIX_MAX_IDLE_AUTO_RESUMES",
+    )
 
 
 class TelemetrySettings(BaseSettings):

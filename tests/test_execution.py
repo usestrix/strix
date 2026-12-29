@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -17,6 +17,7 @@ from agents.run_config import CallModelData, ModelInputData
 from agents.tool_context import ToolContext
 from openai.types.responses import ResponseOutputMessage, ResponseOutputRefusal, ResponseOutputText
 
+from strix.config import apply_config_override, loader
 from strix.core import execution
 from strix.core.agents import AgentCoordinator, WaitKind
 from strix.core.execution import (
@@ -26,6 +27,10 @@ from strix.core.execution import (
 from strix.core.sessions import seed_initial_input
 from strix.tools.agents_graph.tools import agent_finish, stop_agent
 from strix.tools.finish.tool import finish_scan
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 _NO_STREAM_EVENTS: list[Any] = []
@@ -1294,6 +1299,81 @@ async def test_wait_kind_survives_a_snapshot_round_trip() -> None:
     assert restored.wait_kinds["root"] == "user"
     assert restored.idle_resume_counts["root"] == 1
     assert await execution._plain_waiting_timeout(restored, "root") is None
+
+
+@pytest.mark.asyncio
+async def test_waiting_auto_resume_timeout_configurable_via_env_and_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("STRIX_WAITING_AUTO_RESUME_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("STRIX_MAX_IDLE_AUTO_RESUMES", raising=False)
+    monkeypatch.setattr(loader, "_override", None)
+    monkeypatch.setattr(loader, "_cached", None)
+
+    coordinator = AgentCoordinator()
+    await coordinator.register("root", "strix", parent_id=None)
+    await coordinator.park_waiting("root", wait_kind="agents")
+
+    # Default remains 300s / 3 idle resumes.
+    assert await execution._plain_waiting_timeout(coordinator, "root") == 300.0
+
+    # Disabled timeout (0) waits indefinitely, while a real message still wakes the root.
+    monkeypatch.setenv("STRIX_WAITING_AUTO_RESUME_TIMEOUT_S", "0")
+    monkeypatch.setattr(loader, "_cached", None)
+    timeout = await execution._plain_waiting_timeout(coordinator, "root")
+    assert timeout is None
+
+    async def _send_child_message() -> None:
+        await asyncio.sleep(0.01)
+        await coordinator.send(
+            "root",
+            {"from": "child", "type": "agent_message", "content": "done"},
+        )
+
+    sender = asyncio.create_task(_send_child_message())
+    woke = await asyncio.wait_for(
+        coordinator.wait_for_message("root", timeout=timeout),
+        timeout=1.0,
+    )
+    assert woke
+    await sender
+
+    # Finite positive timeout overrides the 300s default.
+    monkeypatch.setenv("STRIX_WAITING_AUTO_RESUME_TIMEOUT_S", "45")
+    monkeypatch.setattr(loader, "_cached", None)
+    assert await execution._plain_waiting_timeout(coordinator, "root") == 45.0
+
+    # Max idle auto-resumes = 1 stops after 1 resume; 0 disables the cap.
+    monkeypatch.setenv("STRIX_MAX_IDLE_AUTO_RESUMES", "1")
+    monkeypatch.setattr(loader, "_cached", None)
+    await coordinator.record_idle_resume("root")
+    assert await execution._plain_waiting_timeout(coordinator, "root") is None
+
+    monkeypatch.setenv("STRIX_MAX_IDLE_AUTO_RESUMES", "0")
+    monkeypatch.setattr(loader, "_cached", None)
+    assert await execution._plain_waiting_timeout(coordinator, "root") == 45.0
+
+    # Config-file fallback works when env vars are unset.
+    monkeypatch.delenv("STRIX_WAITING_AUTO_RESUME_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("STRIX_MAX_IDLE_AUTO_RESUMES", raising=False)
+    cfg = tmp_path / "cli-config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "env": {
+                    "STRIX_WAITING_AUTO_RESUME_TIMEOUT_S": "120",
+                    "STRIX_MAX_IDLE_AUTO_RESUMES": "2",
+                }
+            }
+        )
+    )
+    apply_config_override(cfg)
+    assert await execution._plain_waiting_timeout(coordinator, "root") == 120.0
+    await coordinator.record_idle_resume("root")
+    assert await execution._plain_waiting_timeout(coordinator, "root") is None
+
+    monkeypatch.setattr(loader, "_override", None)
+    monkeypatch.setattr(loader, "_cached", None)
 
 
 @pytest.mark.asyncio
