@@ -1,0 +1,42 @@
+---
+title: "MartLLM"
+description: "Configure Strix with models via MartLLM"
+---
+
+[MartLLM](https://martllm.com) is one OpenAI-compatible API key for GPT, Claude, Gemini, DeepSeek, GLM, Qwen, Kimi and other models, prepaid with no subscription.
+
+## Setup
+
+```bash
+export STRIX_LLM="openai/z-ai/glm-5.3"
+export LLM_API_KEY="your-martllm-api-key"
+export LLM_API_BASE="https://api.martllm.com/v1"
+```
+
+## Available Models
+
+Use any model id from the [MartLLM model list](https://martllm.com/models) with the `openai/` prefix:
+
+| Model | Configuration |
+|-------|---------------|
+| GLM-5.3 | `openai/z-ai/glm-5.3` |
+| DeepSeek V4.1 Flash | `openai/deepseek/deepseek-v4.1-flash-1017` |
+| DeepSeek V4 Pro | `openai/deepseek/deepseek-v4-pro` |
+| Kimi K3.1 Pro | `openai/moonshotai/kimi-k3.1-pro` |
+| Qwen 3.7 Max | `openai/qwen/qwen3.7-max` |
+| MiniMax M3.1 Flash | `openai/minimax/minimax-m3-1-flash` |
+| GLM-5.3 Flash | `openai/z-ai/glm-5.3-flash` |
+
+`GET https://api.martllm.com/v1/models` returns the full list of model ids.
+
+## Get API Key
+
+1. Sign up at [martllm.com](https://martllm.com/signup)
+2. Add prepaid credit (card or PayPal)
+3. Create an API key in the dashboard
+
+## Benefits
+
+- **OpenAI-compatible**: drop-in replacement using `LLM_API_BASE`
+- **One key for many models**: switch models by changing `STRIX_LLM`
+- **Pay as you go**: prepaid credit, no subscription
