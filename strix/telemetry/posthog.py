@@ -64,6 +64,8 @@ def start(
     has_instructions: bool,
     auth_mode: str | None = None,
 ) -> None:
+    if not _is_enabled():
+        return
     _send(
         "scan_started",
         {
@@ -96,6 +98,8 @@ def end(report_state: "ReportState", exit_reason: str = "completed") -> None:
         return
     if report_state.scan_ended_exit_reason is None:
         report_state.scan_ended_exit_reason = exit_reason
+    if not _is_enabled():
+        return
 
     vulnerabilities_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
     for v in report_state.vulnerability_reports:

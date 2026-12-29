@@ -117,6 +117,7 @@ def test_scan_ended_prefers_recorded_exit_reason(
     state = ReportState()
     state.scan_ended_exit_reason = "budget_exceeded"
     sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(telemetry, "_is_enabled", lambda: True)
     monkeypatch.setattr(telemetry, "_send", lambda event, props: _capture(sent, event, props))
 
     telemetry.end(state, exit_reason="user_exit")

@@ -54,6 +54,7 @@ def test_scan_ended_reports_resumed_usage_delta(
     resumed.record_observed_llm_cost(0.75)
 
     sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(telemetry, "_is_enabled", lambda: True)
     monkeypatch.setattr(telemetry, "_send", lambda _event, props: _capture(sent, props))
     telemetry.end(resumed)
 
@@ -79,6 +80,7 @@ def test_scan_ended_reports_all_fresh_run_usage(
     state.record_observed_llm_cost(0.75)
 
     sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(telemetry, "_is_enabled", lambda: True)
     monkeypatch.setattr(telemetry, "_send", lambda _event, props: _capture(sent, props))
     telemetry.end(state)
 
