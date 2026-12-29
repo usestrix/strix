@@ -221,7 +221,9 @@ class FridaManager:
         quoted = shlex.quote(device_path)
         log = shlex.quote(DEVICE_FRIDA_LOG)
         chmod = f"chmod 0755 {quoted} && " if device_path.startswith("/data/local/tmp/") else ""
-        launch = f"{chmod}setsid {quoted} -l 127.0.0.1:{DEVICE_FRIDA_PORT} >{log} 2>&1 </dev/null &"
+        # -D daemonizes frida-server cleanly so `adb shell` returns immediately without hanging
+        # on inherited stdio descriptors.
+        launch = f"{chmod}{quoted} -D -l 127.0.0.1:{DEVICE_FRIDA_PORT} >{log} 2>&1 </dev/null"
         self.device.adb("shell", launch, timeout=15)
 
     def _ensure_device_server(self, frida_version: str) -> None:
