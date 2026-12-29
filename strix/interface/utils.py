@@ -1154,6 +1154,15 @@ def infer_target_type(target: str) -> tuple[str, dict[str, str]]:  # noqa: PLR09
             raise ValueError(
                 f"Missing Postman collection id in '{target}' (expected postman://<collection-uid>)"
             )
+        # The id is used as a path segment in an authenticated Postman API
+        # request that carries the operator's key, so reject anything that is
+        # not a plain Postman id ('..', encoded separators, a host). This closes
+        # the attacker-chosen-path vector at classification time.
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", collection_uid):
+            raise ValueError(
+                f"Invalid Postman collection id in '{target}' (expected "
+                "postman://<collection-uid> with only letters, digits, '-' and '_')"
+            )
         details = {
             "target_spec": target,
             "spec_format": "postman",
@@ -1163,6 +1172,11 @@ def infer_target_type(target: str) -> tuple[str, dict[str, str]]:  # noqa: PLR09
         query = parse_qs(parsed.query)
         env_uid = (query.get("env") or query.get("environment") or [""])[0].strip()
         if env_uid:
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", env_uid):
+                raise ValueError(
+                    f"Invalid Postman environment id in '{target}' (expected "
+                    "env=<environment-uid> with only letters, digits, '-' and '_')"
+                )
             details["environment_uid"] = env_uid
         return "api_spec", details
 

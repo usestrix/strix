@@ -18,7 +18,7 @@ import logging
 import re
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
 import yaml
@@ -233,6 +233,21 @@ def spec_base_urls(
 
 POSTMAN_API_BASE = "https://api.getpostman.com"
 _POSTMAN_FETCH_TIMEOUT = 30
+# A Postman collection/environment id: letters, digits, '-' and '_' only. The id
+# becomes a path segment in an authenticated request that carries the operator's
+# API key, so anything outside this shape (traversal, encoded separators, a
+# netloc) is rejected before the request is built.
+_POSTMAN_UID_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _postman_path_segment(uid: str, label: str) -> str:
+    uid = uid.strip()
+    if not _POSTMAN_UID_RE.fullmatch(uid):
+        raise SpecParseError(
+            f"Invalid Postman {label} id {uid!r}: expected only letters, digits, "
+            "'-' and '_'."
+        )
+    return quote(uid, safe="")
 
 
 def _postman_api_json(url: str, api_key: str, label: str) -> dict[str, Any]:
@@ -251,6 +266,7 @@ def _postman_api_json(url: str, api_key: str, label: str) -> dict[str, Any]:
             url,
             headers={"X-Api-Key": api_key, "Accept": "application/json"},
             timeout=_POSTMAN_FETCH_TIMEOUT,
+            allow_redirects=False,
         )
     except requests.RequestException as exc:
         raise SpecParseError(f"Failed to reach the Postman API: {exc}") from exc
@@ -279,8 +295,9 @@ def fetch_postman_collection(collection_uid: str, api_key: str) -> dict[str, Any
     wraps the collection under a ``collection`` key, unwrapped here so the result
     matches an exported collection file.
     """
+    segment = _postman_path_segment(collection_uid, "collection")
     payload = _postman_api_json(
-        f"{POSTMAN_API_BASE}/collections/{collection_uid}",
+        f"{POSTMAN_API_BASE}/collections/{segment}",
         api_key,
         f"collection {collection_uid}",
     )
@@ -296,8 +313,9 @@ def fetch_postman_environment(environment_uid: str, api_key: str) -> dict[str, s
     Disabled values are skipped, matching how Postman resolves an environment at
     request time.
     """
+    segment = _postman_path_segment(environment_uid, "environment")
     payload = _postman_api_json(
-        f"{POSTMAN_API_BASE}/environments/{environment_uid}",
+        f"{POSTMAN_API_BASE}/environments/{segment}",
         api_key,
         f"environment {environment_uid}",
     )

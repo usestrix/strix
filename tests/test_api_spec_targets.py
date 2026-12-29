@@ -150,3 +150,13 @@ def test_build_scope_context_authorizes_base_urls(tmp_path: Path) -> None:
     assert "api_spec" in types
     assert "web_application" in types
     assert any(a["value"] == "https://api.shop.test/v1" for a in authorized)
+
+
+def test_infer_target_type_rejects_postman_path_traversal() -> None:
+    with pytest.raises(ValueError, match="Invalid Postman collection id"):
+        infer_target_type("postman://../../other-endpoint")
+
+
+def test_infer_target_type_rejects_postman_environment_traversal() -> None:
+    with pytest.raises(ValueError, match="Invalid Postman environment id"):
+        infer_target_type("postman://coll-uid?env=../../admin")
