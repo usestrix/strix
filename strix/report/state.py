@@ -248,6 +248,9 @@ class ReportState:
         self._last_save_seconds = 0.0
         self._pending_usage_save: asyncio.TimerHandle | None = None
 
+        # The scan's --max-budget, so the run record can say when it has no effect.
+        self.max_budget_usd: float | None = None
+
         self.caido_url: str | None = None
         self.vulnerability_found_callback: Callable[[dict[str, Any]], None] | None = None
         self.vulnerability_updated_callback: Callable[[dict[str, Any]], None] | None = None
@@ -1007,7 +1010,23 @@ class ReportState:
 
     def _sync_llm_usage_record(self) -> None:
         self.run_record["llm_usage"] = self._build_llm_usage_record()
+        self.run_record.pop("budget_warning", None)
+        if warning := self.budget_warning():
+            self.run_record["budget_warning"] = warning
         self._llm_usage_record_stale = False
+
+    def budget_warning(self) -> str | None:
+        """Say when tokens are being spent that ``--max-budget`` cannot count."""
+        if self.max_budget_usd is None:
+            return None
+        models = self._llm_usage.unpriced_models
+        if not models:
+            return None
+        return (
+            f"The ${self.max_budget_usd:.2f} budget does not count {', '.join(models)}: "
+            "no price is known, so its cost is recorded as $0. If it is your STRIX_LLM model, set "
+            "STRIX_LLM_INPUT_COST_PER_MTOK and STRIX_LLM_OUTPUT_COST_PER_MTOK."
+        )
 
     def _build_llm_usage_record(self) -> dict[str, Any]:
         return self._llm_usage.to_record()

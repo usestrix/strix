@@ -11,7 +11,9 @@ from pydantic import ValidationError
 
 from strix.config import loader
 from strix.config.settings import LlmSettings
+from strix.interface.utils import build_final_stats_text, build_live_stats_text
 from strix.report.pricing import resolve_litellm_model
+from strix.report.state import ReportState
 from strix.report.usage import LLMUsageLedger
 
 
@@ -269,3 +271,67 @@ def test_resolver_does_not_guess_between_differently_priced_providers() -> None:
     finally:
         litellm.model_cost = original
         resolve_litellm_model.cache_clear()
+
+
+def _budgeted_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ReportState:
+    monkeypatch.chdir(tmp_path)
+    state = ReportState("budget-warning")
+    state.max_budget_usd = 5.0
+    return state
+
+
+def test_budget_warns_when_the_model_has_no_known_price(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = _budgeted_state(monkeypatch, tmp_path)
+    state.record_sdk_usage(agent_id="root", model="gateway/unpriced-model", usage=_usage(60_000))
+    state.save_run_data()
+
+    assert state.get_total_llm_cost() == 0
+    saved = json.loads((state.get_run_dir() / "run.json").read_text())
+    warning = saved["budget_warning"]
+    assert "$5.00" in warning
+    assert "gateway/unpriced-model" in warning
+    assert "STRIX_LLM_INPUT_COST_PER_MTOK" in warning
+    assert warning in build_live_stats_text(state).plain
+    assert warning in build_final_stats_text(state).plain
+
+
+def test_budget_does_not_warn_when_the_cost_is_known(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = _budgeted_state(monkeypatch, tmp_path)
+    state.record_sdk_usage(agent_id="root", model="deepseek-v4-flash", usage=_usage(60_000))
+    assert state.budget_warning() is None
+
+    state.record_sdk_usage(agent_id="child", model="gateway/unpriced-model", usage=_usage(1_000))
+    assert state.budget_warning() is not None
+    # The provider's own charge can arrive after the usage.
+    state.record_observed_llm_cost(0.01, agent_id="child", model="gateway/unpriced-model")
+    assert state.budget_warning() is None
+    assert "budget_warning" not in {**state.run_record, **state.get_total_llm_usage()}
+
+
+def test_budget_does_not_warn_for_a_model_listed_as_free(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = _budgeted_state(monkeypatch, tmp_path)
+    free = {"input_cost_per_token": 0.0, "output_cost_per_token": 0.0, "litellm_provider": "ollama"}
+    monkeypatch.setitem(litellm.model_cost, "ollama/free-test-model", free)
+    resolve_litellm_model.cache_clear()
+    state.record_sdk_usage(agent_id="root", model="ollama/free-test-model", usage=_usage(60_000))
+    assert state.budget_warning() is None
+
+
+def test_budget_does_not_warn_with_manual_rates_or_without_a_budget(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = _budgeted_state(monkeypatch, tmp_path)
+    state.record_sdk_usage(agent_id="root", model="gateway/unpriced-model", usage=_usage(60_000))
+    state.max_budget_usd = None
+    assert state.budget_warning() is None
+
+    state.max_budget_usd = 5.0
+    monkeypatch.setenv("STRIX_LLM_INPUT_COST_PER_MTOK", "0")
+    monkeypatch.setattr(loader, "_cached", None)
+    assert state.budget_warning() is None
