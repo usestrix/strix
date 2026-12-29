@@ -357,6 +357,8 @@ def _configure_android_device(args: argparse.Namespace) -> None:
             config_kwargs["backend"] = "adb"
     if snapshot := getattr(args, "android_snapshot", None):
         config_kwargs["snapshot"] = snapshot
+    if frida_server := getattr(args, "android_frida_server", None):
+        config_kwargs["frida_server"] = Path(frida_server)
 
     device_config = DeviceConfig(**config_kwargs)
     mcp_path = write_config(device_config, shared_dir, android_dir / "connection")

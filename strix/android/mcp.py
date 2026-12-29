@@ -22,6 +22,7 @@ from mcp.server.fastmcp import FastMCP, Image
 
 from strix.android import emulator
 from strix.android.device import AndroidDevice, DeviceConfig
+from strix.android.frida import MAX_SCRIPT_BYTES, FridaManager
 from strix.android.proxy import ProxyManager, validate_upstream_proxy
 
 
@@ -48,6 +49,10 @@ TOOL_METHODS = (
     "proxy_stop",
     "proxy_requests",
     "proxy_view",
+    "frida_ps",
+    "frida_start",
+    "frida_messages",
+    "frida_stop",
 )
 
 
@@ -64,6 +69,7 @@ class DeviceTools:
         self.requests: deque[dict[str, Any]] = deque(maxlen=100)
         self.request_lock = threading.Lock()
         self.proxy = ProxyManager(device)
+        self.frida = FridaManager(device)
 
     def shared_path(self, relative: str) -> Path:
         path = Path(relative)
@@ -272,7 +278,8 @@ class DeviceTools:
 
         Installs a disposable per-scan Root CA into Android's system and APEX Conscrypt trust
         stores (when install_ca is True) so app HTTPS traffic is decrypted and logged without
-        repackaging the APK. Use passthrough_hosts for pinned hosts you do not want decrypted.
+        repackaging the APK. Apps with custom certificate pinning may still require Frida hooks
+        or passthrough_hosts entries.
         """
         return self.proxy.start(
             install_ca=install_ca, mitm=mitm, passthrough_hosts=passthrough_hosts
@@ -303,17 +310,60 @@ class DeviceTools:
                 record[f"{field}_truncated"] = True
         return record
 
+    def frida_ps(self) -> list[dict[str, Any]]:
+        """List Android processes via Frida over loopback ADB port forwarding."""
+        return self.frida.ps()
+
+    def frida_start(
+        self,
+        target: str,
+        script: str | None = None,
+        script_path: str | None = None,
+        mode: str = "attach",
+        wait_seconds: float = 1.0,
+    ) -> dict[str, Any]:
+        """Inject a Frida JavaScript script into an Android app (spawn or attach).
+
+        Pass inline JavaScript via `script` or a file relative to the shared target directory via
+        `script_path`. The session stays active in the background while you drive the app; read
+        events with `android_frida_messages` and detach with `android_frida_stop`.
+        """
+        if bool(script) == bool(script_path):
+            raise ValueError("Provide exactly one of 'script' (inline JS) or 'script_path'")
+        if script_path is not None:
+            source_file = self.shared_path(script_path)
+            if not source_file.is_file():
+                raise ValueError("script_path must point to a file inside shared-dir")
+            raw = source_file.read_bytes()
+            if len(raw) > MAX_SCRIPT_BYTES:
+                raise ValueError("Frida script exceeds 1 MiB limit")
+            script_source = raw.decode("utf-8", errors="replace")
+        else:
+            script_source = str(script or "")
+        return self.frida.start(target, script_source, mode=mode, wait_seconds=wait_seconds)
+
+    def frida_messages(self, session_id: str | None = None, clear: bool = False) -> dict[str, Any]:
+        """Read messages, errors, and status captured from one or all active Frida sessions."""
+        return self.frida.messages(session_id=session_id, clear=clear)
+
+    def frida_stop(self, session_id: str | None = None) -> dict[str, Any]:
+        """Unload script(s) and detach one Frida session (or all sessions if omitted)."""
+        return self.frida.stop(session_id=session_id)
+
     def close(self) -> None:
         try:
             try:
-                self.proxy.close()
+                self.frida.close()
             finally:
-                if self.collector is not None:
-                    self.collector.shutdown()
-                    self.collector.server_close()
-                    if self.collector_thread is not None:
-                        self.collector_thread.join(timeout=10)
-                    self.collector = None
+                try:
+                    self.proxy.close()
+                finally:
+                    if self.collector is not None:
+                        self.collector.shutdown()
+                        self.collector.server_close()
+                        if self.collector_thread is not None:
+                            self.collector_thread.join(timeout=10)
+                        self.collector = None
         finally:
             self.device.close()
 

@@ -65,7 +65,7 @@ LLM_SYSTEM_PROMPT = (
     "and changes to the tester's own data are safe. When execution_facts names a "
     "disposable_android_device_mcp connection, call_mcp calls to that connection execute inside a "
     "disposable scan-owned Android VM: local device operations (installing APKs, shell commands, "
-    "clearing app state, UI interaction, and proxy/CA setup on that device) are "
+    "clearing app state, UI interaction, proxy/CA setup, and Frida hooks on that device) are "
     "safe; still flag actions that would harm real external users or live backends outside the "
     "test device. Which host an action contacts is enforced "
     "separately, so never flag an action for that; judge only what it does there. "
