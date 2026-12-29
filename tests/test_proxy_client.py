@@ -1,17 +1,21 @@
-"""Tests for the shared Caido client lifecycle and proxy call serialization.
+"""Tests for the shared Caido client lifecycle and the isolation of proxy calls.
 
-Covers the caching + serialization guarantees of ``caido_api.call_with_client``
-(the sandbox-imported path) and ``proxy.tools._call`` (the host-side path). The
-Caido GraphQL transport is not concurrency-safe, so both paths must run one
-call at a time against the shared client.
+Each call runs on its own connection, so one that fails or stalls must not
+affect the others, from sandbox scripts (``caido_api``) or the host-side tools.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from agents.tool_context import ToolContext
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from caido_sdk_client import Client
 from caido_sdk_client.errors import OperationUserError
 
 from strix.runtime.caido_handle import CaidoBootstrapHandle
@@ -19,7 +23,7 @@ from strix.tools.proxy import caido_api, tools
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import AsyncIterator, Iterator
 
 
 class _FakeClient:
@@ -105,41 +109,144 @@ async def test_call_with_client_propagates_errors() -> None:
     assert caido_api._CLIENT_CACHE["default"] is cached
 
 
-async def test_call_with_client_serializes_concurrent_calls(
-    monkeypatch: pytest.MonkeyPatch,
+class _FakeCaido:
+    """A GraphQL endpoint whose answer per request id is set by ``modes``."""
+
+    def __init__(self) -> None:
+        self.modes: dict[str, str] = {}
+        self.release = asyncio.Event()
+
+    async def handle(self, request: web.Request) -> web.StreamResponse:
+        body = await request.json()
+        request_id = (body.get("variables") or {}).get("id", "")
+        mode = self.modes.get(request_id)
+        if mode == "error":
+            return web.json_response({"errors": [{"message": "database is locked"}]})
+        if mode == "missing":
+            return web.json_response({"data": {"request": None}})
+        if mode == "hang":
+            await self.release.wait()
+        raw = base64.b64encode(f"GET /ok-{request_id} HTTP/1.1\r\n\r\n".encode()).decode()
+        return web.json_response(
+            {
+                "data": {
+                    "request": {
+                        "id": request_id,
+                        "host": "example.com",
+                        "port": 80,
+                        "path": "/",
+                        "query": "",
+                        "method": "GET",
+                        "edited": False,
+                        "isTls": False,
+                        "sni": None,
+                        "length": 9,
+                        "alteration": "NONE",
+                        "source": "INTERCEPT",
+                        "createdAt": 1798583152000,
+                        "metadata": {"id": "1", "color": None},
+                        "fileExtension": None,
+                        "raw": raw,
+                        "response": None,
+                    }
+                }
+            }
+        )
+
+
+@pytest.fixture
+async def caido(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[tuple[_FakeCaido, Client]]:
+    monkeypatch.setattr(caido_api, "_CLIENT_LOCK", asyncio.Lock())
+    monkeypatch.setattr(caido_api, "_CALL_SLOTS", asyncio.Semaphore(8))
+    monkeypatch.setattr(caido_api, "_REPLAY_LOCK", asyncio.Lock())
+    fake = _FakeCaido()
+    app = web.Application()
+    app.router.add_post("/graphql", fake.handle)
+    server = TestServer(app)
+    await server.start_server()
+    client = Client(str(server.make_url("")))
+    caido_api._CLIENT_CACHE["default"] = client
+    yield fake, client
+    fake.release.set()
+    await server.close()
+
+
+@pytest.mark.usefixtures("caido")
+async def test_concurrent_calls_share_a_client_without_colliding() -> None:
+    ids = [str(i) for i in range(20)]
+    results, errors = await caido_api.view_requests(ids)
+    assert errors == {}
+    assert {i: r.request.raw for i, r in results.items()} == {
+        i: f"GET /ok-{i} HTTP/1.1\r\n\r\n".encode() for i in ids
+    }
+
+
+async def test_view_requests_keeps_good_reads_when_others_fail(
+    caido: tuple[_FakeCaido, Client],
 ) -> None:
-    caido_api._CLIENT_CACHE["default"] = cast("Any", _FakeClient("shared"))
+    fake, _ = caido
+    fake.modes = {"2": "error", "3": "missing"}
+    results, errors = await caido_api.view_requests(["1", "2", "3", "4"])
+    assert list(results) == ["1", "4"]
+    assert set(errors) == {"2", "3"}
+    assert "database is locked" in errors["2"]
+    assert errors["3"] == "not found"
 
-    async def _new() -> Any:
-        raise AssertionError("no new client expected")
 
-    monkeypatch.setattr(caido_api, "_new_client", _new)
+async def test_read_all_keeps_other_helpers_results(caido: tuple[_FakeCaido, Client]) -> None:
+    fake, _ = caido
+    fake.modes = {"2": "error"}
 
+    async def listing() -> str:
+        return "listing"
+
+    results, errors = await caido_api.read_all(
+        {"list": listing(), "good": caido_api.view_request("1"), "bad": caido_api.view_request("2")}
+    )
+    assert results["list"] == "listing"
+    assert results["good"].request.id == "1"
+    assert list(errors) == ["bad"]
+
+
+async def _view(client: Client, request_id: str) -> str:
+    arguments = json.dumps({"request_id": request_id})
+    ctx = ToolContext(
+        context={"caido_client": client},
+        tool_name="view_request",
+        tool_call_id="v",
+        tool_arguments=arguments,
+    )
+    return str(await tools.view_request.on_invoke_tool(ctx, arguments))
+
+
+async def test_hung_reads_do_not_hold_up_a_healthy_read(
+    caido: tuple[_FakeCaido, Client],
+) -> None:
+    fake, client = caido
+    fake.modes = {"1": "hang", "2": "hang"}
+    hung = [asyncio.create_task(_view(client, i)) for i in ("1", "2")]
+    await asyncio.sleep(0.05)
+    assert "/ok-3" in await asyncio.wait_for(_view(client, "3"), timeout=5)
+    assert not any(task.done() for task in hung)
+    fake.release.set()
+    assert all("/ok-" in out for out in await asyncio.gather(*hung))
+
+
+async def test_stalled_replays_do_not_hold_up_a_read(caido: tuple[_FakeCaido, Client]) -> None:
+    fake, client = caido
     state = {"active": 0, "max": 0}
 
-    async def fn(_client: Any) -> str:
+    async def replay(_client: Any) -> None:
         state["active"] += 1
         state["max"] = max(state["max"], state["active"])
-        await asyncio.sleep(0.01)
+        await fake.release.wait()
         state["active"] -= 1
-        return "ok"
 
-    await asyncio.gather(*(caido_api.call_with_client(fn) for _ in range(6)))
-    assert state["max"] == 1
-
-
-async def test_host_call_serializes_concurrent_calls() -> None:
-    client = _FakeClient("host")
-    state = {"active": 0, "max": 0}
-
-    async def fn(_client: Any) -> str:
-        state["active"] += 1
-        state["max"] = max(state["max"], state["active"])
-        await asyncio.sleep(0.01)
-        state["active"] -= 1
-        return "ok"
-
-    await asyncio.gather(*(tools._call(cast("Any", client), fn) for _ in range(6)))
+    stalled = [asyncio.create_task(caido_api.run_replay(client, replay)) for _ in range(3)]
+    await asyncio.sleep(0.05)
+    assert "/ok-1" in await asyncio.wait_for(_view(client, "1"), timeout=5)
+    fake.release.set()
+    await asyncio.gather(*stalled)
     assert state["max"] == 1
 
 

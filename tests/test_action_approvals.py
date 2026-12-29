@@ -846,7 +846,6 @@ def _replay_context(
 
     async def fetch(_client: Any, _request_id: str, *, part: str) -> Any:
         assert part == "request"
-        assert proxy_tools._CAIDO_CALL_LOCK.locked()
         return SimpleNamespace(
             request=SimpleNamespace(
                 raw=(
@@ -860,7 +859,7 @@ def _replay_context(
 
     async def send(_client: Any, *, raw: bytes, connection: Any) -> dict[str, Any]:
         assert connection.host == "example.com"
-        assert proxy_tools._CAIDO_CALL_LOCK.locked()
+        assert caido_api._REPLAY_LOCK.locked()
         sent.append(raw)
         return {"status": "DONE", "session_id": "replay", "elapsed_ms": 1}
 
@@ -965,7 +964,7 @@ async def test_replay_judges_effective_delete_without_header_values(
     events: list[dict[str, Any]] = []
 
     def evaluate(state: dict[str, Any]) -> tuple[bool, str, str | None]:
-        assert not proxy_tools._CAIDO_CALL_LOCK.locked()
+        assert not caido_api._REPLAY_LOCK.locked()
         requests.append(state)
         return _verdict()
 
@@ -1068,7 +1067,7 @@ async def test_replay_approval_releases_lock_and_excludes_wait_from_timeout(
         request = (await _pending(guard))[0]
         await asyncio.sleep(0.04)
         assert not task.done()
-        assert not proxy_tools._CAIDO_CALL_LOCK.locked()
+        assert not caido_api._REPLAY_LOCK.locked()
         other = await asyncio.wait_for(
             proxy_tools.view_request.on_invoke_tool(
                 ctx,
