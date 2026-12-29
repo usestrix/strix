@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections import ChainMap
 from pathlib import Path
 from types import UnionType
 from typing import TYPE_CHECKING, Any, Union, get_args, get_origin
@@ -34,6 +35,12 @@ _cached: Settings | None = None
 _LINKED_LLM_FIELDS = ("model", "api_key", "api_base")
 
 
+def _telemetry_env() -> dict[str, str]:
+    # Match the settings model's case-insensitive, last-spelling-wins lookup
+    # without expanding the set of unrelated environment variables we persist.
+    return {key.upper(): os.environ[key] for key in os.environ if key.lower() == "strix_telemetry"}
+
+
 def load_settings() -> Settings:
     """Resolve settings from env + JSON file + defaults. Memoized.
 
@@ -43,12 +50,23 @@ def load_settings() -> Settings:
     if _cached is None:
         source_path = _override or _DEFAULT_PATH
         init_kwargs: dict[str, Any] = _read_json_overrides(source_path)
+        json_keys = sum(len(v) for v in init_kwargs.values())
+
+        # Pydantic also reads TELEMETRY as a JSON object on the parent model.
+        # Pass an explicit preference by alias so it wins over either spelling
+        # in that object, leaving the other telemetry fields alone.
+        telemetry = init_kwargs.get("telemetry", {})
+        if "enabled" in telemetry:
+            telemetry["STRIX_TELEMETRY"] = telemetry.pop("enabled")
+        if preference := _telemetry_env().get("STRIX_TELEMETRY"):
+            init_kwargs.setdefault("telemetry", {})["STRIX_TELEMETRY"] = preference
+
         _cached = Settings(**init_kwargs)
         logger.debug(
             "load_settings: resolved (override=%s, file_used=%s, json_keys=%d)",
             _override is not None,
             source_path.exists(),
-            sum(len(v) for v in init_kwargs.values()),
+            json_keys,
         )
     return _cached
 
@@ -74,19 +92,20 @@ def persist_current() -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
 
     env_block = _drop_stale_llm_connection(_read_env_block(target))
+    env = ChainMap(_telemetry_env(), os.environ)
     for sub_name in type(s).model_fields:
         sub_model = getattr(s, sub_name)
         if not isinstance(sub_model, BaseModel):
             continue
         for finfo in type(sub_model).model_fields.values():
             aliases = [alias.upper() for alias in _aliases_for(finfo)]
-            active = next((alias for alias in aliases if alias in os.environ), None)
+            active = next((alias for alias in aliases if alias in env), None)
             if active is None:
                 continue
             for alias in aliases:
                 env_block.pop(alias, None)
-            if os.environ[active]:
-                env_block[active] = os.environ[active]
+            if env[active]:
+                env_block[active] = env[active]
 
     write_secret_text(target, json.dumps({"env": env_block}, indent=2))
 

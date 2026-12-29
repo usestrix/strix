@@ -47,6 +47,8 @@ _LLM_ENV_KEYS = [
     "STRIX_RUNTIME_BACKEND",
     # TelemetrySettings
     "STRIX_TELEMETRY",
+    "STRIX_RUN_RECORD_TIMINGS",
+    "TELEMETRY",
     # JSON-object settings
     "LLM_EXTRA_HEADERS",
     "LLM_EXTRA_BODY",
@@ -217,6 +219,74 @@ def test_apply_config_override_invalidates_cache(tmp_path: Path) -> None:
 
     loader.apply_config_override(second)
     assert loader.load_settings().llm.model == "second-model"
+
+
+@pytest.mark.parametrize(("choice", "expected"), [("off", False), ("1", True)])
+def test_explicit_telemetry_choice_wins_over_section_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, choice: str, expected: bool
+) -> None:
+    loader.apply_config_override(tmp_path / "settings.json")
+    monkeypatch.setenv(
+        "TELEMETRY", json.dumps({"enabled": not expected, "run_record_timings": True})
+    )
+    monkeypatch.setenv("STRIX_TELEMETRY", choice)
+
+    telemetry = loader.load_settings().telemetry
+    assert telemetry.enabled is expected
+    assert telemetry.run_record_timings is True
+
+
+def test_saved_telemetry_choice_wins_over_nested_alias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "settings.json"
+    target.write_text(json.dumps({"env": {"STRIX_TELEMETRY": "0"}}), encoding="utf-8")
+    loader.apply_config_override(target)
+    monkeypatch.setenv("TELEMETRY", '{"STRIX_TELEMETRY":true}')
+
+    assert loader.load_settings().telemetry.enabled is False
+
+
+def test_section_telemetry_choice_still_applies_without_explicit_preference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loader.apply_config_override(tmp_path / "settings.json")
+    monkeypatch.setenv("TELEMETRY", '{"enabled":false}')
+
+    assert loader.load_settings().telemetry.enabled is False
+
+
+@pytest.mark.parametrize(("section", "expected"), [(None, True), ('{"enabled":false}', False)])
+def test_empty_telemetry_env_clears_saved_preference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, section: str | None, expected: bool
+) -> None:
+    target = tmp_path / "settings.json"
+    target.write_text(json.dumps({"env": {"STRIX_TELEMETRY": "0"}}), encoding="utf-8")
+    loader.apply_config_override(target)
+    if section is not None:
+        monkeypatch.setenv("TELEMETRY", section)
+    monkeypatch.setenv("STRIX_TELEMETRY", "")
+
+    assert loader.load_settings().telemetry.enabled is expected
+    loader.persist_current()
+    assert json.loads(target.read_text(encoding="utf-8")) == {"env": {}}
+
+
+def test_mixed_case_telemetry_choice_survives_reload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "settings.json"
+    target.write_text(json.dumps({"env": {"STRIX_TELEMETRY": "1"}}), encoding="utf-8")
+    loader.apply_config_override(target)
+    monkeypatch.setenv("Strix_Telemetry", "off")
+    assert loader.load_settings().telemetry.enabled is False
+
+    loader.persist_current()
+    monkeypatch.delenv("Strix_Telemetry")
+    loader.apply_config_override(target)
+
+    assert loader.load_settings().telemetry.enabled is False
+    assert json.loads(target.read_text(encoding="utf-8")) == {"env": {"STRIX_TELEMETRY": "off"}}
 
 
 # --------------------------------------------------------------------------- #

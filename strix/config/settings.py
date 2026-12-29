@@ -234,7 +234,8 @@ class RuntimeSettings(BaseSettings):
 
 
 class TelemetrySettings(BaseSettings):
-    model_config = _BASE_CONFIG
+    # Empty environment values clear saved preferences in persist_current().
+    model_config = SettingsConfigDict(**_BASE_CONFIG, env_ignore_empty=True)
 
     enabled: bool = Field(default=True, alias="STRIX_TELEMETRY")
     run_record_timings: bool = Field(default=False, alias="STRIX_RUN_RECORD_TIMINGS")
