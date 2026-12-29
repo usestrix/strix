@@ -51,6 +51,7 @@ from strix.core.hooks import (
     LLM_MODEL_KEY,
     SUBAGENT_TURN_LIMITS_KEY,
     BudgetExceededError,
+    DurationExceededError,
     ReportUsageHooks,
     recomputed_budget_flags,
 )
@@ -148,6 +149,20 @@ def _note_exit_reason(reason: str) -> None:
     report_state = get_global_report_state()
     if report_state is not None and report_state.scan_ended_exit_reason is None:
         report_state.scan_ended_exit_reason = reason
+
+
+def _record_duration_limit(report_state: Any, max_duration_seconds: float | None) -> None:
+    """Record or clear this scan attempt's wall-clock limit in ``run.json``."""
+    record = report_state.run_record
+    if max_duration_seconds is None:
+        removed = record.pop("max_duration_seconds", None) is not None
+        removed = record.pop("duration_limit_reached", None) is not None or removed
+        if removed:
+            report_state.save_run_data()
+        return
+    record["max_duration_seconds"] = max_duration_seconds
+    record["duration_limit_reached"] = False
+    report_state.save_run_data()
 
 
 def _persist_mcp_status(roster: list[dict[str, Any]]) -> None:
@@ -252,6 +267,7 @@ async def run_strix_scan(
     interactive: bool = False,
     max_turns: int = DEFAULT_MAX_TURNS,
     max_budget_usd: float | None = None,
+    max_duration_seconds: float | None = None,
     budget_policy: BudgetPolicy = "stop",
     model: str | None = None,
     cleanup_on_exit: bool = True,
@@ -291,6 +307,11 @@ async def run_strix_scan(
     agent before its next LLM call until the caller resumes the scan through
     ``coordinator.resume_budget()`` (optionally with a higher limit) or cancels
     it. ``coordinator.pause_budget()`` parks a running scan the same way.
+    ``max_duration_seconds`` limits the scan's wall-clock time. The agents get
+    graduated wrap-up warnings as the limit approaches, and at the limit the
+    scan stops cleanly. ``run.json`` records ``max_duration_seconds`` and
+    ``duration_limit_reached``. A resumed scan starts a new timer only when the
+    limit is passed again; without it, a recorded limit is cleared.
     When the LLM provider rejects a call because the account is out of quota or
     credits, the scan pauses under either policy: every agent parks with its
     session intact and ``coordinator.pause_reason`` is set. It stays paused until
@@ -344,11 +365,12 @@ async def run_strix_scan(
     is_resume = agents_path.exists()
 
     logger.info(
-        "%s Strix scan %s (image=%s, max_turns=%d, interactive=%s, run_dir=%s)",
+        "%s Strix scan %s (image=%s, max_turns=%d, max_duration_s=%s, interactive=%s, run_dir=%s)",
         "Resuming" if is_resume else "Starting",
         scan_id,
         image,
         max_turns,
+        max_duration_seconds,
         interactive,
         run_dir,
     )
@@ -398,6 +420,18 @@ async def run_strix_scan(
     coordinator.set_snapshot_path(agents_path)
     coordinator.set_budget_policy(budget_policy)
     coordinator.root_finish_tool = root_finish_tool.name
+    hooks = ReportUsageHooks(
+        model=resolved_model,
+        max_budget_usd=max_budget_usd,
+        max_turns=max_turns,
+        interactive=interactive,
+        budget_policy=budget_policy,
+        record_tool_timings=settings.telemetry.run_record_timings,
+        max_duration_seconds=max_duration_seconds,
+    )
+    report_state = get_global_report_state()
+    if report_state is not None:
+        _record_duration_limit(report_state, max_duration_seconds)
 
     from strix.tools.coverage.tools import hydrate_coverage_from_disk
     from strix.tools.notes.tools import hydrate_notes_from_disk
@@ -539,14 +573,6 @@ async def run_strix_scan(
                 ),
             )
 
-        hooks = ReportUsageHooks(
-            model=resolved_model,
-            max_budget_usd=max_budget_usd,
-            max_turns=max_turns,
-            interactive=interactive,
-            budget_policy=budget_policy,
-            record_tool_timings=settings.telemetry.run_record_timings,
-        )
         coordinator.set_budget_limit_setter(hooks.set_max_budget_usd)
         if interactive and budget_policy != "pause":
             coordinator.set_budget_extender(hooks.extend_budget)
@@ -820,6 +846,17 @@ async def run_strix_scan(
                     str(final)[:300],
                 )
         return result  # noqa: TRY300
+    except DurationExceededError as exc:
+        logger.info("Scan %s stopped: %s", scan_id, exc)
+        _note_exit_reason("duration_exceeded")
+        report_state = get_global_report_state()
+        if report_state is not None:
+            report_state.run_record["duration_limit_reached"] = True
+            report_state.save_run_data(status="stopped")
+        if root_id is not None:
+            with contextlib.suppress(Exception):
+                await coordinator.set_status(root_id, "stopped")
+        return None
     except BudgetExceededError as exc:
         logger.info("Scan %s stopped: %s", scan_id, exc)
         _note_exit_reason("budget_exceeded")

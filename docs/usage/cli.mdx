@@ -128,6 +128,27 @@ strix (--target <target> | --target-list <path>) [options]
     counts.
 </ParamField>
 
+<ParamField path="--max-duration" type="string">
+  Headless mode only: maximum wall-clock time for the whole scan, for example
+  `90s`, `30m` or `2h`. Accepts a positive number with the unit `s`, `m` or `h`.
+
+  As the limit is approached, graduated wrap-up warnings (at 70%, 85% and 95%)
+  are sent to all agents, as with `--max-budget`. At the limit the scan stops
+  cleanly with a `stopped` status; findings and report files already written
+  are kept. Calls already in flight when the limit is crossed can finish, so a
+  single turn can slightly overshoot the limit. Time spent in tool calls counts
+  toward the limit.
+
+  `run.json` records `max_duration_seconds` and `duration_limit_reached`. When
+  `duration_limit_reached` is `true`, the time limit ended the scan, so the
+  result is partial. When the root agent calls `finish_scan` before the limit,
+  `duration_limit_reached` is `false` and the status is `completed`.
+
+  The timer starts when the scan starts. `--resume` starts a new timer only
+  when `--max-duration` is passed again; without it, any recorded limit is
+  cleared. Omit the flag for no limit.
+</ParamField>
+
 <ParamField path="--max-turns" type="integer" default="500">
   Maximum number of turns (one model response plus its tool round) allotted to
   **each** agent, applied per run. When an agent reaches this limit it is

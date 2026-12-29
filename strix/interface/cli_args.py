@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, TypeGuard, cast
@@ -42,11 +44,28 @@ def _positive_budget(value: str) -> float:
         budget = float(value)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(f"invalid float value: {value!r}") from exc
-    import math
 
     if not math.isfinite(budget) or budget <= 0:
         raise argparse.ArgumentTypeError("must be a finite number greater than 0")
     return budget
+
+
+_DURATION_RE = re.compile(r"^(?P<value>\d+(?:\.\d+)?)(?P<unit>[smh])$")
+_DURATION_UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
+
+
+def _positive_duration(value: str) -> float:
+    """Parse a duration such as ``90s``, ``30m`` or ``2h`` into seconds."""
+    match = _DURATION_RE.fullmatch(value.strip().lower())
+    if match is None:
+        raise argparse.ArgumentTypeError(
+            f"invalid duration value: {value!r} "
+            "(use a number with s, m or h, for example 90s, 30m or 2h)"
+        )
+    seconds = float(match.group("value")) * _DURATION_UNIT_SECONDS[match.group("unit")]
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("must be a duration greater than 0")
+    return seconds
 
 
 def _positive_int(value: str) -> int:
@@ -309,6 +328,20 @@ Strix Cloud:
     )
 
     parser.add_argument(
+        "--max-duration",
+        dest="max_duration_seconds",
+        metavar="DURATION",
+        type=_positive_duration,
+        default=None,
+        help=(
+            "Maximum wall-clock time for the whole scan, for example 90s, 30m or 2h. "
+            "The scan stops cleanly when the limit is reached, and run.json records "
+            "max_duration_seconds and duration_limit_reached. Graduated wrap-up warnings "
+            "are sent to all agents as the limit is approached."
+        ),
+    )
+
+    parser.add_argument(
         "--max-turns",
         dest="max_turns",
         metavar="N",
@@ -385,6 +418,9 @@ Strix Cloud:
         # Without a terminal main() switches to headless anyway, so the
         # flag is only out of place when the TUI would actually open.
         parser.error("--fail-on only applies to headless runs; add -n/--non-interactive.")
+
+    if args.max_duration_seconds and not args.non_interactive and terminal_attached():
+        parser.error("--max-duration only applies to headless runs; add -n/--non-interactive.")
 
     if args.instruction and args.instruction_file:
         parser.error(
