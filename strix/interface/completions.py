@@ -10,7 +10,11 @@ from strix.interface.cloud.spec import DEFAULT_VERBS, SPEC, Cmd
 from strix.interface.terminal_text import has_terminal_control, sanitize_terminal_text
 
 
-_ROOT_COMMANDS = ("cloud", "auth", "view", "completions", "completion")
+_ROOT_COMMANDS = ("cloud", "auth", "view", "targets", "runs", "completions", "completion")
+_TARGETS_FLAGS = ("--target", "--target-list", "--json", "-h", "--help")
+_TARGETS_VALUE_FLAGS = frozenset({"--target", "--target-list"})
+_RUNS_FLAGS = ("--limit", "--json", "--all", "-h", "--help")
+_RUNS_VALUE_FLAGS = frozenset({"--limit"})
 _SESSION_COMMANDS = ("login", "logout", "whoami", "session", "credits")
 _COMMON_FLAGS = (
     "--json",
@@ -57,10 +61,18 @@ def completion_candidates(words: list[str]) -> list[str]:
     prior, current = _split_cursor(words)
     if not prior:
         candidates = _matching(_ROOT_COMMANDS, current)
-    elif prior[0] != "cloud":
-        candidates = []
-    else:
+    elif prior[0] == "cloud":
         candidates = _cloud_candidates(prior[1:], current)
+    elif prior[0] == "targets":
+        candidates = _flag_candidates(
+            _TARGETS_FLAGS, prior[1:], current, value_flags=_TARGETS_VALUE_FLAGS
+        )
+    elif prior[0] == "runs":
+        candidates = _flag_candidates(
+            _RUNS_FLAGS, prior[1:], current, value_flags=_RUNS_VALUE_FLAGS
+        )
+    else:
+        candidates = []
     # The line-oriented shell protocol cannot represent these names safely.
     # Omitting them is preferable to returning a sanitized path that does not exist.
     return [candidate for candidate in candidates if not has_terminal_control(candidate)]
