@@ -143,6 +143,42 @@ check_version() {
     fi
 }
 
+verify_checksum() {
+    # Fail closed: an archive is installed only when its SHA-256 matches the
+    # value published in the release's SHA256SUMS file. If the checksums file is
+    # unavailable, or no entry exists for this archive, or the digest differs,
+    # the installation is aborted so a tampered or substituted archive never runs.
+    local file=$1
+    local checksums_url="https://github.com/$REPO/releases/download/v${specific_version}/SHA256SUMS"
+
+    if ! command -v sha256sum >/dev/null 2>&1; then
+        echo -e "${RED}Integrity check failed: 'sha256sum' is required but not installed${NC}"
+        exit 1
+    fi
+
+    local checksums
+    if ! checksums=$(curl -sSfL "$checksums_url"); then
+        echo -e "${RED}Integrity check failed: could not download checksums from $checksums_url${NC}"
+        exit 1
+    fi
+
+    local expected_sha256
+    expected_sha256=$(printf '%s\n' "$checksums" | awk -v f="$file" '$2 == f || $2 == "*"f {print $1; exit}')
+    if [ -z "$expected_sha256" ]; then
+        echo -e "${RED}Integrity check failed: no published checksum for $file${NC}"
+        exit 1
+    fi
+
+    local actual_sha256
+    actual_sha256=$(sha256sum "$file" | awk '{print $1}')
+    if [ "$expected_sha256" != "$actual_sha256" ]; then
+        echo -e "${RED}Integrity check failed: checksum mismatch for $file${NC}"
+        echo -e "${RED}  expected: $expected_sha256${NC}"
+        echo -e "${RED}  actual:   $actual_sha256${NC}"
+        exit 1
+    fi
+}
+
 download_and_install() {
     print_message info "\n${CYAN}🦉 Installing Strix${NC} ${MUTED}version: ${NC}$specific_version"
     print_message info "${MUTED}Platform: ${NC}$target\n"
@@ -157,6 +193,9 @@ download_and_install() {
         echo -e "${RED}Download failed${NC}"
         exit 1
     fi
+
+    echo -e "${MUTED}Verifying integrity...${NC}"
+    verify_checksum "$filename"
 
     echo -e "${MUTED}Extracting...${NC}"
     if [ "$os" = "windows" ]; then

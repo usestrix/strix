@@ -343,7 +343,10 @@ def _download_and_replace(version: str, target: str, console: Console) -> bool:
                     f"expected sha256 {expected_digest}, got {actual_digest}"
                 )
         else:
-            console.print("[dim yellow]No published checksum available; skipping verification[/]")
+            raise RuntimeError(
+                f"no published checksum for {filename}; refusing to install an "
+                f"unverified update (set STRIX_NO_UPDATE_CHECK=1 to disable update checks)"
+            )
 
         if is_windows:
             with zipfile.ZipFile(archive_path) as zf:

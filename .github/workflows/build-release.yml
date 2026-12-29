@@ -121,6 +121,17 @@ jobs:
           path: release
           merge-multiple: true
 
+      - name: Generate checksums
+        working-directory: release
+        run: |
+          : > SHA256SUMS
+          find . -type f \( -name '*.tar.gz' -o -name '*.zip' \) -print0 \
+            | sort -z \
+            | while IFS= read -r -d '' artifact; do
+                ( cd "$(dirname "$artifact")" && sha256sum "$(basename "$artifact")" )
+              done >> SHA256SUMS
+          cat SHA256SUMS
+
       - name: Create Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
         with:
