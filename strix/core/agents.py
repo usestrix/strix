@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from strix.core.agent_slots import AgentSlots
 from strix.core.sessions import session_write_lock
 
 
@@ -60,6 +61,7 @@ class AgentCoordinator:
     """Single owner for graph state, SDK runtimes, messages, and resume snapshots."""
 
     def __init__(self) -> None:
+        self.agent_slots = AgentSlots()
         self.action_approvals: ActionApprovalGuard | None = None
         self.statuses: dict[str, Status] = {}
         self.parent_of: dict[str, str | None] = {}
@@ -637,6 +639,7 @@ class AgentCoordinator:
             runtime = self.runtimes.setdefault(agent_id, AgentRuntime())
             runtime.wake.set()
             stream = runtime.stream
+        self.agent_slots.withdraw(agent_id)
         if stream is not None:
             stream.cancel(mode="after_turn")
         await self._maybe_snapshot()

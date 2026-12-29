@@ -231,6 +231,11 @@ class RuntimeSettings(BaseSettings):
     backend: str = Field(default="docker", alias="STRIX_RUNTIME_BACKEND")
     # Max screenshot/image tool outputs kept live per agent context (0 = none).
     max_context_images: int = Field(default=3, ge=0, alias="STRIX_MAX_CONTEXT_IMAGES")
+    # Sub-agents that work at once; 0 is unlimited. Others start when one ends.
+    max_active_agents: int = Field(default=0, ge=0, alias="STRIX_MAX_ACTIVE_AGENTS")
+    # Sub-agents the root may have waiting to start; 0 is unlimited. Past it the
+    # root is told to wait, so later tasks are written with fresher results.
+    max_queued_agents: int = Field(default=0, ge=0, alias="STRIX_MAX_QUEUED_AGENTS")
 
 
 class TelemetrySettings(BaseSettings):

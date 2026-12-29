@@ -232,6 +232,7 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
         self._pause_if_operator_paused(context)
         if self._budget_policy == "pause":
             self._pause_if_limited(context)
+        await self._take_agent_slot(context)
         context.context[LLM_TURN_KEY] = int(context.context.get(LLM_TURN_KEY, 0)) + 1
         try:
             self._maybe_warn_turns(context, input_items)
@@ -239,6 +240,21 @@ class ReportUsageHooks(RunHooks[dict[str, Any]]):
             self._maybe_warn_budget(context, input_items)
         except Exception:
             logger.exception("budget/turn warning injection failed")
+
+    async def _take_agent_slot(self, context: RunContextWrapper[dict[str, Any]]) -> None:
+        """Take back the slot a sub-agent gave up while it waited for other agents.
+
+        Done here rather than in the waiting tool, whose own timeout would cut
+        the wait for a slot short.
+        """
+        coordinator = coordinator_from_context(context.context)
+        agent_id = context.context.get("agent_id")
+        if (
+            coordinator is not None
+            and isinstance(agent_id, str)
+            and context.context.get("parent_id") is not None
+        ):
+            await coordinator.agent_slots.acquire(agent_id)
 
     def _pause_if_operator_paused(self, context: RunContextWrapper[dict[str, Any]]) -> None:
         coordinator = coordinator_from_context(context.context)
