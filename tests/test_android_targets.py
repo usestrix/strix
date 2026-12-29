@@ -56,7 +56,7 @@ def test_apk_download_url_is_still_a_web_target() -> None:
 def test_apks_are_staged_for_the_sandbox_and_named_in_the_task(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(utils.tempfile, "gettempdir", lambda: str(tmp_path / "tmp"))
+    monkeypatch.setattr(utils, "_docker_staging_root", lambda: tmp_path / "tmp")
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
     targets = [

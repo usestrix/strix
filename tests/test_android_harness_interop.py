@@ -132,7 +132,7 @@ def test_prepare_run_and_resume_with_android_device_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(utils.tempfile, "gettempdir", lambda: str(tmp_path / "tmp"))
+    monkeypatch.setattr(utils, "_docker_staging_root", lambda: tmp_path / "tmp")
     monkeypatch.delenv("STRIX_MCP_CONFIG", raising=False)
 
     # Pre-existing user MCP server should be merged alongside the generated android server.
