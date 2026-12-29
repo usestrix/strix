@@ -1,37 +1,38 @@
 ### Overview
 
-To help make Strix better for everyone, we collect anonymized data that helps us understand how to better improve our AI security agent for our users, guide the addition of new features, and fix common errors and bugs. This feedback loop is crucial for improving Strix's capabilities and user experience.
-
-We use [PostHog](https://posthog.com), an open-source analytics platform, for data collection and analysis, along with [Scarf](https://scarf.sh). Our telemetry implementation is fully transparent - you can review the source code ([posthog.py](https://github.com/usestrix/strix/blob/main/strix/telemetry/posthog.py), [scarf.py](https://github.com/usestrix/strix/blob/main/strix/telemetry/scarf.py)) to see exactly what we track.
+Strix uses [PostHog](https://posthog.com) and [Scarf](https://scarf.sh) to understand feature usage and diagnose common errors. Usage telemetry is **enabled by default**. You can [opt out](#how-to-opt-out).
 
 ### Telemetry Policy
 
-Privacy is our priority. All collected data is anonymized by default. Each session gets a random UUID that is not persisted or tied to you. Your code, scan targets, vulnerability details, and findings always remain private and are never collected.
+Strix generates a random session ID for each process. Both services receive the same ID, so events from that process can be grouped together. Strix does not save the ID to disk.
+
+Strix checks for a local marker (`~/.strix/.seen`) to determine first-run status. It can create this empty file even when usage telemetry is disabled. The marker contains no session ID.
 
 ### What We Track
 
-We collect only very **basic** usage data including:
+Each event includes the operating system, architecture, Python major and minor version, and Strix version. The table lists the events shared with both [PostHog](posthog.py) and [Scarf](scarf.py).
 
-**Session Errors:** Duration, the failure category, the scan phase, and the exception class name (not messages or stack traces)\
-**System Context:** OS type, architecture, Strix version\
-**Scan Context:** Scan mode (quick/standard/deep), scan type (whitebox/blackbox)\
-**Model Usage:** Which LLM model is being used and whether it runs via an API key or a model subscription (not prompts or responses)\
-**Feature Usage:** Which built-in skills were used during a scan (reported once, at scan end)\
-**Aggregate Metrics:** Vulnerability counts by severity and weakness category (CWE)
+| Event | Additional data |
+| --- | --- |
+| `scan_started` | Model, authentication mode, scan mode and type, and flags for interactive use, custom instructions, and first run. |
+| `finding_reported` | One event per reported finding with severity, weakness category (CWE), and a flag indicating whether a CVE is present. |
+| `scan_ended` | Exit reason, authentication mode, duration, total findings, counts by severity, model usage, and loaded skills. |
+| `error` | Failure category, phase, and class names for the exception and its cause, when available. |
+
+Duration and model usage cover the current process. Usage includes request and token counts and cost. When available, Strix also sends per-provider usage and cache statistics. Strix lists each loaded built-in skill once and groups custom skills under `custom`.
+
+**Viewer events go only to PostHog.** They record when someone opens the viewer (source and live status), clicks a call to action (action and location), goes through email verification or report delivery (step and purpose), submits feedback, or steers an agent. These events omit email addresses, feedback text, and steering instructions.
 
 ### What We **Never** Collect
 
-- Usernames, or any identifying information
-- Scan targets, file paths, target URLs, or domains
-- Vulnerability details, descriptions, or code
-- LLM requests and responses
+The usage events above exclude usernames, scan targets, file paths, URLs, domains, source code, finding descriptions, model prompts and responses, exception messages, and stack traces.
 
 ### How to Opt Out
 
-Telemetry in Strix is entirely **optional**:
+Set this environment variable before starting Strix to disable usage events for both services.
 
 ```bash
 export STRIX_TELEMETRY=0
 ```
 
-You can set this environment variable before running Strix to disable **all** telemetry.
+The setting applies to usage telemetry. Requests to a model provider and actions such as emailing a report are separate.
