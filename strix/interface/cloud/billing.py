@@ -19,6 +19,7 @@ import strix.interface.cloud.http as http  # noqa: PLR0402
 from strix.interface.cloud.payment_proxy import WalletUpstreamResponse, wallet_payment_bridge
 from strix.interface.cloud.render import emit
 from strix.interface.terminal_text import sanitize_terminal_text
+from strix.interface.url_safety import is_safe_web_url
 
 
 if TYPE_CHECKING:
@@ -360,6 +361,30 @@ def _run_wallet_client(
     return _WalletClientResult(process=process, upstream_responses=tuple(upstream_responses))
 
 
+def _present_link_approval(console: Console, approval_url: str) -> bool:
+    """Show the wallet approval URL and open it only when it is a safe web URL.
+
+    The URL is captured from the Link wallet subprocess stdout and is therefore
+    remote-supplied, so (like every other remote URL in the cloud CLI) it is
+    rendered with control bytes and Rich markup neutralised and is handed to the
+    browser only after ``is_safe_web_url`` accepts it. A crafted value cannot
+    inject terminal sequences or auto-open an attacker-chosen page during the
+    payment the operator is about to approve. Returns whether the browser was
+    opened (for testing).
+    """
+    console.print("[yellow]Approve the payment in the Link app:[/]")
+    console.print(sanitize_terminal_text(approval_url), markup=False, soft_wrap=True)
+    if (
+        sys.stdin.isatty()
+        and sys.stdout.isatty()
+        and is_safe_web_url(approval_url, require_trusted_origin=False)
+    ):
+        with suppress(Exception):
+            webbrowser.open(approval_url)
+            return True
+    return False
+
+
 def _run_link_wallet_flow(
     console: Console,
     npx_prefix: list[str],
@@ -426,10 +451,7 @@ def _run_link_wallet_flow(
     request_id, approval_url = spend_request
 
     if not quiet:
-        console.print(f"[yellow]Approve the payment in the Link app:[/] {approval_url}")
-        if sys.stdin.isatty() and sys.stdout.isatty() and approval_url.startswith("https://"):
-            with suppress(Exception):
-                webbrowser.open(approval_url)
+        _present_link_approval(console, approval_url)
     polled = run_step(
         [
             "spend-request",
