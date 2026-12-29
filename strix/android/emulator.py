@@ -202,7 +202,8 @@ def start_avd(
         listed = ", ".join(available) if available else "(none configured)"
         raise ValueError(
             f"Android AVD {avd!r} not found. Available AVDs: {listed}. "
-            "Create a google_apis userdebug AVD in Android Studio or with avdmanager."
+            "Create a google_apis userdebug AVD in Android Studio or with the Android CLI "
+            "(`android emulator create` / `android sdk install`)."
         )
     port = allocate_emulator_port()
     argv = build_avd_command(

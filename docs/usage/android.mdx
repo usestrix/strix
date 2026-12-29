@@ -51,26 +51,31 @@ receiver. It never exposes a host shell to the agent.
 ### Prerequisites
 
 Install Android platform-tools (`adb`) and, for AVD mode, the Android SDK
-Emulator (`emulator`) on the host that runs Strix (Android Studio or
-`sdkmanager`; Strix checks `PATH`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, and the
-standard macOS/Linux/Windows SDK locations automatically).
+Emulator (`emulator`) on the host that runs Strix (via Android Studio or the
+Android CLI `android sdk install`; Strix checks `PATH`, `ANDROID_HOME`,
+`ANDROID_SDK_ROOT`, and the standard macOS/Linux/Windows SDK locations
+automatically).
 
 Two device backends are supported:
 
 - **Android Emulator (`--android-avd NAME`, recommended for local pentesting):**
   boots a disposable, read-only (`-read-only -no-snapshot-save`) hardware-virtualized
-  AVD instance on macOS (HVF), Linux (KVM), or Windows (WHPX) with Google's own
-  Android kernel — no custom host/guest kernel builds needed, and Android 14/15/16
-  plus Google Play Services work out of the box.
-  - Create a **`google_apis` (`userdebug`)** AVD (not `google_apis_playstore`, which
-    is a locked `user` build without `adb root`) so both Google Play Services and
-    `adb root` (needed for system/Conscrypt CA injection and Frida) work out of the box:
+  AVD instance via the SDK's `emulator` binary on macOS (HVF), Linux (KVM), or
+  Windows (WHPX) with Google's own Android kernel — no custom host/guest kernel
+  builds needed, and Android 14/15/16 plus Google Play Services work out of the box.
+  - Install packages with the Android CLI:
     ```bash
-    sdkmanager "platform-tools" "emulator" \
+    android sdk install "platform-tools" "emulator" \
       "system-images;android-35;google_apis;arm64-v8a"   # or x86_64 on x86_64 hosts
-    avdmanager create avd -n Pixel_API_35 \
-      -k "system-images;android-35;google_apis;arm64-v8a" -d pixel_8
     ```
+  - Create a **`google_apis` (`userdebug`)** AVD (avoid `google_apis_playstore`,
+    which is a locked `user` build without `adb root`, required for CA injection
+    and Frida). Note that `android emulator create <profile>` currently chooses a
+    default system image without a `-k` image-package flag; to guarantee a
+    rootable `google_apis` (`userdebug`) image, create the AVD in Android Studio's
+    Device Manager (choosing a **Google APIs**, non-Play-Store image) or point the
+    AVD's `config.ini` `image.sysdir.1` at `system-images/android-35/google_apis/<abi>/`.
+    Verify available AVDs with `android emulator list` (or `emulator -list-avds`).
   - Each scan allocates a free even console port pair (`5554–5680`), boots read-only
     so parallel scans can share the same AVD image without corrupting state, and
     shuts down the owned emulator process on exit via an independent lifetime reaper.
