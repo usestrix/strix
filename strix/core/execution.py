@@ -46,7 +46,7 @@ from strix.core.sessions import (
 )
 from strix.llm import request_log
 from strix.llm.compaction import is_context_overflow, maybe_compact
-from strix.skills import skill_turn_limit
+from strix.skills import skill_turn_limit, validate_requested_skills
 
 
 if TYPE_CHECKING:
@@ -530,6 +530,19 @@ async def respawn_subagents(
                 )
 
             child_skills = list(md.get("skills") or [])
+            # agents.json is writable from inside the sandbox whenever the run
+            # directory sits under a mounted tree, so the stored skill list gets
+            # the same validation as create_agent / --skills / load_skill. An
+            # unknown or traversing name would otherwise inline a host .md file
+            # into the sub-agent's system prompt.
+            if validate_requested_skills(child_skills, max_skills=None) is not None:
+                logger.warning(
+                    "respawn %s (%s): ignoring invalid stored skill list %r",
+                    child_id,
+                    name,
+                    child_skills,
+                )
+                child_skills = []
             # An effort model no longer configured leaves the child on the main model.
             child_model = (child_models or {}).get(str(md.get("model") or ""))
             if md.get("model") and child_model is None:

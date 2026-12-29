@@ -261,3 +261,28 @@ def test_registered_dir_is_priority_only_when_asked(
     entries = skills_pkg.get_available_skills()
     assert entries["extra"][0]["priority"] is False
     assert entries["org"][0]["priority"] is True
+
+
+def test_load_skills_rejects_a_traversing_skill_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A skill name becomes a file path by appending .md. A ".." component must
+    not let the resolver read a host .md file outside the skill root and inline
+    it into a system prompt; a legitimate skill still resolves."""
+    skills_root = tmp_path / "skills"
+    _write_skill(skills_root, "vulnerabilities/idor.md", "Our IDOR playbook")
+    secret = tmp_path / "secret.md"
+    secret.write_text("TOP SECRET HOST FILE", encoding="utf-8")
+    monkeypatch.setenv(skills_pkg.SKILLS_DIR_ENV, str(skills_root))
+
+    assert "Our IDOR playbook" in skills_pkg.load_skills(["vulnerabilities/idor"])["idor"]
+
+    loaded = skills_pkg.load_skills(["../secret", "..", "vulnerabilities/../../secret"])
+    assert loaded == {}
+    assert skills_pkg._qualified_skill_file_for_name("../secret") is None
+
+
+def test_validate_requested_skills_flags_a_traversing_name() -> None:
+    """The guard that respawn now applies to a stored skill list rejects a name
+    that is not a known skill, including a traversal attempt."""
+    assert skills_pkg.validate_requested_skills(["../../etc/passwd"], max_skills=None) is not None
