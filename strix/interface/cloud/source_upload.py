@@ -73,6 +73,9 @@ _SENSITIVE_NAMES = frozenset(
         ".pypirc",
         ".netrc",
         ".git-credentials",
+        ".htpasswd",
+        ".pgpass",
+        ".s3cfg",
         "application_default_credentials.json",
     }
 )
@@ -81,20 +84,43 @@ _SENSITIVE_PATTERNS = (
     "*.key",
     "*.p12",
     "*.pfx",
+    "*.ppk",
+    "*.p8",
+    "*.kdbx",
     "*.keystore",
     "*.jks",
     "secrets.*",
     "secret.*",
     ".env.*",
+    # Explicit secret-store spellings; a broad ``credentials.*`` would also hide
+    # ordinary source modules such as ``src/credentials.py``.
+    "credentials.yaml",
+    "credentials.yml",
+    "credentials.toml",
+    "credentials.ini",
+    "credentials.conf",
+    "credentials.txt",
 )
 _SENSITIVE_PATH_SUFFIXES = (
     (".aws", "credentials"),
     (".aws", "config"),
     (".docker", "config.json"),
     (".config", "gcloud", "credentials.db"),
+    (".config", "gh", "hosts.yml"),
+    (".config", "hub"),
+    (".config", "rclone", "rclone.conf"),
+    (".config", "containers", "auth.json"),
+    (".config", "git", "credentials"),
     (".azure", "accesstokens.json"),
     (".azure", "azureprofile.json"),
+    (".azure", "msal_token_cache.json"),
     (".kube", "config"),
+    (".m2", "settings.xml"),
+    (".m2", "settings-security.xml"),
+    (".cargo", "credentials.toml"),
+    (".cargo", "credentials"),
+    (".gem", "credentials"),
+    (".terraform.d", "credentials.tfrc.json"),
 )
 _ARCHIVE_SUFFIXES = (
     ".zip",
@@ -667,7 +693,10 @@ def _load_ignore_patterns(source: Path) -> list[str]:
     if len(raw_text) > MAX_IGNORE_BYTES:
         raise http.CloudError(f"{path} is larger than the {MAX_IGNORE_BYTES:,}-byte limit.")
     try:
-        lines = raw_text.decode("utf-8").splitlines()
+        # ``utf-8-sig`` drops a leading BOM; plain ``utf-8`` would glue it onto
+        # the first line, so that pattern never matched (or a leading ``!`` was
+        # not seen as negation) and the matching file was uploaded anyway.
+        lines = raw_text.decode("utf-8-sig").splitlines()
     except UnicodeDecodeError as exc:
         raise http.CloudError(f"{path} must be UTF-8 text.") from exc
     patterns: list[str] = []
