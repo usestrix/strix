@@ -262,7 +262,7 @@ def wait_for_boot(adb: list[str], env: dict[str, str]) -> dict[str, Any]:
                 "shell", "pm", "path", "android"
             ):
                 break
-        except ValueError as error:
+        except (ValueError, subprocess.TimeoutExpired) as error:
             detail = f": {error}"
         time.sleep(1)
     else:

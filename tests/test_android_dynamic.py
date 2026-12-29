@@ -30,9 +30,15 @@ IMAGE = "redroid/redroid@sha256:" + "ab" * 32
 GUEST_BOOT_ID = "11111111-2222-3333-4444-555555555555"
 
 
+@pytest.fixture(autouse=True)
+def linux_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runtime rules depend on the host OS; pin the Linux (microVM) rules for every test."""
+    monkeypatch.setattr(redroid, "DOCKER_VM_HOST", False)
+
+
 @pytest.fixture
 def config(tmp_path: Path) -> DeviceConfig:
-    return DeviceConfig(image=IMAGE, state_dir=tmp_path / "state")
+    return DeviceConfig(image=IMAGE, runtime=redroid.KATA_RUNTIME, state_dir=tmp_path / "state")
 
 
 @pytest.fixture
@@ -82,13 +88,13 @@ def test_redroid_lifetime_is_owned_and_persistent(
     session = AndroidDevice(config)
     info = session.start()
     assert info["sdk"] == "36"
-    assert info["runtime"] == redroid.DEFAULT_RUNTIME
+    assert info["runtime"] == redroid.KATA_RUNTIME
     assert info["image"] == IMAGE and info["image_id"] == "sha256:" + "cd" * 32
     assert commands[0][:5] == [
         "/fake/docker",
         "run",
         "--rm",
-        f"--runtime={redroid.DEFAULT_RUNTIME}",
+        f"--runtime={redroid.KATA_RUNTIME}",
         "--pull=never",
     ]
     assert IMAGE in commands[0]
@@ -97,7 +103,7 @@ def test_redroid_lifetime_is_owned_and_persistent(
         "create",
         "--name",
         session.run_id,
-        f"--runtime={redroid.DEFAULT_RUNTIME}",
+        f"--runtime={redroid.KATA_RUNTIME}",
         "--cap-add=ALL",
         "--tmpfs=/data:rw,exec,suid,dev",
         f"--entrypoint={redroid.BOOTSTRAP_LINKER}",
@@ -360,6 +366,7 @@ async def test_mcp_actions_are_serialized(
     assert peak == 1
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="fake docker and adb are POSIX scripts")
 async def test_real_stdio_mcp_starts_device_and_cleans_on_disconnect(
     config: DeviceConfig, tmp_path: Path
 ) -> None:
@@ -431,7 +438,7 @@ def test_redroid_waits_for_adb(monkeypatch: pytest.MonkeyPatch) -> None:
     def command(args: list[str], _env: dict[str, str], _timeout: int) -> str:
         assert args == ["adb", "connect", "127.0.0.1:5555"]
         reply = next(replies)
-        if isinstance(reply, ValueError):
+        if isinstance(reply, Exception):
             raise reply
         return reply
 
@@ -529,9 +536,10 @@ def test_docker_vm_hosts_use_the_default_runtime(
 def test_boot_wait_retries_adb_commands_dropped_before_adbd_is_up(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    replies: list[str | ValueError] = [
+    replies: list[str | Exception] = [
         "",
         ValueError("adb exited 1: error: closed"),
+        subprocess.TimeoutExpired(["adb"], 30),
         "1",
         "package:/system",
     ]
@@ -540,7 +548,7 @@ def test_boot_wait_retries_adb_commands_dropped_before_adbd_is_up(
         if args[1:3] == ["shell", "getprop"] and args[3] != "sys.boot_completed":
             return "35"
         reply = replies.pop(0)
-        if isinstance(reply, ValueError):
+        if isinstance(reply, Exception):
             raise reply
         return reply
 
@@ -552,7 +560,9 @@ def test_boot_wait_retries_adb_commands_dropped_before_adbd_is_up(
 def test_reaper_cleans_up_when_its_stdin_lifetime_pipe_closes(tmp_path: Path) -> None:
     state = tmp_path / "device.json"
     state.write_text(json.dumps({"cleanup_command": [sys.executable, "-c", "pass"]}))
-    session = AndroidDevice(DeviceConfig(image=IMAGE, state_dir=tmp_path / "state"))
+    session = AndroidDevice(
+        DeviceConfig(image=IMAGE, runtime=redroid.KATA_RUNTIME, state_dir=tmp_path / "state")
+    )
     session.directory = tmp_path
     session._start_reaper()
     assert session._reaper is not None and session._reaper.poll() is None
@@ -579,14 +589,14 @@ def test_probe_rejects_missing_guest_boot_id_on_linux(monkeypatch: pytest.Monkey
     monkeypatch.setattr(redroid, "host_boot_id", lambda: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
     monkeypatch.setattr(redroid, "command", lambda *_a, **_k: "236 binder\n")
     with pytest.raises(ValueError, match="shares the host kernel"):
-        redroid.probe_guest_kernel("/fake/docker", IMAGE, redroid.DEFAULT_RUNTIME, {})
+        redroid.probe_guest_kernel("/fake/docker", IMAGE, redroid.KATA_RUNTIME, {})
 
 
 def test_probe_rejects_guest_kernel_without_binder(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(redroid, "host_boot_id", lambda: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
     monkeypatch.setattr(redroid, "command", lambda *_a, **_k: f"1 mem\n{GUEST_BOOT_ID}\n")
     with pytest.raises(ValueError, match="does not provide Android binder"):
-        redroid.probe_guest_kernel("/fake/docker", IMAGE, redroid.DEFAULT_RUNTIME, {})
+        redroid.probe_guest_kernel("/fake/docker", IMAGE, redroid.KATA_RUNTIME, {})
 
 
 def test_custom_runtime_is_persisted_and_passed_to_docker(
