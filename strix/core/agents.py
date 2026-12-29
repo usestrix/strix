@@ -559,11 +559,18 @@ class AgentCoordinator:
             runtime.wake.set()
             stream = runtime.stream
             interrupt_on_message = runtime.interrupt_on_message
-        if stream is not None and interrupt and interrupt_on_message:
-            pending_approval = self.action_approvals is not None and any(
-                item["agent_id"] == target_agent_id for item in self.action_approvals.pending()
-            )
-            stream.cancel(mode="after_turn" if pending_approval else "immediate")
+            running = self.statuses[target_agent_id] == "running"
+            completion_report = message.get("type") == "completion"
+        if stream is not None and interrupt:
+            if interrupt_on_message:
+                pending_approval = self.action_approvals is not None and any(
+                    item["agent_id"] == target_agent_id for item in self.action_approvals.pending()
+                )
+                stream.cancel(mode="after_turn" if pending_approval else "immediate")
+            elif running and not completion_report:
+                # Non-interactive runs cannot park: end the turn so the next run cycle
+                # can deliver the mailbox, without interrupting tool calls in flight.
+                stream.cancel(mode="after_turn")
         await self._maybe_snapshot()
         return True
 
@@ -668,8 +675,19 @@ class AgentCoordinator:
         agent_id: str,
         stream: Any,
     ) -> None:
+        cancel = False
         async with self._lock:
-            self.runtimes.setdefault(agent_id, AgentRuntime()).stream = stream
+            runtime = self.runtimes.setdefault(agent_id, AgentRuntime())
+            runtime.stream = stream
+            if (
+                not runtime.interrupt_on_message
+                and self.statuses.get(agent_id) == "running"
+                and any(m.get("type") != "completion" for m in runtime.mailbox)
+            ):
+                # A message arrived between the run's boundary read and this stream.
+                cancel = True
+        if cancel:
+            stream.cancel(mode="after_turn")
 
     async def detach_stream(
         self,

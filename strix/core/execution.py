@@ -237,6 +237,18 @@ async def _seed_and_prepare_first_input(
     return initial_input
 
 
+def _append_input_items(input_data: Any, items: list[Any]) -> Any:
+    if not items:
+        return input_data
+    if not input_data:
+        return items
+    if isinstance(input_data, list):
+        return [*input_data, *items]
+    if isinstance(input_data, str):
+        return [{"role": "user", "content": input_data}, *items]
+    return [input_data, *items]
+
+
 async def run_agent_loop(
     *,
     agent: Any,
@@ -581,7 +593,7 @@ async def respawn_subagents(
 _INTERACTIVE_TOOL_RECOVERY_LIMIT = 3
 
 
-async def _run_until_lifecycle(
+async def _run_until_lifecycle(  # noqa: PLR0912
     agent: Any,
     coordinator: AgentCoordinator,
     agent_id: str,
@@ -610,6 +622,7 @@ async def _run_until_lifecycle(
     input_data: Any = initial_input
     recovery_limit = _INTERACTIVE_TOOL_RECOVERY_LIMIT if interactive else max(1, max_turns)
     said_to_user = False
+    turns_used = 0
 
     while True:
         if coordinator.budget_stopped:
@@ -642,7 +655,7 @@ async def _run_until_lifecycle(
                     input_data=input_data,
                     run_config=run_config,
                     context=context,
-                    max_turns=max_turns,
+                    max_turns=max(0, max_turns - turns_used),
                     session=session,
                     interactive=False,
                     event_sink=event_sink,
@@ -667,6 +680,11 @@ async def _run_until_lifecycle(
                 input_data = []
             continue
 
+        if not interactive:
+            cycle_turns = getattr(result, "current_turn", None)
+            if isinstance(cycle_turns, int):
+                turns_used += cycle_turns
+
         said_to_user = said_to_user or _said_to_user(result)
         # Atomic: only an agent still parked on the user is put back to work, so
         # a stop that lands in between is never overwritten.
@@ -677,6 +695,15 @@ async def _run_until_lifecycle(
         if status != "running" and not silent_yield:
             await coordinator.reset_recovery(agent_id)
             return result
+
+        if not interactive:
+            # A non-interactive run cancelled after its turn by a peer message (or
+            # one that arrived between runs) delivers its mailbox and continues.
+            pending, items = await coordinator.consume_pending(agent_id, include_items=True)
+            if pending > 0:
+                await coordinator.reset_recovery(agent_id)
+                input_data = [] if session is not None else items
+                continue
 
         recoveries = await coordinator.record_recovery(agent_id)
         _log_recovery(
@@ -836,6 +863,13 @@ async def _run_cycle(  # noqa: PLR0912, PLR0915
                     await _compact_session(agent, session, run_config, force=False)
                 except Exception:
                     logger.exception("proactive compaction failed for %s", agent_id)
+            if not interactive:
+                # Messages that arrived while no stream was attached (between runs,
+                # during compaction) are delivered before the next turn starts.
+                pending, items = await coordinator.consume_pending(agent_id, include_items=True)
+                if pending and session is None:
+                    input_data = _append_input_items(input_data, items)
+            if session is not None:
                 with contextlib.suppress(Exception):
                     pre_run_items = list(await session.get_items())
             stream = Runner.run_streamed(
