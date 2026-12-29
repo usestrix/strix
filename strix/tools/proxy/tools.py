@@ -48,9 +48,9 @@ else:
 
 ScopeAction = Literal["get", "list", "create", "update", "delete"]
 
-# All agents in a scan share one host-side Caido client whose GraphQL transport
-# is not concurrency-safe (parallel calls raise "Transport is already
-# connected"). Serialize every host-side proxy call through this lock.
+# For code that uses the shared Caido client directly (strix-pro's traffic monitor):
+# its transport carries one call at a time. The tools here don't take this lock,
+# because ``caido_api.run_call`` gives each call its own connection.
 _CAIDO_CALL_LOCK = asyncio.Lock()
 
 
@@ -79,9 +79,7 @@ async def _ctx_client(ctx: RunContextWrapper) -> Client | None:
 
 
 async def _call[T](client: Client, fn: Callable[[Client], Awaitable[T]]) -> T:
-    """Run ``fn`` against the shared client, serialized under ``_CAIDO_CALL_LOCK``."""
-    async with _CAIDO_CALL_LOCK:
-        return await fn(client)
+    return await caido_api.run_call(client, fn)
 
 
 _REQUEST_EXISTS_QUERY = "query RequestExists($id: ID!) { request(id: $id) { id } }"
@@ -540,7 +538,7 @@ async def repeat_request(
         if blocked is not None:
             return blocked
         async with asyncio.timeout(remaining):
-            replay = await _call(
+            replay = await caido_api.run_replay(
                 client,
                 lambda client: caido_api.replay_send_raw(client, raw=raw, connection=connection),
             )

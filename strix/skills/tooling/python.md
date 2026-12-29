@@ -28,9 +28,11 @@ explicitly when Python code needs Caido traffic or replay access:
 from caido_api import (
     list_requests,
     list_sitemap,
+    read_all,
     repeat_request,
     scope_rules,
     view_request,
+    view_requests,
     view_sitemap_entry,
 )
 ```
@@ -41,7 +43,7 @@ function:
 ```python
 import asyncio
 
-from caido_api import list_requests, view_request
+from caido_api import list_requests, view_requests
 
 
 async def main():
@@ -49,19 +51,11 @@ async def main():
         httpql_filter='req.method.eq:"POST" AND req.path.cont:"/api/"',
         first=50,
     )
+    ids = [edge.node.request.id for edge in posts.edges]
+    found, failed = await view_requests(ids, part="request")
     candidates = []
-    failed = {}
-    for edge in posts.edges:
-        request_id = edge.node.request.id
-        try:
-            body = await view_request(request_id, part="request")
-        except Exception as exc:
-            failed[request_id] = str(exc)
-            continue
-        if body is None:
-            failed[request_id] = "not found"
-            continue
-        raw = body.request.raw.decode("utf-8", errors="replace")
+    for request_id, item in found.items():
+        raw = item.request.raw.decode("utf-8", errors="replace")
         if "id=" in raw or "user=" in raw:
             candidates.append(request_id)
 
@@ -73,13 +67,23 @@ async def main():
 asyncio.run(main())
 ```
 
-An error in one call ends the script, so catch it per call and print what
-failed. Otherwise one unreadable request loses the results you already have.
+A single helper raises when it fails, which ends the script and loses what you
+already read. For more than one read, use `view_requests`, or `read_all` to mix
+helpers. Both return `(results, errors)`, so one failure keeps the rest:
+
+```python
+results, errors = await read_all({
+    "posts": list_requests(httpql_filter='req.method.eq:"POST"'),
+    "sitemap": list_sitemap(),
+})
+```
 
 Available helpers:
 
 - `list_requests(httpql_filter=, first=50, after=, sort_by=, sort_order=, scope_id=)` returns a cursor-paginated Caido SDK `Connection`.
 - `view_request(request_id, part="request")` returns a Caido SDK request object with raw request/response bytes.
+- `view_requests(request_ids, part="request")` reads many at once and returns `(results, errors)`, both keyed by request id.
+- `read_all({name: helper(...), ...})` runs any helpers together and returns `(results, errors)`, both keyed by name.
 - `repeat_request(request_id, modifications={...})` replays a captured request after modifying `url`, `params`, `headers`, `body`, or `cookies`.
 - `list_sitemap(scope_id=, parent_id=, depth="DIRECT", page=1)` walks Caido's request-tree view of the discovered surface. Omit `parent_id` for root domains; pass an entry id with `depth="DIRECT"` or `"ALL"` to drill in.
 - `view_sitemap_entry(entry_id)` returns one entry plus its 30 most recent related requests.

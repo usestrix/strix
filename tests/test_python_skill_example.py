@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import strix
+from strix.tools.proxy import caido_api
 
 
 if TYPE_CHECKING:
@@ -41,10 +42,9 @@ def test_example_keeps_other_reads_when_one_fails(
             return None
         return SimpleNamespace(request=SimpleNamespace(raw=b"POST /api/?id=1 HTTP/1.1"))
 
-    fake = ModuleType("caido_api")
-    fake.list_requests = list_requests  # type: ignore[attr-defined]
-    fake.view_request = view_request  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "caido_api", fake)
+    monkeypatch.setattr(caido_api, "list_requests", list_requests)
+    monkeypatch.setattr(caido_api, "view_request", view_request)
+    monkeypatch.setitem(sys.modules, "caido_api", caido_api)
 
     exec(compile(_example(), str(_SKILL), "exec"), {"__name__": "__main__"})  # noqa: S102
 

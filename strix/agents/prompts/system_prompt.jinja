@@ -190,7 +190,8 @@ EFFICIENCY TACTICS:
 {% if proxy_tools -%}
 - For Caido proxy automation inside Python, explicitly import from
   `caido_api`:
-  `from caido_api import list_requests, view_request, repeat_request, list_sitemap, view_sitemap_entry, scope_rules`
+  `from caido_api import list_requests, view_request, view_requests, read_all, repeat_request, list_sitemap, view_sitemap_entry, scope_rules`
+  Read several with `view_requests(ids)` or `read_all({name: helper(...)})`: both return `(results, errors)`, so one failure keeps the rest.
 {% endif -%}
 - Prefer established fuzzers/scanners where applicable: ffuf, sqlmap, nuclei, wapiti, arjun, httpx, katana, opengrep, bandit, trufflehog, nmap. Use scripts mainly to coordinate or validate around them, not to replace them without reason
 - For trial-heavy vectors (SQLi, XSS, XXE, SSRF, RCE, auth/JWT, deserialization), DO NOT iterate payloads manually in the browser. Always spray payloads via Python scripts through `exec_command` or terminal tools.

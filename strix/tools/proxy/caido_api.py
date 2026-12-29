@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
 import time
@@ -15,7 +16,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 # once a proxy tool actually runs, so the SDK is imported on first use rather
 # than at module scope, which would put it on every launch's critical path.
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Iterable, Mapping
 
     from caido_sdk_client import Client
     from caido_sdk_client import Client as CaidoClient
@@ -41,6 +42,10 @@ _SITEMAP_PAGE_SIZE = 30
 _DEFAULT_CAIDO_URL = "http://127.0.0.1:48080"
 _CLIENT_CACHE: dict[str, Client] = {}
 _CLIENT_LOCK = asyncio.Lock()
+_CALL_SLOTS = asyncio.Semaphore(8)
+# Replays wait on the target for up to 30s and stay one at a time. They have
+# their own lock so a stalled target never holds up reads of captured traffic.
+_REPLAY_LOCK = asyncio.Lock()
 _REQ_FIELD_MAP: dict[SortBy, tuple[str, str]] = {
     "timestamp": ("req", "created_at"),
     "host": ("req", "host"),
@@ -104,19 +109,41 @@ async def get_client() -> Client:
         return client
 
 
-async def call_with_client[T](fn: Callable[[Client], Awaitable[T]]) -> T:
-    """Run ``fn`` against the shared client, serialized through ``_CLIENT_LOCK``.
+def _own_connection(client: Client) -> Client:
+    """Return a view of ``client`` with its own GraphQL transports.
 
-    The Caido GraphQL transport is not safe for concurrent use: two in-flight
-    requests race and raise "Transport is already connected". Serializing every
-    proxy call through the lock prevents that.
+    One transport cannot carry two calls at once ("Transport is already
+    connected"), so each call gets its own. Authentication is shared.
     """
-    async with _CLIENT_LOCK:
-        client = _CLIENT_CACHE.get("default")
-        if client is None:
-            client = await _new_client()
-            _CLIENT_CACHE["default"] = client
-        return await fn(client)
+    from caido_sdk_client import Client
+
+    if not isinstance(client, Client):
+        return client
+    graphql = copy.copy(client.graphql)
+    graphql._on_token_refresh()  # rebuilds the transports with the current token
+    view = copy.copy(client)
+    view.graphql = graphql
+    view.request = type(client.request)(graphql)
+    view.replay = type(client.replay)(graphql)
+    view.scope = type(client.scope)(graphql)
+    return view
+
+
+async def run_call[T](client: Client, fn: Callable[[Client], Awaitable[T]]) -> T:
+    """Run ``fn`` on its own connection, so a slow or failed call affects only itself."""
+    async with _CALL_SLOTS:
+        return await fn(_own_connection(client))
+
+
+async def run_replay[T](client: Client, fn: Callable[[Client], Awaitable[T]]) -> T:
+    """Like :func:`run_call`, for replays: one at a time, without blocking reads."""
+    async with _REPLAY_LOCK:
+        return await fn(_own_connection(client))
+
+
+async def call_with_client[T](fn: Callable[[Client], Awaitable[T]]) -> T:
+    """Run ``fn`` against the shared client, creating the client if needed."""
+    return await run_call(await get_client(), fn)
 
 
 async def close_client() -> None:
@@ -458,6 +485,33 @@ async def view_request(request_id: str, *, part: RequestPart = "request") -> Any
     )
 
 
+async def read_all[K](reads: Mapping[K, Awaitable[Any]]) -> tuple[dict[K, Any], dict[K, str]]:
+    """Run several reads together and return ``(results, errors)`` under the same keys.
+
+    A read that fails only adds an entry to ``errors``; the others keep their results.
+    """
+    outcomes = await asyncio.gather(*reads.values(), return_exceptions=True)
+    results: dict[K, Any] = {}
+    errors: dict[K, str] = {}
+    for key, outcome in zip(reads, outcomes, strict=True):
+        if isinstance(outcome, BaseException):
+            errors[key] = str(outcome) or type(outcome).__name__
+        else:
+            results[key] = outcome
+    return results, errors
+
+
+async def view_requests(
+    request_ids: Iterable[str], *, part: RequestPart = "request"
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """View many requests; one that fails or is missing is reported in ``errors``."""
+    results, errors = await read_all({i: view_request(i, part=part) for i in request_ids})
+    for request_id in [i for i, result in results.items() if result is None]:
+        del results[request_id]
+        errors[request_id] = "not found"
+    return results, errors
+
+
 async def repeat_request(
     request_id: str,
     *,
@@ -465,7 +519,7 @@ async def repeat_request(
 ) -> dict[str, Any]:
     mods = modifications or {}
 
-    async def _run(client: CaidoClient) -> dict[str, Any]:
+    async def _prepare(client: CaidoClient) -> tuple[ConnectionInfoInput, bytes]:
         result = await get_request_with_client(client, request_id, part="request")
         if result is None or result.request.raw is None:
             raise ValueError(f"Request {request_id} not found")
@@ -475,15 +529,18 @@ async def repeat_request(
         components = parse_raw_request(raw_str)
         full_url = full_url_from_components(original, components, mods)
         modified = apply_modifications(components, mods, full_url)
-        connection, raw = build_raw_request(
+        return build_raw_request(
             method=modified["method"],
             url=modified["url"],
             headers=modified["headers"],
             body=modified["body"],
         )
-        return await replay_send_raw(client, raw=raw, connection=connection)
 
-    return await call_with_client(_run)
+    connection, raw = await call_with_client(_prepare)
+    return await run_replay(
+        await get_client(),
+        lambda client: replay_send_raw(client, raw=raw, connection=connection),
+    )
 
 
 async def scope_rules(
@@ -760,8 +817,10 @@ __all__ = [
     "get_client",
     "list_requests",
     "list_sitemap",
+    "read_all",
     "repeat_request",
     "scope_rules",
     "view_request",
+    "view_requests",
     "view_sitemap_entry",
 ]
