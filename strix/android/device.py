@@ -34,7 +34,6 @@ class DeviceConfig(BaseModel):
     memory_mb: int = Field(default=3072, ge=1024, le=32768)
     root: bool = True
     state_dir: Path = Field(default_factory=lambda: Path.home() / ".strix/android")
-    frida_server: Path | None = None
     upstream_proxy: str | None = None
 
     @model_validator(mode="after")
@@ -55,8 +54,6 @@ class DeviceConfig(BaseModel):
                 raise ValueError("Configure an ADB serial when backend='adb'")
             self.serial = emulator.validate_serial(self.serial)
         self.state_dir = self.state_dir.expanduser().resolve()
-        if self.frida_server is not None:
-            self.frida_server = self.frida_server.expanduser().resolve()
         self.upstream_proxy = validate_upstream_proxy(self.upstream_proxy)
         return self
 

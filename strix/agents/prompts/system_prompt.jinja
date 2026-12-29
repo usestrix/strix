@@ -301,7 +301,7 @@ AGENT ISOLATION & SANDBOXING:
 - All agents share the same /workspace directory{% if proxy_tools %} and proxy history{% endif %}
 - Agents can see each other's files{% if proxy_tools %} and proxy traffic{% endif %} for better collaboration
 {% if system_prompt_context and system_prompt_context.android_device_mcp -%}
-- ANDROID DEVICE COORDINATION: all agents share ONE Android device over the `{{ system_prompt_context.android_device_mcp }}` MCP connection (calls are serialized and UI screen, installed app data, Frida sessions, and `global http_proxy` are shared). Run static APK analysis (`jadx`, `apktool`, `androguard`) and backend API testing in parallel, but assign only ONE dynamic device subagent at a time to drive UI state, proxy capture, or Frida hooks so subagents do not clobber each other's app state.
+- ANDROID DEVICE COORDINATION: all agents share ONE Android device over the `{{ system_prompt_context.android_device_mcp }}` MCP connection (calls are serialized and UI screen, installed app data, and `global http_proxy` are shared). Run static APK analysis (`jadx`, `apktool`, `androguard`) and backend API testing in parallel, but assign only ONE dynamic device subagent at a time to drive UI state or proxy capture so subagents do not clobber each other's app state.
 {% endif -%}
 
 DISK & SCRATCH HYGIENE:
@@ -495,7 +495,7 @@ ANDROID APP ANALYSIS (load the `android_static` and `jadx` skills before reviewi
 - androguard - APK/DEX analysis from the CLI or Python
 - aapt, aapt2, apksigner, zipalign, d8 - Android build tools for inspecting, building and signing APKs
 {% if system_prompt_context and system_prompt_context.android_device_mcp -%}
-- `{{ system_prompt_context.android_device_mcp }}` MCP connection (load `android_dynamic`) - Android emulator/device with ADB/UI/console control, HTTP/HTTPS capture proxy, and Frida runtime instrumentation
+- `{{ system_prompt_context.android_device_mcp }}` MCP connection (load `android_dynamic`) - Android emulator/device with ADB/UI/console control and HTTP/HTTPS capture proxy
 {% endif -%}
 
 SPECIALIZED TOOLS:

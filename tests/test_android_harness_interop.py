@@ -97,7 +97,7 @@ def test_viewer_android_artifacts_list_and_resolve_safely(tmp_path: Path) -> Non
     (dev_dir / "device.json").write_text(json.dumps({"run_id": "strixabc123", "sdk": "35"}))
     (dev_dir / "screenshot-1.png").write_bytes(b"\x89PNG\r\n\x1a\n")
     (dev_dir / "proxy-traffic.jsonl").write_text('{"id":"1","status_code":200}\n')
-    (dev_dir / "frida-a1.jsonl").write_text('{"type":"send","payload":"ok"}\n')
+    (dev_dir / "http-requests.jsonl").write_text('{"method":"GET","path":"/"}\n')
     (dev_dir / "install-1.apk").write_bytes(b"apk")
     (dev_dir / "proxy" / "ca.pem").write_text("CERT")
     (dev_dir / "proxy" / "leaf-key.pem").write_text("SECRET KEY")
@@ -112,7 +112,7 @@ def test_viewer_android_artifacts_list_and_resolve_safely(tmp_path: Path) -> Non
         "device.json",
         "screenshot-1.png",
         "proxy-traffic.jsonl",
-        "frida-a1.jsonl",
+        "http-requests.jsonl",
         "ca.pem",
     }
     assert expected <= names
@@ -164,7 +164,6 @@ def test_prepare_run_and_resume_with_android_device_flag(
         android_serial=None,
         android_window=False,
         android_snapshot=None,
-        android_frida_server=None,
     )
     scan_setup.build_targets_info(args)
     scan_setup.prepare_run(args)

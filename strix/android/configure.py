@@ -43,13 +43,12 @@ def write_config(config: DeviceConfig, shared_dir: Path, output: Path) -> Path:
             "android_shell",
             "android_screenshot",
             "android_proxy_start",
-            "android_frida_start",
         ],
         notes=(
             "Dedicated Android device for this scan. Start with android_status. "
             "Install APKs by path relative to the shared target directory. "
             "Supports UI/ADB interaction, AVD console controls (GPS/SMS/biometrics), "
-            "HTTP/HTTPS network capture proxy, and Frida runtime instrumentation. "
+            "and HTTP/HTTPS network capture proxy. "
             "Use device feedback to revise exploits; preserve challenge restrictions."
         ),
     )
@@ -92,15 +91,6 @@ def main() -> None:
         help="Skip attempting `adb root` after boot",
     )
     parser.add_argument(
-        "--frida-server",
-        type=Path,
-        default=None,
-        help=(
-            "Path to a decompressed frida-server binary (or directory of ABI-keyed binaries) "
-            "pushed to the device on demand when Frida tools are used"
-        ),
-    )
-    parser.add_argument(
         "--upstream-proxy",
         default=None,
         help="Optional upstream HTTP proxy (host:port) to chain captured Android proxy traffic to",
@@ -119,7 +109,6 @@ def main() -> None:
         memory_mb=args.memory_mb,
         root=not args.no_root,
         state_dir=args.state_dir,
-        frida_server=args.frida_server,
         upstream_proxy=args.upstream_proxy,
     )
     mcp = write_config(config, args.shared_dir, args.output)

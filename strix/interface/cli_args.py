@@ -340,17 +340,6 @@ Strix Cloud:
     )
 
     parser.add_argument(
-        "--android-frida-server",
-        type=str,
-        default=None,
-        metavar="PATH",
-        help=(
-            "Path to a decompressed frida-server binary (or directory of ABI-keyed binaries) "
-            "for --android-device."
-        ),
-    )
-
-    parser.add_argument(
         "--max-budget",
         "--max-budget-usd",
         dest="max_budget_usd",
@@ -400,13 +389,7 @@ Strix Cloud:
     args.diff_scope = {"active": False}
     args.run_name = None
     args.android_mcp_config = None
-    if (
-        args.android_avd
-        or args.android_serial
-        or args.android_window
-        or args.android_snapshot
-        or args.android_frida_server
-    ):
+    if args.android_avd or args.android_serial or args.android_window or args.android_snapshot:
         args.android_device = True
 
     if args.config:
