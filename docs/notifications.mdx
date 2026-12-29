@@ -1,0 +1,88 @@
+---
+title: "Notifications"
+description: "Push findings and scan summaries to a Telegram chat"
+---
+
+Strix can push each finding to a chat as it is filed, and a short summary when
+the scan ends. Notifications are off until you configure a channel: with no
+config block Strix makes no network calls and behaves exactly as before.
+
+## Setup
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and note the token.
+2. Send your bot a message, then read your chat id from
+   `https://api.telegram.org/bot<token>/getUpdates`. For a group, add the bot
+   to the group and use the negative id that starts with `-100`.
+3. Export both values. They never go in the config file as literals:
+
+```bash
+export STRIX_TELEGRAM_BOT_TOKEN="<token from BotFather>"
+export STRIX_TELEGRAM_CHAT_ID="<your chat id>"
+```
+
+4. Add the channel to `~/.strix/cli-config.json`:
+
+```json
+{
+  "notifications": {
+    "telegram": {
+      "enabled": true,
+      "bot_token": "$STRIX_TELEGRAM_BOT_TOKEN",
+      "chat_id": "$STRIX_TELEGRAM_CHAT_ID",
+      "min_severity": "low"
+    }
+  }
+}
+```
+
+`$VAR` is resolved from the environment at send time, so the file holds a
+reference, not a secret.
+
+## Options
+
+<ParamField path="enabled" type="boolean" default="true">
+  Set to `false` to keep the configuration but send nothing.
+</ParamField>
+
+<ParamField path="bot_token" type="string" required>
+  Bot token, usually as `$STRIX_TELEGRAM_BOT_TOKEN`. Missing token or chat id
+  disables the channel with one warning; it never fails the scan.
+</ParamField>
+
+<ParamField path="chat_id" type="string" required>
+  Chat, group or channel to post to.
+</ParamField>
+
+<ParamField path="min_severity" type="string" default="low">
+  Lowest severity that is sent: `critical`, `high`, `medium`, `low` or `info`.
+  A scan summary with no findings above the threshold is still sent; one whose
+  worst finding is below it is not.
+</ParamField>
+
+Unknown keys are ignored.
+
+## What gets sent
+
+A filed finding sends its title, severity, CVSS score, target, impact summary
+and run name. Editing a report does not send it again: each finding notifies
+once per run. A scan sends one summary with its findings counted per severity.
+
+Messages are sent as HTML, so titles containing `<`, `>` or `&` are escaped and
+stay readable rather than breaking the message.
+
+The severity in front of a finding is a colored dot matching the viewer's issue
+badges: red for critical, orange for high, yellow for medium and blue for low.
+Each message carries one dot; the scan summary carries none.
+
+## Delivery behavior
+
+- Sends are fire-and-forget: filing a report does not wait for Telegram.
+- A send has a 5 second timeout and one retry, then the message is dropped.
+- Failures are logged at `WARNING` and swallowed. A bot token, network error or
+  Telegram outage never fails a scan, and the token is redacted from logs.
+
+## Adding another channel
+
+`strix/notify/base.py` defines the `Notifier` protocol, so a Slack or generic
+webhook channel is a new module implementing `async def send(event)`, loaded
+next to Telegram in `strix/notify/__init__.py`. Only Telegram ships today.
