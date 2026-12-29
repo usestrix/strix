@@ -126,6 +126,7 @@ _DETAIL_PRIORITY_KEYS = (
     "name",
     "status",
     "state",
+    "retest_existing_issues",
     "severity",
     "finding_type",
     "cve",

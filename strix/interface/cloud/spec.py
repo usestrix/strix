@@ -73,6 +73,12 @@ _SCAN_START_BODY = (
     P("connector_id", help="Network connector ID for internal targets."),
     P("internal_targets", "list", help="Internal IP addresses or ranges."),
     P("org_knowledge_enabled", "bool", help="Use the organization knowledge base."),
+    P(
+        "retest_existing_issues",
+        "bool",
+        help="When false, the launch skips the separate retest of open issues from earlier "
+        "pentests whose scope this pentest covers. Defaults to true.",
+    ),
     P("notify_on_completion", "bool", help="Send an email when the scan completes."),
     P("notification_emails", "list", help="Extra notification email addresses."),
     P("scan_tier", help=SUPPRESS),
@@ -541,7 +547,7 @@ SPEC: dict[str, dict[str, Cmd]] = {
         "create": Cmd(
             "POST",
             "/schedules",
-            "Create a scan schedule. Use --data for the fields.",
+            "Create a scan schedule. Use --data for scan fields, including retest_existing_issues.",
             idempotent=True,
         ),
         "get": Cmd("GET", "/schedules/{scheduleId}", "Get one schedule."),
@@ -551,6 +557,12 @@ SPEC: dict[str, dict[str, Cmd]] = {
             "Update a schedule. Use --data for fields that have no option.",
             body=(
                 P("action", help="Lifecycle action, for example pause or resume."),
+                P(
+                    "retest_existing_issues",
+                    "bool",
+                    help="When false, each scheduled run skips the retest of open issues "
+                    "from earlier runs.",
+                ),
                 P("cron_expression", help="Cron expression for the schedule."),
                 P("timezone", help="Time zone for the cron expression."),
                 P("name", help="Display name of the schedule."),

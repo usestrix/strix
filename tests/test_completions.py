@@ -39,6 +39,9 @@ def test_cloud_leaf_flag_candidates_come_from_command_spec() -> None:
 
 
 def test_boolean_completion_includes_positive_and_negative_flags() -> None:
+    for command in (["scans", "start"], ["schedules", "update"]):
+        flags = completion_candidates(["cloud", *command, "--"])
+        assert {"--retest-existing-issues", "--no-retest-existing-issues"} <= set(flags)
     candidates = completion_candidates(["cloud", "billing", "auto-topup", "update", "--"])
     assert "--enabled" in candidates
     assert "--no-enabled" in candidates
