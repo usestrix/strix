@@ -91,13 +91,13 @@ def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any
             continue
         resolved = Path(host_path).expanduser().resolve()
         target = f"{_WORKSPACE_ROOT}/{ws_subdir}"
-        read_only = (
-            bool(src.get("read_only"))
-            or RUNS_DIR_NAME in resolved.parts
-            or any(resolved.is_relative_to(root) for root in protected)
+        is_protected = RUNS_DIR_NAME in resolved.parts or any(
+            resolved.is_relative_to(root) for root in protected
         )
+        read_only = bool(src.get("read_only")) or is_protected
         bind_mounts.append({"source": str(resolved), "target": target, "read_only": read_only})
-        if read_only:
+        # A read-only tree needs no further protection, but its reports still show.
+        if is_protected or (read_only and not src.get("hide_runs")):
             continue
         for directory in _protected_run_dirs(resolved, protected):
             relative = directory.relative_to(resolved)
@@ -114,7 +114,7 @@ def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any
             else:
                 mount["source"] = str(directory)
             bind_mounts.append(mount)
-        if src.get("protect_metadata"):
+        if src.get("protect_metadata") and not read_only:
             bind_mounts.extend(_metadata_mounts(resolved, target))
     return bind_mounts
 

@@ -665,6 +665,20 @@ def test_reports_inside_hidden_reports_need_no_second_mount(
     assert _hidden_run_targets(tmp_path) == ["/workspace/repo/strix_runs"]
 
 
+def test_reports_are_hidden_in_a_read_only_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "strix_runs").mkdir()
+    monkeypatch.chdir(tmp_path)
+    source = _source("repo", str(tmp_path), protect_metadata=True, read_only=True)
+
+    assert build_bind_mounts([{**source, "hide_runs": True}]) == [
+        {"source": str(tmp_path), "target": "/workspace/repo", "read_only": True},
+        {"target": "/workspace/repo/strix_runs", "read_only": True, "type": "tmpfs"},
+    ]
+
+
 def test_a_target_without_reports_gets_no_extra_mount(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
