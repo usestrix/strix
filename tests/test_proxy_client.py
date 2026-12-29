@@ -12,7 +12,7 @@ import asyncio
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from caido_sdk_client.errors import OperationUserError
+from caido_sdk_client.errors import AuthorizationUserError, OperationUserError
 
 from strix.runtime.caido_handle import CaidoBootstrapHandle
 from strix.tools.proxy import caido_api, tools
@@ -37,6 +37,13 @@ def _clear_cache() -> Iterator[None]:
     caido_api._CLIENT_CACHE.clear()
     yield
     caido_api._CLIENT_CACHE.clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_caido_handle() -> Iterator[None]:
+    token = tools._CAIDO_HANDLE.set(None)
+    yield
+    tools._CAIDO_HANDLE.reset(token)
 
 
 async def test_call_with_client_reuses_cached_client(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -229,6 +236,93 @@ async def test_ctx_client_degrades_when_bootstrap_failed() -> None:
 
     handle = CaidoBootstrapHandle(asyncio.ensure_future(_bootstrap()))
     assert await tools._ctx_client(cast("Any", _Ctx({"caido_client": handle}))) is None
+
+
+def _handle_with(client: Any, refresh: Any) -> CaidoBootstrapHandle:
+    async def _bootstrap() -> Any:
+        return client
+
+    return CaidoBootstrapHandle(asyncio.ensure_future(_bootstrap()), refresh=refresh)
+
+
+async def test_handle_refresh_replaces_the_client_and_closes_the_old_one() -> None:
+    old = _FakeClient("old")
+    new = _FakeClient("new")
+    seen: list[Any] = []
+
+    async def _refresh(client: Any) -> Any:
+        seen.append(client)
+        return new
+
+    handle = _handle_with(old, _refresh)
+    assert await handle.get() is old
+
+    assert await handle.refresh() is new
+
+    assert await handle.get() is new
+    assert handle.peek() is new
+    assert seen == [old]
+    assert old.closed is True
+    assert new.closed is False
+
+
+async def test_call_retries_once_after_an_auth_error() -> None:
+    old = _FakeClient("old")
+    new = _FakeClient("new")
+    calls: list[Any] = []
+
+    async def _refresh(_client: Any) -> Any:
+        return new
+
+    async def fn(client: Any) -> str:
+        calls.append(client)
+        if client is old:
+            raise AuthorizationUserError({"reason": "INVALID_TOKEN"})
+        return "ok"
+
+    ctx = _Ctx({"caido_client": _handle_with(old, _refresh)})
+    client = await tools._ctx_client(cast("Any", ctx))
+    assert client is not None
+
+    assert await tools._call(client, fn) == "ok"
+    assert calls == [old, new]
+
+
+async def test_call_does_not_refresh_on_a_non_auth_error() -> None:
+    client = _FakeClient("host")
+    refreshed: list[Any] = []
+
+    async def _refresh(current: Any) -> Any:
+        refreshed.append(current)
+        return _FakeClient("new")
+
+    async def fn(_client: Any) -> str:
+        raise OperationUserError("")
+
+    ctx = _Ctx({"caido_client": _handle_with(client, _refresh)})
+    resolved = await tools._ctx_client(cast("Any", ctx))
+    assert resolved is not None
+
+    with pytest.raises(OperationUserError):
+        await tools._call(resolved, fn)
+    assert refreshed == []
+
+
+async def test_call_does_not_refresh_when_the_handle_has_none() -> None:
+    client = _FakeClient("host")
+    calls: list[Any] = []
+
+    async def fn(seen: Any) -> str:
+        calls.append(seen)
+        raise AuthorizationUserError({"reason": "INVALID_TOKEN"})
+
+    ctx = _Ctx({"caido_client": _handle_with(client, None)})
+    resolved = await tools._ctx_client(cast("Any", ctx))
+    assert resolved is not None
+
+    with pytest.raises(AuthorizationUserError):
+        await tools._call(resolved, fn)
+    assert calls == [client]
 
 
 class _FakeGraphQL:

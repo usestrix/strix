@@ -30,6 +30,16 @@ _LOGIN_AS_GUEST_BODY = (
     '{"query":"mutation LoginAsGuest { loginAsGuest { token { accessToken } } }"}'
 )
 
+# The selected project id travels on the client object so a later
+# re-authentication can reselect the same project instead of creating one.
+_PROJECT_ID_ATTR = "_strix_project_id"
+
+
+def selected_project_id(client: Client) -> str | None:
+    """Return the project id selected on ``client`` by :func:`bootstrap_caido`."""
+    project_id = getattr(client, _PROJECT_ID_ATTR, None)
+    return project_id if isinstance(project_id, str) else None
+
 
 async def _login_as_guest(
     session: BaseSandboxSession,
@@ -107,6 +117,7 @@ async def bootstrap_caido(
             CreateProjectOptions(name="sandbox", temporary=True),
         )
         await client.project.select(project.id)
+        setattr(client, _PROJECT_ID_ATTR, project.id)
     except BaseException:
         # The client never reaches the session bundle if connect or project
         # setup fails, so close it here to avoid leaking the transport.
@@ -114,6 +125,37 @@ async def bootstrap_caido(
             await client.aclose()
         raise
     logger.info("Caido project selected: %s", project.id)
+    return client
+
+
+async def refresh_caido(
+    session: BaseSandboxSession,
+    *,
+    host_url: str,
+    container_url: str,
+    project_id: str,
+) -> Client:
+    """Re-login as guest and reselect ``project_id`` on a fresh client.
+
+    The guest token can expire mid-run, after which every proxy call fails
+    with an authorization error. This logs in again and selects the project
+    the expired client was already using; it never creates a project.
+    """
+    from caido_sdk_client import Client, TokenAuthOptions
+
+    logger.info("Refreshing Caido guest session for project %s", project_id)
+
+    access_token = await _login_as_guest(session, container_url=container_url)
+
+    client = Client(host_url, auth=TokenAuthOptions(token=access_token))
+    try:
+        await client.connect()
+        await client.project.select(project_id)
+        setattr(client, _PROJECT_ID_ATTR, project_id)
+    except BaseException:
+        with contextlib.suppress(Exception):
+            await client.aclose()
+        raise
     return client
 
 
