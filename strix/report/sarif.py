@@ -325,7 +325,7 @@ def write_sarif_report(
     )
     tmp_path = output_path.with_name(f"{output_path.name}.{os.getpid()}.tmp")
     try:
-        with tmp_path.open("w", encoding="utf-8") as sarif_file:
+        with tmp_path.open("w", encoding="utf-8", errors="backslashreplace") as sarif_file:
             json.dump(sarif, sarif_file, ensure_ascii=False, indent=2)
             sarif_file.write("\n")
         tmp_path.replace(output_path)  # atomic on the same filesystem
@@ -1031,7 +1031,7 @@ def _primary_fingerprint(
             parts.append(f"synth_class:{_class_keyword(title)}")
 
     composite = "|".join(parts)
-    return hashlib.sha256(composite.encode("utf-8")).hexdigest()
+    return hashlib.sha256(composite.encode("utf-8", errors="backslashreplace")).hexdigest()
 
 
 def _first_physical_location(locations: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -1065,7 +1065,7 @@ def _class_fingerprint(rule_id: str, report: dict[str, Any]) -> str | None:
     if not keyword:
         return None
     composite = f"rule:{rule_id}|class:{keyword}"
-    return hashlib.sha256(composite.encode("utf-8")).hexdigest()
+    return hashlib.sha256(composite.encode("utf-8", errors="backslashreplace")).hexdigest()
 
 
 def _class_keyword(title: str) -> str:

@@ -240,6 +240,24 @@ def test_write_executive_report_writes_markdown(tmp_path: Path) -> None:
     assert "Scan complete. No critical issues." in content
 
 
+def test_atomic_write_text_escapes_lone_surrogates(tmp_path: Path) -> None:
+    # json.loads accepts a lone "\ud83d" from a model's tool call, but UTF-8 cannot encode it.
+    path = tmp_path / "data.json"
+    payload = {"text": "caf\u00e9 \U0001f600 \ud83d C:\\dir"}
+
+    atomic_write_text(path, json.dumps(payload, ensure_ascii=False))
+
+    assert "caf\u00e9 \U0001f600 \\ud83d" in path.read_text(encoding="utf-8")
+    assert json.loads(path.read_text(encoding="utf-8")) == payload
+
+
+def test_write_executive_report_escapes_lone_surrogates(tmp_path: Path) -> None:
+    write_executive_report(tmp_path, "Reflected \ud83d in the response.")
+
+    content = (tmp_path / "penetration_test_report.md").read_text(encoding="utf-8")
+    assert "Reflected \\ud83d in the response." in content
+
+
 def test_render_vulnerability_md_surfaces_calibration_metadata() -> None:
     """Confidence, the case against the finding, and retest status are part of
     the deliverable — storing them without rendering hides the reasoning."""
