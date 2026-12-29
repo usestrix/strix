@@ -5,8 +5,10 @@ from __future__ import annotations
 import stat
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
+from unittest import mock
 
 import pytest
+import requests
 
 from strix.interface.viewer import auth
 
@@ -165,3 +167,19 @@ def test_report_send_reverify_on_401(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(auth.RelayError) as exc:
         auth.report_send("tok", b"x", "f.pdf", "r", "t")
     assert exc.value.code == "reverify"
+
+
+def test_post_json_disables_redirects_and_rejects_3xx() -> None:
+    resp = mock.MagicMock()
+    resp.status_code = 302
+    resp.content = b""
+    resp.__enter__.return_value = resp
+
+    with (
+        mock.patch.object(requests, "post", return_value=resp) as post,
+        pytest.raises(auth.RelayError) as exc,
+    ):
+        auth._post_json("/api/x", {"k": "v"}, timeout=5)
+
+    assert exc.value.code == "unavailable"
+    assert post.call_args.kwargs["allow_redirects"] is False
