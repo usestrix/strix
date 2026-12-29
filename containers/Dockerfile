@@ -261,6 +261,34 @@ RUN npm install -g jshint
 
 USER root
 
+COPY containers/android/install-build-tools.sh /tmp/install-android-build-tools.sh
+RUN sh /tmp/install-android-build-tools.sh && rm /tmp/install-android-build-tools.sh
+ENV JAVA_HOME=/opt/java
+ENV ANDROID_HOME=/usr/lib/android-sdk
+ENV ANDROID_SDK_ROOT=/usr/lib/android-sdk
+ENV PATH="/opt/java/bin:$PATH"
+
+# JADX uses the JDK already installed by the Android toolchain.
+ARG JADX_VERSION=1.5.7
+ARG JADX_SHA256=1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3
+RUN set -eux; \
+    curl -fsSL --retry 3 "https://github.com/skylot/jadx/releases/download/v${JADX_VERSION}/jadx-${JADX_VERSION}.zip" -o /tmp/jadx.zip; \
+    echo "${JADX_SHA256}  /tmp/jadx.zip" | sha256sum -c -; \
+    mkdir -p /opt/jadx; \
+    unzip -q /tmp/jadx.zip 'bin/jadx' 'lib/*' LICENSE NOTICE -d /opt/jadx; \
+    chmod -R a+rX /opt/jadx; \
+    chmod 0755 /opt/jadx/bin/jadx; \
+    ln -s /opt/jadx/bin/jadx /usr/local/bin/jadx; \
+    rm -f /tmp/jadx.zip
+
+# Exercise the same non-root login shell used by the agent's terminal tools.
+COPY containers/android/check-build-tools.sh /tmp/check-android-build-tools.sh
+USER pentester
+RUN bash -lc 'sh /tmp/check-android-build-tools.sh' && \
+    bash -lc 'jadx --version' | grep -Fx "${JADX_VERSION}"
+USER root
+RUN rm /tmp/check-android-build-tools.sh
+
 RUN apt-get autoremove -y && \
     apt-get autoclean && \
     rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* && \
@@ -296,10 +324,11 @@ ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 RUN mkdir -p /workspace && chown -R pentester:pentester /workspace /app
 
 USER pentester
+ARG ANDROGUARD_VERSION=4.1.4
 RUN python3 -m venv /app/.venv && \
     /app/.venv/bin/pip install --no-cache-dir caido-sdk-client && \
     /app/.venv/bin/pip install --no-cache-dir \
-        requests httpx beautifulsoup4 lxml pyjwt cryptography && \
+        requests httpx beautifulsoup4 lxml pyjwt cryptography "androguard==${ANDROGUARD_VERSION}" && \
     /app/.venv/bin/pip install --no-cache-dir -r /home/pentester/tools/jwt_tool/requirements.txt && \
     printf '%s\n' \
         '#!/bin/bash' \
@@ -317,6 +346,10 @@ ENV PYTHONPATH=/opt/strix-python
 # Caido SDK) instead of the externally-managed system interpreter.
 RUN echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/app/.venv/bin:$PATH"' >> /home/pentester/.bashrc && \
     echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/app/.venv/bin:$PATH"' >> /home/pentester/.profile
+
+# Verify both entry points in the non-root login shell used by terminal tools.
+RUN bash -lc 'androguard --version && python3 -c "from androguard.core.apk import APK; from androguard.core.dex import DEX; from androguard.misc import AnalyzeAPK"' && \
+    /app/.venv/bin/pip check
 
 USER root
 COPY containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
