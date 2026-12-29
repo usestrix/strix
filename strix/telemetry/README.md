@@ -6,7 +6,7 @@ Strix uses [PostHog](https://posthog.com) and [Scarf](https://scarf.sh) to under
 
 Strix generates a random session ID for each process. Both services receive the same ID, so events from that process can be grouped together. Strix does not save the ID to disk.
 
-Strix checks for a local marker (`~/.strix/.seen`) to determine first-run status. It can create this empty file even when usage telemetry is disabled. The marker contains no session ID.
+Strix uses an empty local file (`~/.strix/.seen`) to determine first-run status. The file contains no session ID. Its presence alone does not mean an event reached either service.
 
 ### What We Track
 
