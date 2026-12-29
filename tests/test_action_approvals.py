@@ -494,6 +494,7 @@ def test_settings_defaults_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "repeat_request",
         "call_mcp",
         "apply_patch",
+        "mcp_invoke",
     } == action_approvals.ACTION_APPROVAL_TOOLS
     assert settings.timeout_seconds == 300
     assert settings.on_timeout == "block"

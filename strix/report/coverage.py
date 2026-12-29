@@ -112,6 +112,13 @@ _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
     "insecure_file_uploads": ("file upload",),
     "llm_prompt_injection": ("prompt injection",),
     "mass_assignment": ("mass assignment", "parameter binding"),
+    "mcp_tool_poisoning": (
+        "tool poisoning",
+        "rug pull",
+        "rug-pull",
+        "indirect prompt injection",
+        "mcp server",
+    ),
     "nosql_injection": ("nosql",),
     "open_redirect": ("redirect",),
     "path_traversal_lfi_rfi": (
