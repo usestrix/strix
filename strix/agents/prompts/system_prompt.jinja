@@ -300,6 +300,9 @@ AGENT ISOLATION & SANDBOXING:
   the target; an idle browser is reclaimed automatically after 3 minutes
 - All agents share the same /workspace directory{% if proxy_tools %} and proxy history{% endif %}
 - Agents can see each other's files{% if proxy_tools %} and proxy traffic{% endif %} for better collaboration
+{% if system_prompt_context and system_prompt_context.android_device_mcp -%}
+- ANDROID DEVICE COORDINATION: all agents share ONE redroid device over the `{{ system_prompt_context.android_device_mcp }}` MCP connection (calls are serialized and UI screen, installed app data, Frida sessions, and `global http_proxy` are shared). Run static APK analysis (`jadx`, `apktool`, `androguard`) and backend API testing in parallel, but assign only ONE dynamic device subagent at a time to drive UI state, proxy capture, or Frida hooks so subagents do not clobber each other's app state.
+{% endif -%}
 
 DISK & SCRATCH HYGIENE:
 - /workspace is a shared, finite disk used by all agents at once — be a considerate tenant
@@ -491,6 +494,9 @@ ANDROID APP ANALYSIS (load the `android_static` and `jadx` skills before reviewi
 - apktool - APK resource and manifest decoding, smali disassembly
 - androguard - APK/DEX analysis from the CLI or Python
 - aapt, aapt2, apksigner, zipalign, d8 - Android build tools for inspecting, building and signing APKs
+{% if system_prompt_context and system_prompt_context.android_device_mcp -%}
+- `{{ system_prompt_context.android_device_mcp }}` MCP connection (load `android_dynamic`) - scan-owned redroid device with ADB/UI control, HTTP/HTTPS capture proxy, and Frida runtime instrumentation
+{% endif -%}
 
 SPECIALIZED TOOLS:
 - jwt_tool - JWT token manipulation

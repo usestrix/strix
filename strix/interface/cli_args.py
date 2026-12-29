@@ -295,6 +295,45 @@ Strix Cloud:
     )
 
     parser.add_argument(
+        "--android-device",
+        action="store_true",
+        help=(
+            "Attach a scan-owned redroid Android device via MCP for dynamic APK testing. "
+            "Works with both APK file targets and local directory targets."
+        ),
+    )
+
+    parser.add_argument(
+        "--android-image",
+        type=str,
+        default=None,
+        metavar="IMAGE",
+        help="Locally available redroid Docker image for --android-device.",
+    )
+
+    parser.add_argument(
+        "--android-runtime",
+        type=str,
+        default=None,
+        metavar="RUNTIME",
+        help=(
+            "OCI runtime for --android-device (e.g. io.containerd.kata.v2 on Linux; "
+            "empty string on macOS/Windows uses the Docker VM default)."
+        ),
+    )
+
+    parser.add_argument(
+        "--android-frida-server",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help=(
+            "Path to a decompressed frida-server binary (or directory of ABI-keyed binaries) "
+            "for --android-device."
+        ),
+    )
+
+    parser.add_argument(
         "--max-budget",
         "--max-budget-usd",
         dest="max_budget_usd",
@@ -343,6 +382,9 @@ Strix Cloud:
     args.local_sources = []
     args.diff_scope = {"active": False}
     args.run_name = None
+    args.android_mcp_config = None
+    if args.android_image or args.android_runtime is not None or args.android_frida_server:
+        args.android_device = True
 
     if args.config:
         apply_config_override(validate_config_file(args.config))
@@ -549,6 +591,30 @@ def load_resume_state(args: argparse.Namespace) -> None:
     if not getattr(args, "user_instruction", None):
         args.user_instruction = state.get("user_instruction") or None
     args.local_sources = collect_local_sources(args.targets_info)
+    if any(t.get("type") == "android_apk" for t in args.targets_info):
+        from strix.interface.utils import ANDROID_APK_WORKSPACE_SUBDIR, stage_android_apks
+
+        persisted_apk_sources = [
+            src
+            for src in (state.get("local_sources") or [])
+            if isinstance(src, dict)
+            and src.get("workspace_subdir") == ANDROID_APK_WORKSPACE_SUBDIR
+            and src.get("source_path")
+            and Path(str(src["source_path"])).is_dir()
+        ]
+        if persisted_apk_sources:
+            args.local_sources.extend(persisted_apk_sources)
+        else:
+            args.local_sources.extend(stage_android_apks(args.targets_info, args.resume))
+    persisted_android_mcp = state.get("android_mcp_config")
+    if (
+        isinstance(persisted_android_mcp, str)
+        and persisted_android_mcp
+        and Path(persisted_android_mcp).is_file()
+        and not args.mcp_config
+    ):
+        args.android_mcp_config = persisted_android_mcp
+        os.environ["STRIX_MCP_CONFIG"] = persisted_android_mcp
     # Remount the workspace the run was started with. The user already confirmed
     # this directory, so the target mount guard does not apply to it; it only has
     # to still be there.

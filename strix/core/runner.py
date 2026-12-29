@@ -14,6 +14,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from agents import RunConfig
 from agents.sandbox import SandboxRunConfig
@@ -99,6 +100,50 @@ StreamEventSink = Callable[[str, Any], None]
 # snapshot of the whole roster (not a per-
 # connection delta) so every call carries a consistent, current picture.
 McpStatusSink = Callable[[list[dict[str, Any]]], None]
+
+
+_ANDROID_MCP_MODULE = "strix.android.mcp"
+_ANDROID_STATE_DIR_ENV = "STRIX_ANDROID_STATE_DIR"
+_ANDROID_UPSTREAM_PROXY_ENV = "STRIX_ANDROID_UPSTREAM_PROXY"
+
+
+def _is_android_device_mcp(request: McpConnectionRequest) -> bool:
+    config = request.config
+    return config.transport == "stdio" and _ANDROID_MCP_MODULE in config.args
+
+
+def _caido_upstream_host_port(caido_url: str | None) -> str | None:
+    if not caido_url:
+        return None
+    parsed = urlsplit(caido_url)
+    if parsed.hostname and parsed.port:
+        return f"{parsed.hostname}:{parsed.port}"
+    return None
+
+
+def _enrich_android_mcp_requests(
+    requests: list[McpConnectionRequest],
+    *,
+    run_dir: Path,
+    caido_url: str | None,
+) -> tuple[list[McpConnectionRequest], list[str]]:
+    """Wire run-scoped evidence storage and Caido proxy chaining into Android MCP servers."""
+    upstream = _caido_upstream_host_port(caido_url)
+    android_state = str((run_dir / "android").resolve())
+    enriched: list[McpConnectionRequest] = []
+    android_names: list[str] = []
+    for request in requests:
+        if not _is_android_device_mcp(request):
+            enriched.append(request)
+            continue
+        android_names.append(request.config.name)
+        env = dict(request.config.env)
+        env.setdefault(_ANDROID_STATE_DIR_ENV, android_state)
+        if upstream is not None:
+            env.setdefault(_ANDROID_UPSTREAM_PROXY_ENV, upstream)
+        updated_config = request.config.model_copy(update={"env": env})
+        enriched.append(dataclasses.replace(request, config=updated_config))
+    return enriched, android_names
 
 
 def _mcp_roster_payload(registry: McpRegistry) -> list[dict[str, Any]]:
@@ -574,6 +619,11 @@ async def run_strix_scan(
             else:
                 mcp_requests = mcp_connection_requests
             if mcp_requests:
+                mcp_requests, android_mcp_names = _enrich_android_mcp_requests(
+                    mcp_requests,
+                    run_dir=run_dir,
+                    caido_url=bundle.get("caido_url") if proxy else None,
+                )
                 for request in mcp_requests:
                     mcp_registry.register(request)
                 _record_mcp_connections(mcp_registry.names())
@@ -583,6 +633,8 @@ async def run_strix_scan(
                 )
                 scope_context["mcp_available"] = True
                 scope_context["mcp_connections"] = _mcp_prompt_roster(mcp_registry)
+                if android_mcp_names:
+                    scope_context["android_device_mcp"] = android_mcp_names[0]
 
                 def _emit_mcp_status() -> None:
                     scope_context["mcp_connections"] = _mcp_prompt_roster(mcp_registry)

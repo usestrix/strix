@@ -41,6 +41,11 @@ _SECRET_DETAIL_RE = re.compile(
 
 # A bare 201 status in tool output, not one inside an address, version or id.
 _CREATED_RE = re.compile(r"(?<![\w.,:/-])201(?![\w.,:/-])")
+# Narrower HTTP-specific pattern for MCP results so non-HTTP IDs like issue #201 don't trigger.
+_HTTP_CREATED_RE = re.compile(
+    r'"status_code"\s*:\s*201\b|\bHTTP/[12](?:\.\d)?\s+201\b|\b201\s+Created\b',
+    re.IGNORECASE,
+)
 _REGISTRATION_REMINDER = (
     "Note: this output shows HTTP 201 Created. If this test just created objects on the "
     "target, your next call must be register_test_object with every identifier returned, "
@@ -195,6 +200,31 @@ def with_registration_reminder(result: Any) -> Any:
     """Append a registration reminder to shell output that reports a 201 Created."""
     if isinstance(result, str) and _CREATED_RE.search(result):
         return f"{result}\n{_REGISTRATION_REMINDER}"
+    return result
+
+
+def with_mcp_registration_reminder(result: Any) -> Any:
+    """Append a registration reminder to MCP tool output reporting an HTTP 201 Created."""
+    if isinstance(result, str):
+        return f"{result}\n{_REGISTRATION_REMINDER}" if _HTTP_CREATED_RE.search(result) else result
+    if isinstance(result, dict):
+        if result.get("success") is False:
+            return result
+        if (
+            result.get("type") == "text"
+            and isinstance(text := result.get("text"), str)
+            and _HTTP_CREATED_RE.search(text)
+        ):
+            return {**result, "text": f"{text}\n{_REGISTRATION_REMINDER}"}
+        return result
+    if isinstance(result, list) and any(
+        isinstance(item, dict)
+        and item.get("type") == "text"
+        and isinstance(item.get("text"), str)
+        and _HTTP_CREATED_RE.search(item["text"])
+        for item in result
+    ):
+        return [*result, {"type": "text", "text": _REGISTRATION_REMINDER}]
     return result
 
 

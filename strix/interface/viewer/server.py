@@ -107,6 +107,73 @@ def resolve_run_dir(base_dir: Path, run_param: str | None, default_run_dir: Path
     return candidate
 
 
+_ANDROID_ARTIFACT_EXCLUSIONS = frozenset({"leaf-key.pem", "ca-key.pem"})
+_ANDROID_ARTIFACT_KINDS = {
+    ".png": "screenshot",
+    ".jsonl": "log_stream",
+    ".json": "metadata",
+    ".txt": "text_log",
+    ".pem": "certificate",
+}
+
+
+def list_android_artifacts(run_dir: Path) -> dict[str, Any]:
+    """Enumerate Android device runs and retained evidence files under ``run_dir/android``."""
+    runs_root = (run_dir / "android" / "runs").resolve()
+    if not runs_root.is_dir():
+        return {"device_runs": []}
+    device_runs: list[dict[str, Any]] = []
+    for child in sorted(runs_root.iterdir(), key=lambda p: p.name):
+        if not child.is_dir() or child.is_symlink():
+            continue
+        device_meta: dict[str, Any] = {}
+        meta_file = child / "device.json"
+        if meta_file.is_file():
+            try:
+                loaded = json.loads(meta_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    device_meta = loaded
+            except (OSError, json.JSONDecodeError):
+                device_meta = {}
+        files: list[dict[str, Any]] = []
+        for entry in sorted(child.rglob("*"), key=lambda p: p.as_posix()):
+            if not entry.is_file() or entry.is_symlink():
+                continue
+            if entry.name in _ANDROID_ARTIFACT_EXCLUSIONS or entry.suffix.lower() == ".apk":
+                continue
+            resolved = entry.resolve()
+            if not resolved.is_relative_to(runs_root):
+                continue
+            rel = resolved.relative_to(runs_root).as_posix()
+            files.append(
+                {
+                    "path": rel,
+                    "name": entry.name,
+                    "kind": _ANDROID_ARTIFACT_KINDS.get(entry.suffix.lower(), "file"),
+                    "size_bytes": entry.stat().st_size,
+                }
+            )
+        device_runs.append({"run_id": child.name, "device": device_meta, "files": files})
+    return {"device_runs": device_runs}
+
+
+def resolve_android_artifact(run_dir: Path, relative: str) -> Path | None:
+    """Resolve one safe evidence file under ``run_dir/android/runs``."""
+    runs_root = (run_dir / "android" / "runs").resolve()
+    cleaned = unquote(relative).lstrip("/")
+    if not cleaned or ".." in Path(cleaned).parts:
+        return None
+    candidate = (runs_root / cleaned).resolve()
+    if (
+        not candidate.is_relative_to(runs_root)
+        or not candidate.is_file()
+        or candidate.name in _ANDROID_ARTIFACT_EXCLUSIONS
+        or candidate.suffix.lower() == ".apk"
+    ):
+        return None
+    return candidate
+
+
 # Prefix of the cookie carrying the per-process session capability. The bound
 # port is appended (``strix_viewer_session_<port>``) because browsers scope
 # cookies by host only, never by port: concurrent viewers on 127.0.0.1 would
@@ -287,6 +354,9 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unverified"})
                 return
 
+            self._handle_run_api(path, run_dir)
+
+        def _handle_run_api(self, path: str, run_dir: Path) -> None:
             if path == "/api/run":
                 self._send_json(HTTPStatus.OK, read_run_summary(run_dir))
             elif path == "/api/vulnerabilities":
@@ -308,8 +378,30 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                     HTTPStatus.OK,
                     {"pending": [], "can_decide": False, **payload},
                 )
+            elif path == "/api/android/artifacts":
+                self._send_json(HTTPStatus.OK, list_android_artifacts(run_dir))
+            elif path.startswith("/api/android/artifacts/"):
+                self._send_android_artifact(run_dir, path.removeprefix("/api/android/artifacts/"))
             else:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown endpoint"})
+
+        def _send_android_artifact(self, run_dir: Path, relative: str) -> None:
+            artifact = resolve_android_artifact(run_dir, relative)
+            if artifact is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "artifact not found"})
+                return
+            content_type = (
+                "application/x-ndjson"
+                if artifact.suffix.lower() == ".jsonl"
+                else mimetypes.guess_type(artifact.name)[0] or "application/octet-stream"
+            )
+            data = artifact.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
 
         def _handle_auth_status(self) -> None:
             # The cached verified email is only disclosed to a caller holding this

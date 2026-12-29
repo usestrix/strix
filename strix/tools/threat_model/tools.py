@@ -155,6 +155,40 @@ def _target_identity(target: str) -> str:
     return toplevel or str(directory)
 
 
+_ANDROID_PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*){2,}$")
+
+
+def _is_apk_target(target: str) -> bool:
+    return "://" not in target and target.lower().endswith(".apk")
+
+
+def _snap_mobile_target(raw: str, scan_targets: list[str]) -> str | None:
+    """Resolve an APK filename, stem, or Android package ID onto the scan's target."""
+    if "://" in raw:
+        return None
+    apk_targets = [target for target in scan_targets if _is_apk_target(target)]
+    candidate_name = Path(raw).name.lower()
+    if apk_targets:
+        by_name = [
+            target
+            for target in apk_targets
+            if Path(target).name.lower() == candidate_name
+            or Path(target).stem.lower() == candidate_name
+        ]
+        if len(by_name) == 1:
+            return by_name[0]
+    if _ANDROID_PACKAGE_RE.fullmatch(raw):
+        if len(apk_targets) == 1:
+            return apk_targets[0]
+        local_targets = [t for t in scan_targets if _local_directory(t) is not None]
+        remote_targets = [
+            t for t in scan_targets if _local_directory(t) is None and not _is_apk_target(t)
+        ]
+        if not remote_targets and len(local_targets) == 1:
+            return local_targets[0]
+    return None
+
+
 def _snap_to_scan_target(raw: str, scan_targets: list[str]) -> str:
     """Pull a target onto the scan's own spelling of it.
 
@@ -175,7 +209,13 @@ def _snap_to_scan_target(raw: str, scan_targets: list[str]) -> str:
         hosted = [target for target, _ in scoped if _remote_authority(target) == authority]
         # Two scan targets on one host are distinguished only by their paths,
         # so snapping to "the host" would merge two distinct models into one.
-        return hosted[0] if len(hosted) == 1 else raw
+        if len(hosted) == 1:
+            return hosted[0]
+        if len(hosted) > 1:
+            return raw
+
+    if mobile := _snap_mobile_target(raw, scan_targets):
+        return mobile
 
     directory = _local_directory(raw)
     if directory is not None:

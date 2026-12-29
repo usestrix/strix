@@ -62,8 +62,45 @@ _INCOMPLETE_RUN_STATUSES = frozenset({"failed", "interrupted", "stopped", "runni
 
 #: Only this skill category names a vulnerability class. ``tooling`` and
 #: ``reconnaissance`` skills describe how an agent works, not what it hunts,
-#: so holding one implies no coverage obligation.
+#: so holding one implies no coverage obligation. Mobile skills live under
+#: ``technologies`` but carry concrete OWASP MASVS review surfaces, so they are
+#: tracked alongside vulnerability skills via ``_EXTRA_RISK_SKILL_PHRASINGS``.
 _RISK_SKILL_CATEGORY = "vulnerabilities"
+_EXTRA_RISK_SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
+    "android_dynamic": (
+        "android",
+        "apk",
+        "redroid",
+        "frida",
+        "exported component",
+        "intent",
+        "deep link",
+        "webview",
+        "content provider",
+        "broadcast receiver",
+        "certificate pinning",
+        "tls pinning",
+        "ipc",
+        "local storage",
+        "runtime",
+    ),
+    "android_static": (
+        "android",
+        "apk",
+        "manifest",
+        "exported component",
+        "intent",
+        "deep link",
+        "webview",
+        "content provider",
+        "broadcast receiver",
+        "local storage",
+        "backup",
+        "network security config",
+        "certificate pinning",
+        "hardcoded secret",
+    ),
+}
 
 #: How each vulnerability skill can legitimately appear in a ledger row.
 #:
@@ -180,12 +217,14 @@ def _skill_leaf(skill: str) -> str:
 
 def _risk_skill_names() -> frozenset[str]:
     """Bare names of every skill that denotes a vulnerability class."""
+    extra = frozenset(_EXTRA_RISK_SKILL_PHRASINGS)
     try:
         entries = get_available_skills().get(_RISK_SKILL_CATEGORY, [])
-        return frozenset(entry["name"] for entry in entries if entry.get("name"))
+        names = frozenset(entry["name"] for entry in entries if entry.get("name"))
+        return names | extra
     except OSError:
         logger.warning("could not enumerate skills for coverage gaps", exc_info=True)
-        return frozenset()
+        return extra
 
 
 def agents_from_graph(graph: dict[str, Any]) -> list[dict[str, Any]]:
@@ -227,7 +266,7 @@ def agents_from_graph(graph: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _skill_phrasings(skill: str) -> list[list[str]]:
     """Word lists that would each count as a ledger row naming *skill*."""
-    phrasings = _SKILL_PHRASINGS.get(skill) or (skill,)
+    phrasings = _SKILL_PHRASINGS.get(skill) or _EXTRA_RISK_SKILL_PHRASINGS.get(skill) or (skill,)
     return [terms for phrase in phrasings if (terms := _normalized(phrase).split())]
 
 

@@ -10,14 +10,18 @@ errors and exiting the process is the caller's job.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import unicodedata
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from strix.config import Settings, codex, load_settings
 from strix.core.paths import run_dir_for
 from strix.interface.utils import (
+    ANDROID_APK_WORKSPACE_SUBDIR,
     assign_workspace_subdirs,
     clone_repository,
     collect_local_sources,
@@ -292,7 +296,76 @@ def prepare_run(args: argparse.Namespace) -> None:
             args.instruction = diff_scope.instruction_block
 
     attach_workspace_mount(args)
+    _configure_android_device(args)
     _persist_run_record(args)
+
+
+def _android_shared_dir(args: argparse.Namespace) -> Path:
+    """Select the host directory shared between sandbox and Android MCP connector."""
+    local_sources: list[dict[str, Any]] = list(getattr(args, "local_sources", None) or [])
+    for source in local_sources:
+        if source.get("workspace_subdir") == ANDROID_APK_WORKSPACE_SUBDIR and source.get(
+            "source_path"
+        ):
+            return Path(str(source["source_path"])).expanduser().resolve()
+    for target in getattr(args, "targets_info", None) or []:
+        if target.get("type") == "local_code":
+            path_str = (target.get("details") or {}).get("target_path")
+            if path_str:
+                return Path(str(path_str)).expanduser().resolve()
+    raise ValueError(
+        "--android-device requires an APK file target or a local directory target containing APKs."
+    )
+
+
+def _merge_mcp_configs(existing_path: Path, android_mcp_path: Path, output_path: Path) -> Path:
+    """Combine a user-supplied MCP config file with the generated Android MCP connection."""
+    from strix.tools.mcp.loader import load_user_mcp_configs
+
+    existing = load_user_mcp_configs(existing_path)
+    android = load_user_mcp_configs(android_mcp_path)
+    merged = [conn for conn in existing if conn.name != "android"] + android
+    output_path.write_text(
+        json.dumps([conn.model_dump(exclude_none=True) for conn in merged], indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return output_path
+
+
+def _configure_android_device(args: argparse.Namespace) -> None:
+    """Generate and attach a run-owned Android MCP config when ``--android-device`` is set."""
+    if not getattr(args, "android_device", False):
+        return
+    from strix.android.configure import write_config
+    from strix.android.device import DeviceConfig
+
+    shared_dir = _android_shared_dir(args)
+    run_dir = run_dir_for(args.run_name).resolve()
+    android_dir = run_dir / "android"
+    android_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    config_kwargs: dict[str, Any] = {"state_dir": android_dir}
+    if image := getattr(args, "android_image", None):
+        config_kwargs["image"] = image
+    if (runtime := getattr(args, "android_runtime", None)) is not None:
+        config_kwargs["runtime"] = runtime
+    if frida_server := getattr(args, "android_frida_server", None):
+        config_kwargs["frida_server"] = Path(frida_server)
+
+    device_config = DeviceConfig(**config_kwargs)
+    mcp_path = write_config(device_config, shared_dir, android_dir / "connection")
+
+    existing_raw = os.environ.get("STRIX_MCP_CONFIG", "").strip()
+    if existing_raw and Path(existing_raw).is_file():
+        mcp_path = _merge_mcp_configs(
+            Path(existing_raw), mcp_path, android_dir / "connection" / "mcp-merged.json"
+        )
+
+    os.environ["STRIX_MCP_CONFIG"] = str(mcp_path)
+    args.android_mcp_config = str(mcp_path)
+    for target in getattr(args, "targets_info", None) or []:
+        if target.get("type") == "android_apk":
+            target.setdefault("details", {})["android_device"] = True
 
 
 def attach_workspace_mount(args: argparse.Namespace) -> None:
@@ -360,5 +433,6 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "diff_scope": getattr(args, "diff_scope", {"active": False}),
         "scope_mode": args.scope_mode,
         "diff_base": args.diff_base,
+        "android_mcp_config": getattr(args, "android_mcp_config", None),
     }
     write_run_record(run_dir, run_record)

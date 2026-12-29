@@ -430,6 +430,7 @@ async def create_or_reuse(
         bundle = {
             "client": DeferredSandboxClient(deferred),
             "session": deferred,
+            "caido_url": None,
             "caido_client": CaidoBootstrapHandle(
                 asyncio.create_task(_caido_when_up(), name=f"caido-bootstrap-{scan_id}")
             )
@@ -441,15 +442,15 @@ async def create_or_reuse(
         return bundle
 
     client, session = await _bring_up()
+    host_caido_url = await _caido_url(session) if proxy else None
     bundle = {
         "client": client,
         "session": session,
+        "caido_url": host_caido_url,
         "caido_client": CaidoBootstrapHandle(
-            asyncio.create_task(
-                _caido(session, await _caido_url(session)), name=f"caido-bootstrap-{scan_id}"
-            )
+            asyncio.create_task(_caido(session, host_caido_url), name=f"caido-bootstrap-{scan_id}")
         )
-        if proxy
+        if proxy and host_caido_url is not None
         else None,
     }
     _SESSION_CACHE[scan_id] = bundle
