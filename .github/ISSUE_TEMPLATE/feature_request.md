@@ -7,6 +7,13 @@ assignees: ''
 
 ---
 
+<!--
+This issue will be public. Remove credentials, personal information, and client
+data from text and screenshots before sharing them. Use example values instead.
+Report suspected vulnerabilities in Strix privately at
+https://github.com/usestrix/strix/security/advisories/new
+-->
+
 **Is your feature request related to a problem? Please describe.**
 A clear and concise description of what the problem is. Ex. I'm always frustrated when [...]
 
