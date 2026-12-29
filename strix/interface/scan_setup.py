@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from strix.config import Settings, codex, load_settings
 from strix.core.paths import run_dir_for
+from strix.interface.mount_approvals import mount_entries, save_mounts
 from strix.interface.utils import (
     assign_workspace_subdirs,
     clone_repository,
@@ -84,6 +85,13 @@ def check_header_safe_credentials(settings: Settings) -> None:
     llm = settings.llm
     dedupe = settings.dedupe
     candidates = _header_candidates("", llm.model, llm.api_key, llm.extra_headers)
+    for model, connection in llm.model_connections.items():
+        candidates += _header_candidates(
+            f"STRIX_MODEL_CONNECTIONS[{model}] ",
+            model,
+            connection.api_key,
+            connection.extra_headers,
+        )
     if dedupe.model:
         candidates += _header_candidates(
             "DEDUPE_", dedupe.model, (dedupe.api_key or "").strip(), dedupe.extra_headers
@@ -106,20 +114,40 @@ async def preflight_model_connection(
     settings: Settings | None = None,
 ) -> None:
     """Verify the configured model route before starting a scan."""
-    from strix.config.models import StrixProvider, configure_sdk_model_defaults
+    from strix.config.models import (
+        StrixProvider,
+        configure_sdk_model_defaults,
+        provider_for_model,
+        resolve_effort_models,
+    )
 
     resolved_settings = load_settings() if settings is None else settings
     check_header_safe_credentials(resolved_settings)
     configure_sdk_model_defaults(resolved_settings)
-    model = StrixProvider().get_model(model_name)
-    await preflight_request(
-        model,
-        model_name=model_name,
-        extra_headers=resolved_settings.llm.extra_headers,
-        extra_body=resolved_settings.llm.extra_body,
-        timeout=resolved_settings.llm.preflight_timeout,
-        api_base_setting="LLM_API_BASE",
-    )
+    llm = resolved_settings.llm
+    try:
+        effort_models = resolve_effort_models(model_name, resolved_settings)
+    except Exception as exc:
+        raise ModelConnectionError(model_name, exc) from exc
+    # An effort model may need the other API from the main model's.
+    providers = {name: provider_for_model(name, resolved_settings) for name in effort_models}
+    providers[model_name] = StrixProvider()
+
+    async def _preflight(name: str, provider: StrixProvider) -> None:
+        connection = llm.model_connections.get(name) if name != model_name else None
+        try:
+            await preflight_request(
+                provider.get_model(name),
+                model_name=name,
+                extra_headers=connection.extra_headers if connection else llm.extra_headers,
+                extra_body=connection.extra_body if connection else llm.extra_body,
+                timeout=llm.preflight_timeout,
+                api_base_setting="STRIX_MODEL_CONNECTIONS" if connection else "LLM_API_BASE",
+            )
+        except Exception as exc:
+            raise ModelConnectionError(name, exc) from exc
+
+    await asyncio.gather(*(_preflight(name, provider) for name, provider in providers.items()))
 
 
 async def preflight_request(
@@ -340,4 +368,7 @@ def _persist_run_record(args: argparse.Namespace) -> None:
         "scope_mode": args.scope_mode,
         "diff_base": args.diff_base,
     }
+    if args.local_sources or run_record["workspace_files"]:
+        entries = mount_entries(args.local_sources, getattr(args, "workspace_files", []))
+        save_mounts(run_dir, entries)
     write_run_record(run_dir, run_record)

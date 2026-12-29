@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from typing import TYPE_CHECKING, Any, cast
@@ -138,6 +139,66 @@ async def test_create_report_persists_new_fields(report_state: ReportState) -> N
     assert report["confidence"] == "high"
     assert report["severity_change_conditions"] == "A strict CSP would lower the severity."
     assert report["http_exchange_ids"] == ["1042", "1088"]
+
+
+async def test_concurrent_identical_reports_file_once(
+    report_state: ReportState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _slow_check(_candidate: dict[str, Any], existing: list[dict[str, Any]]) -> Any:
+        await asyncio.sleep(0)
+        return {
+            "is_duplicate": bool(existing),
+            "duplicate_id": existing[0]["id"] if existing else "",
+        }
+
+    monkeypatch.setattr("strix.report.dedupe.check_duplicate", _slow_check)
+
+    def _file(title: str = "Reflected XSS in search") -> Any:
+        return _do_create(
+            title=title,
+            description="q reflects unencoded input.",
+            impact="Session theft.",
+            target="https://app.example.com",
+            technical_analysis="Input interpolated into HTML.",
+            poc_description="1. open /search?q=<payload>",
+            poc_script_code="GET /search?q=<script>alert(1)</script>",
+            remediation_steps="Context-encode output.",
+            evidence="Response echoes the payload verbatim.",
+            assumptions="Assumes a victim opens a crafted link.",
+            counterevidence="No output encoding or CSP observed on this response.",
+            confidence="HIGH",
+            severity_change_conditions="A strict CSP would lower the severity.",
+            fix_effort="LOW",
+            cvss_breakdown=_CVSS,
+            endpoint="/search",
+            method="GET",
+            cve=None,
+            cwe="CWE-79",
+            code_locations=None,
+        )
+
+    results = await asyncio.gather(_file(), _file())
+
+    assert sorted(r["success"] for r in results) == [False, True]
+    assert len(report_state.vulnerability_reports) == 1
+
+    # Two more filings check at the same time instead of queueing.
+    checking = 0
+    most_checking = 0
+
+    async def _counting_check(_candidate: dict[str, Any], _existing: list[dict[str, Any]]) -> Any:
+        nonlocal checking, most_checking
+        checking += 1
+        most_checking = max(most_checking, checking)
+        await asyncio.sleep(0)
+        checking -= 1
+        return {"is_duplicate": False, "duplicate_id": ""}
+
+    monkeypatch.setattr("strix.report.dedupe.check_duplicate", _counting_check)
+    await asyncio.gather(_file("SQL injection in login"), _file("IDOR on invoices"))
+
+    assert most_checking == 2
+    assert len(report_state.vulnerability_reports) == 3
 
 
 def test_create_report_does_not_commit_when_callback_fails(

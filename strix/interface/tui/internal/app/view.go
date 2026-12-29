@@ -710,7 +710,7 @@ func (m Model) viewerView(width int) string {
 func (m Model) statsView() string {
 	w := lipgloss.NewStyle().Foreground(white)
 	var b strings.Builder
-	if model := m.snapshot.Model; model != "" {
+	if model := m.selectedAgentModel(); model != "" {
 		b.WriteString(w.Render(model))
 	}
 	if m.snapshot.Subscription {
@@ -725,7 +725,7 @@ func (m Model) statsView() string {
 			b.WriteString("\n")
 		}
 		b.WriteString(w.Render(fmt.Sprintf("%s tokens", formatCount(total))))
-		if cost := floatValue(m.snapshot.Usage["cost"]); !m.snapshot.Subscription && cost > 0 {
+		if cost := floatValue(m.snapshot.Usage["cost"]); cost > 0 {
 			b.WriteString(w.Render(fmt.Sprintf(" · $%.2f", cost)))
 		}
 	}
@@ -899,6 +899,9 @@ func (m Model) statusView(width int) string {
 		case "budget_paused":
 			left = lipgloss.NewStyle().Foreground(amber).Render("Budget limit reached") +
 				lipgloss.NewStyle().Foreground(dim).Render(" · Send a message to continue")
+			if msg := agent.ErrorMessage; msg != "" {
+				left = statusMessage(msg, amber, " · Restore it, then send a message", width)
+			}
 			right = quitHint
 		case "completed":
 			left = lipgloss.NewStyle().Foreground(mid).Render("Agent completed")
@@ -910,6 +913,11 @@ func (m Model) statusView(width int) string {
 				msg = "Agent failed"
 			}
 			left = statusMessage(msg, red, " · Send message to resume", width)
+		}
+		if showSidebar, _, _, _ := m.layout(); !showSidebar {
+			if model := m.selectedAgentModel(); model != "" {
+				left += render.Dim().Render(" · " + model)
+			}
 		}
 	}
 	if m.errorText != "" {

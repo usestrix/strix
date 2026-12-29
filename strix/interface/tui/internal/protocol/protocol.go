@@ -29,6 +29,8 @@ type Agent struct {
 	ApprovalPending bool    `json:"approval_pending"`
 	ID              string  `json:"id"`
 	Name            string  `json:"name"`
+	Model           string  `json:"model,omitempty"`
+	EffortFraction  string  `json:"effort_fraction,omitempty"`
 	ParentID        *string `json:"parent_id"`
 	Status          string  `json:"status"`
 	ErrorMessage    string  `json:"error_message"`

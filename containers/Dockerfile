@@ -208,19 +208,14 @@ RUN set -eux; \
 RUN apt-get install -y wapiti
 
 # CVE-2026-111497: out-of-bounds write in the brotli decoder, fixed in brotli
-# 1.2.1 / Debian 1.2.0-4.1. kali-rolling still ships 1.2.0-4, and node, curl and
-# python3 in this image all load the shared libbrotlidec, so every HTTP client here
-# would decode a malicious `Content-Encoding: br` response with the vulnerable
-# code. Install the fixed Debian packages until Kali picks them up.
-ARG BROTLI_DEB_VERSION=1.2.0-4.1
+# 1.2.1. node, curl and python3 in this image all load the shared libbrotlidec,
+# so fail the build if Kali's packages are older than the fix.
 RUN set -eux; \
-    ARCH="$(dpkg --print-architecture)"; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends libbrotli1 python3-brotli; \
     for pkg in libbrotli1 python3-brotli; do \
-        curl -fsSL "https://deb.debian.org/debian/pool/main/b/brotli/${pkg}_${BROTLI_DEB_VERSION}_${ARCH}.deb" -o "/tmp/${pkg}.deb"; \
+        dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$pkg")" ge 1.2.1; \
     done; \
-    dpkg -i /tmp/libbrotli1.deb /tmp/python3-brotli.deb; \
-    rm -f /tmp/libbrotli1.deb /tmp/python3-brotli.deb; \
-    test "$(dpkg-query -W -f='${Version}' libbrotli1)" = "${BROTLI_DEB_VERSION}"; \
     node -e 'const z=require("zlib");z.brotliDecompressSync(z.brotliCompressSync(Buffer.from("ok")))'
 
 ARG OPENGREP_VERSION=1.31.0

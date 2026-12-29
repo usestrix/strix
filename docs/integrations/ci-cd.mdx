@@ -33,6 +33,66 @@ To fail only on serious findings, pass `--fail-on` with a minimum severity. Lowe
 strix -n --target ./app --scan-mode quick --fail-on high
 ```
 
+## Local Docker Targets
+
+To scan a web app that runs in a local Docker container, put the sandbox on the same Docker network as the app. The sandbox does not read the `/etc/hosts` file of the host. Use a network alias for the hostname instead.
+
+```bash
+docker network create strix-lab
+docker network connect --alias myapp.local strix-lab <target-container>
+export STRIX_DOCKER_SANDBOX_NETWORK=strix-lab
+strix -n -t http://myapp.local:8000 --scan-mode quick
+```
+
+Use the port that the app listens on inside its container, not the published port.
+
+If the app does not need a specific hostname, you can scan the published port instead. Strix rewrites `localhost` and `127.0.0.1` targets to the Docker host:
+
+```bash
+strix -n -t http://localhost:8080 --scan-mode quick
+```
+
+### Black-Box Scan in GitHub Actions
+
+This job starts the app with Docker Compose and scans it on the Compose network:
+
+```yaml .github/workflows/strix-dast.yml
+name: Strix black-box scan
+on: [pull_request]
+
+jobs:
+  dast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the app
+        run: docker compose up -d --wait
+      - name: Install Strix
+        run: curl -sSL https://strix.ai/install | bash
+      - name: Run Strix
+        env:
+          STRIX_LLM: ${{ secrets.STRIX_LLM }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          STRIX_DOCKER_SANDBOX_NETWORK: strix-lab
+        run: strix -n -t http://myapp.local:8000 --scan-mode quick --fail-on high
+```
+
+The `docker-compose.yml` file gives the network a fixed name and the app a hostname alias:
+
+```yaml docker-compose.yml
+services:
+  app:
+    build: .
+    networks:
+      default:
+        aliases:
+          - myapp.local
+
+networks:
+  default:
+    name: strix-lab
+```
+
 ## GitLab CI
 
 ```yaml .gitlab-ci.yml

@@ -1225,17 +1225,62 @@ func TestBudgetPauseShowsOneWarningToastUntilResumed(t *testing.T) {
 	}
 }
 
+func TestProviderQuotaPauseNamesTheProviderAccount(t *testing.T) {
+	model := New(nil)
+	model.width = 120
+	model.snapshot.Agents = []protocol.Agent{{
+		ID: "root", Name: "Strix", Status: "budget_paused",
+		ErrorMessage: "LLM provider account is out of quota or credits: insufficient_quota",
+	}}
+	if cmd := model.notifyBudgetPause(); cmd == nil {
+		t.Fatal("expected a toast command on a provider pause")
+	}
+	if !strings.Contains(model.toast, "LLM provider account is out of quota or credits") {
+		t.Fatalf("toast %q does not name the provider account", model.toast)
+	}
+	status := ansi.Strip(model.statusView(120))
+	if strings.Contains(status, "Budget limit reached") || !strings.Contains(status, "insufficient_quota") {
+		t.Fatalf("status bar does not show the provider error: %s", status)
+	}
+}
+
+func TestLiveModelFollowsSelectedAgentWithAndWithoutSidebar(t *testing.T) {
+	m := New(nil)
+	m.height = 34
+	m.snapshot.Model = "provider/main"
+	m.handleEnvelope(bootstrapEnvelope(t, "agents", 1,
+		map[string]string{"id": "root", "status": "running"},
+		map[string]string{"id": "child", "parent_id": "root", "status": "running", "model": "provider/small", "effort_fraction": "2/3"},
+	))
+	for _, width := range []int{180, 80} {
+		m.width = width
+		m.resizeViewport()
+		for i, want := range []string{"provider/main", "provider/small (effort 2/3)"} {
+			m.selectedAgent = i
+			view := ansi.Strip(m.mainView())
+			if !strings.Contains(view, want) || (i == 1 && strings.Contains(view, "provider/main")) {
+				t.Fatalf("width %d, agent %d: expected model %q in view:\n%s", width, i, want, view)
+			}
+		}
+	}
+}
+
 func TestStatsViewShowsSubscription(t *testing.T) {
 	model := New(nil)
 	model.snapshot.Model = "gpt-5"
 	model.snapshot.Subscription = true
-	model.snapshot.Usage = map[string]any{"total_tokens": float64(1200), "cost": 3.5}
+	model.snapshot.Usage = map[string]any{"total_tokens": float64(1200), "cost": 0.0}
 	stats := ansi.Strip(model.statsView())
 	if !strings.Contains(stats, "ChatGPT subscription") {
 		t.Fatalf("stats missing subscription line: %q", stats)
 	}
 	if strings.Contains(stats, "$") {
-		t.Fatalf("subscription runs must not show a cost: %q", stats)
+		t.Fatalf("subscription-only runs must not show a cost: %q", stats)
+	}
+	model.snapshot.Usage["cost"] = 3.5
+	stats = ansi.Strip(model.statsView())
+	if !strings.Contains(stats, "$3.50") || !strings.Contains(stats, "ChatGPT subscription") {
+		t.Fatalf("subscription root must still show metered sub-agent spend: %q", stats)
 	}
 }
 

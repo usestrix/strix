@@ -113,7 +113,7 @@ func (m Model) panelTitle(panel sidebarPanel) string {
 	case panelMcp:
 		return fmt.Sprintf("MCP (%d)", len(m.snapshot.Connections))
 	default:
-		return m.snapshot.Model
+		return m.selectedAgentModel()
 	}
 }
 

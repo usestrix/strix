@@ -21,9 +21,15 @@ func (m Model) submit(value string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.selectedAgent >= len(m.snapshot.Agents) {
-		m.selectedAgent = 0
+		m.selectAgent(0)
 	}
-	return m, send(m.client, "agent.send_message", map[string]any{"agent_id": m.snapshot.Agents[m.selectedAgent].ID, "message": value})
+	agentID := m.snapshot.Agents[m.selectedAgent].ID
+	prompt := m.agentPrompts[agentID]
+	if n := len(prompt.history); n == 0 || prompt.history[n-1] != value {
+		prompt.history = append(prompt.history, value)
+	}
+	m.setAgentPrompt(agentID, prompt)
+	return m, send(m.client, "agent.send_message", map[string]any{"agent_id": agentID, "message": value})
 }
 
 // submitSetupPrompt handles free text the way a coding agent's prompt does:

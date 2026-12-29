@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import TYPE_CHECKING, Any
 
 from agents.models.interface import ModelTracing
@@ -16,6 +17,7 @@ from strix.config.models import (
     configure_sdk_model_defaults,
 )
 from strix.core.inputs import make_model_settings
+from strix.llm import request_log
 from strix.report.state import get_global_report_state
 
 
@@ -359,6 +361,7 @@ async def check_duplicate(
     if dependency_duplicate is not None:
         return dependency_duplicate
 
+    started = time.monotonic()
     try:
         settings = load_settings()
         dedupe = settings.dedupe
@@ -384,18 +387,22 @@ async def check_duplicate(
         configure_sdk_model_defaults(settings)
         resolved_model = model_name.strip()
         model = resolve_dedupe_model(dedupe, resolved_model)
-        response = await model.get_response(
-            system_instructions=DEDUPE_SYSTEM_PROMPT,
-            input=user_msg,
-            model_settings=_dedupe_model_settings(dedupe, resolved_model, settings.llm.timeout),
-            tools=[],
-            output_schema=None,
-            handoffs=[],
-            tracing=ModelTracing.DISABLED,
-            previous_response_id=None,
-            conversation_id=None,
-            prompt=None,
-        )
+        call_token = request_log.bind_call_context("dedupe", "dedupe")
+        try:
+            response = await model.get_response(
+                system_instructions=DEDUPE_SYSTEM_PROMPT,
+                input=user_msg,
+                model_settings=_dedupe_model_settings(dedupe, resolved_model, settings.llm.timeout),
+                tools=[],
+                output_schema=None,
+                handoffs=[],
+                tracing=ModelTracing.DISABLED,
+                previous_response_id=None,
+                conversation_id=None,
+                prompt=None,
+            )
+        finally:
+            request_log.reset_call_context(call_token)
         report_state = get_global_report_state()
         if report_state is not None:
             report_state.record_sdk_usage(
@@ -417,14 +424,18 @@ async def check_duplicate(
         _validate_duplicate_reference(result, existing_reports)
 
         logger.info(
-            "Deduplication check: is_duplicate=%s, confidence=%.2f, reason=%s",
+            "Deduplication check: is_duplicate=%s, confidence=%.2f, elapsed=%.1fs, reason=%s",
             result["is_duplicate"],
             result["confidence"],
+            time.monotonic() - started,
             result["reason"][:100],
         )
 
     except Exception as e:
-        logger.exception("Error during vulnerability deduplication check")
+        logger.exception(
+            "Error during vulnerability deduplication check after %.1fs",
+            time.monotonic() - started,
+        )
         return {
             "is_duplicate": False,
             "duplicate_id": "",
