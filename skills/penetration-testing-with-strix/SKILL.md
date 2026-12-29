@@ -64,14 +64,14 @@ strix -n -t ./ --scan-mode standard --max-budget 10
 strix -n -t https://staging.example.com --max-budget 20
 
 # Repo + deployed app together (best coverage)
-strix -n -t https://github.com/org/app -t https://staging.example.com
+strix -n -t https://github.com/org/app -t https://staging.example.com --max-budget 20
 
 # Focused testing with credentials or scope hints
-strix -n -t https://app.example.com \
+strix -n -t https://app.example.com --max-budget 20 \
   --instruction "Use credentials user@example.com:pass123. Focus on IDOR and auth bypass."
 
 # API spec as a first-class target (OpenAPI/Swagger or a Postman collection export)
-strix -n -t ./openapi.yaml -t https://api.staging.example.com
+strix -n -t ./openapi.yaml -t https://api.staging.example.com --max-budget 20
 
 # Many targets from a file, one per line
 strix -n --target-list ./targets.txt --max-budget 30
