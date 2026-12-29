@@ -38,11 +38,20 @@ def write_config(config: DeviceConfig, shared_dir: Path, output: Path) -> Path:
         env={"PYTHONPATH": str(Path(__file__).resolve().parents[2])},
         session_timeout_seconds=900,
         max_concurrent_calls=1,
-        active_tools=["android_status", "android_install", "android_shell", "android_screenshot"],
+        active_tools=[
+            "android_status",
+            "android_install",
+            "android_shell",
+            "android_screenshot",
+            "android_proxy_start",
+            "android_frida_start",
+        ],
         notes=(
             "Dedicated redroid Android device for this scan. Start with android_status. "
             "Install APKs by path relative to the shared target directory. "
-            "Use device feedback to revise exploits; preserve challenge restrictions."
+            "Supports UI/ADB interaction, HTTP/HTTPS network capture proxy, and Frida "
+            "runtime instrumentation. Use device feedback to revise exploits; preserve "
+            "challenge restrictions."
         ),
     )
     mcp = output / "mcp.json"
@@ -66,6 +75,20 @@ def main() -> None:
     parser.add_argument("--state-dir", type=Path, default=Path.home() / ".strix/android")
     parser.add_argument("--docker", default="docker")
     parser.add_argument("--adb", default="adb")
+    parser.add_argument(
+        "--frida-server",
+        type=Path,
+        default=None,
+        help=(
+            "Path to a decompressed frida-server binary (or directory of ABI-keyed binaries) "
+            "pushed to the device on demand when Frida tools are used"
+        ),
+    )
+    parser.add_argument(
+        "--upstream-proxy",
+        default=None,
+        help="Optional upstream HTTP proxy (host:port) to chain captured Android proxy traffic to",
+    )
     args = parser.parse_args()
     config = DeviceConfig(
         image=args.image,
@@ -73,6 +96,8 @@ def main() -> None:
         state_dir=args.state_dir,
         docker=args.docker,
         adb=args.adb,
+        frida_server=args.frida_server,
+        upstream_proxy=args.upstream_proxy,
     )
     mcp = write_config(config, args.shared_dir, args.output)
     print(f"Android MCP configuration: {mcp}")  # noqa: T201

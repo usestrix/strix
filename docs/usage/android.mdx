@@ -43,8 +43,10 @@ bundle or a split APK set. Reports are written to `strix_runs/<run-name>/`, incl
 The normal Strix agent can use a persistent Android device over its existing MCP
 connection. The Linux Docker sandbox performs static analysis and builds test
 APKs; the host-side MCP process owns one redroid container and exposes device-only
-commands, installation, UI hierarchy, screenshots, logcat, file upload, and a
-controlled HTTP receiver. It never exposes a host shell to the agent.
+commands, installation, UI hierarchy, screenshots, logcat, file upload, an
+HTTP/HTTPS intercepting network capture proxy, Frida runtime instrumentation,
+and a controlled HTTP callback receiver. It never exposes a host shell to the
+agent.
 
 ### Prerequisites
 
@@ -97,7 +99,28 @@ and binderfs). In a microVM the container gets all capabilities but not
 guest kernel's own devtmpfs and binderfs before starting `init`. On macOS and
 Windows the device runs `--privileged` inside the Docker VM.
 
-### Configure a scan workspace
+### Quick start with `--android-device`
+
+You can attach a scan-owned redroid device directly from the `strix` CLI without
+writing an MCP config by hand:
+
+```bash
+STRIX_IMAGE=strix-sandbox:local uv run strix -n \
+  --target /path/to/release.apk \
+  --android-device \
+  --android-image redroid/redroid:15.0.0_64only-latest \
+  --scan-mode quick --max-budget 5
+```
+
+This automatically stages the APK for both the sandbox and the Android connector,
+generates the run's MCP config under `strix_runs/<run-name>/android/connection/`,
+stores all Android evidence (screenshots, `proxy-traffic.jsonl`, `frida-*.jsonl`,
+`device.json`) under `strix_runs/<run-name>/android/`, chains Android proxy
+traffic into the scan's Caido proxy, and preserves the connection across `--resume`.
+Pass `--android-runtime` or `--android-frida-server` as needed, or combine with
+additional `--target` URLs/repos for full-stack mobile + backend scans.
+
+### Manual workspace setup (`strix.android.configure`)
 
 Create a dedicated directory containing a copy of the APK. This directory is
 shared with the sandbox and the Android connector. Keep configuration,
@@ -149,10 +172,33 @@ includes the exact owned-container removal command for recovery.
 
 For attacker apps, build in the sandbox and copy the resulting APK into its mounted
 target directory; pass the corresponding relative path to `android_install`.
-The connector cannot read arbitrary host paths or sandbox-only paths. The controlled
-HTTP collector binds host loopback and uses ADB reverse to supply a device-accessible
-loopback URL. It is an observation endpoint, not transparent HTTPS interception.
-Respect app network policies and challenge restrictions; a privileged ADB command
-must not substitute for an exploit that requires ordinary user input.
+The connector cannot read arbitrary host paths or sandbox-only paths.
+
+### Network capture and Frida instrumentation
+
+- **HTTP/HTTPS network capture (`android_proxy_start`, `android_proxy_requests`,
+  `android_proxy_view`, `android_proxy_stop`):** binds a loopback-only MITM
+  proxy on the host, wires it into Android with `adb reverse` and
+  `settings put global http_proxy`, and installs a per-scan disposable Root CA
+  into `/system/etc/security/cacerts` and Android 14+ `/apex/com.android.conscrypt/cacerts`.
+  Captured exchanges are saved to `proxy-traffic.jsonl` in the device state
+  directory. Pass `--upstream-proxy host:port` to `strix.android.configure` to
+  chain captured traffic into an upstream proxy.
+- **Controlled HTTP callback receiver (`android_capture_start`,
+  `android_capture_requests`):** binds host loopback and uses `adb reverse` to
+  supply a device-accessible loopback URL for observing OOB/callback requests.
+- **Frida runtime instrumentation (`android_frida_ps`, `android_frida_start`,
+  `android_frida_messages`, `android_frida_stop`):** optional. Install the Python
+  `frida` package in the host environment (`uv pip install frida`) and supply a
+  matching decompressed `frida-server` binary (or directory of ABI-keyed
+  binaries) via `--frida-server PATH` when running `strix.android.configure`.
+  The connector pushes `frida-server` to `/data/local/tmp/strix-frida-server`
+  on demand, binds it to device loopback `127.0.0.1:27042`, and connects over
+  `adb forward`. Sessions stay active while the agent interacts with the UI or
+  captures traffic, writing `frida-<id>.jsonl` into the device state directory.
+
+Respect app network policies and challenge restrictions; a privileged ADB
+command, injected test CA, or Frida hook must not substitute for an exploit
+that requires ordinary user input.
 
 The connector uses the local Docker daemon; there is no remote device transport.

@@ -7,6 +7,7 @@ import asyncio
 import functools
 import hashlib
 import json
+import os
 import signal
 import threading
 from collections import deque
@@ -20,12 +21,16 @@ from mcp.server.fastmcp import FastMCP, Image
 
 from strix.android import redroid
 from strix.android.device import AndroidDevice, DeviceConfig
+from strix.android.frida import MAX_SCRIPT_BYTES, FridaManager
+from strix.android.proxy import ProxyManager, validate_upstream_proxy
 
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
 
+ENV_STATE_DIR = "STRIX_ANDROID_STATE_DIR"
+ENV_UPSTREAM_PROXY = "STRIX_ANDROID_UPSTREAM_PROXY"
 MAX_TRANSFER_BYTES = 512 * 1024 * 1024
 MAX_TEXT_CHARS = 32000
 TOOL_METHODS = (
@@ -38,6 +43,14 @@ TOOL_METHODS = (
     "push",
     "capture_start",
     "capture_requests",
+    "proxy_start",
+    "proxy_stop",
+    "proxy_requests",
+    "proxy_view",
+    "frida_ps",
+    "frida_start",
+    "frida_messages",
+    "frida_stop",
 )
 
 
@@ -53,6 +66,8 @@ class DeviceTools:
         self.collector_thread: threading.Thread | None = None
         self.requests: deque[dict[str, Any]] = deque(maxlen=100)
         self.request_lock = threading.Lock()
+        self.proxy = ProxyManager(device)
+        self.frida = FridaManager(device)
 
     def shared_path(self, relative: str) -> Path:
         path = Path(relative)
@@ -212,14 +227,102 @@ class DeviceTools:
         with self.request_lock:
             return list(self.requests)
 
+    def proxy_start(
+        self,
+        install_ca: bool = True,
+        mitm: bool = True,
+        passthrough_hosts: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Start the loopback HTTP/HTTPS capture proxy and configure Android to route through it.
+
+        Installs a disposable per-scan Root CA into Android's system and APEX Conscrypt trust
+        stores (when install_ca is True) so app HTTPS traffic is decrypted and logged without
+        repackaging the APK. Apps with custom certificate pinning may still require Frida hooks
+        or passthrough_hosts entries.
+        """
+        return self.proxy.start(
+            install_ca=install_ca, mitm=mitm, passthrough_hosts=passthrough_hosts
+        )
+
+    def proxy_stop(self) -> dict[str, Any]:
+        """Stop the HTTP/HTTPS capture proxy and clear Android's global http_proxy setting."""
+        return self.proxy.stop()
+
+    def proxy_requests(
+        self,
+        host: str | None = None,
+        path: str | None = None,
+        method: str | None = None,
+        status: int | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """List captured HTTP/HTTPS exchanges from the Android capture proxy, newest first."""
+        return self.proxy.requests(host=host, path=path, method=method, status=status, limit=limit)
+
+    def proxy_view(self, request_id: str) -> dict[str, Any]:
+        """Inspect full headers and decoded bodies for one captured proxy exchange by id."""
+        record = self.proxy.view(request_id)
+        for field in ("request_body", "response_body"):
+            body = str(record.get(field, ""))
+            if len(body) > MAX_TEXT_CHARS:
+                record[field] = body[:MAX_TEXT_CHARS] + "\n[body truncated; full record saved]"
+                record[f"{field}_truncated"] = True
+        return record
+
+    def frida_ps(self) -> list[dict[str, Any]]:
+        """List Android processes via Frida over loopback ADB port forwarding."""
+        return self.frida.ps()
+
+    def frida_start(
+        self,
+        target: str,
+        script: str | None = None,
+        script_path: str | None = None,
+        mode: str = "attach",
+        wait_seconds: float = 1.0,
+    ) -> dict[str, Any]:
+        """Inject a Frida JavaScript script into an Android app (spawn or attach).
+
+        Pass inline JavaScript via `script` or a file relative to the shared target directory via
+        `script_path`. The session stays active in the background while you drive the app; read
+        events with `android_frida_messages` and detach with `android_frida_stop`.
+        """
+        if bool(script) == bool(script_path):
+            raise ValueError("Provide exactly one of 'script' (inline JS) or 'script_path'")
+        if script_path is not None:
+            source_file = self.shared_path(script_path)
+            if not source_file.is_file():
+                raise ValueError("script_path must point to a file inside shared-dir")
+            raw = source_file.read_bytes()
+            if len(raw) > MAX_SCRIPT_BYTES:
+                raise ValueError("Frida script exceeds 1 MiB limit")
+            script_source = raw.decode("utf-8", errors="replace")
+        else:
+            script_source = str(script or "")
+        return self.frida.start(target, script_source, mode=mode, wait_seconds=wait_seconds)
+
+    def frida_messages(self, session_id: str | None = None, clear: bool = False) -> dict[str, Any]:
+        """Read messages, errors, and status captured from one or all active Frida sessions."""
+        return self.frida.messages(session_id=session_id, clear=clear)
+
+    def frida_stop(self, session_id: str | None = None) -> dict[str, Any]:
+        """Unload script(s) and detach one Frida session (or all sessions if omitted)."""
+        return self.frida.stop(session_id=session_id)
+
     def close(self) -> None:
         try:
-            if self.collector is not None:
-                self.collector.shutdown()
-                self.collector.server_close()
-                if self.collector_thread is not None:
-                    self.collector_thread.join(timeout=10)
-                self.collector = None
+            try:
+                self.frida.close()
+            finally:
+                try:
+                    self.proxy.close()
+                finally:
+                    if self.collector is not None:
+                        self.collector.shutdown()
+                        self.collector.server_close()
+                        if self.collector_thread is not None:
+                            self.collector_thread.join(timeout=10)
+                        self.collector = None
         finally:
             self.device.close()
 
@@ -268,12 +371,30 @@ def create_server(tools: DeviceTools) -> FastMCP:
     return server
 
 
+def _apply_runner_env_overrides(config: DeviceConfig, shared_dir: Path) -> DeviceConfig:
+    """Apply runner-provided state-dir and upstream-proxy overrides when safe."""
+    resolved_shared = shared_dir.expanduser().resolve(strict=True)
+    updates: dict[str, Any] = {}
+    if raw_state := os.environ.get(ENV_STATE_DIR, "").strip():
+        candidate = Path(raw_state).expanduser().resolve()
+        if not candidate.is_relative_to(resolved_shared):
+            updates["state_dir"] = candidate
+    if config.upstream_proxy is None and (
+        raw_upstream := os.environ.get(ENV_UPSTREAM_PROXY, "").strip()
+    ):
+        updates["upstream_proxy"] = validate_upstream_proxy(raw_upstream)
+    return config.model_copy(update=updates) if updates else config
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--shared-dir", type=Path, required=True)
     args = parser.parse_args()
-    config = DeviceConfig.model_validate_json(args.config.read_text())
+    config = _apply_runner_env_overrides(
+        DeviceConfig.model_validate_json(args.config.read_text()),
+        args.shared_dir,
+    )
     tools = DeviceTools(AndroidDevice(config), args.shared_dir)
     # stdio clients often terminate their subprocess with SIGTERM. Convert it to
     # asyncio's handled interrupt so the server's lifespan can clean up the device.

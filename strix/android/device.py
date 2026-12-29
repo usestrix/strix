@@ -15,6 +15,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strix.android import redroid
+from strix.android.proxy import validate_upstream_proxy
 from strix.report.writer import atomic_write_text
 
 
@@ -29,11 +30,16 @@ class DeviceConfig(BaseModel):
     cpus: int = Field(default=2, ge=1, le=32)
     memory_mb: int = Field(default=3072, ge=1024, le=32768)
     state_dir: Path = Field(default_factory=lambda: Path.home() / ".strix/android")
+    frida_server: Path | None = None
+    upstream_proxy: str | None = None
 
     @model_validator(mode="after")
     def validate_paths(self) -> DeviceConfig:
         self.runtime = redroid.validate_runtime(self.runtime)
         self.state_dir = self.state_dir.expanduser().resolve()
+        if self.frida_server is not None:
+            self.frida_server = self.frida_server.expanduser().resolve()
+        self.upstream_proxy = validate_upstream_proxy(self.upstream_proxy)
         return self
 
 
