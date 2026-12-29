@@ -128,14 +128,30 @@ def _is_selectable_root_skill_file(file_path: Path) -> bool:
 
 
 def _qualified_skill_file(skills_dir: Path, category: str, name: str) -> Path | None:
+    # A skill name becomes a file path by appending ".md"; category and name are
+    # used verbatim as path components. A "/" , "\\" or ".." part (reachable
+    # from an unvalidated resumed scan mode or skill list) would let the path
+    # leave the skill root and inline an arbitrary host ".md" file into a system
+    # prompt, so reject any such part and confirm the result stays inside root.
+    for part in (category, name):
+        if part in ("", ".", "..") or "/" in part or "\\" in part or os.sep in part:
+            return None
     if category == _ROOT_SKILL_CATEGORY:
         candidate = skills_dir / f"{name}.md"
-        if candidate.exists() and _is_selectable_root_skill_file(candidate):
+        if (
+            candidate.exists()
+            and candidate.resolve().is_relative_to(skills_dir.resolve())
+            and _is_selectable_root_skill_file(candidate)
+        ):
             return candidate
         return None
 
     candidate = skills_dir / category / f"{name}.md"
-    return candidate if candidate.exists() else None
+    if not candidate.exists():
+        return None
+    if not candidate.resolve().is_relative_to(skills_dir.resolve()):
+        return None
+    return candidate
 
 
 def get_all_skill_names() -> set[str]:
