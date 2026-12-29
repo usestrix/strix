@@ -50,19 +50,31 @@ async def main():
         first=50,
     )
     candidates = []
+    failed = {}
     for edge in posts.edges:
         request_id = edge.node.request.id
-        body = await view_request(request_id, part="request")
+        try:
+            body = await view_request(request_id, part="request")
+        except Exception as exc:
+            failed[request_id] = str(exc)
+            continue
+        if body is None:
+            failed[request_id] = "not found"
+            continue
         raw = body.request.raw.decode("utf-8", errors="replace")
         if "id=" in raw or "user=" in raw:
             candidates.append(request_id)
 
     print(f"{len(candidates)} candidates")
     print(candidates[:10])
+    print(f"{len(failed)} unreadable: {failed}")
 
 
 asyncio.run(main())
 ```
+
+An error in one call ends the script, so catch it per call and print what
+failed. Otherwise one unreadable request loses the results you already have.
 
 Available helpers:
 
