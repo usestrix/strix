@@ -18,6 +18,7 @@ from agents.sandbox.entries import BaseEntry, LocalDir
 from agents.sandbox.manifest import Environment, Manifest
 
 from strix.config import load_settings
+from strix.core.paths import RUNS_DIR_NAME, runs_base_dir
 from strix.runtime.backends import backend_supports_bind_mounts, get_backend
 from strix.runtime.caido_bootstrap import bootstrap_caido, start_proxy_fallback
 from strix.runtime.caido_handle import CaidoBootstrapHandle
@@ -91,7 +92,18 @@ def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any
         bind_mounts.append({"source": str(resolved), "target": target, "read_only": read_only})
         if src.get("protect_metadata") and not read_only:
             bind_mounts.extend(_metadata_mounts(resolved, target))
+        if src.get("hide_runs"):
+            bind_mounts.extend(_hidden_run_mounts(resolved, target))
     return bind_mounts
+
+
+def _hidden_run_mounts(tree: Path, target: str) -> list[dict[str, Any]]:
+    """Empty mounts over Strix's own output, so a scan never tests its own reports."""
+    return [
+        {"type": "tmpfs", "target": f"{target}/{runs.relative_to(tree).as_posix()}"}
+        for runs in sorted({tree / RUNS_DIR_NAME, runs_base_dir().resolve()})
+        if runs != tree and runs.is_relative_to(tree) and runs.is_dir() and not runs.is_symlink()
+    ]
 
 
 def build_manifest_entries(local_sources: list[dict[str, Any]]) -> dict[str | Path, BaseEntry]:

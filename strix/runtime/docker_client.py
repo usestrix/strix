@@ -307,8 +307,8 @@ class StrixDockerSandboxClient(DockerSandboxClient):
                 mounts.append(
                     DockerSDKMount(
                         target=spec["target"],
-                        source=spec["source"],
-                        type="bind",
+                        source=spec.get("source"),
+                        type=spec.get("type", "bind"),
                         read_only=spec.get("read_only", False),
                     )
                 )

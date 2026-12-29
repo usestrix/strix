@@ -63,6 +63,44 @@ def test_git_dir_is_remounted_read_only_when_protected(tmp_path: Path) -> None:
     ]
 
 
+def _run_mounts(tree: Path) -> list[dict[str, Any]]:
+    return build_bind_mounts([{**_source("repo", str(tree)), "hide_runs": True}])[1:]
+
+
+def test_own_reports_are_hidden_from_a_scan(tmp_path: Path) -> None:
+    (tmp_path / "strix_runs" / "app_1234").mkdir(parents=True)
+
+    assert _run_mounts(tmp_path) == [{"type": "tmpfs", "target": "/workspace/repo/strix_runs"}]
+
+
+def test_reports_written_below_the_target_are_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "ci" / "strix_runs").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path / "ci")
+
+    assert _run_mounts(tmp_path) == [{"type": "tmpfs", "target": "/workspace/repo/ci/strix_runs"}]
+
+
+def test_reports_outside_the_target_add_no_mount(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "strix_runs").mkdir()
+    (tmp_path / "app").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    assert _run_mounts(tmp_path / "app") == []
+
+
+def test_a_runs_folder_can_itself_be_the_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "strix_runs").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    assert _run_mounts(tmp_path / "strix_runs") == []
+
+
 def test_agent_instruction_dirs_are_protected_too(tmp_path: Path) -> None:
     (tmp_path / ".agents").mkdir()
     (tmp_path / ".codex").mkdir()

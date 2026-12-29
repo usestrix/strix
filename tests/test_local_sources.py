@@ -34,6 +34,7 @@ def test_collect_local_sources_protects_the_users_own_git() -> None:
             "source_path": "/code",
             "workspace_subdir": "repo",
             "protect_metadata": True,
+            "hide_runs": True,
             "read_only": False,
         }
     ]
@@ -48,6 +49,7 @@ def test_collect_local_sources_forwards_read_only() -> None:
             "source_path": "/layout",
             "workspace_subdir": "repo",
             "protect_metadata": True,
+            "hide_runs": True,
             "read_only": True,
         }
     ]
