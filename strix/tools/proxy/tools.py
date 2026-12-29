@@ -9,7 +9,7 @@ import json
 import logging
 import re
 from dataclasses import is_dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
 from agents import RunContextWrapper, function_tool
@@ -86,6 +86,88 @@ async def _call[T](client: Client, fn: Callable[[Client], Awaitable[T]]) -> T:
 
 _REQUEST_EXISTS_QUERY = "query RequestExists($id: ID!) { request(id: $id) { id } }"
 _REQUEST_EXISTS_ATTEMPTS = 2
+# Listing cost grows with the live capture set, and a chatty origin can make
+# the full query fail outright. The retry narrows to a recent window and a
+# small page so the agent keeps working instead of losing the proxy tools.
+_NARROWED_LISTING_WINDOW_MINUTES = 10
+_NARROWED_LISTING_PAGE_SIZE = 10
+_CREATED_AT_CLAUSE = re.compile(r"req\.created_at", re.IGNORECASE)
+
+
+def _narrowed_listing_filter(httpql_filter: str | None) -> tuple[str, str]:
+    """The recent-window retry filter and its ISO start.
+
+    The caller's clauses are kept and ANDed with a ``req.created_at`` window
+    (HTTPQL supports parentheses); a filter that already constrains
+    ``created_at`` is respected unchanged.
+    """
+    since = (datetime.now(UTC) - timedelta(minutes=_NARROWED_LISTING_WINDOW_MINUTES)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    window = f'req.created_at.gt:"{since}"'
+    if not httpql_filter:
+        return window, since
+    if _CREATED_AT_CLAUSE.search(httpql_filter):
+        return httpql_filter, since
+    return f"({httpql_filter}) AND {window}", since
+
+
+async def _list_connection(
+    client: Any,
+    *,
+    httpql_filter: str | None,
+    first: int,
+    after: str | None,
+    sort_by: SortBy,
+    sort_order: SortOrder,
+    scope_id: str | None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """List captured requests, narrowing once if the full query fails.
+
+    Returns ``(connection, narrowed)``: ``narrowed`` is None for a normal
+    result and describes the bounded recent window otherwise. Raises the
+    original error when the narrowed retry also fails.
+    """
+    try:
+        connection = await _call(
+            client,
+            lambda client: caido_api.list_requests_with_client(
+                client,
+                httpql_filter=httpql_filter,
+                first=first,
+                after=after,
+                sort_by=sort_by,
+                sort_order=sort_order,
+                scope_id=scope_id,
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001
+        narrowed_filter, since = _narrowed_listing_filter(httpql_filter)
+        try:
+            connection = await _call(
+                client,
+                lambda client: caido_api.list_requests_with_client(
+                    client,
+                    httpql_filter=narrowed_filter,
+                    first=min(first, _NARROWED_LISTING_PAGE_SIZE),
+                    after=None,
+                    sort_by=sort_by,
+                    sort_order=sort_order,
+                    scope_id=scope_id,
+                ),
+            )
+        except Exception:  # noqa: BLE001
+            raise exc from None
+        return connection, {
+            "since": since,
+            "first": min(first, _NARROWED_LISTING_PAGE_SIZE),
+            "note": (
+                "The full listing failed (Caido query cost grows with captured traffic). "
+                "This result is the most recent window only; add a narrower HTTPQL filter "
+                "or a req.created_at clause to page further back."
+            ),
+        }
+    return connection, None
 
 
 async def _request_exists(client: Client, request_id: str) -> bool:
@@ -257,71 +339,67 @@ async def list_requests(
     scope_id = clean_optional(scope_id)
 
     try:
-        connection = await _call(
+        connection, narrowed = await _list_connection(
             client,
-            lambda client: caido_api.list_requests_with_client(
-                client,
-                httpql_filter=httpql_filter,
-                first=first,
-                after=after,
-                sort_by=sort_by,
-                sort_order=sort_order,
-                scope_id=scope_id,
-            ),
-        )
-
-        entries = []
-        for edge in connection.edges:
-            req = edge.node.request
-            resp = edge.node.response
-            response_payload: dict[str, Any] | None = None
-            if resp is not None:
-                response_payload = {
-                    "id": resp.id,
-                    "status_code": resp.status_code,
-                    "length": resp.length,
-                    "created_at": resp.created_at.isoformat(),
-                }
-                # Caido populates ``roundtripTime`` for some traffic sources
-                # and leaves it as ``0`` for others (notably proxy captures
-                # of upstream env-routed traffic). Surface the value only
-                # when it's actually measured so the model doesn't waste
-                # tokens reading a zero field on every entry.
-                if resp.roundtrip_time:
-                    response_payload["roundtrip_ms"] = resp.roundtrip_time
-            entries.append(
-                {
-                    "cursor": edge.cursor,
-                    "request": {
-                        "id": req.id,
-                        "host": req.host,
-                        "port": req.port,
-                        "method": req.method,
-                        "path": req.path,
-                        "query": req.query,
-                        "is_tls": req.is_tls,
-                        "created_at": req.created_at.isoformat(),
-                    },
-                    "response": response_payload,
-                },
-            )
-
-        return json.dumps(
-            {
-                "success": True,
-                "entries": entries,
-                "page_info": {
-                    "has_next_page": connection.page_info.has_next_page,
-                    "has_previous_page": connection.page_info.has_previous_page,
-                    "start_cursor": connection.page_info.start_cursor,
-                    "end_cursor": connection.page_info.end_cursor,
-                },
-            },
-            ensure_ascii=False,
-            default=str,
+            httpql_filter=httpql_filter,
+            first=first,
+            after=after,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            scope_id=scope_id,
         )
     except Exception as exc:  # noqa: BLE001
         return _err("list_requests", exc)
+
+    entries = []
+    for edge in connection.edges:
+        req = edge.node.request
+        resp = edge.node.response
+        response_payload: dict[str, Any] | None = None
+        if resp is not None:
+            response_payload = {
+                "id": resp.id,
+                "status_code": resp.status_code,
+                "length": resp.length,
+                "created_at": resp.created_at.isoformat(),
+            }
+            # Caido populates ``roundtripTime`` for some traffic sources
+            # and leaves it as ``0`` for others (notably proxy captures
+            # of upstream env-routed traffic). Surface the value only
+            # when it's actually measured so the model doesn't waste
+            # tokens reading a zero field on every entry.
+            if resp.roundtrip_time:
+                response_payload["roundtrip_ms"] = resp.roundtrip_time
+        entries.append(
+            {
+                "cursor": edge.cursor,
+                "request": {
+                    "id": req.id,
+                    "host": req.host,
+                    "port": req.port,
+                    "method": req.method,
+                    "path": req.path,
+                    "query": req.query,
+                    "is_tls": req.is_tls,
+                    "created_at": req.created_at.isoformat(),
+                },
+                "response": response_payload,
+            },
+        )
+
+    payload: dict[str, Any] = {
+        "success": True,
+        "entries": entries,
+        "page_info": {
+            "has_next_page": connection.page_info.has_next_page,
+            "has_previous_page": connection.page_info.has_previous_page,
+            "start_cursor": connection.page_info.start_cursor,
+            "end_cursor": connection.page_info.end_cursor,
+        },
+    }
+    if narrowed is not None:
+        payload["narrowed"] = narrowed
+    return json.dumps(payload, ensure_ascii=False, default=str)
 
 
 @function_tool(timeout=60)

@@ -9,7 +9,7 @@ call at a time against the shared client.
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import pytest
 from caido_sdk_client.errors import OperationUserError
@@ -291,3 +291,110 @@ def test_err_logs_caido_errors_as_warnings(caplog: pytest.LogCaptureFixture) -> 
 
     [record] = caplog.records
     assert record.levelname == "WARNING"
+
+
+class _FakePageInfo:
+    has_next_page = False
+    has_previous_page = False
+    start_cursor = None
+    end_cursor = None
+
+
+class _FakeConnection:
+    edges: ClassVar[list[Any]] = []
+    page_info: ClassVar[_FakePageInfo] = _FakePageInfo()
+
+
+class _FakeListBuilder:
+    """The SDK's request-list builder chain, recording what the tool asks for."""
+
+    def __init__(self, log: list[tuple[str, Any]], failures: list[int]) -> None:
+        self.log = log
+        self.failures = failures
+
+    def first(self, value: int) -> _FakeListBuilder:
+        self.log.append(("first", value))
+        return self
+
+    def filter(self, value: str) -> _FakeListBuilder:
+        self.log.append(("filter", value))
+        return self
+
+    def after(self, value: str) -> _FakeListBuilder:
+        self.log.append(("after", value))
+        return self
+
+    def scope(self, _value: str) -> _FakeListBuilder:
+        return self
+
+    def descending(self, _target: str, _field: str) -> _FakeListBuilder:
+        return self
+
+    def ascending(self, _target: str, _field: str) -> _FakeListBuilder:
+        return self
+
+    async def execute(self) -> _FakeConnection:
+        if self.failures and self.failures[0] > 0:
+            self.failures[0] -= 1
+            raise OperationUserError("listing degraded")
+        return _FakeConnection()
+
+
+class _FakeProxyClient:
+    def __init__(self, log: list[tuple[str, Any]], failures: list[int]) -> None:
+        self._log = log
+        self._failures = failures
+        self.request = self
+
+    def list(self) -> _FakeListBuilder:
+        return _FakeListBuilder(self._log, self._failures)
+
+
+def test_narrowed_listing_filter_keeps_the_callers_clauses() -> None:
+    windowed, since = tools._narrowed_listing_filter('req.method.eq:"GET"')
+    assert windowed == f'(req.method.eq:"GET") AND req.created_at.gt:"{since}"'
+    assert since.endswith("Z")
+
+
+def test_narrowed_listing_filter_uses_the_window_alone_without_a_filter() -> None:
+    windowed, since = tools._narrowed_listing_filter(None)
+    assert windowed == f'req.created_at.gt:"{since}"'
+
+
+def test_narrowed_listing_filter_respects_an_existing_created_at_clause() -> None:
+    original = 'req.created_at.gt:"2026-01-01T00:00:00Z"'
+    assert tools._narrowed_listing_filter(original)[0] == original
+
+
+async def test_list_requests_retries_narrowed_when_the_full_listing_fails() -> None:
+    log: list[tuple[str, Any]] = []
+    _connection, narrowed = await tools._list_connection(
+        _FakeProxyClient(log, [1]),
+        httpql_filter='req.method.eq:"GET"',
+        first=50,
+        after=None,
+        sort_by="timestamp",
+        sort_order="desc",
+        scope_id=None,
+    )
+    assert narrowed is not None
+    assert narrowed["first"] == 10
+    filters = [value for name, value in log if name == "filter"]
+    assert [value for name, value in log if name == "first"] == [50, 10]
+    assert filters[0] == 'req.method.eq:"GET"'
+    assert filters[1].startswith('(req.method.eq:"GET") AND req.created_at.gt:')
+
+
+async def test_list_requests_reports_the_original_error_when_the_narrowed_retry_also_fails() -> (
+    None
+):
+    with pytest.raises(OperationUserError):
+        await tools._list_connection(
+            _FakeProxyClient([], [2]),
+            httpql_filter=None,
+            first=50,
+            after=None,
+            sort_by="timestamp",
+            sort_order="desc",
+            scope_id=None,
+        )
