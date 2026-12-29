@@ -81,12 +81,17 @@ Skills are specialized knowledge packages that enhance agent capabilities. See [
 
 ## 🐛 Reporting Issues
 
+GitHub issues are public. Replace credentials, personal information, and client
+data with placeholders in examples and logs. Check screenshots before uploading
+them. For a suspected vulnerability in Strix itself, use
+[private reporting](https://github.com/usestrix/strix/security/advisories/new).
+
 When reporting bugs, please include:
 
 - Python version and OS
 - Strix version
 - LLMs being used
-- Full error traceback
+- The relevant traceback with sensitive values redacted
 - Steps to reproduce
 - Expected vs actual behavior
 
