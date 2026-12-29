@@ -198,6 +198,9 @@ def _bare_skill_files(skill_name: str) -> list[Path]:
 
 def _parse_skill_content(content: str, source: Path | None = None) -> tuple[dict[str, str], str]:
     """Parse skill frontmatter once and return metadata plus markdown body."""
+    # A UTF-8 BOM (common in files saved by Windows editors) would otherwise sit
+    # before the opening ``---`` and hide the whole frontmatter from the parser.
+    content = content.removeprefix("\ufeff")
     frontmatter = _FRONTMATTER_PATTERN.match(content)
     if frontmatter is None:
         return {}, content.lstrip()
@@ -226,7 +229,7 @@ def _read_skill_metadata(file_path: Path) -> dict[str, str]:
     if cached is not None:
         return cached
     try:
-        content = file_path.read_text(encoding="utf-8")
+        content = file_path.read_text(encoding="utf-8-sig")
     except (OSError, ValueError):
         logger.warning("Failed to read skill metadata: %s", file_path)
         return {}
@@ -353,7 +356,7 @@ def load_skills(
         file_path = candidates[0]
 
         try:
-            content = file_path.read_text(encoding="utf-8")
+            content = file_path.read_text(encoding="utf-8-sig")
         except (OSError, ValueError) as e:
             logger.warning("Failed to load skill %s: %s", skill_name, e)
             continue

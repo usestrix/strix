@@ -186,7 +186,9 @@ def _read_env_block(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        # ``utf-8-sig`` accepts a leading BOM, which ``json.loads`` rejects; a
+        # config saved by a Windows editor should not silently load as empty.
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (json.JSONDecodeError, OSError):
         return {}
     env_block = data.get("env", {}) if isinstance(data, dict) else {}
