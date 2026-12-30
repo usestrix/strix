@@ -319,6 +319,9 @@ export STRIX_LLM="chatgpt/gpt-5.4"   # chatgpt/<model> runs on the subscription
 strix auth status                    # show the active sign-in, or logout to forget it
 ```
 
+> [!NOTE]
+> With an account approved for [Daybreak](https://openai.com/daybreak/), OpenAI can withhold responses unless you signed in with your registered hardware key. If a scan stops with a hardware key error, run `strix auth login chatgpt` again, open the printed URL in a private browser window, and use the physical key rather than a saved passkey. If the error persists, use an API key from a Daybreak-enabled OpenAI project instead.
+
 #### Use the managed platform: `strix cloud`
 
 Run scans on [app.strix.ai](https://app.strix.ai) from the terminal, without Docker or an LLM key:

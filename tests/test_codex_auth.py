@@ -126,6 +126,19 @@ def test_content_guardrail_error_message() -> None:
     assert "STRIX_LLM" in str(err)
 
 
+def test_hardware_key_rejection_is_terminal_and_explains_sign_in() -> None:
+    # The backend's real wording (issue #2073).
+    raw = RuntimeError(
+        "You\u2019re approved for Daybreak Blue, but this response cannot be shown as this "
+        "session was not authenticated with one of your authorized hardware keys. Please "
+        "re-authenticate with your hardware key and try your request again."
+    )
+    assert codex.is_content_guardrail_error(raw) is True
+    message = str(codex.CodexContentGuardrailError("gpt-6.2-sol", raw))
+    assert "strix auth login chatgpt" in message
+    assert "API key" in message
+
+
 def test_account_id_from_jwt() -> None:
     assert codex._account_id_from_jwt(_fake_jwt("acct-42")) == "acct-42"
     assert codex._account_id_from_jwt("not-a-jwt") is None

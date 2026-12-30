@@ -168,6 +168,10 @@ class _CodexResponsesModel(OpenAIResponsesModel):
         """Convert mid-stream guardrail rejections and close the stream on exit."""
         try:
             async for event in events:
+                if getattr(event, "type", None) == "response.failed":
+                    error = RuntimeError(str(event.response.error))
+                    if codex.is_content_guardrail_error(error):
+                        raise error  # noqa: TRY301 - converted below
                 yield event
         except Exception as exc:
             guardrail = self._as_guardrail(exc)
