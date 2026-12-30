@@ -16,7 +16,7 @@ from pygments.lexers import PythonLexer, get_lexer_by_name, guess_lexer
 from pygments.lexers.special import TextLexer
 from pygments.util import ClassNotFound
 
-from strix.core.paths import run_record_path
+from strix.core.paths import RUN_RECORD_FILENAME, run_record_path
 
 
 if TYPE_CHECKING:
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+VULNERABILITIES_FILENAME = "vulnerabilities.json"
 
 _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
@@ -136,6 +137,36 @@ def write_run_record(run_dir: Path, run_record: dict[str, Any]) -> None:
     )
 
 
+def read_vulnerabilities(run_dir: Path) -> list[dict[str, Any]]:
+    path = run_dir / VULNERABILITIES_FILENAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"{VULNERABILITIES_FILENAME} at {path} is unreadable: {exc}") from exc
+    if not isinstance(data, list):
+        raise TypeError(f"{VULNERABILITIES_FILENAME} at {path} is not a list")
+    return [report for report in data if isinstance(report, dict)]
+
+
+def read_baseline_vulnerabilities(run_dir: Path) -> list[dict[str, Any]]:
+    """Prior-run findings usable as a baseline, or ``[]`` for a clean run.
+
+    A run that found nothing (and deleted nothing) writes ``run.json`` but no
+    ``vulnerabilities.json`` (see ``ReportState._write_artifacts_now``), so a
+    missing findings file in an existing run directory is an empty baseline
+    rather than an error. A directory that holds neither ``run.json`` nor
+    ``vulnerabilities.json`` is not a known run, and a corrupt or non-list
+    findings file is unusable; both still raise.
+    """
+    if not (run_dir / VULNERABILITIES_FILENAME).exists():
+        if run_record_path(run_dir).exists():
+            return []
+        raise RuntimeError(
+            f"{run_dir} is not a known run: no {RUN_RECORD_FILENAME} or {VULNERABILITIES_FILENAME}"
+        )
+    return read_vulnerabilities(run_dir)
+
+
 def write_executive_report(run_dir: Path, final_scan_result: str) -> None:
     path = run_dir / "penetration_test_report.md"
     with path.open("w", encoding="utf-8") as f:
@@ -184,7 +215,7 @@ def write_vulnerabilities(
     atomic_write_text(csv_path, csv_buf.getvalue())
 
     atomic_write_text(
-        run_dir / "vulnerabilities.json",
+        run_dir / VULNERABILITIES_FILENAME,
         json.dumps(vulnerability_reports, ensure_ascii=False, indent=2, default=str),
     )
 
