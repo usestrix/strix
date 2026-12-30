@@ -117,6 +117,11 @@ traffic into the scan's Caido proxy, and preserves the connection across
 Combine with additional `--target` URLs or backend repos for full-stack mobile
 + API scans.
 
+When the target includes the run directory (for example, `-t .`), Strix saves the
+Android configuration and evidence in a private per-run directory under
+`~/.strix/android/` or, if that is also shared, the system temporary directory.
+The run record saves the connection path for resume.
+
 ### Manual workspace setup (`strix.android.configure`)
 
 If you prefer to manage the shared directory and MCP config explicitly:

@@ -377,11 +377,11 @@ def _apply_runner_env_overrides(config: DeviceConfig, shared_dir: Path) -> Devic
     return config.model_copy(update=updates) if updates else config
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--shared-dir", type=Path, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     config = _apply_runner_env_overrides(
         DeviceConfig.model_validate_json(args.config.read_text()),
         args.shared_dir,

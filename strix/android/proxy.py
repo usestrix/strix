@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
-import gzip
 import hashlib
 import ipaddress
 import json
@@ -237,95 +236,74 @@ def _is_chunked(headers: list[tuple[str, str]]) -> bool:
     )
 
 
-def _read_chunked_body(reader: BufferedIOBase) -> tuple[bytes, bytes, int]:
-    wire = bytearray()
-    payload = bytearray()
-    total_payload = 0
+def _relay_payload(
+    reader: BufferedIOBase, peer: socket.socket, preview: bytearray, length: int | None
+) -> int:
+    """Copy a fixed number of bytes, or stream to EOF, retaining only the preview."""
+    total = 0
+    while length is None or total < length:
+        size = _READ_CHUNK_BYTES if length is None else min(_READ_CHUNK_BYTES, length - total)
+        # read() can wait for the entire buffer, stalling short streaming events.
+        data = reader.read1(size)
+        if not data:
+            if length is not None:
+                raise ValueError("Incomplete HTTP body")
+            break
+        peer.sendall(data)
+        total += len(data)
+        if len(preview) < MAX_CAPTURED_BODY_BYTES:
+            preview.extend(data[: MAX_CAPTURED_BODY_BYTES - len(preview)])
+    return total
+
+
+def _relay_chunked_body(reader: BufferedIOBase, peer: socket.socket, preview: bytearray) -> int:
+    total = 0
     while True:
-        size_line = reader.readline(MAX_HEADER_BYTES)
-        if not size_line:
-            break
-        wire.extend(size_line)
-        size_token = size_line.split(b";", 1)[0].strip()
-        try:
-            chunk_size = int(size_token, 16)
-        except ValueError:
-            break
-        if chunk_size == 0:
+        line = reader.readline(MAX_HEADER_BYTES)
+        if not line.endswith(b"\r\n"):
+            raise ValueError("Invalid chunk header")
+        size = int(line.split(b";", 1)[0].strip(), 16)
+        if size < 0:
+            raise ValueError("Invalid chunk size")
+        peer.sendall(line)
+        if size == 0:
             while True:
                 trailer = reader.readline(MAX_HEADER_BYTES)
-                if not trailer:
-                    break
-                wire.extend(trailer)
-                if trailer in {b"\r\n", b"\n"}:
-                    break
-            break
-        remaining = chunk_size
-        while remaining > 0:
-            chunk = reader.read(min(remaining, _READ_CHUNK_BYTES))
-            if not chunk:
-                return bytes(wire), bytes(payload), total_payload
-            wire.extend(chunk)
-            total_payload += len(chunk)
-            if len(payload) < MAX_CAPTURED_BODY_BYTES:
-                payload.extend(chunk[: MAX_CAPTURED_BODY_BYTES - len(payload)])
-            remaining -= len(chunk)
-        crlf = reader.readline(4)
-        wire.extend(crlf)
-    return bytes(wire), bytes(payload), total_payload
+                if not trailer.endswith(b"\r\n"):
+                    raise ValueError("Invalid chunk trailer")
+                peer.sendall(trailer)
+                if trailer == b"\r\n":
+                    return total
+        total += _relay_payload(reader, peer, preview, size)
+        if reader.read(2) != b"\r\n":
+            raise ValueError("Invalid chunk terminator")
+        peer.sendall(b"\r\n")
 
 
-def _read_fixed_body(reader: BufferedIOBase, length: int) -> tuple[bytes, bytes, int]:
-    wire = bytearray()
-    payload = bytearray()
-    remaining = length
-    while remaining > 0:
-        chunk = reader.read(min(remaining, _READ_CHUNK_BYTES))
-        if not chunk:
-            break
-        wire.extend(chunk)
-        if len(payload) < MAX_CAPTURED_BODY_BYTES:
-            payload.extend(chunk[: MAX_CAPTURED_BODY_BYTES - len(payload)])
-        remaining -= len(chunk)
-    return bytes(wire), bytes(payload), len(wire)
-
-
-def _read_eof_body(reader: BufferedIOBase) -> tuple[bytes, bytes, int]:
-    wire = bytearray()
-    payload = bytearray()
-    while True:
-        chunk = reader.read(_READ_CHUNK_BYTES)
-        if not chunk:
-            break
-        wire.extend(chunk)
-        if len(payload) < MAX_CAPTURED_BODY_BYTES:
-            payload.extend(chunk[: MAX_CAPTURED_BODY_BYTES - len(payload)])
-    return bytes(wire), bytes(payload), len(wire)
-
-
-def _read_http_body(
+def _relay_http_body(
     reader: BufferedIOBase,
+    peer: socket.socket,
     headers: list[tuple[str, str]],
     *,
     method: str = "",
     status: int = 0,
-    read_until_eof: bool = False,
-) -> tuple[bytes, bytes, int]:
-    """Read an HTTP/1.x body; return ``(wire_bytes, captured_payload, payload_len)``."""
-    if method.upper() == "HEAD" or (100 <= status < 200) or status in {204, 304}:
-        return b"", b"", 0
+) -> tuple[bytes, int]:
+    """Forward framing intact and return the payload preview and full payload size."""
+    if status and (method.upper() == "HEAD" or status < 200 or status in {204, 304}):
+        return b"", 0
+    preview = bytearray()
     if _is_chunked(headers):
-        return _read_chunked_body(reader)
-    content_length = _header_value(headers, "content-length")
-    if content_length is not None:
-        try:
-            length = max(0, int(content_length))
-        except ValueError:
-            length = 0
-        return _read_fixed_body(reader, length)
-    if read_until_eof:
-        return _read_eof_body(reader)
-    return b"", b"", 0
+        total = _relay_chunked_body(reader, peer, preview)
+    else:
+        content_length = _header_value(headers, "content-length")
+        # Only responses can be delimited by connection close.
+        length = None if status else 0
+        if content_length is not None:
+            length = int(content_length)
+            if length < 0:
+                raise ValueError("Invalid Content-Length")
+        total = _relay_payload(reader, peer, preview, length)
+    return bytes(preview), total
 
 
 def _decode_body_preview(payload: bytes, headers: list[tuple[str, str]]) -> str:
@@ -333,23 +311,50 @@ def _decode_body_preview(payload: bytes, headers: list[tuple[str, str]]) -> str:
         return ""
     encoding = (_header_value(headers, "content-encoding") or "").lower()
     decoded = payload
-    with contextlib.suppress(OSError, zlib.error):
-        if "gzip" in encoding:
-            decoded = gzip.decompress(payload)
-        elif "deflate" in encoding:
-            decoded = zlib.decompress(payload)
+    if encoding in {"gzip", "deflate"}:
+        # The preview may end mid-stream. Never flush or inflate past the limit.
+        window = zlib.MAX_WBITS + 16 if encoding == "gzip" else zlib.MAX_WBITS
+        with contextlib.suppress(zlib.error):
+            decoded = zlib.decompressobj(window).decompress(payload, MAX_CAPTURED_BODY_BYTES)
     return decoded[:MAX_CAPTURED_BODY_BYTES].decode("utf-8", errors="replace")
 
 
-def _serialize_request(
-    method: str, target: str, version: str, headers: list[tuple[str, str]], body_wire: bytes
-) -> bytes:
+def _relay_request(
+    reader: BufferedIOBase,
+    client: socket.socket,
+    upstream: socket.socket,
+    method: str,
+    target: str,
+    version: str,
+    headers: list[tuple[str, str]],
+) -> tuple[bytes, int]:
     lines = [f"{method} {target} {version}\r\n"]
+    # A client may wait for this acknowledgement before sending its first byte.
+    if (_header_value(headers, "expect") or "").lower() == "100-continue":
+        client.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
+        headers = [(name, value) for name, value in headers if name.lower() != "expect"]
     lines.extend(
         f"{name}: {value}\r\n" for name, value in headers if name.lower() not in _HOP_BY_HOP_HEADERS
     )
     lines.append("\r\n")
-    return "".join(lines).encode("iso-8859-1") + body_wire
+    upstream.sendall("".join(lines).encode("iso-8859-1"))
+    return _relay_http_body(reader, upstream, headers)
+
+
+def _relay_response(
+    reader: BufferedIOBase, client: socket.socket, method: str
+) -> tuple[bytes, list[tuple[str, str]], int, bytes, int]:
+    while True:
+        head = _read_http_head(reader)
+        if head is None:
+            raise ValueError("Missing HTTP response")
+        raw, start, headers = head
+        status = _parse_status_code(start)
+        client.sendall(raw)
+        if not 100 <= status < 200 or status == 101:
+            break
+    preview, size = _relay_http_body(reader, client, headers, method=method, status=status)
+    return start, headers, status, preview, size
 
 
 def _parse_status_code(start_line: bytes) -> int:
@@ -557,31 +562,18 @@ class CaptureProxy:
             path = f"{path}?{parsed.query}"
         url = target if parsed.scheme else f"http://{host}:{port}{path}"
 
-        req_wire, req_payload, req_size = _read_http_body(reader, headers, method=method)
         upstream_target = url if self.upstream_proxy is not None else path
-        wire_request = _serialize_request(method, upstream_target, version, headers, req_wire)
 
         started = time.monotonic()
         with _open_upstream_tcp(host, port, self.upstream_proxy, connect_tunnel=False) as upstream:
             upstream.settimeout(SOCKET_TIMEOUT_S)
-            upstream.sendall(wire_request)
-            up_reader = upstream.makefile("rb")
-            try:
-                resp_head = _read_http_head(up_reader)
-                if resp_head is None:
-                    return
-                resp_raw_head, resp_start, resp_headers = resp_head
-                status = _parse_status_code(resp_start)
-                resp_wire, resp_payload, resp_size = _read_http_body(
-                    up_reader,
-                    resp_headers,
-                    method=method,
-                    status=status,
-                    read_until_eof=True,
+            req_payload, req_size = _relay_request(
+                reader, client_sock, upstream, method, upstream_target, version, headers
+            )
+            with upstream.makefile("rb") as up_reader:
+                _, resp_headers, status, resp_payload, resp_size = _relay_response(
+                    up_reader, client_sock, method
                 )
-            finally:
-                with contextlib.suppress(OSError):
-                    up_reader.close()
         duration_ms = round((time.monotonic() - started) * 1000, 1)
         self.record_exchange(
             {
@@ -602,7 +594,6 @@ class CaptureProxy:
                 "duration_ms": duration_ms,
             }
         )
-        client_sock.sendall(resp_raw_head + resp_wire)
 
     def _handle_connect(self, client_sock: socket.socket, host: str, port: int) -> None:
         if self.should_passthrough(host):
@@ -669,27 +660,15 @@ class CaptureProxy:
                 if len(parts) < 3:
                     return
                 method, target, version = parts
-                req_wire, req_payload, req_size = _read_http_body(
-                    client_reader, headers, method=method
-                )
-                wire_request = _serialize_request(method, target, version, headers, req_wire)
-
                 started = time.monotonic()
-                upstream_tls.sendall(wire_request)
-                resp_head = _read_http_head(upstream_reader)
-                if resp_head is None:
-                    return
-                resp_raw_head, resp_start, resp_headers = resp_head
-                status = _parse_status_code(resp_start)
+                req_payload, req_size = _relay_request(
+                    client_reader, client_tls, upstream_tls, method, target, version, headers
+                )
+                resp_start, resp_headers, status, resp_payload, resp_size = _relay_response(
+                    upstream_reader, client_tls, method
+                )
                 closes = _connection_closes(resp_headers, resp_start) or _connection_closes(
                     headers, start_line
-                )
-                resp_wire, resp_payload, resp_size = _read_http_body(
-                    upstream_reader,
-                    resp_headers,
-                    method=method,
-                    status=status,
-                    read_until_eof=closes,
                 )
                 duration_ms = round((time.monotonic() - started) * 1000, 1)
                 port_suffix = "" if port == 443 else f":{port}"
@@ -713,7 +692,6 @@ class CaptureProxy:
                         "duration_ms": duration_ms,
                     }
                 )
-                client_tls.sendall(resp_raw_head + resp_wire)
                 if closes:
                     return
         finally:
@@ -884,6 +862,7 @@ class ProxyManager:
             self.device.adb("reverse", "--remove", f"tcp:{port}", timeout=15)
         self._proxy.stop()
         self._proxy = None
+        self._ca_info = None
         return {"stopped": True, "port": port}
 
     def requests(

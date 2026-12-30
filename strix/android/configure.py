@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from strix.android import worker_flags
 from strix.android.device import DeviceConfig
 from strix.tools.mcp.config import McpConnectionConfig
 
@@ -21,20 +22,20 @@ def write_config(config: DeviceConfig, shared_dir: Path, output: Path) -> Path:
     output.mkdir(parents=True, exist_ok=False, mode=0o700)
     device_path = output / "device.json"
     device_path.write_text(config.model_dump_json(indent=2) + "\n")
+    python_flags = worker_flags()
     connection = McpConnectionConfig(
         name="android",
         transport="stdio",
         command=sys.executable,
         args=[
-            "-P",  # keep a scanned repository's own strix package off sys.path
-            "-m",
+            *python_flags,
             "strix.android.mcp",
             "--config",
             str(device_path),
             "--shared-dir",
             str(shared_dir),
         ],
-        env={"PYTHONPATH": str(Path(__file__).resolve().parents[2])},
+        env={"PYTHONPATH": str(Path(__file__).resolve().parents[2])} if python_flags else {},
         session_timeout_seconds=900,
         max_concurrent_calls=1,
         active_tools=[

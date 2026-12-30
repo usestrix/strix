@@ -8,11 +8,15 @@ import hashlib
 import http.client
 import json
 import os
+import shutil
 import socket
 import ssl
 import subprocess
 import sys
+import threading
 import time
+import zlib
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,9 +27,10 @@ import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from strix.android import emulator, mcp, proxy
+from strix.android import emulator, mcp, proxy, reaper
 from strix.android.configure import write_config
 from strix.android.device import AndroidDevice, DeviceConfig
+from strix.interface.main import main
 from strix.tools.mcp.loader import load_user_mcp_configs
 
 
@@ -65,7 +70,7 @@ def avd_runtime(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         launched.append(args)
         return SimpleNamespace(pid=424242, poll=lambda: None, wait=lambda **_k: 0)
 
-    monkeypatch.setattr(emulator.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
 
     def start_reaper(session: AndroidDevice) -> None:
         def wait(timeout: int) -> int:
@@ -239,7 +244,7 @@ def test_find_sdk_tool_checks_android_home(tmp_path: Path, monkeypatch: pytest.M
     emu_dir.mkdir(parents=True)
     emu_bin = emu_dir / ("emulator.exe" if os.name == "nt" else "emulator")
     emu_bin.write_text("#!/bin/sh\n")
-    monkeypatch.setattr(emulator.shutil, "which", lambda *_a, **_k: None)
+    monkeypatch.setattr(shutil, "which", lambda *_a, **_k: None)
     found = emulator.find_sdk_tool(
         "emulator", sdk_subdir="emulator", env={"ANDROID_HOME": str(sdk)}
     )
@@ -540,6 +545,42 @@ async def test_real_stdio_mcp_starts_avd_and_cleans_on_disconnect(
     assert killed.read_text().startswith("emulator-")
 
 
+def test_frozen_workers_dispatch_without_a_python_interpreter(
+    config: DeviceConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    path = write_config(config, shared, tmp_path / "connection")
+    connection = load_user_mcp_configs(path)[0]
+    assert "PYTHONPATH" not in connection.env
+    called: list[list[str]] = []
+    monkeypatch.setattr(mcp, "main", called.append)
+    monkeypatch.setattr(sys, "argv", [connection.command, *connection.args])
+    main()
+    assert called == [["--config", str(path.parent / "device.json"), "--shared-dir", str(shared)]]
+
+    session = AndroidDevice(config)
+    session.directory.mkdir(parents=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "Popen", lambda args, **_: called.append(args))
+        session._start_reaper()
+    assert session._lifetime_fd is not None
+    os.close(session._lifetime_fd)
+    states: list[Path] = []
+
+    def fake_reap(state: Path) -> int:
+        states.append(state)
+        return 0
+
+    monkeypatch.setattr(reaper, "reap", fake_reap)
+    monkeypatch.setattr(sys, "argv", called[-1])
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == 0
+    assert states == [session.directory / "device.json"]
+
+
 def test_host_children_ignore_a_strix_package_in_the_scan_directory(
     config: DeviceConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -652,7 +693,51 @@ def test_device_config_validates_upstream_proxy(tmp_path: Path) -> None:
             )
 
 
-def test_proxy_captures_plain_http_and_filters_requests(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("headers", "first", "last"),
+    [
+        ([("Content-Length", "8")], b"ping", b"pong"),
+        ([], b"ping", b"pong"),
+        (
+            [("Transfer-Encoding", "chunked")],
+            b"8;ext=yes\r\nping",
+            b"pong\r\n0\r\nX-Test: done\r\n\r\n",
+        ),
+    ],
+)
+def test_body_relay_streams_before_eof_and_bounds_preview(
+    headers: list[tuple[str, str]], first: bytes, last: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(proxy, "MAX_CAPTURED_BODY_BYTES", 5)
+    source, incoming = socket.socketpair()
+    outgoing, sink = socket.socketpair()
+    with source, incoming, outgoing, sink, incoming.makefile("rb") as reader:
+        incoming.settimeout(3)
+        sink.settimeout(3)
+        with ThreadPoolExecutor(max_workers=1) as pool, sink.makefile("rb") as received:
+            result = pool.submit(proxy._relay_http_body, reader, outgoing, headers, status=200)
+            source.sendall(first)
+            assert received.read(len(first)) == first
+            source.sendall(last)
+            source.shutdown(socket.SHUT_WR)
+            assert received.read(len(last)) == last
+            assert result.result(timeout=3) == (b"pingp", 8)
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate"])
+def test_compressed_preview_bounds_expansion_and_accepts_partial_streams(encoding: str) -> None:
+    headers = [("Content-Encoding", encoding)]
+    payload = b"x" * (proxy.MAX_CAPTURED_BODY_BYTES * 10)
+    compressed = gzip.compress(payload) if encoding == "gzip" else zlib.compress(payload)
+    expected = "x" * proxy.MAX_CAPTURED_BODY_BYTES
+    assert proxy._decode_body_preview(compressed, headers) == expected
+    assert proxy._decode_body_preview(compressed[:-8], headers) == expected
+    assert proxy._decode_body_preview(b"invalid", headers) == "invalid"
+
+
+def test_proxy_captures_plain_http_and_filters_requests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     class Upstream(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             size = int(self.headers.get("Content-Length", "0"))
@@ -669,9 +754,17 @@ def test_proxy_captures_plain_http_and_filters_requests(tmp_path: Path) -> None:
             pass
 
     upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
-    up_thread = mcp.threading.Thread(target=upstream.serve_forever, daemon=True)
+    up_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
     up_thread.start()
     cap = proxy.CaptureProxy(tmp_path)
+    recorded = threading.Event()
+    record = cap.record_exchange
+
+    def mark_recorded(entry: dict[str, Any]) -> None:
+        record(entry)
+        recorded.set()
+
+    monkeypatch.setattr(cap, "record_exchange", mark_recorded)
     try:
         port = cap.start()
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
@@ -688,6 +781,8 @@ def test_proxy_captures_plain_http_and_filters_requests(tmp_path: Path) -> None:
         finally:
             conn.close()
 
+        # Forwarding the response no longer waits for the evidence write.
+        assert recorded.wait(timeout=5)
         entries = cap.list_requests(host="127.0.0.1", path="/api/login", method="POST", status=201)
         assert len(entries) == 1
         assert entries[0]["tls"] is False and entries[0]["mitm"] is False
@@ -725,7 +820,7 @@ def test_proxy_mitm_and_passthrough_handle_https_traffic(tmp_path: Path) -> None
 
     upstream = ThreadingHTTPServer(("127.0.0.1", 0), HttpsUpstream)
     upstream.socket = upstream_ctx.wrap_socket(upstream.socket, server_side=True)
-    up_thread = mcp.threading.Thread(target=upstream.serve_forever, daemon=True)
+    up_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
     up_thread.start()
 
     cap = proxy.CaptureProxy(tmp_path / "capture", mitm=True)
@@ -813,5 +908,10 @@ def test_proxy_manager_wires_adb_reverse_ca_and_global_proxy(
         assert stopped["stopped"] is True
         assert ("shell", "settings", "put", "global", "http_proxy", ":0") in adb_calls
         assert ("reverse", "--remove", f"tcp:{port}") in adb_calls
+        restarted = tools.proxy_start(install_ca=False)
+        assert restarted["ca_installed"] is False
+        assert restarted["ca_stores"] == []
+        assert tools.proxy_start(install_ca=True)["ca_installed"] is True
+        assert sum(call[0] == "push" for call in adb_calls) == 2
     finally:
         tools.close()

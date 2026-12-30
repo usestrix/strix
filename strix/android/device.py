@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from strix.android import emulator
+from strix.android import emulator, worker_flags
 from strix.android.proxy import validate_upstream_proxy
 from strix.report.writer import atomic_write_text
 
@@ -83,18 +83,22 @@ class AndroidDevice:
         atomic_write_text(self.directory / "device.json", json.dumps(self.metadata, indent=2))
 
     def _start_reaper(self) -> None:
+        python_flags = worker_flags()
+        env = self.env.copy()
+        if not python_flags:
+            # The reaper can outlive the one-file bundle's temporary directory.
+            env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
         read_fd, write_fd = os.pipe()
         try:
             with (self.directory / "cleanup.log").open("ab") as log:
                 self._reaper = subprocess.Popen(  # noqa: S603 -- fixed module and owned state
                     [
                         sys.executable,
-                        "-P",
-                        "-m",
+                        *python_flags,
                         "strix.android.reaper",
                         str(self.directory / "device.json"),
                     ],
-                    env=self.env,
+                    env=env,
                     # The lifetime pipe is the reaper's stdin: pass_fds is POSIX-only.
                     stdin=read_fd,
                     start_new_session=True,

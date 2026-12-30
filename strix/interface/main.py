@@ -432,6 +432,19 @@ def main() -> None:
         _force_utf8_streams()
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
+    # A frozen executable cannot use Python's -m. Dispatch only the two
+    # bundled workers, before CLI logging or scan setup touches stdio.
+    if is_binary_install():
+        if sys.argv[1:2] == ["strix.android.mcp"]:
+            from strix.android.mcp import main as run_android_mcp
+
+            run_android_mcp(sys.argv[2:])
+            return
+        if len(sys.argv) == 3 and sys.argv[1] == "strix.android.reaper":
+            from strix.android.reaper import reap
+
+            sys.exit(reap(Path(sys.argv[2])))
+
     setup_console_logging()
 
     if len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help"):

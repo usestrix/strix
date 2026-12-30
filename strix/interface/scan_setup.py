@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import os
+import tempfile
 import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
@@ -318,13 +319,16 @@ def _android_shared_dir(args: argparse.Namespace) -> Path:
     )
 
 
-def _merge_mcp_configs(existing_path: Path, android_mcp_path: Path, output_path: Path) -> Path:
+def _merge_mcp_configs(android_mcp_path: Path) -> Path:
     """Combine a user-supplied MCP config file with the generated Android MCP connection."""
     from strix.tools.mcp.loader import load_user_mcp_configs
 
-    existing = load_user_mcp_configs(existing_path)
+    existing = load_user_mcp_configs()
+    if not existing:
+        return android_mcp_path
     android = load_user_mcp_configs(android_mcp_path)
     merged = [conn for conn in existing if conn.name != "android"] + android
+    output_path = android_mcp_path.with_name("mcp-merged.json")
     output_path.write_text(
         json.dumps([conn.model_dump(exclude_none=True) for conn in merged], indent=2) + "\n",
         encoding="utf-8",
@@ -340,8 +344,17 @@ def _configure_android_device(args: argparse.Namespace) -> None:
     from strix.android.device import DeviceConfig
 
     shared_dir = _android_shared_dir(args)
-    run_dir = run_dir_for(args.run_name).resolve()
-    android_dir = run_dir / "android"
+    android_dir = (run_dir_for(args.run_name) / "android").resolve()
+    if android_dir.is_relative_to(shared_dir):
+        # For a "." target even strix_runs is writable by the sandbox.
+        # Keep the private directory for resume, which saves the config path.
+        root = (Path.home() / ".strix" / "android").resolve()
+        if root.is_relative_to(shared_dir):
+            root = Path(tempfile.gettempdir()).resolve()
+        if root.is_relative_to(shared_dir):
+            raise ValueError("No private Android state directory outside the shared target")
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        android_dir = Path(tempfile.mkdtemp(prefix="strix-android-", dir=root))
     android_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     config_kwargs: dict[str, Any] = {
@@ -361,11 +374,7 @@ def _configure_android_device(args: argparse.Namespace) -> None:
     device_config = DeviceConfig(**config_kwargs)
     mcp_path = write_config(device_config, shared_dir, android_dir / "connection")
 
-    existing_raw = os.environ.get("STRIX_MCP_CONFIG", "").strip()
-    if existing_raw and Path(existing_raw).is_file():
-        mcp_path = _merge_mcp_configs(
-            Path(existing_raw), mcp_path, android_dir / "connection" / "mcp-merged.json"
-        )
+    mcp_path = _merge_mcp_configs(mcp_path)
 
     os.environ["STRIX_MCP_CONFIG"] = str(mcp_path)
     args.android_mcp_config = str(mcp_path)

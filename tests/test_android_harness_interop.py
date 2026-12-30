@@ -21,6 +21,7 @@ from strix.interface import scan_setup, utils
 from strix.interface.cli_args import load_resume_state
 from strix.interface.viewer.server import list_android_artifacts, resolve_android_artifact
 from strix.report.coverage import skill_coverage_gaps
+from strix.tools.mcp import loader
 from strix.tools.mcp.config import McpConnectionConfig
 from strix.tools.mcp.registry import McpConnectionRequest
 from strix.tools.test_objects.tools import with_mcp_registration_reminder
@@ -126,6 +127,35 @@ def test_viewer_android_artifacts_list_and_resolve_safely(tmp_path: Path) -> Non
     assert resolve_android_artifact(run_dir, "strixabc123/proxy/leaf-key.pem") is None
     assert resolve_android_artifact(run_dir, "strixabc123/install-1.apk") is None
     assert resolve_android_artifact(run_dir, "../run.json") is None
+
+
+def test_android_current_directory_keeps_private_state_and_default_servers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "project"
+    target.mkdir()
+    monkeypatch.chdir(target)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("STRIX_MCP_CONFIG", raising=False)
+    defaults = tmp_path / "mcp-servers.json"
+    defaults.write_text(
+        json.dumps([{"name": "docs", "transport": "http", "url": "https://docs.example/mcp"}])
+    )
+    monkeypatch.setattr(loader, "_DEFAULT_PATH", defaults)
+    args = argparse.Namespace(
+        android_device=True,
+        android_serial="emulator-5554",
+        run_name="test",
+        targets_info=[{"type": "local_code", "details": {"target_path": "."}}],
+    )
+    scan_setup._configure_android_device(args)
+    assert not Path(args.android_mcp_config).is_relative_to(target)
+    docs, android = loader.load_user_mcp_configs()
+    assert (docs.name, android.name) == ("docs", "android")
+    device_path = Path(android.args[android.args.index("--config") + 1])
+    config = DeviceConfig.model_validate_json(device_path.read_text())
+    assert not config.state_dir.is_relative_to(target)
+    assert android.args[-1] == str(target.resolve())
 
 
 def test_prepare_run_and_resume_with_android_device_flag(
