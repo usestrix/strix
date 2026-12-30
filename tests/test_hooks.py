@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
@@ -586,3 +587,284 @@ async def test_no_turn_limit_no_notice() -> None:
         _make_warn_context(requests=14, parent_id="root-1"), MagicMock(), None, items
     )
     assert items == []
+
+
+# --- Pinned notices: shown once per event, then replayed in place (prompt caching) ---
+
+
+def _history(length: int) -> list[Any]:
+    """The first ``length`` items of a session history that only ever grows."""
+    return [{"role": "assistant", "content": f"step {index}"} for index in range(length)]
+
+
+def _notices(items: list[Any]) -> list[str]:
+    return [item["content"] for item in items if item["role"] == "user"]
+
+
+async def _request(
+    hooks: ReportUsageHooks, ctx: MagicMock, *, requests: int, history: int
+) -> list[Any]:
+    """One model call: the input is rebuilt from the session, then the hook runs."""
+    ctx.usage.requests = requests
+    items = _history(history)
+    await hooks.on_llm_start(ctx, MagicMock(), None, items)
+    return items
+
+
+@pytest.mark.asyncio
+async def test_notice_shows_once_per_band_and_stays_in_place() -> None:
+    hooks = ReportUsageHooks(model="test-model", max_turns=100)
+    ctx = _make_warn_context(requests=0)
+
+    first = await _request(hooks, ctx, requests=69, history=3)
+    assert len(_notices(first)) == 1
+    assert first[3]["content"].startswith("[NOTICE] Turn budget: 70/100")
+
+    # Same band on later calls: no new notice, and the old one has not moved or changed.
+    for requests, history in ((70, 5), (75, 9), (83, 20)):
+        items = await _request(hooks, ctx, requests=requests, history=history)
+        assert _notices(items) == _notices(first)
+        assert items[3] == first[3]
+        assert len(items) == history + 1
+
+
+@pytest.mark.asyncio
+async def test_each_request_is_a_prefix_of_the_next_across_bands() -> None:
+    hooks = ReportUsageHooks(model="test-model", max_turns=100)
+    ctx = _make_warn_context(requests=0)
+    sent: list[list[Any]] = []
+    for step, turn in enumerate((69, 75, 85, 90, 94, 95, 96, 97, 98, 99)):
+        sent.append(await _request(hooks, ctx, requests=turn - 1, history=2 + 2 * step))
+
+    for earlier, later in itertools.pairwise(sent):
+        assert later[: len(earlier)] == earlier
+
+    notices = _notices(sent[-1])
+    assert [notice.split("]")[0].lstrip("[") for notice in notices] == [
+        "NOTICE",
+        "URGENT",
+        "CRITICAL",
+        "CRITICAL",
+        "CRITICAL",
+    ]
+    joined = " ".join(notices)
+    assert "Turn budget: 97/100" in joined
+    assert "Turn budget: 99/100" in joined
+    assert "About 1 turn(s) remain" in joined
+    assert _notices(sent[0]) == []
+
+
+@pytest.mark.asyncio
+async def test_turn_limit_notice_stays_in_history_after_its_turn(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    hooks = ReportUsageHooks(model="test-model")
+    ctx = _make_warn_context(requests=0, parent_id="root-1")
+    ctx.context["turn_limit"] = 25
+
+    with caplog.at_level("INFO", logger="strix.core.hooks"):
+        shown = await _request(hooks, ctx, requests=14, history=4)
+        assert "15 of your 25-turn limit" in shown[4]["content"]
+        later = await _request(hooks, ctx, requests=15, history=6)
+        again = await _request(hooks, ctx, requests=16, history=8)
+
+    assert later[4] == shown[4]
+    assert later[:5] == shown
+    assert again[:7] == later
+    assert len(_notices(again)) == 1
+    logged = [r for r in caplog.records if "Turn-limit notice" in r.getMessage()]
+    assert len(logged) == 1
+
+
+@pytest.mark.asyncio
+async def test_compaction_drops_pins_and_reannounces_the_current_band() -> None:
+    hooks = ReportUsageHooks(model="test-model", max_turns=100)
+    ctx = _make_warn_context(requests=0)
+    await _request(hooks, ctx, requests=69, history=10)
+    before = await _request(hooks, ctx, requests=85, history=20)
+    assert len(_notices(before)) == 2
+
+    # The history was compacted to fewer items than the pinned positions allow.
+    after = await _request(hooks, ctx, requests=86, history=4)
+    assert len(after) == 5
+    assert _notices(after) == [after[4]["content"]]
+    assert after[4]["content"].startswith("[URGENT] Turn budget: 87/100")
+
+    # The re-announced notice is pinned in turn.
+    following = await _request(hooks, ctx, requests=87, history=6)
+    assert following[:5] == after
+    assert len(_notices(following)) == 1
+
+
+@pytest.mark.asyncio
+async def test_compaction_is_detected_when_the_history_stays_long() -> None:
+    # A compacted history can still be longer than every pinned position. The old notice
+    # must not land at its old index in the middle of unrelated retained history.
+    hooks = ReportUsageHooks(model="test-model", max_turns=100)
+    ctx = _make_warn_context(requests=0)
+    before = await _request(hooks, ctx, requests=69, history=10)
+    assert before[10]["content"].startswith("[NOTICE] Turn budget: 70/100")
+
+    ctx.usage.requests = 75
+    compacted: list[Any] = [
+        {"role": "assistant", "content": f"after compaction {i}"} for i in range(40)
+    ]
+    await hooks.on_llm_start(ctx, MagicMock(), None, compacted)
+
+    assert len(compacted) == 41
+    assert compacted[10]["content"] == "after compaction 10"
+    assert _notices(compacted) == [compacted[40]["content"]]
+    assert compacted[40]["content"].startswith("[NOTICE] Turn budget: 76/100")
+
+
+@pytest.mark.asyncio
+async def test_two_notices_pinned_on_the_same_call_replay_in_order() -> None:
+    hooks = ReportUsageHooks(model="test-model", max_turns=100, max_budget_usd=10.0)
+    ctx = _make_warn_context(requests=0)
+    report_state = MagicMock()
+    report_state.get_total_llm_cost.return_value = 7.5
+    with patch("strix.core.hooks.get_global_report_state", return_value=report_state):
+        first = await _request(hooks, ctx, requests=69, history=4)
+        later = await _request(hooks, ctx, requests=70, history=8)
+    assert len(_notices(first)) == 2
+    assert later[: len(first)] == first
+    assert len(_notices(later)) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_extended_budget_announces_its_own_bands() -> None:
+    # An interactive run that showed every band for $10 is continued with $20. Spend
+    # approaching $20 must be warned about again; the stage numbers alone look "shown".
+    hooks = ReportUsageHooks(model="test-model", max_budget_usd=10.0, interactive=True)
+    ctx = _make_warn_context(requests=0)
+    report_state = MagicMock()
+    with patch("strix.core.hooks.get_global_report_state", return_value=report_state):
+        history = 2
+        for cost in (7.0, 8.5, 9.5, 9.7, 9.9):
+            report_state.get_total_llm_cost.return_value = cost
+            items = await _request(hooks, ctx, requests=1, history=history)
+            history += 2
+        assert len(_notices(items)) == 5
+
+        hooks.set_max_budget_usd(20.0)
+        report_state.get_total_llm_cost.return_value = 12.0  # 60% of the new limit
+        quiet = await _request(hooks, ctx, requests=1, history=history)
+        assert len(_notices(quiet)) == 5
+
+        report_state.get_total_llm_cost.return_value = 14.5  # 72%: a band of the new limit
+        extended = await _request(hooks, ctx, requests=1, history=history + 2)
+
+    assert extended[: len(quiet)] == quiet
+    assert len(_notices(extended)) == 6
+    assert _notices(extended)[-1].startswith("[NOTICE] Scan cost budget: $14.50/$20.00")
+
+
+@pytest.mark.asyncio
+async def test_budget_and_turn_notices_pin_independently() -> None:
+    hooks = ReportUsageHooks(model="test-model", max_budget_usd=10.0, max_turns=100)
+    ctx = _make_warn_context(requests=0)
+    state = _make_report_state(1.0)
+    with patch("strix.core.hooks.get_global_report_state", return_value=state):
+        first = await _request(hooks, ctx, requests=69, history=2)
+        assert [n.split(":")[0] for n in _notices(first)] == ["[NOTICE] Turn budget"]
+
+        state.get_total_llm_cost.return_value = 7.5
+        second = await _request(hooks, ctx, requests=70, history=4)
+        assert [n.split(":")[0] for n in _notices(second)] == [
+            "[NOTICE] Turn budget",
+            "[NOTICE] Scan cost budget",
+        ]
+
+        # Cost climbs within its band, turns cross into the next: only a turn notice.
+        state.get_total_llm_cost.return_value = 8.0
+        third = await _request(hooks, ctx, requests=84, history=6)
+        assert [n.split(":")[0] for n in _notices(third)] == [
+            "[NOTICE] Turn budget",
+            "[NOTICE] Scan cost budget",
+            "[URGENT] Turn budget",
+        ]
+
+        state.get_total_llm_cost.return_value = 8.6
+        fourth = await _request(hooks, ctx, requests=85, history=8)
+        assert _notices(fourth)[-1].startswith("[URGENT] Scan cost budget")
+        assert len(_notices(fourth)) == 4
+
+    assert second[: len(first)] == first
+    assert third[: len(second)] == second
+    assert fourth[: len(third)] == third
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parent_id", [None, "root-1"])
+async def test_late_turn_bands_repeat_the_critical_directive(parent_id: str | None) -> None:
+    hooks = ReportUsageHooks(model="test-model", max_turns=100)
+    ctx = _make_warn_context(requests=0, parent_id=parent_id)
+    items: list[Any] = []
+    for step, requests in enumerate((94, 96, 98)):
+        items = await _request(hooks, ctx, requests=requests, history=2 + 2 * step)
+
+    notices = _notices(items)
+    assert len(notices) == 3
+    assert len(set(notices)) == 3
+    for notice in notices:
+        assert notice.startswith("[CRITICAL]")
+        assert "STOP" in notice
+
+
+@pytest.mark.asyncio
+async def test_root_budget_has_late_bands_and_subagent_budget_does_not() -> None:
+    hooks = _make_hooks(10.0)
+    state = _make_report_state(9.8)
+    with patch("strix.core.hooks.get_global_report_state", return_value=state):
+        root_ctx = _make_warn_context(requests=0)
+        root = await _request(hooks, root_ctx, requests=1, history=1)
+        sub_ctx = _make_warn_context(requests=0, parent_id="root-1")
+        sub = await _request(hooks, sub_ctx, requests=1, history=1)
+
+    (root_notice,) = _notices(root)
+    (sub_notice,) = _notices(sub)
+    assert sub_notice.startswith("[CRITICAL]")
+    assert root_notice.startswith("[CRITICAL]")
+    assert "$9.80/$10.00" in root_notice
+    assert "STOP" in root_notice
+    # 98% is the root's fourth band; the sub-agent's bands end at 85%.
+    assert "budget:10.00:3" in root_ctx.context["_strix_shown_notices"]
+    assert sub_ctx.context["_strix_shown_notices"] == {"budget:10.00:2"}
+
+
+@pytest.mark.asyncio
+async def test_subagent_does_not_inherit_its_parents_pinned_notices() -> None:
+    hooks = ReportUsageHooks(model="test-model", max_turns=100)
+    parent = _make_warn_context(requests=0, agent_id="root")
+    await _request(hooks, parent, requests=69, history=3)
+
+    # A sub-agent's context starts as a shallow copy of its parent's.
+    child = _make_warn_context(requests=0, parent_id="root", agent_id="child")
+    child.context = {**parent.context, "agent_id": "child", "parent_id": "root"}
+    assert _notices(await _request(hooks, child, requests=0, history=5)) == []
+    announced = await _request(hooks, child, requests=69, history=7)
+    assert len(_notices(announced)) == 1
+
+    again = await _request(hooks, parent, requests=70, history=5)
+    assert len(_notices(again)) == 1
+    assert again[3]["content"].startswith("[NOTICE] Turn budget: 70/100")
+
+
+class _NotADict:
+    """A run context that is not a dict: nowhere to remember what was shown."""
+
+    def get(self, _key: str, default: Any = None) -> Any:
+        return default
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        pass
+
+
+@pytest.mark.asyncio
+async def test_notice_falls_back_to_plain_append_without_a_dict_context() -> None:
+    hooks = ReportUsageHooks(model="test-model", max_turns=100)
+    ctx = _make_warn_context(requests=0)
+    ctx.context = _NotADict()
+    for requests in (69, 70):
+        items = await _request(hooks, ctx, requests=requests, history=2)
+        assert len(_notices(items)) == 1
