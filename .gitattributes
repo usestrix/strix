@@ -1,0 +1,2 @@
+# Scripts run inside Linux containers; CRLF checkouts on Windows break `set -e...`.
+*.sh text eol=lf

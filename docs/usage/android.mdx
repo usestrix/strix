@@ -1,6 +1,6 @@
 ---
 title: Android assessment
-description: Review an APK with JADX and the Android toolchain in the standard sandbox.
+description: Review an APK in the standard sandbox, and test it on an Android Emulator (AVD) or attached ADB device over MCP.
 ---
 
 ## Static analysis of an APK
@@ -34,6 +34,142 @@ from the first turn. Backend hosts the agent finds inside the app are not in sco
 unless you also pass them as targets.
 
 A directory containing the APK works as a target too, and is mounted live like any
-other local directory. Use a universal or ABI-compatible APK rather than an app
-bundle or a split APK set. Reports are written to `strix_runs/<run-name>/`, including
+other local directory. Reports are written to `strix_runs/<run-name>/`, including
 `penetration_test_report.md`, `vulnerabilities.json`, and `run.json`.
+
+## Agent-driven dynamic testing (AVD or existing ADB device)
+
+The normal Strix agent can drive an Android device over its existing MCP
+connection. The Linux Docker sandbox performs static analysis and builds test
+APKs; the host-side MCP process manages one Android Emulator (AVD) or attaches to
+an existing ADB device, exposing device-only shell commands, emulator console
+controls (GPS, SMS, biometrics, sensors), single and split APK installation, UI
+hierarchy, screenshots, logcat, file upload, automatic `adb reverse` HTTP/HTTPS
+routing into Strix's Caido proxy, and a controlled HTTP callback receiver. It
+never exposes a host shell to the agent.
+
+### Prerequisites
+
+Install Android platform-tools (`adb`) and, for AVD mode, the Android SDK
+Emulator (`emulator`) on the host that runs Strix (via Android Studio or the
+Android CLI `android sdk install`; Strix checks `PATH`, `ANDROID_HOME`,
+`ANDROID_SDK_ROOT`, and the standard macOS/Linux/Windows SDK locations
+automatically).
+
+Two device backends are supported:
+
+- **Android Emulator (`--android-avd NAME`, recommended for local pentesting):**
+  boots a disposable, read-only (`-read-only -no-snapshot-save`) hardware-virtualized
+  AVD instance via the SDK's `emulator` binary on macOS (HVF), Linux (KVM), or
+  Windows (WHPX) with Google's own Android kernel — no custom host/guest kernel
+  builds needed, and Android 14/15/16 plus Google Play Services work out of the box.
+  - Install packages with the Android CLI:
+    ```bash
+    android sdk install "platform-tools" "emulator" \
+      "system-images;android-35;google_apis;arm64-v8a"   # or x86_64 on x86_64 hosts
+    ```
+  - Create a **`google_apis` (`userdebug`)** AVD (avoid `google_apis_playstore`,
+    which is a locked `user` build without `adb root`, required for CA injection).
+    Note that `android emulator create <profile>` currently chooses a
+    default system image without a `-k` image-package flag; to guarantee a
+    rootable `google_apis` (`userdebug`) image, create the AVD in Android Studio's
+    Device Manager (choosing a **Google APIs**, non-Play-Store image) or point the
+    AVD's `config.ini` `image.sysdir.1` at `system-images/android-35/google_apis/<abi>/`.
+    Verify available AVDs with `android emulator list` (or `emulator -list-avds`).
+  - Each scan allocates a free even console port pair (`5554–5680`), boots read-only
+    so parallel scans can share the same AVD image without corrupting state, and
+    shuts down the owned emulator process on exit via an independent lifetime reaper.
+- **Existing ADB device (`--android-serial SERIAL`):** attaches Strix to an
+  already-running emulator, Genymotion VM, or USB-attached rooted physical phone
+  (from `adb devices`). Useful when an app enforces hardware-backed attestation or
+  Play Integrity checks that require a physical device. Strix never kills or wipes
+  an attached device on exit — it only clears `global http_proxy` and removes
+  its ADB port reverses.
+
+### Quick start with `--android-avd` or `--android-serial`
+
+Attach an Android Emulator directly from the `strix` CLI without writing an MCP
+config by hand:
+
+```bash
+STRIX_IMAGE=strix-sandbox:local uv run strix -n \
+  --target /path/to/release.apk \
+  --android-avd Pixel_API_35 \
+  --scan-mode quick --max-budget 5
+```
+
+Or attach to an already-running emulator or physical device:
+
+```bash
+STRIX_IMAGE=strix-sandbox:local uv run strix -n \
+  --target /path/to/release.apk \
+  --android-serial emulator-5554 \
+  --scan-mode quick --max-budget 5
+```
+
+This automatically stages the APK for both the sandbox and the Android connector,
+generates the run's MCP config under `~/.strix/android/<run-key>/connection/`,
+stores all Android evidence (screenshots, `device.json`, `emulator.log`,
+`http-requests.jsonl`) under `~/.strix/android/<run-key>/runs/`, and preserves
+the connection across `--resume`. Android proxy routing requires a dedicated
+Caido proxy listener and a trusted CA. Pass `--android-window` to
+watch the emulator GUI or `--android-snapshot NAME` to boot from a pre-logged-in
+snapshot read-only. Combine with additional `--target` URLs or backend repos for
+full-stack mobile + API scans.
+
+Strix derives the run key from the absolute run directory path. This keeps the
+configuration and evidence private even when the target is the current directory.
+
+### Manual workspace setup (`strix.android.configure`)
+
+If you prefer to manage the shared directory and MCP config explicitly:
+
+```bash
+mkdir -p android-scan/target
+cp /path/to/release.apk android-scan/target/input.apk
+
+uv run python -m strix.android.configure \
+  --avd Pixel_API_35 \
+  --shared-dir android-scan/target \
+  --output android-scan/connection
+
+STRIX_IMAGE=strix-sandbox:local uv run strix -n \
+  --target android-scan/target \
+  --mcp-config android-scan/connection/mcp.json --scope-mode full \
+  --scan-mode quick --max-budget 5
+```
+
+The configuration generator writes the standard JSON **list** of MCP connections,
+not an `mcpServers` object. It does not change the user's global MCP configuration.
+It runs from a Python installation/source checkout, not the frozen binary.
+
+For split APKs (e.g. App Bundles extracted into `base.apk` + `split_config.*.apk`),
+place the split APKs in a subdirectory inside the shared target directory and pass
+that directory path to `android_install`, which runs `adb install-multiple`.
+
+For attacker apps, build in the sandbox and copy the resulting APK into its mounted
+target directory; pass the corresponding relative path to `android_install`.
+The connector cannot read arbitrary host paths or sandbox-only paths.
+
+### Network capture
+
+- **Automatic Caido proxy routing (`adb reverse`)** requires a local Docker
+  sandbox with Caido's dedicated proxy-only listener. Older sandbox images
+  without this listener skip Android routing. On boot, Strix attempts to install
+  the sandbox CA in Android's system trust store (requires root or a `userdebug`
+  AVD). Only after a successful install does Strix open the ADB tunnel and set
+  `global http_proxy`. If trust setup fails, the device keeps its existing network
+  settings and `android_status` reports `proxy.https_capture: false` and
+  `proxy.ca_error`.
+  Inspect and replay captured mobile traffic with Strix's standard Caido proxy
+  tools (`list_requests`, `view_request`, `repeat_request`) or `caido_api`. When
+  running standalone via `strix.android.configure`, pass `--proxy-port` and
+  `--proxy-ca-cert` together. Use a proxy-only loopback port that excludes the
+  control API.
+- **Controlled HTTP callback receiver (`android_capture_start`,
+  `android_capture_requests`):** binds host loopback and uses `adb reverse` to
+  supply a device-accessible loopback URL for observing OOB/callback requests.
+
+Respect app network policies and challenge restrictions; a privileged ADB
+command or injected test CA must not substitute for an exploit that requires
+ordinary user input.

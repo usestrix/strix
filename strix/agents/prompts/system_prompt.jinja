@@ -490,6 +490,9 @@ SPECIALIZED TOOLS:
 - jwt_tool - JWT token manipulation
 - wafw00f - WAF detection
 - interactsh-client - OOB interaction testing
+{% if system_prompt_context and system_prompt_context.android_device_mcp -%}
+- `{{ system_prompt_context.android_device_mcp }}` MCP connection (load `android_dynamic`) - Android emulator/device with ADB/UI/console control; HTTP/HTTPS traffic is auto-routed to Caido on boot
+{% endif -%}
 
 {% if proxy_tools -%}
 PROXY & INTERCEPTION:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 from pathlib import Path
 
 
@@ -21,6 +23,12 @@ def runtime_state_dir(run_dir: Path) -> Path:
 
 def run_record_path(run_dir: Path) -> Path:
     return run_dir / RUN_RECORD_FILENAME
+
+
+def android_state_dir(run_dir: Path) -> Path:
+    """Derive the private Android directory without trusting a writable run record."""
+    key = hashlib.sha256(os.fsencode(run_dir.absolute())).hexdigest()
+    return Path.home().resolve() / ".strix" / "android" / key
 
 
 def runs_base_dir(*, cwd: Path | None = None) -> Path:

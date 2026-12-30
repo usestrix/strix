@@ -1560,6 +1560,20 @@ def stage_android_apks(targets_info: list[dict[str, Any]], run_name: str) -> lis
     return _stage_file_targets(targets_info, run_name, "android_apk", ANDROID_APK_WORKSPACE_SUBDIR)
 
 
+def _docker_staging_root() -> Path:
+    """Return a staging temp root that local Docker daemons can bind-mount.
+
+    On macOS, Docker VMs (Colima, Lima, Docker Desktop) share ``$HOME`` by
+    default rather than ``/private/var/folders`` (``TMPDIR``) or ``/tmp``.
+    """
+    temp_root = Path(tempfile.gettempdir())
+    if sys.platform == "darwin":
+        home = Path.home().resolve()
+        if not temp_root.resolve().is_relative_to(home):
+            return home / ".strix" / "tmp"
+    return temp_root
+
+
 def _stage_file_targets(
     targets_info: list[dict[str, Any]], run_name: str, target_type: str, workspace_subdir: str
 ) -> list[dict[str, Any]]:
@@ -1569,7 +1583,7 @@ def _stage_file_targets(
         return []
 
     path_key = {"api_spec": "target_spec", "android_apk": "target_apk"}[target_type]
-    staging = Path(tempfile.gettempdir()) / f"strix_{target_type}s" / run_name
+    staging = _docker_staging_root() / f"strix_{target_type}s" / run_name
     staging.mkdir(parents=True, exist_ok=True)
 
     used: set[str] = set()

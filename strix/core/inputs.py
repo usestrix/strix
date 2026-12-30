@@ -82,13 +82,22 @@ def _render_api_spec(details: dict[str, Any]) -> list[str]:
 def _render_android_apk(details: dict[str, Any]) -> list[str]:
     """Render an APK target as root-task lines: a packaged app, with no source tree."""
     workspace_path = str(details.get("workspace_path", ""))
-    return [
-        f"- {workspace_path.rsplit('/', 1)[-1]} (Android APK, available at: {workspace_path})",
+    filename = workspace_path.rsplit("/", 1)[-1]
+    lines = [
+        f"- {filename} (Android APK, available at: {workspace_path})",
         "  - This is a packaged app, not source code. Load the `android_static` "
         "and `jadx` skills, decompile it into a directory outside "
         "`/workspace/android-apks`, and review what it ships. Backend hosts found "
         "in the app are not in scope unless they are also listed as targets.",
     ]
+    if details.get("android_device"):
+        lines.append(
+            "  - A dedicated Android device is attached over the `android` MCP connection. "
+            f"Load `android_dynamic`, call `android_status`, and install `{filename}` "
+            "via `android_install` to validate findings dynamically (UI/ADB; HTTP/HTTPS "
+            "traffic is routed to Caido automatically on boot)."
+        )
+    return lines
 
 
 def _render_workspace_files(scan_config: dict[str, Any]) -> list[str]:

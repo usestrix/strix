@@ -60,7 +60,7 @@ from strix.core.inputs import (
     build_scope_context,
     make_model_settings,
 )
-from strix.core.paths import run_dir_for, runtime_state_dir
+from strix.core.paths import android_state_dir, run_dir_for, runtime_state_dir
 from strix.core.sessions import open_agent_session
 from strix.report.state import get_global_report_state
 from strix.runtime import session_manager
@@ -99,6 +99,70 @@ StreamEventSink = Callable[[str, Any], None]
 # snapshot of the whole roster (not a per-
 # connection delta) so every call carries a consistent, current picture.
 McpStatusSink = Callable[[list[dict[str, Any]]], None]
+
+
+_ANDROID_MCP_MODULE = "strix.android.mcp"
+_ANDROID_STATE_DIR_ENV = "STRIX_ANDROID_STATE_DIR"
+_ANDROID_PROXY_PORT_ENV = "STRIX_ANDROID_PROXY_PORT"
+_ANDROID_PROXY_CA_CERT_ENV = "STRIX_ANDROID_PROXY_CA_CERT"
+_SANDBOX_CAIDO_CA_PATH = "/app/certs/ca.crt"
+
+
+def _is_android_device_mcp(request: McpConnectionRequest) -> bool:
+    config = request.config
+    return config.transport == "stdio" and _ANDROID_MCP_MODULE in config.args
+
+
+async def _export_caido_ca_cert(sandbox_session: Any, dest_dir: Path) -> Path | None:
+    """Copy the sandbox Caido Root CA cert onto the host for Android CA installation."""
+    if dest_dir.resolve() != dest_dir:
+        logger.warning("Skipping Caido CA export: Android state directory is symlinked")
+        return None
+    try:
+        result = await sandbox_session.exec("cat", _SANDBOX_CAIDO_CA_PATH, timeout=10)
+    except Exception:  # noqa: BLE001 -- fail-open across any sandbox backend error
+        logger.warning("Could not read Caido CA certificate from sandbox", exc_info=True)
+        return None
+    if not result.ok() or b"BEGIN CERTIFICATE" not in result.stdout:
+        logger.warning(
+            "Sandbox Caido CA certificate missing or invalid at %s", _SANDBOX_CAIDO_CA_PATH
+        )
+        return None
+    dest_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    cert_path = dest_dir / "caido-ca.pem"
+    if cert_path.is_symlink():
+        logger.warning("Skipping Caido CA export: target file is a symlink")
+        return None
+    cert_path.write_bytes(result.stdout)
+    cert_path.chmod(0o644)
+    return cert_path
+
+
+def _enrich_android_mcp_requests(
+    requests: list[McpConnectionRequest],
+    *,
+    run_dir: Path,
+    proxy_port: int | None,
+    caido_ca_cert: Path | None = None,
+) -> tuple[list[McpConnectionRequest], list[str]]:
+    """Wire run-scoped evidence storage and direct Caido proxy settings into Android MCP servers."""
+    android_state = str((run_dir / "android").resolve())
+    enriched: list[McpConnectionRequest] = []
+    android_names: list[str] = []
+    for request in requests:
+        if not _is_android_device_mcp(request):
+            enriched.append(request)
+            continue
+        android_names.append(request.config.name)
+        env = dict(request.config.env)
+        env.setdefault(_ANDROID_STATE_DIR_ENV, android_state)
+        if proxy_port is not None:
+            env.setdefault(_ANDROID_PROXY_PORT_ENV, str(proxy_port))
+            if caido_ca_cert is not None:
+                env.setdefault(_ANDROID_PROXY_CA_CERT_ENV, str(caido_ca_cert.resolve()))
+        updated_config = request.config.model_copy(update={"env": env})
+        enriched.append(dataclasses.replace(request, config=updated_config))
+    return enriched, android_names
 
 
 def _mcp_roster_payload(registry: McpRegistry) -> list[dict[str, Any]]:
@@ -463,6 +527,20 @@ async def run_strix_scan(
     else:
         root_id = uuid.uuid4().hex[:8]
 
+    # Docker needs the proxy-only port at creation time for Android connections.
+    from strix.tools.mcp import McpConnectionRequest, McpRegistry, load_user_mcp_configs
+
+    mcp_requests = mcp_connection_requests
+    if mcp_requests is None:
+        try:
+            mcp_requests = [
+                McpConnectionRequest(config=config) for config in load_user_mcp_configs()
+            ]
+        except Exception:
+            logger.exception("Failed to read user MCP servers; continuing without them")
+            mcp_requests = []
+    android_proxy = proxy and any(_is_android_device_mcp(r) for r in mcp_requests)
+
     logger.info("Bringing up sandbox session for scan %s", scan_id)
     set_scan_phase("sandbox_init")
     bundle = await session_manager.create_or_reuse(
@@ -472,6 +550,7 @@ async def run_strix_scan(
         extra_files=extra_files,
         status_sink=status_sink,
         proxy=proxy,
+        android_proxy=android_proxy,
         proxy_upstream=proxy_upstream,
     )
     report("Waiting for the first model response")
@@ -556,24 +635,23 @@ async def run_strix_scan(
         # list_mcps / describe_mcp / call_mcp tools, guided by brief static prompt
         # guidance when any connection exists. Fail-open: a missing config, or a
         # server that will not connect, must never break a run.
-        from strix.tools.mcp import (
-            McpConnectionRequest,
-            McpRegistry,
-            load_user_mcp_configs,
-        )
-
         mcp_registry = McpRegistry()
         try:
-            if mcp_connection_requests is None:
-                # Command-line default: read the user's file and wrap each config
-                # in a bare request (no provider or transform), so this path is
-                # exactly the old behavior.
-                mcp_requests = [
-                    McpConnectionRequest(config=config) for config in load_user_mcp_configs()
-                ]
-            else:
-                mcp_requests = mcp_connection_requests
             if mcp_requests:
+                proxy_port = (
+                    await session_manager.android_proxy_port(bundle) if android_proxy else None
+                )
+                caido_ca_cert: Path | None = None
+                if proxy_port is not None:
+                    caido_ca_cert = await _export_caido_ca_cert(
+                        sandbox_session, android_state_dir(run_dir)
+                    )
+                mcp_requests, android_mcp_names = _enrich_android_mcp_requests(
+                    mcp_requests,
+                    run_dir=run_dir,
+                    proxy_port=proxy_port,
+                    caido_ca_cert=caido_ca_cert,
+                )
                 for request in mcp_requests:
                     mcp_registry.register(request)
                 _record_mcp_connections(mcp_registry.names())
@@ -583,6 +661,8 @@ async def run_strix_scan(
                 )
                 scope_context["mcp_available"] = True
                 scope_context["mcp_connections"] = _mcp_prompt_roster(mcp_registry)
+                if android_mcp_names:
+                    scope_context["android_device_mcp"] = android_mcp_names[0]
 
                 def _emit_mcp_status() -> None:
                     scope_context["mcp_connections"] = _mcp_prompt_roster(mcp_registry)

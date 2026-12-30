@@ -19,9 +19,11 @@ import contextlib
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
+from agents.exceptions import UserError
 from agents.mcp import (
     MCPServer,
     MCPServerStdio,
@@ -32,7 +34,7 @@ from agents.mcp import (
 )
 from mcp.client.stdio import stdio_client
 from mcp.shared._httpx_utils import create_mcp_http_client
-from mcp.types import TextContent
+from mcp.types import CallToolResult, TextContent
 
 from strix.tools.mcp.failures import HttpStatusRecorder
 from strix.tools.mcp.session import McpConnectionUnavailableError, SupervisedMcpSession
@@ -58,6 +60,11 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+_SDK_ARGUMENT_ERROR_RE = re.compile(
+    r"Failed to call tool '.+' on MCP server '.+': "
+    r"(?:arguments must be an object\.|missing required parameters: .+)"
+)
 
 
 class ConnectedMcpServer(NamedTuple):
@@ -153,6 +160,7 @@ def _build_server(
                 name=config.name,
                 tool_filter=tool_filter,
                 cache_tools_list=True,
+                client_session_timeout_seconds=config.session_timeout_seconds,
             ),
             None,
         )
@@ -249,7 +257,17 @@ async def dispatch_mcp_call(
       the interfaces (see that function for the representation and why it does not
       corrupt the content the agent receives).
     """
-    result = await server.call_tool(tool_name, arguments)
+    try:
+        result = await server.call_tool(tool_name, arguments)
+    except UserError as error:
+        if not _SDK_ARGUMENT_ERROR_RE.fullmatch(str(error)):
+            raise
+        # SDK validation happens before transport I/O. Reconnecting here would
+        # destroy state owned by a stdio server, including its Android device.
+        result = CallToolResult(
+            isError=True,
+            content=[TextContent(type="text", text=str(error))],
+        )
     if not supports_images:
         result = _without_images(result)
     if result_transform is not None:

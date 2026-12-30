@@ -35,6 +35,7 @@ from strix.tools.mcp.client import _errored_tool_output
 from strix.tools.mcp.naming import namespaced_tool_name
 from strix.tools.mcp.registry import MCP_REGISTRY_CONTEXT_KEY, McpRegistry
 from strix.tools.mcp.session import McpConnectionUnavailableError
+from strix.tools.test_objects.tools import with_mcp_registration_reminder
 
 
 if TYPE_CHECKING:
@@ -315,10 +316,11 @@ async def call_mcp(
         )
     session = await entry.ensure_connected()
     context = ctx.context if isinstance(ctx.context, dict) else {}
-    return await session.dispatch(
+    result = await session.dispatch(
         tool,
         arguments or {},
         label=namespaced_tool_name(connection, tool),
         result_transform=entry.result_transform,
         supports_images=context.get("supports_images", True),
     )
+    return with_mcp_registration_reminder(result)

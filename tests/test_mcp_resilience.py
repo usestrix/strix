@@ -231,6 +231,44 @@ async def test_rate_limit_retries_and_succeeds(
     await session.aclose()
 
 
+@pytest.mark.parametrize(
+    "detail",
+    ["missing required parameters: relative_apk", "arguments must be an object."],
+)
+async def test_local_argument_validation_does_not_recreate_session(
+    monkeypatch: pytest.MonkeyPatch, detail: str
+) -> None:
+    server = FakeMCPServer("android", [_mcp_tool("install")])
+    original_call = server.call_tool
+    builds = []
+
+    async def call_tool(name: str, arguments: dict[str, Any] | None, meta: Any = None) -> Any:
+        if not arguments or "relative_apk" not in arguments:
+            raise UserError(f"Failed to call tool 'install' on MCP server 'android': {detail}")
+        return await original_call(name, arguments, meta)
+
+    def build(_config: Any) -> Any:
+        builds.append(server)
+        return _built_server(server)
+
+    server.call_tool = call_tool
+    monkeypatch.setattr(mcp_client, "_build_server", build)
+    session = mcp_session.SupervisedMcpSession(_config("android"))
+    assert await session.start()
+    try:
+        result = await session.dispatch("install", {"apk": "input.apk"}, label="android_install")
+        assert result["success"] is False
+        assert detail in result["text"]
+        assert session.server is server
+        result = await session.dispatch(
+            "install", {"relative_apk": "input.apk"}, label="android_install"
+        )
+        assert result == {"type": "text", "text": "routed:install"}
+        assert builds == [server]
+    finally:
+        await session.aclose()
+
+
 @pytest.mark.asyncio
 async def test_server_exhaustion_quarantines_then_revives(
     monkeypatch: pytest.MonkeyPatch,
