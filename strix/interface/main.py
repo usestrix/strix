@@ -548,6 +548,11 @@ def main() -> None:
 
     if args.non_interactive:
         report_state = get_global_report_state()
+        if report_state and report_state.scan_ended_exit_reason == "rate_limited":
+            _print_cli_error(
+                "scan incomplete: model provider rate limit reached; resume after it clears"
+            )
+            sys.exit(1)
         if report_state and findings_fail_build(report_state.vulnerability_reports, args.fail_on):
             sys.exit(2)
 
