@@ -336,16 +336,20 @@ async def replay_send_raw(
     raw: bytes,
     connection: ConnectionInfoInput,
 ) -> dict[str, Any]:
-    from caido_sdk_client.types import ReplaySendOptions
+    from caido_sdk_client.types import (
+        CreateReplaySessionFromRaw,
+        CreateReplaySessionOptions,
+        ReplaySendOptions,
+    )
 
     started = time.time()
-    # Create an empty replay session, then dispatch via ``send()``.
-    # Passing ``CreateReplaySessionFromRaw`` here would also seed a stored
-    # entry on the server side, leading the caller to observe two history
-    # rows per call (one without response from the create-step seed, one
-    # with response from the actual send). The empty-create + send flow
-    # produces exactly one dispatched request.
-    session = await client.replay.sessions.create()
+    # Caido 0.57+ sends the session's draft entry, so the session must be
+    # created with one. The seed is stored as a history row with no response.
+    session = await client.replay.sessions.create(
+        CreateReplaySessionOptions(
+            request_source=CreateReplaySessionFromRaw(raw=raw, connection=connection),
+        )
+    )
     try:
         result = await asyncio.wait_for(
             client.replay.send(
