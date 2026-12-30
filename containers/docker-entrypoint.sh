@@ -42,7 +42,14 @@ if [ -n "${STRIX_CAIDO_ALLOWED_DOMAINS:-}" ]; then
   done
 fi
 
+# Devices must never receive the combined guest UI/API listener via adb reverse.
+CAIDO_PROXY_ARGS=()
+if [ -n "${STRIX_ANDROID_PROXY_LISTEN_PORT:-}" ]; then
+  CAIDO_PROXY_ARGS+=(--proxy-listen "0.0.0.0:${STRIX_ANDROID_PROXY_LISTEN_PORT}")
+fi
+
 caido-cli --listen 0.0.0.0:${CAIDO_PORT} \
+          "${CAIDO_PROXY_ARGS[@]}" \
           --allow-guests \
           --no-logging \
           --no-open \

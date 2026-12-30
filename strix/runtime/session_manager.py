@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 # In-container Caido sidecar port (matches the image's caido-cli bind).
 _CONTAINER_CAIDO_PORT = 48080
+_ANDROID_PROXY_PORT = 48081
 _DISABLE_PROXY_ENV = "STRIX_DISABLE_PROXY"
 
 
@@ -67,15 +68,21 @@ def _host_identity_env() -> dict[str, str]:
     return {"STRIX_HOST_UID": str(os.getuid()), "STRIX_HOST_GID": str(os.getgid())}
 
 
-def _proxy_env(caido_url: str, *, enabled: bool) -> dict[str, str]:
+def _proxy_config(
+    caido_url: str, *, enabled: bool, android_proxy: bool
+) -> tuple[dict[str, str], tuple[int, ...]]:
     if not enabled:
-        return {_DISABLE_PROXY_ENV: "1"}
-    return {
+        return {_DISABLE_PROXY_ENV: "1"}, ()
+    env = {
         "http_proxy": caido_url,
         "https_proxy": caido_url,
         "ALL_PROXY": caido_url,
         "NO_PROXY": "localhost,127.0.0.1",
     }
+    if android_proxy:
+        env["STRIX_ANDROID_PROXY_LISTEN_PORT"] = str(_ANDROID_PROXY_PORT)
+        return env, (_CONTAINER_CAIDO_PORT, _ANDROID_PROXY_PORT)
+    return env, (_CONTAINER_CAIDO_PORT,)
 
 
 def build_bind_mounts(local_sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -302,6 +309,30 @@ async def _start_pass_through(session: Any, upstream: str | None) -> None:
         logger.error("Caido bootstrap failed and the pass-through proxy did not start")
 
 
+async def android_proxy_port(bundle: dict[str, Any]) -> int | None:
+    """Resolve only Caido's proxy-only listener, never the guest API port."""
+    client = bundle.get("caido_client")
+    if client is None:
+        return None
+    session = bundle["session"]
+    try:
+        await client.get()
+        # Older sandbox images do not start the extra listener.
+        ready = await session.exec("ncat", "-z", "127.0.0.1", str(_ANDROID_PROXY_PORT), timeout=5)
+        if not ready.ok():
+            return None
+        endpoint = await session.resolve_exposed_port(_ANDROID_PROXY_PORT)
+        control = await session.resolve_exposed_port(_CONTAINER_CAIDO_PORT)
+    except Exception:  # noqa: BLE001 -- optional routing must not disable device access
+        logger.warning("Android proxy-only listener unavailable", exc_info=True)
+        return None
+    if endpoint.tls or endpoint.host not in {"127.0.0.1", "localhost", "::1"}:
+        return None
+    if endpoint.port == control.port:
+        return None
+    return int(endpoint.port)
+
+
 async def create_or_reuse(
     scan_id: str,
     *,
@@ -311,6 +342,7 @@ async def create_or_reuse(
     status_sink: StatusSink | None = None,
     defer: bool = False,
     proxy: bool = True,
+    android_proxy: bool = False,
     proxy_upstream: str | None = None,
 ) -> dict[str, Any]:
     """Return the existing session bundle for ``scan_id`` or create a new one.
@@ -359,6 +391,9 @@ async def create_or_reuse(
     # agent-browser CDP daemon's localhost traffic from looping back
     # through Caido.
     container_caido_url = f"http://127.0.0.1:{_CONTAINER_CAIDO_PORT}"
+    proxy_env, exposed_ports = _proxy_config(
+        container_caido_url, enabled=proxy, android_proxy=android_proxy and backend_name == "docker"
+    )
     manifest = Manifest(
         entries=entries,
         environment=Environment(
@@ -366,11 +401,10 @@ async def create_or_reuse(
                 "PYTHONUNBUFFERED": "1",
                 "HOST_GATEWAY": "host.docker.internal",
                 **_host_identity_env(),
-                **_proxy_env(container_caido_url, enabled=proxy),
+                **proxy_env,
             },
         ),
     )
-    exposed_ports = (_CONTAINER_CAIDO_PORT,) if proxy else ()
 
     logger.info(
         "Creating sandbox session for scan %s (backend=%s, image=%s)",

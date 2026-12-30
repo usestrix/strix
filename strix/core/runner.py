@@ -14,7 +14,6 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 from agents import RunConfig
 from agents.sandbox import SandboxRunConfig
@@ -114,21 +113,6 @@ def _is_android_device_mcp(request: McpConnectionRequest) -> bool:
     return config.transport == "stdio" and _ANDROID_MCP_MODULE in config.args
 
 
-def _caido_loopback_port(caido_url: str | None) -> int | None:
-    """Return Caido's local loopback port when reachable via ``adb reverse``."""
-    if not caido_url:
-        return None
-    parsed = urlsplit(caido_url)
-    if parsed.scheme != "http":
-        return None
-    if parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
-        return None
-    port = parsed.port
-    if port is None or not 0 < port < 65536:
-        return None
-    return port
-
-
 async def _export_caido_ca_cert(sandbox_session: Any, dest_dir: Path) -> Path | None:
     """Copy the sandbox Caido Root CA cert onto the host for Android CA installation."""
     if dest_dir.resolve() != dest_dir:
@@ -158,11 +142,10 @@ def _enrich_android_mcp_requests(
     requests: list[McpConnectionRequest],
     *,
     run_dir: Path,
-    caido_url: str | None,
+    proxy_port: int | None,
     caido_ca_cert: Path | None = None,
 ) -> tuple[list[McpConnectionRequest], list[str]]:
     """Wire run-scoped evidence storage and direct Caido proxy settings into Android MCP servers."""
-    proxy_port = _caido_loopback_port(caido_url)
     android_state = str((run_dir / "android").resolve())
     enriched: list[McpConnectionRequest] = []
     android_names: list[str] = []
@@ -544,6 +527,20 @@ async def run_strix_scan(
     else:
         root_id = uuid.uuid4().hex[:8]
 
+    # Docker needs the proxy-only port at creation time for Android connections.
+    from strix.tools.mcp import McpConnectionRequest, McpRegistry, load_user_mcp_configs
+
+    mcp_requests = mcp_connection_requests
+    if mcp_requests is None:
+        try:
+            mcp_requests = [
+                McpConnectionRequest(config=config) for config in load_user_mcp_configs()
+            ]
+        except Exception:
+            logger.exception("Failed to read user MCP servers; continuing without them")
+            mcp_requests = []
+    android_proxy = proxy and any(_is_android_device_mcp(r) for r in mcp_requests)
+
     logger.info("Bringing up sandbox session for scan %s", scan_id)
     set_scan_phase("sandbox_init")
     bundle = await session_manager.create_or_reuse(
@@ -553,6 +550,7 @@ async def run_strix_scan(
         extra_files=extra_files,
         status_sink=status_sink,
         proxy=proxy,
+        android_proxy=android_proxy,
         proxy_upstream=proxy_upstream,
     )
     report("Waiting for the first model response")
@@ -637,38 +635,21 @@ async def run_strix_scan(
         # list_mcps / describe_mcp / call_mcp tools, guided by brief static prompt
         # guidance when any connection exists. Fail-open: a missing config, or a
         # server that will not connect, must never break a run.
-        from strix.tools.mcp import (
-            McpConnectionRequest,
-            McpRegistry,
-            load_user_mcp_configs,
-        )
-
         mcp_registry = McpRegistry()
         try:
-            if mcp_connection_requests is None:
-                # Command-line default: read the user's file and wrap each config
-                # in a bare request (no provider or transform), so this path is
-                # exactly the old behavior.
-                mcp_requests = [
-                    McpConnectionRequest(config=config) for config in load_user_mcp_configs()
-                ]
-            else:
-                mcp_requests = mcp_connection_requests
             if mcp_requests:
-                caido_url = bundle.get("caido_url") if proxy else None
+                proxy_port = (
+                    await session_manager.android_proxy_port(bundle) if android_proxy else None
+                )
                 caido_ca_cert: Path | None = None
-                if (
-                    caido_url
-                    and _caido_loopback_port(caido_url) is not None
-                    and any(_is_android_device_mcp(r) for r in mcp_requests)
-                ):
+                if proxy_port is not None:
                     caido_ca_cert = await _export_caido_ca_cert(
                         sandbox_session, android_state_dir(run_dir)
                     )
                 mcp_requests, android_mcp_names = _enrich_android_mcp_requests(
                     mcp_requests,
                     run_dir=run_dir,
-                    caido_url=caido_url,
+                    proxy_port=proxy_port,
                     caido_ca_cert=caido_ca_cert,
                 )
                 for request in mcp_requests:

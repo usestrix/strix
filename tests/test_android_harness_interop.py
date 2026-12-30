@@ -56,7 +56,7 @@ def test_runner_enriches_android_mcp_with_caido_port_ca_and_run_state_dir(
     enriched, android_names = _enrich_android_mcp_requests(
         [McpConnectionRequest(config=android_cfg), McpConnectionRequest(config=other_cfg)],
         run_dir=run_dir,
-        caido_url="http://127.0.0.1:49152",
+        proxy_port=49152,
         caido_ca_cert=ca_cert,
     )
 
@@ -66,11 +66,11 @@ def test_runner_enriches_android_mcp_with_caido_port_ca_and_run_state_dir(
     assert enriched[0].config.env[android_mcp.ENV_PROXY_CA_CERT] == str(ca_cert.resolve())
     assert enriched[1].config == other_cfg
 
-    # Non-loopback or HTTPS Caido URLs cannot be wired via adb reverse.
+    # An unavailable proxy-only listener must leave device routing disabled.
     remote, _ = _enrich_android_mcp_requests(
         [McpConnectionRequest(config=android_cfg)],
         run_dir=run_dir,
-        caido_url="https://sandbox.example:48080",
+        proxy_port=None,
         caido_ca_cert=ca_cert,
     )
     assert android_mcp.ENV_PROXY_PORT not in remote[0].config.env

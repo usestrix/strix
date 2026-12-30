@@ -359,6 +359,45 @@ async def test_proxy_on_routes_the_sandbox_through_caido(backend: _Backend) -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("endpoint", "expected"),
+    [
+        (_Endpoint(port=49152), 49152),
+        (_Endpoint(port=8080), None),  # combined guest API port
+        (_Endpoint(host="sandbox.example", port=49152), None),
+        (_Endpoint(port=49152, tls=True), None),
+    ],
+)
+async def test_android_uses_only_dedicated_local_proxy(
+    backend: _Backend, monkeypatch: pytest.MonkeyPatch, endpoint: _Endpoint, expected: int | None
+) -> None:
+    async def resolve_port(port: int) -> _Endpoint:
+        return endpoint if port == 48081 else _Endpoint(port=8080)
+
+    monkeypatch.setattr(backend.session, "resolve_exposed_port", resolve_port)
+    monkeypatch.setitem(_BACKENDS, "docker", backend)
+    monkeypatch.setattr(
+        session_manager,
+        "load_settings",
+        lambda: _Settings(runtime=_RuntimeSettings(backend="docker")),
+    )
+    backend.gate.set()
+    scan_id = "android-proxy"
+    try:
+        bundle = await session_manager.create_or_reuse(
+            scan_id, image="img", local_sources=[], android_proxy=True
+        )
+        assert backend.kwargs["exposed_ports"] == (48080, 48081)
+        env = backend.kwargs["manifest"].environment.value
+        assert env["STRIX_ANDROID_PROXY_LISTEN_PORT"] == "48081"
+        assert bundle["caido_url"] == "http://127.0.0.1:8080"
+        assert await session_manager.android_proxy_port(bundle) == expected
+        assert ("ncat", "-z", "127.0.0.1", "48081") in backend.session.execs
+    finally:
+        await session_manager.cleanup(scan_id)
+
+
+@pytest.mark.asyncio
 async def test_broken_bootstrap_starts_the_pass_through(
     backend: _Backend, monkeypatch: pytest.MonkeyPatch
 ) -> None:
