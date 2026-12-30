@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
-from strix.core.paths import run_record_path
+from strix.core.paths import android_state_dir, run_record_path
 from strix.interface.viewer import auth
 from strix.interface.viewer.transcript import (
     build_run_state,
@@ -118,7 +118,9 @@ _ANDROID_ARTIFACT_KINDS = {
 
 
 def _android_runs_root(run_dir: Path) -> Path | None:
-    root = run_dir.absolute() / "android" / "runs"
+    private = android_state_dir(run_dir)
+    # Manually configured servers and older runs keep evidence under the run.
+    root = (private if private.exists() else run_dir.absolute() / "android") / "runs"
     if root.resolve() != root or not root.is_dir():
         return None
     return root

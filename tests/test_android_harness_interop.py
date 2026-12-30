@@ -168,6 +168,12 @@ def test_android_current_directory_keeps_private_state_and_default_servers(
     assert not config.state_dir.is_relative_to(target)
     assert android.env[android_mcp.ENV_STATE_DIR] == str(config.state_dir)
     assert android.args[-1] == str(target.resolve())
+    evidence = config.state_dir / "runs" / "device" / "log.txt"
+    evidence.parent.mkdir(parents=True)
+    evidence.write_text("test")
+    run = target / "strix_runs" / args.run_name
+    assert list_android_artifacts(run)["device_runs"][0]["run_id"] == "device"
+    assert resolve_android_artifact(run, "device/log.txt") == evidence
 
 
 def test_prepare_run_and_resume_with_android_device_flag(
