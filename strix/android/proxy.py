@@ -21,6 +21,7 @@ from collections import deque
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -456,7 +457,6 @@ class CaptureProxy:
         self.verify_upstream_tls = verify_upstream_tls
 
         self._lock = threading.Lock()
-        self._next_id = 0
         self._exchanges: deque[dict[str, Any]] = deque(maxlen=MAX_CAPTURED_EXCHANGES)
         self._by_id: dict[str, dict[str, Any]] = {}
         self._server: _ThreadingTCPServer | None = None
@@ -486,8 +486,8 @@ class CaptureProxy:
 
     def record_exchange(self, entry: dict[str, Any]) -> None:
         with self._lock:
-            self._next_id += 1
-            request_id = str(self._next_id)
+            # Multiple capture sessions append to the same device evidence log.
+            request_id = uuid4().hex
             record = {"id": request_id, "timestamp": datetime.now(UTC).isoformat(), **entry}
             if len(self._exchanges) == MAX_CAPTURED_EXCHANGES:
                 evicted = self._exchanges[0]

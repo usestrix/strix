@@ -911,11 +911,20 @@ def test_proxy_manager_wires_adb_reverse_ca_and_global_proxy(
             "http_proxy",
             f"127.0.0.1:{port}",
         ) in adb_calls
+        assert tools.proxy._proxy is not None
+        tools.proxy._proxy.record_exchange({"path": "/first"})
         stopped = tools.proxy_stop()
         assert stopped["stopped"] is True
         assert ("shell", "settings", "put", "global", "http_proxy", ":0") in adb_calls
         assert ("reverse", "--remove", f"tcp:{port}") in adb_calls
         restarted = tools.proxy_start(install_ca=False)
+        assert tools.proxy._proxy is not None
+        tools.proxy._proxy.record_exchange({"path": "/second"})
+        first, second = map(json.loads, Path(started["evidence_path"]).read_text().splitlines())
+        assert first["id"] != second["id"]
+        assert tools.proxy.view(second["id"])["path"] == "/second"
+        with pytest.raises(ValueError, match="Unknown proxy request"):
+            tools.proxy.view(first["id"])
         assert restarted["ca_installed"] is False
         assert restarted["ca_stores"] == []
         assert tools.proxy_start(install_ca=True)["ca_installed"] is True
