@@ -45,6 +45,32 @@ Weak or default credentials remain one of the most prevalent and high-impact vul
 - Common patterns: `admin`, `administrator`, `root`, `user`, `test`, `guest`, `support`, `service`, `api`, `dev`, `ops`
 - Email format derivation from company domain patterns
 
+### Use the identity directory before generic guesses
+
+A real attacker knows who works at the target from LinkedIn and similar
+recon; the organization may give you the same thing. If an identity roster
+is present — a `dashboard/people.md` file in your knowledge tree, or
+real names, emails, titles, and teams in the dashboard notes — treat it as
+primary. It is recon-safe context (no credentials): names, work emails or an
+email pattern, job titles, and teams.
+
+- Do not stop at generic usernames like `admin@` when real identities are
+  available. Generic names rarely map to a real account; a named employee
+  usually does.
+- **Pick likely users per target by role, not at random.** Match the person
+  whose job plausibly grants access to this specific service:
+  - Data / Analytics lead, data engineer → Airflow, dbt, warehouse consoles
+  - DevOps / SRE / Platform → Argo CD, Grafana, Kubernetes dashboards, CI
+  - Security → SIEM, vault, scanner consoles
+  - Finance / RevOps → billing and ERP tools
+  - Support / Success → admin and impersonation panels
+- When only an email **pattern** is known (e.g. `{first}.{last}@acme.com`),
+  derive the specific address for the person you picked.
+- Feed these identities into the username side of every flow below: login
+  bypasses, user-enumeration oracles, and password-reset flows. The point of
+  a bypass or an enumeration oracle is to reach a real account; a named
+  employee is the account most likely to unlock privileged functionality.
+
 ## Key Vulnerabilities
 
 ### Weak Password Policies

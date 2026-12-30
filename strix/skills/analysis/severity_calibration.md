@@ -92,6 +92,26 @@ circumstances to exceed medium:
   how to obtain it, this is usually low/medium.
 - Enumeration that only confirms an account, domain, or version exists.
 
+## Auth Bypasses: Rate by What a Real Account Unlocks
+
+A login bypass, a user-enumeration oracle, or a password-reset flaw is only
+as severe as what it actually reaches. Do not rate it on the unauthenticated
+response alone, and do not stop testing at generic usernames.
+
+- If an identity roster is available (see `weak_password_detection`, e.g. a
+  `dashboard/people.md` file), use the bypass to land on a **real, role-appropriate
+  account** — the person whose job plausibly has access to this service — then
+  rate the finding by what that account unlocks once you are authenticated.
+- The impact must still be **demonstrated by authenticating**, not assumed. A
+  bypass you drove into a privileged employee's account with real access behind
+  it is high/critical; a bypass whose impact you only describe is not.
+- Conversely, if you cannot reach a valid account — no identity works, the
+  account has nothing privileged behind it — keep the honest, lower severity.
+  The ability to *reach* a login does not by itself raise severity.
+
+This does not loosen the rules below: it tells you to go and get the evidence a
+real attacker would, not to credit impact you never showed.
+
 ## Downgrade, Don't Delete
 
 A finding that turns out to be constrained gets a lower severity — not a
