@@ -44,9 +44,9 @@ connection. The Linux Docker sandbox performs static analysis and builds test
 APKs; the host-side MCP process manages one Android Emulator (AVD) or attaches to
 an existing ADB device, exposing device-only shell commands, emulator console
 controls (GPS, SMS, biometrics, sensors), single and split APK installation, UI
-hierarchy, screenshots, logcat, file upload, an HTTP/HTTPS intercepting network
-capture proxy, and a controlled HTTP callback receiver. It never exposes a host
-shell to the agent.
+hierarchy, screenshots, logcat, file upload, automatic `adb reverse` HTTP/HTTPS
+routing into Strix's Caido proxy, and a controlled HTTP callback receiver. It
+never exposes a host shell to the agent.
 
 ### Prerequisites
 
@@ -109,13 +109,13 @@ STRIX_IMAGE=strix-sandbox:local uv run strix -n \
 
 This automatically stages the APK for both the sandbox and the Android connector,
 generates the run's MCP config under `~/.strix/android/<run-key>/connection/`,
-stores all Android evidence (screenshots, `proxy-traffic.jsonl`, `device.json`,
-`emulator.log`) under `~/.strix/android/<run-key>/runs/`, chains Android proxy
-traffic into the scan's Caido proxy, and preserves the connection across
-`--resume`. Pass `--android-window` to watch the emulator GUI or
-`--android-snapshot NAME` to boot from a pre-logged-in snapshot read-only.
-Combine with additional `--target` URLs or backend repos for full-stack mobile
-+ API scans.
+stores all Android evidence (screenshots, `device.json`, `emulator.log`,
+`http-requests.jsonl`) under `~/.strix/android/<run-key>/runs/`, wires Android
+HTTP/HTTPS traffic directly into the scan's Caido proxy via `adb reverse` on
+boot, and preserves the connection across `--resume`. Pass `--android-window` to
+watch the emulator GUI or `--android-snapshot NAME` to boot from a pre-logged-in
+snapshot read-only. Combine with additional `--target` URLs or backend repos for
+full-stack mobile + API scans.
 
 Strix derives the run key from the absolute run directory path. This keeps the
 configuration and evidence private even when the target is the current directory.
@@ -153,15 +153,17 @@ The connector cannot read arbitrary host paths or sandbox-only paths.
 
 ### Network capture
 
-- **HTTP/HTTPS network capture (`android_proxy_start`, `android_proxy_requests`,
-  `android_proxy_view`, `android_proxy_stop`):** binds a loopback-only MITM
-  proxy on the host, wires it into Android with `adb reverse` and
-  `settings put global http_proxy`, and installs a per-scan disposable Root CA
-  into `/system/etc/security/cacerts` and Android 14+ `/apex/com.android.conscrypt/cacerts`
-  (requires root / `userdebug` AVD). Captured exchanges are saved to
-  `proxy-traffic.jsonl` in the device state directory and automatically chained
-  into Strix's Caido proxy during normal scans (or to `--upstream-proxy host:port`
-  when running standalone).
+- **Automatic Caido proxy routing (`adb reverse`):** during normal scans with
+  Caido enabled, Strix exports Caido's Root CA cert from the sandbox and passes
+  Caido's loopback port and CA path to the Android MCP server. On device boot,
+  Strix automatically opens `adb reverse tcp:<port> tcp:<port>`, installs
+  Caido's CA into `/system/etc/security/cacerts` and Android 14+
+  `/apex/com.android.conscrypt/cacerts` (requires root / `userdebug` AVD), and
+  sets `settings put global http_proxy 127.0.0.1:<port>` (cleared on teardown).
+  Inspect and replay captured mobile traffic with Strix's standard Caido proxy
+  tools (`list_requests`, `view_request`, `repeat_request`) or `caido_api`. When
+  running standalone via `strix.android.configure`, pass `--proxy-port` and
+  `--proxy-ca-cert` to wire an arbitrary host loopback proxy.
 - **Controlled HTTP callback receiver (`android_capture_start`,
   `android_capture_requests`):** binds host loopback and uses `adb reverse` to
   supply a device-accessible loopback URL for observing OOB/callback requests.

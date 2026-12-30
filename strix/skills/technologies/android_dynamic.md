@@ -1,6 +1,6 @@
 ---
 name: android_dynamic
-description: Iterative Android APK testing on an Android Emulator (AVD) or attached ADB device through the android MCP connection, including UI, intents, emulator console controls, logs, screenshots, HTTP/HTTPS network capture proxy, and controlled HTTP capture.
+description: Iterative Android APK testing on an Android Emulator (AVD) or attached ADB device through the android MCP connection, including UI, intents, emulator console controls, logs, screenshots, automatic Caido HTTP/HTTPS proxy routing, and controlled HTTP capture.
 ---
 
 # Android device testing
@@ -26,14 +26,16 @@ only detached.
    biometrics (`finger touch 1`), GPS (`geo fix <lon> <lat>`), SMS (`sms send`),
    and sensor/network controls. Use `android_logs` to diagnose rejected intents,
    crashes, permission failures, and missing components.
-5. **Network capture (HTTP/HTTPS proxy):** call `android_proxy_start` before
-   launching the app to route device HTTP/HTTPS traffic through a loopback
-   intercepting proxy (and install the scan's disposable Root CA into Android's
-   system/Conscrypt trust store). Inspect traffic with `android_proxy_requests`
-   and `android_proxy_view`, and stop it with `android_proxy_stop`. Use
-   `passthrough_hosts` for pinned hosts you do not want decrypted. Installing a
-   system CA is for traffic observation — do not report MITM/TLS bypass on a
-   path that only worked because the test CA was installed.
+5. **Network capture (Caido via `adb reverse`):** when Caido is active in the
+   scan, device boot automatically tunnels Android's `global http_proxy` to
+   Caido over `adb reverse` and installs Caido's Root CA into Android's
+   system/Conscrypt trust store (check `proxy` in `android_status` to confirm
+   `enabled` and `ca_installed`). Inspect and replay captured app traffic using
+   the standard Caido proxy tools (`list_requests`, `view_request`,
+   `repeat_request`) or `caido_api` in the sandbox. Installing a system CA is
+   for traffic observation — do not report MITM/TLS bypass on a path that only
+   worked because the test CA was installed. Certificate-pinned or
+   proxy-unaware traffic will not be decrypted by system proxy routing.
 6. **Controlled HTTP callback receiver:** use `android_capture_start` and
    `android_capture_requests` for a loopback HTTP sink reachable from the device
    via ADB reverse. Do not substitute a third-party hostname or send discovered
@@ -60,6 +62,5 @@ WebView defaults, file-existence guards, and feasible interaction timing.
 Report observed results separately from hypotheses. Never describe a token as
 exfiltrated merely because it was read from decompiled source. Keep failed
 attempts and use their feedback. Screenshots, command output, device metadata,
-installed APK snapshots, proxy traffic (`proxy-traffic.jsonl`), and capture
-requests are retained in the host device state directory reported by
-`android_status`; cite them in the final report.
+installed APK snapshots, and capture requests are retained in the host device
+state directory reported by `android_status`; cite them in the final report.

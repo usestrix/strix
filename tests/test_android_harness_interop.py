@@ -7,7 +7,10 @@ import json
 import os
 import zipfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
 
 from strix.agents.prompt import render_system_prompt
 from strix.android import mcp as android_mcp
@@ -16,7 +19,7 @@ from strix.android.device import DeviceConfig
 from strix.core.action_approvals import build_execution_facts
 from strix.core.inputs import build_root_task
 from strix.core.paths import runtime_state_dir
-from strix.core.runner import _enrich_android_mcp_requests
+from strix.core.runner import _enrich_android_mcp_requests, _export_caido_ca_cert
 from strix.interface import scan_setup, utils
 from strix.interface.cli_args import load_resume_state
 from strix.interface.viewer.server import list_android_artifacts, resolve_android_artifact
@@ -28,17 +31,13 @@ from strix.tools.test_objects.tools import with_mcp_registration_reminder
 from strix.tools.threat_model.tools import _snap_to_scan_target
 
 
-if TYPE_CHECKING:
-    import pytest
-
-
 def _make_apk(path: Path) -> Path:
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("AndroidManifest.xml", b"")
     return path
 
 
-def test_runner_enriches_android_mcp_with_caido_upstream_and_run_state_dir(
+def test_runner_enriches_android_mcp_with_caido_port_ca_and_run_state_dir(
     tmp_path: Path,
 ) -> None:
     shared = tmp_path / "shared"
@@ -52,19 +51,56 @@ def test_runner_enriches_android_mcp_with_caido_upstream_and_run_state_dir(
     other_cfg = McpConnectionConfig(name="github", transport="http", url="https://mcp.example/v1")
 
     run_dir = tmp_path / "strix_runs" / "demo_run"
+    ca_cert = tmp_path / "caido-ca.pem"
+    ca_cert.write_text("-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n")
     enriched, android_names = _enrich_android_mcp_requests(
         [McpConnectionRequest(config=android_cfg), McpConnectionRequest(config=other_cfg)],
         run_dir=run_dir,
         caido_url="http://127.0.0.1:49152",
+        caido_ca_cert=ca_cert,
     )
 
     assert android_names == ["android"]
     assert enriched[0].config.env[android_mcp.ENV_STATE_DIR] == str((run_dir / "android").resolve())
-    assert enriched[0].config.env[android_mcp.ENV_UPSTREAM_PROXY] == "127.0.0.1:49152"
+    assert enriched[0].config.env[android_mcp.ENV_PROXY_PORT] == "49152"
+    assert enriched[0].config.env[android_mcp.ENV_PROXY_CA_CERT] == str(ca_cert.resolve())
     assert enriched[1].config == other_cfg
 
+    # Non-loopback or HTTPS Caido URLs cannot be wired via adb reverse.
+    remote, _ = _enrich_android_mcp_requests(
+        [McpConnectionRequest(config=android_cfg)],
+        run_dir=run_dir,
+        caido_url="https://sandbox.example:48080",
+        caido_ca_cert=ca_cert,
+    )
+    assert android_mcp.ENV_PROXY_PORT not in remote[0].config.env
+    assert android_mcp.ENV_PROXY_CA_CERT not in remote[0].config.env
 
-def test_android_mcp_env_overrides_apply_safely_and_reject_shared_dir_state(
+
+async def test_export_caido_ca_cert_reads_from_sandbox_and_rejects_symlinks(
+    tmp_path: Path,
+) -> None:
+    pem = b"-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n"
+
+    class FakeSession:
+        async def exec(self, *args: str, **_kwargs: Any) -> Any:
+            assert args == ("cat", "/app/certs/ca.crt")
+            return SimpleNamespace(ok=lambda: True, stdout=pem)
+
+    dest = tmp_path / "android-state"
+    exported = await _export_caido_ca_cert(FakeSession(), dest)
+    assert exported == dest / "caido-ca.pem"
+    assert exported.read_bytes() == pem
+
+    # Symlinked destination directory must be rejected.
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    linked = tmp_path / "linked-state"
+    linked.symlink_to(outside, target_is_directory=True)
+    assert await _export_caido_ca_cert(FakeSession(), linked) is None
+
+
+def test_android_mcp_env_overrides_apply_safely_and_reject_shared_dir_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     shared = tmp_path / "shared"
@@ -73,22 +109,38 @@ def test_android_mcp_env_overrides_apply_safely_and_reject_shared_dir_state(
         avd="Pixel_API_35",
         state_dir=tmp_path / "orig",
     )
+    ca_file = tmp_path / "caido-ca.pem"
+    ca_file.write_text("CERT")
 
     monkeypatch.setenv(android_mcp.ENV_STATE_DIR, str(tmp_path / "run-android"))
-    monkeypatch.setenv(android_mcp.ENV_UPSTREAM_PROXY, "127.0.0.1:48080")
+    monkeypatch.setenv(android_mcp.ENV_PROXY_PORT, "48080")
+    monkeypatch.setenv(android_mcp.ENV_PROXY_CA_CERT, str(ca_file))
     updated = android_mcp._apply_runner_env_overrides(base, shared)
     assert updated.state_dir == (tmp_path / "run-android").resolve()
-    assert updated.upstream_proxy == "127.0.0.1:48080"
+    assert updated.proxy_port == 48080
+    assert updated.proxy_ca_cert == ca_file.resolve()
 
-    # Never place evidence state inside the writable shared target directory.
+    # Never accept evidence state or CA certs inside the writable shared target directory.
+    inside_ca = shared / "ca.pem"
+    inside_ca.write_text("UNTRUSTED")
     monkeypatch.setenv(android_mcp.ENV_STATE_DIR, str(shared / "inside"))
+    monkeypatch.setenv(android_mcp.ENV_PROXY_CA_CERT, str(inside_ca))
     safe = android_mcp._apply_runner_env_overrides(base, shared)
     assert safe.state_dir == base.state_dir
+    assert safe.proxy_ca_cert is None
 
-    # Explicit operator upstream_proxy in device.json takes precedence over runner env.
-    explicit = base.model_copy(update={"upstream_proxy": "127.0.0.1:9999"})
+    # Explicit operator proxy_port/proxy_ca_cert in device.json takes precedence over runner env.
+    other_ca = tmp_path / "operator-ca.pem"
+    other_ca.write_text("OPERATOR")
+    explicit = base.model_copy(update={"proxy_port": 9999, "proxy_ca_cert": other_ca})
     kept = android_mcp._apply_runner_env_overrides(explicit, shared)
-    assert kept.upstream_proxy == "127.0.0.1:9999"
+    assert kept.proxy_port == 9999
+    assert kept.proxy_ca_cert == other_ca
+
+    # Invalid port value raises clearly.
+    monkeypatch.setenv(android_mcp.ENV_PROXY_PORT, "not-a-port")
+    with pytest.raises(ValueError, match=android_mcp.ENV_PROXY_PORT):
+        android_mcp._apply_runner_env_overrides(base, shared)
 
 
 def test_viewer_android_artifacts_list_and_resolve_safely(tmp_path: Path) -> None:

@@ -3,27 +3,24 @@
 from __future__ import annotations
 
 import asyncio
-import gzip
 import hashlib
-import http.client
 import json
 import os
 import shutil
-import socket
-import ssl
 import subprocess
 import sys
-import threading
 import time
-import zlib
-from concurrent.futures import ThreadPoolExecutor
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from urllib.request import Request, urlopen
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -444,10 +441,6 @@ async def test_mcp_tools_use_existing_discovery_and_image_contract(
         "android_push",
         "android_capture_start",
         "android_capture_requests",
-        "android_proxy_start",
-        "android_proxy_stop",
-        "android_proxy_requests",
-        "android_proxy_view",
     }
     result = await server.call_tool("android_screenshot", {})
     assert not isinstance(result, dict)
@@ -684,251 +677,134 @@ def test_install_bypasses_low_target_sdk_block_only_on_android_14_plus() -> None
     assert emulator.install_flags("") == ["-r"]
 
 
-def test_device_config_validates_upstream_proxy(tmp_path: Path) -> None:
+def _write_test_ca(path: Path) -> Path:
+    key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.now(UTC)
+    subject = x509.Name(
+        [
+            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Security Testing"),
+            x509.NameAttribute(NameOID.COMMON_NAME, "Testing Root CA"),
+        ]
+    )
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=7))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    return path
+
+
+def test_device_config_validates_proxy_port_and_ca_path(tmp_path: Path) -> None:
+    ca_cert = _write_test_ca(tmp_path / "ca.pem")
     cfg = DeviceConfig(
         avd=AVD_NAME,
         state_dir=tmp_path / "state",
-        upstream_proxy="http://127.0.0.1:48080/",
+        proxy_port=48080,
+        proxy_ca_cert=ca_cert,
     )
-    assert cfg.upstream_proxy == "127.0.0.1:48080"
-    for bad in ("not-a-proxy", "127.0.0.1:0", "127.0.0.1:70000", "bad host:8080"):
-        with pytest.raises(ValueError, match="upstream_proxy"):
-            DeviceConfig(
-                avd=AVD_NAME,
-                state_dir=tmp_path / "state",
-                upstream_proxy=bad,
-            )
+    assert cfg.proxy_port == 48080
+    assert cfg.proxy_ca_cert == ca_cert.resolve()
+    for bad in (0, -1, 65536, 70000):
+        with pytest.raises(ValueError, match="proxy_port"):
+            DeviceConfig(avd=AVD_NAME, state_dir=tmp_path / "state", proxy_port=bad)
+    with pytest.raises(ValueError, match="proxy_port"):
+        proxy.validate_proxy_port(port=True)
+
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    inside_ca = _write_test_ca(shared / "ca.pem")
+    bad_cfg = DeviceConfig(
+        avd=AVD_NAME,
+        state_dir=tmp_path / "state",
+        proxy_port=48080,
+        proxy_ca_cert=inside_ca,
+    )
+    with pytest.raises(ValueError, match="outside"):
+        write_config(bad_cfg, shared, tmp_path / "conn")
 
 
-@pytest.mark.parametrize(
-    ("headers", "first", "last"),
-    [
-        ([("Content-Length", "8")], b"ping", b"pong"),
-        ([], b"ping", b"pong"),
-        (
-            [("Transfer-Encoding", "chunked")],
-            b"8;ext=yes\r\nping",
-            b"pong\r\n0\r\nX-Test: done\r\n\r\n",
-        ),
-    ],
-)
-def test_body_relay_streams_before_eof_and_bounds_preview(
-    headers: list[tuple[str, str]], first: bytes, last: bytes, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(proxy, "MAX_CAPTURED_BODY_BYTES", 5)
-    source, incoming = socket.socketpair()
-    outgoing, sink = socket.socketpair()
-    with source, incoming, outgoing, sink, incoming.makefile("rb") as reader:
-        incoming.settimeout(3)
-        sink.settimeout(3)
-        with ThreadPoolExecutor(max_workers=1) as pool, sink.makefile("rb") as received:
-            result = pool.submit(proxy._relay_http_body, reader, outgoing, headers, status=200)
-            source.sendall(first)
-            assert received.read(len(first)) == first
-            source.sendall(last)
-            source.shutdown(socket.SHUT_WR)
-            assert received.read(len(last)) == last
-            assert result.result(timeout=3) == (b"pingp", 8)
-
-
-@pytest.mark.parametrize("encoding", ["gzip", "deflate"])
-def test_compressed_preview_bounds_expansion_and_accepts_partial_streams(encoding: str) -> None:
-    headers = [("Content-Encoding", encoding)]
-    payload = b"x" * (proxy.MAX_CAPTURED_BODY_BYTES * 10)
-    compressed = gzip.compress(payload) if encoding == "gzip" else zlib.compress(payload)
-    expected = "x" * proxy.MAX_CAPTURED_BODY_BYTES
-    assert proxy._decode_body_preview(compressed, headers) == expected
-    assert proxy._decode_body_preview(compressed[:-8], headers) == expected
-    assert proxy._decode_body_preview(b"invalid", headers) == "invalid"
-
-
-def test_proxy_captures_plain_http_and_filters_requests(
+def test_device_boot_auto_wires_caido_proxy_and_unwires_on_close(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    class Upstream(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            size = int(self.headers.get("Content-Length", "0"))
-            body = self.rfile.read(size)
-            payload = gzip.compress(b"echo:" + body)
-            self.send_response(201)
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Encoding", "gzip")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-        def log_message(self, _fmt: str, *_args: object) -> None:
-            pass
-
-    upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
-    up_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
-    up_thread.start()
-    cap = proxy.CaptureProxy(tmp_path)
-    recorded = threading.Event()
-    record = cap.record_exchange
-
-    def mark_recorded(entry: dict[str, Any]) -> None:
-        record(entry)
-        recorded.set()
-
-    monkeypatch.setattr(cap, "record_exchange", mark_recorded)
-    try:
-        port = cap.start()
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        try:
-            conn.request(
-                "POST",
-                f"http://127.0.0.1:{upstream.server_port}/api/login",
-                body=b"user=alice",
-                headers={"Host": f"127.0.0.1:{upstream.server_port}", "X-Token": "secret123"},
-            )
-            reply = conn.getresponse()
-            assert reply.status == 201
-            assert gzip.decompress(reply.read()) == b"echo:user=alice"
-        finally:
-            conn.close()
-
-        # Forwarding the response no longer waits for the evidence write.
-        assert recorded.wait(timeout=5)
-        entries = cap.list_requests(host="127.0.0.1", path="/api/login", method="POST", status=201)
-        assert len(entries) == 1
-        assert entries[0]["tls"] is False and entries[0]["mitm"] is False
-        detail = cap.view_request(entries[0]["id"])
-        assert detail["request_body"] == "user=alice"
-        assert detail["response_body"] == "echo:user=alice"
-        assert ["X-Token", "secret123"] in detail["request_headers"]
-        assert json.loads(cap.log_path.read_text().splitlines()[0])["status_code"] == 201
-        assert cap.list_requests(status=404) == []
-    finally:
-        cap.stop()
-        upstream.shutdown()
-        upstream.server_close()
-        up_thread.join(timeout=5)
-
-
-def test_proxy_mitm_and_passthrough_handle_https_traffic(tmp_path: Path) -> None:
-    # Reuse a separate CA to sign an HTTPS test upstream server.
-    upstream_ca = proxy.ProxyCA(tmp_path / "upstream")
-    upstream_ctx = upstream_ca.server_context_for("127.0.0.1")
-
-    class HttpsUpstream(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def do_GET(self) -> None:
-            body = f"path={self.path}".encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, _fmt: str, *_args: object) -> None:
-            pass
-
-    upstream = ThreadingHTTPServer(("127.0.0.1", 0), HttpsUpstream)
-    upstream.socket = upstream_ctx.wrap_socket(upstream.socket, server_side=True)
-    up_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
-    up_thread.start()
-
-    cap = proxy.CaptureProxy(tmp_path / "capture", mitm=True)
-    try:
-        proxy_port = cap.start()
-        client_ctx = ssl.create_default_context(cafile=str(cap.ca.ca_cert_path))
-        client_ctx.verify_flags |= ssl.VERIFY_X509_STRICT
-        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as raw:
-            raw.sendall(
-                f"CONNECT 127.0.0.1:{upstream.server_port} HTTP/1.1\r\n"
-                f"Host: 127.0.0.1:{upstream.server_port}\r\n\r\n".encode("ascii")
-            )
-            assert raw.recv(1024).startswith(b"HTTP/1.1 200")
-            with client_ctx.wrap_socket(raw, server_hostname="127.0.0.1") as tls_sock:
-                tls_sock.sendall(
-                    b"GET /v1/profile HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
-                )
-                response = b""
-                while chunk := tls_sock.recv(4096):
-                    response += chunk
-            assert b"path=/v1/profile" in response
-
-        entries = cap.list_requests(path="/v1/profile")
-        assert len(entries) == 1
-        assert entries[0]["tls"] is True and entries[0]["mitm"] is True
-        detail = cap.view_request(entries[0]["id"])
-        assert detail["response_body"] == "path=/v1/profile"
-
-        # Now verify passthrough mode tunnels without MITM.
-        cap.passthrough_hosts = ("127.0.0.1",)
-        passthrough_ctx = ssl.create_default_context(cafile=str(upstream_ca.ca_cert_path))
-        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as raw:
-            raw.sendall(
-                f"CONNECT 127.0.0.1:{upstream.server_port} HTTP/1.1\r\n"
-                f"Host: 127.0.0.1:{upstream.server_port}\r\n\r\n".encode("ascii")
-            )
-            assert raw.recv(1024).startswith(b"HTTP/1.1 200")
-            with passthrough_ctx.wrap_socket(raw, server_hostname="127.0.0.1") as tls_sock:
-                tls_sock.sendall(
-                    b"GET /pinned HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
-                )
-                response = b""
-                while chunk := tls_sock.recv(4096):
-                    response += chunk
-            assert b"path=/pinned" in response
-
-        connect_entries = cap.list_requests(method="CONNECT")
-        assert len(connect_entries) == 1
-        assert connect_entries[0]["mitm"] is False
-    finally:
-        cap.stop()
-        upstream.shutdown()
-        upstream.server_close()
-        up_thread.join(timeout=5)
-
-
-def test_proxy_manager_wires_adb_reverse_ca_and_global_proxy(
-    tools: mcp.DeviceTools, monkeypatch: pytest.MonkeyPatch
-) -> None:
+    ca_cert = _write_test_ca(tmp_path / "caido-ca.pem")
     adb_calls: list[tuple[Any, ...]] = []
 
-    def fake_adb(*args: Any, **_kwargs: Any) -> bytes:
-        adb_calls.append(args)
-        if args[0] == "shell" and "strix-cacerts" in str(args[1]):
+    monkeypatch.setattr(emulator, "find_sdk_tool", lambda *_a, **_k: "/fake/adb")
+    monkeypatch.setattr(
+        emulator,
+        "attach_existing_device",
+        lambda *_a, **_k: {"sdk": "35", "abi": "arm64-v8a", "rooted": True},
+    )
+
+    def fake_run(args: list[str], _env: dict[str, str], *_a: Any) -> bytes:
+        assert args[:3] == ["/fake/adb", "-s", SERIAL]
+        cmd = tuple(args[3:])
+        adb_calls.append(cmd)
+        if cmd[0] == "shell" and "strix-cacerts" in str(cmd[1]):
             return b"STORES: system conscrypt\n"
         return b""
 
-    monkeypatch.setattr(tools.device, "adb", fake_adb)
-    try:
-        started = tools.proxy_start(install_ca=True)
-        port = started["host_port"]
-        assert started["proxy_url"] == f"http://127.0.0.1:{port}"
-        assert started["ca_installed"] is True
-        assert started["ca_stores"] == ["system", "conscrypt"]
-        assert len(started["ca_hash"]) == 8
-        assert ("reverse", f"tcp:{port}", f"tcp:{port}") in adb_calls
-        assert (
-            "shell",
-            "settings",
-            "put",
-            "global",
-            "http_proxy",
-            f"127.0.0.1:{port}",
-        ) in adb_calls
-        assert tools.proxy._proxy is not None
-        tools.proxy._proxy.record_exchange({"path": "/first"})
-        stopped = tools.proxy_stop()
-        assert stopped["stopped"] is True
-        assert ("shell", "settings", "put", "global", "http_proxy", ":0") in adb_calls
-        assert ("reverse", "--remove", f"tcp:{port}") in adb_calls
-        restarted = tools.proxy_start(install_ca=False)
-        assert tools.proxy._proxy is not None
-        tools.proxy._proxy.record_exchange({"path": "/second"})
-        first, second = map(json.loads, Path(started["evidence_path"]).read_text().splitlines())
-        assert first["id"] != second["id"]
-        assert tools.proxy.view(second["id"])["path"] == "/second"
-        with pytest.raises(ValueError, match="Unknown proxy request"):
-            tools.proxy.view(first["id"])
-        assert restarted["ca_installed"] is False
-        assert restarted["ca_stores"] == []
-        assert tools.proxy_start(install_ca=True)["ca_installed"] is True
-        assert sum(call[0] == "push" for call in adb_calls) == 2
-    finally:
-        tools.close()
+    monkeypatch.setattr(emulator, "run", fake_run)
+    device = AndroidDevice(
+        DeviceConfig(
+            serial=SERIAL,
+            state_dir=tmp_path / "state",
+            proxy_port=49152,
+            proxy_ca_cert=ca_cert,
+        )
+    )
+    info = device.start()
+    assert info["status"] == "ready"
+    proxy_meta = info["proxy"]
+    assert proxy_meta["enabled"] is True
+    assert proxy_meta["proxy_url"] == "http://127.0.0.1:49152"
+    assert proxy_meta["host_port"] == 49152
+    assert proxy_meta["ca_installed"] is True
+    assert proxy_meta["ca_stores"] == ["system", "conscrypt"]
+    assert len(proxy_meta["ca_hash"]) == 8
+    assert ("reverse", "tcp:49152", "tcp:49152") in adb_calls
+    assert ("push", str(ca_cert.resolve()), "/data/local/tmp/strix-ca.pem") in adb_calls
+    assert (
+        "shell",
+        "settings",
+        "put",
+        "global",
+        "http_proxy",
+        "127.0.0.1:49152",
+    ) in adb_calls
+
+    device.close()
+    assert ("shell", "settings", "put", "global", "http_proxy", ":0") in adb_calls
+    assert ("reverse", "--remove", "tcp:49152") in adb_calls
+
+
+def test_wire_proxy_continues_without_ca_when_ca_install_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adb_calls: list[tuple[Any, ...]] = []
+    device = AndroidDevice(DeviceConfig(serial=SERIAL, state_dir=tmp_path / "state"))
+    device.serial = SERIAL
+    device._adb = "/fake/adb"
+
+    def fake_adb_raw(*args: str, **_kwargs: Any) -> bytes:
+        adb_calls.append(args)
+        if args[0] == "push":
+            raise ValueError("adb exited 1: permission denied")
+        return b""
+
+    monkeypatch.setattr(device, "_adb_raw", fake_adb_raw)
+    missing_ca = tmp_path / "missing.pem"
+    result = proxy.wire_proxy(device, 48080, missing_ca)
+    assert result["enabled"] is True
+    assert result["host_port"] == 48080
+    assert result["ca_installed"] is False
+    assert "ca_error" in result
+    assert ("reverse", "tcp:48080", "tcp:48080") in adb_calls
+    assert ("shell", "settings", "put", "global", "http_proxy", "127.0.0.1:48080") in adb_calls

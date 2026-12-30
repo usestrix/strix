@@ -94,8 +94,8 @@ def _render_android_apk(details: dict[str, Any]) -> list[str]:
         lines.append(
             "  - A dedicated Android device is attached over the `android` MCP connection. "
             f"Load `android_dynamic`, call `android_status`, and install `{filename}` "
-            "via `android_install` to validate findings dynamically (UI/ADB and HTTP/HTTPS "
-            "proxy capture)."
+            "via `android_install` to validate findings dynamically (UI/ADB; HTTP/HTTPS "
+            "traffic is routed to Caido automatically on boot)."
         )
     return lines
 

@@ -21,6 +21,8 @@ def write_config(
         raise ValueError("Use a shared directory and keep MCP/device configuration outside it")
     if config.state_dir.is_relative_to(shared_dir):
         raise ValueError("Keep Android state and evidence outside the writable target directory")
+    if config.proxy_ca_cert is not None and config.proxy_ca_cert.is_relative_to(shared_dir):
+        raise ValueError("Keep proxy CA certificate outside the writable target directory")
     output.mkdir(parents=True, exist_ok=False, mode=0o700)
     device_path = output / "device.json"
     device_path.write_text(config.model_dump_json(indent=2) + "\n")
@@ -48,13 +50,12 @@ def write_config(
             "android_install",
             "android_shell",
             "android_screenshot",
-            "android_proxy_start",
         ],
         notes=(
             "Dedicated Android device for this scan. Start with android_status. "
             "Install APKs by path relative to the shared target directory. "
-            "Supports UI/ADB interaction, AVD console controls (GPS/SMS/biometrics), "
-            "and HTTP/HTTPS network capture proxy. "
+            "Supports UI/ADB interaction and AVD console controls (GPS/SMS/biometrics); "
+            "HTTP/HTTPS traffic is automatically routed to Caido on boot via adb reverse. "
             "Use device feedback to revise exploits; preserve challenge restrictions."
         ),
     )
@@ -97,9 +98,16 @@ def main() -> None:
         help="Skip attempting `adb root` after boot",
     )
     parser.add_argument(
-        "--upstream-proxy",
+        "--proxy-port",
+        type=int,
         default=None,
-        help="Optional upstream HTTP proxy (host:port) to chain captured Android proxy traffic to",
+        help="Optional host loopback proxy port (e.g. Caido) to wire via adb reverse on boot",
+    )
+    parser.add_argument(
+        "--proxy-ca-cert",
+        type=Path,
+        default=None,
+        help="Optional PEM Root CA certificate to install on Android when --proxy-port is set",
     )
     args = parser.parse_args()
     config = DeviceConfig(
@@ -115,7 +123,8 @@ def main() -> None:
         memory_mb=args.memory_mb,
         root=not args.no_root,
         state_dir=args.state_dir,
-        upstream_proxy=args.upstream_proxy,
+        proxy_port=args.proxy_port,
+        proxy_ca_cert=args.proxy_ca_cert,
     )
     mcp = write_config(config, args.shared_dir, args.output)
     print(f"Android MCP configuration: {mcp}")  # noqa: T201

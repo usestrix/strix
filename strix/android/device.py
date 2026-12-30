@@ -14,7 +14,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strix.android import emulator, worker_flags
-from strix.android.proxy import validate_upstream_proxy
+from strix.android.proxy import unwire_proxy, validate_proxy_port, wire_proxy
 from strix.report.writer import atomic_write_text
 
 
@@ -34,7 +34,8 @@ class DeviceConfig(BaseModel):
     memory_mb: int = Field(default=3072, ge=1024, le=32768)
     root: bool = True
     state_dir: Path = Field(default_factory=lambda: Path.home() / ".strix/android")
-    upstream_proxy: str | None = None
+    proxy_port: int | None = None
+    proxy_ca_cert: Path | None = None
 
     @model_validator(mode="after")
     def validate_config(self) -> DeviceConfig:
@@ -54,7 +55,9 @@ class DeviceConfig(BaseModel):
                 raise ValueError("Configure an ADB serial when backend='adb'")
             self.serial = emulator.validate_serial(self.serial)
         self.state_dir = self.state_dir.expanduser().resolve()
-        self.upstream_proxy = validate_upstream_proxy(self.upstream_proxy)
+        self.proxy_port = validate_proxy_port(self.proxy_port)
+        if self.proxy_ca_cert is not None:
+            self.proxy_ca_cert = self.proxy_ca_cert.expanduser().resolve()
         return self
 
 
@@ -73,6 +76,7 @@ class AndroidDevice:
         }
         self.env = dict(os.environ)
         self._attempted = False
+        self._proxy_wired = False
         self._adb = ""
         self._emulator_proc: subprocess.Popen[bytes] | None = None
         self._reaper: subprocess.Popen[bytes] | None = None
@@ -131,6 +135,11 @@ class AndroidDevice:
                 self._start_adb()
             else:
                 self._start_avd()
+            if self.config.proxy_port is not None:
+                self._proxy_wired = True
+                self.metadata["proxy"] = wire_proxy(
+                    self, self.config.proxy_port, self.config.proxy_ca_cert
+                )
             self.metadata["status"] = "ready"
             self._record()
         except BaseException as error:
@@ -193,14 +202,20 @@ class AndroidDevice:
         )
         self.metadata.update(info)
 
-    def adb(self, *args: str, timeout: int = 30) -> bytes:
-        self.start()
+    def _adb_raw(self, *args: str, timeout: int = 30) -> bytes:
         # The model never chooses an ADB server or serial and cannot run host shell commands.
         return emulator.run([self._adb, "-s", str(self.serial), *args], self.env, timeout, 4000)
+
+    def adb(self, *args: str, timeout: int = 30) -> bytes:
+        self.start()
+        return self._adb_raw(*args, timeout=timeout)
 
     def close(self) -> None:
         if not self._attempted:
             return
+        if self._proxy_wired and self.config.proxy_port is not None:
+            unwire_proxy(self, self.config.proxy_port)
+            self._proxy_wired = False
         if self.config.backend == "adb":
             self.metadata.update(status="closed", cleanup="detached")
             self._record()

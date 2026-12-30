@@ -61,7 +61,7 @@ from strix.core.inputs import (
     build_scope_context,
     make_model_settings,
 )
-from strix.core.paths import run_dir_for, runtime_state_dir
+from strix.core.paths import android_state_dir, run_dir_for, runtime_state_dir
 from strix.core.sessions import open_agent_session
 from strix.report.state import get_global_report_state
 from strix.runtime import session_manager
@@ -104,7 +104,9 @@ McpStatusSink = Callable[[list[dict[str, Any]]], None]
 
 _ANDROID_MCP_MODULE = "strix.android.mcp"
 _ANDROID_STATE_DIR_ENV = "STRIX_ANDROID_STATE_DIR"
-_ANDROID_UPSTREAM_PROXY_ENV = "STRIX_ANDROID_UPSTREAM_PROXY"
+_ANDROID_PROXY_PORT_ENV = "STRIX_ANDROID_PROXY_PORT"
+_ANDROID_PROXY_CA_CERT_ENV = "STRIX_ANDROID_PROXY_CA_CERT"
+_SANDBOX_CAIDO_CA_PATH = "/app/certs/ca.crt"
 
 
 def _is_android_device_mcp(request: McpConnectionRequest) -> bool:
@@ -112,13 +114,44 @@ def _is_android_device_mcp(request: McpConnectionRequest) -> bool:
     return config.transport == "stdio" and _ANDROID_MCP_MODULE in config.args
 
 
-def _caido_upstream_host_port(caido_url: str | None) -> str | None:
+def _caido_loopback_port(caido_url: str | None) -> int | None:
+    """Return Caido's local loopback port when reachable via ``adb reverse``."""
     if not caido_url:
         return None
     parsed = urlsplit(caido_url)
-    if parsed.hostname and parsed.port:
-        return f"{parsed.hostname}:{parsed.port}"
-    return None
+    if parsed.scheme != "http":
+        return None
+    if parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+        return None
+    port = parsed.port
+    if port is None or not 0 < port < 65536:
+        return None
+    return port
+
+
+async def _export_caido_ca_cert(sandbox_session: Any, dest_dir: Path) -> Path | None:
+    """Copy the sandbox Caido Root CA cert onto the host for Android CA installation."""
+    if dest_dir.resolve() != dest_dir:
+        logger.warning("Skipping Caido CA export: Android state directory is symlinked")
+        return None
+    try:
+        result = await sandbox_session.exec("cat", _SANDBOX_CAIDO_CA_PATH, timeout=10)
+    except Exception:  # noqa: BLE001 -- fail-open across any sandbox backend error
+        logger.warning("Could not read Caido CA certificate from sandbox", exc_info=True)
+        return None
+    if not result.ok() or b"BEGIN CERTIFICATE" not in result.stdout:
+        logger.warning(
+            "Sandbox Caido CA certificate missing or invalid at %s", _SANDBOX_CAIDO_CA_PATH
+        )
+        return None
+    dest_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    cert_path = dest_dir / "caido-ca.pem"
+    if cert_path.is_symlink():
+        logger.warning("Skipping Caido CA export: target file is a symlink")
+        return None
+    cert_path.write_bytes(result.stdout)
+    cert_path.chmod(0o644)
+    return cert_path
 
 
 def _enrich_android_mcp_requests(
@@ -126,9 +159,10 @@ def _enrich_android_mcp_requests(
     *,
     run_dir: Path,
     caido_url: str | None,
+    caido_ca_cert: Path | None = None,
 ) -> tuple[list[McpConnectionRequest], list[str]]:
-    """Wire run-scoped evidence storage and Caido proxy chaining into Android MCP servers."""
-    upstream = _caido_upstream_host_port(caido_url)
+    """Wire run-scoped evidence storage and direct Caido proxy settings into Android MCP servers."""
+    proxy_port = _caido_loopback_port(caido_url)
     android_state = str((run_dir / "android").resolve())
     enriched: list[McpConnectionRequest] = []
     android_names: list[str] = []
@@ -139,8 +173,10 @@ def _enrich_android_mcp_requests(
         android_names.append(request.config.name)
         env = dict(request.config.env)
         env.setdefault(_ANDROID_STATE_DIR_ENV, android_state)
-        if upstream is not None:
-            env.setdefault(_ANDROID_UPSTREAM_PROXY_ENV, upstream)
+        if proxy_port is not None:
+            env.setdefault(_ANDROID_PROXY_PORT_ENV, str(proxy_port))
+            if caido_ca_cert is not None:
+                env.setdefault(_ANDROID_PROXY_CA_CERT_ENV, str(caido_ca_cert.resolve()))
         updated_config = request.config.model_copy(update={"env": env})
         enriched.append(dataclasses.replace(request, config=updated_config))
     return enriched, android_names
@@ -619,10 +655,21 @@ async def run_strix_scan(
             else:
                 mcp_requests = mcp_connection_requests
             if mcp_requests:
+                caido_url = bundle.get("caido_url") if proxy else None
+                caido_ca_cert: Path | None = None
+                if (
+                    caido_url
+                    and _caido_loopback_port(caido_url) is not None
+                    and any(_is_android_device_mcp(r) for r in mcp_requests)
+                ):
+                    caido_ca_cert = await _export_caido_ca_cert(
+                        sandbox_session, android_state_dir(run_dir)
+                    )
                 mcp_requests, android_mcp_names = _enrich_android_mcp_requests(
                     mcp_requests,
                     run_dir=run_dir,
-                    caido_url=bundle.get("caido_url") if proxy else None,
+                    caido_url=caido_url,
+                    caido_ca_cert=caido_ca_cert,
                 )
                 for request in mcp_requests:
                     mcp_registry.register(request)

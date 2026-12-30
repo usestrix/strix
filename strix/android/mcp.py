@@ -22,7 +22,7 @@ from mcp.server.fastmcp import FastMCP, Image
 
 from strix.android import emulator
 from strix.android.device import AndroidDevice, DeviceConfig
-from strix.android.proxy import ProxyManager, validate_upstream_proxy
+from strix.android.proxy import validate_proxy_port
 
 
 if TYPE_CHECKING:
@@ -30,7 +30,8 @@ if TYPE_CHECKING:
 
 
 ENV_STATE_DIR = "STRIX_ANDROID_STATE_DIR"
-ENV_UPSTREAM_PROXY = "STRIX_ANDROID_UPSTREAM_PROXY"
+ENV_PROXY_PORT = "STRIX_ANDROID_PROXY_PORT"
+ENV_PROXY_CA_CERT = "STRIX_ANDROID_PROXY_CA_CERT"
 MAX_TRANSFER_BYTES = 512 * 1024 * 1024
 MAX_TEXT_CHARS = 32000
 TOOL_METHODS = (
@@ -44,10 +45,6 @@ TOOL_METHODS = (
     "push",
     "capture_start",
     "capture_requests",
-    "proxy_start",
-    "proxy_stop",
-    "proxy_requests",
-    "proxy_view",
 )
 
 
@@ -63,7 +60,6 @@ class DeviceTools:
         self.collector_thread: threading.Thread | None = None
         self.requests: deque[dict[str, Any]] = deque(maxlen=100)
         self.request_lock = threading.Lock()
-        self.proxy = ProxyManager(device)
 
     def shared_path(self, relative: str) -> Path:
         path = Path(relative)
@@ -262,58 +258,14 @@ class DeviceTools:
         with self.request_lock:
             return list(self.requests)
 
-    def proxy_start(
-        self,
-        install_ca: bool = True,
-        mitm: bool = True,
-        passthrough_hosts: list[str] | None = None,
-    ) -> dict[str, Any]:
-        """Start the loopback HTTP/HTTPS capture proxy and configure Android to route through it.
-
-        Installs a disposable per-scan Root CA into Android's system and APEX Conscrypt trust
-        stores (when install_ca is True) so app HTTPS traffic is decrypted and logged without
-        repackaging the APK. Use passthrough_hosts for pinned hosts you do not want decrypted.
-        """
-        return self.proxy.start(
-            install_ca=install_ca, mitm=mitm, passthrough_hosts=passthrough_hosts
-        )
-
-    def proxy_stop(self) -> dict[str, Any]:
-        """Stop the HTTP/HTTPS capture proxy and clear Android's global http_proxy setting."""
-        return self.proxy.stop()
-
-    def proxy_requests(
-        self,
-        host: str | None = None,
-        path: str | None = None,
-        method: str | None = None,
-        status: int | None = None,
-        limit: int = 50,
-    ) -> list[dict[str, Any]]:
-        """List captured HTTP/HTTPS exchanges from the Android capture proxy, newest first."""
-        return self.proxy.requests(host=host, path=path, method=method, status=status, limit=limit)
-
-    def proxy_view(self, request_id: str) -> dict[str, Any]:
-        """Inspect full headers and decoded bodies for one captured proxy exchange by id."""
-        record = self.proxy.view(request_id)
-        for field in ("request_body", "response_body"):
-            body = str(record.get(field, ""))
-            if len(body) > MAX_TEXT_CHARS:
-                record[field] = body[:MAX_TEXT_CHARS] + "\n[body truncated; full record saved]"
-                record[f"{field}_truncated"] = True
-        return record
-
     def close(self) -> None:
         try:
-            try:
-                self.proxy.close()
-            finally:
-                if self.collector is not None:
-                    self.collector.shutdown()
-                    self.collector.server_close()
-                    if self.collector_thread is not None:
-                        self.collector_thread.join(timeout=10)
-                    self.collector = None
+            if self.collector is not None:
+                self.collector.shutdown()
+                self.collector.server_close()
+                if self.collector_thread is not None:
+                    self.collector_thread.join(timeout=10)
+                self.collector = None
         finally:
             self.device.close()
 
@@ -363,17 +315,25 @@ def create_server(tools: DeviceTools) -> FastMCP:
 
 
 def _apply_runner_env_overrides(config: DeviceConfig, shared_dir: Path) -> DeviceConfig:
-    """Apply runner-provided state-dir and upstream-proxy overrides when safe."""
+    """Apply runner-provided state-dir and Caido proxy overrides when safe."""
     resolved_shared = shared_dir.expanduser().resolve(strict=True)
     updates: dict[str, Any] = {}
     if raw_state := os.environ.get(ENV_STATE_DIR, "").strip():
         candidate = Path(raw_state).expanduser().resolve()
         if not candidate.is_relative_to(resolved_shared):
             updates["state_dir"] = candidate
-    if config.upstream_proxy is None and (
-        raw_upstream := os.environ.get(ENV_UPSTREAM_PROXY, "").strip()
-    ):
-        updates["upstream_proxy"] = validate_upstream_proxy(raw_upstream)
+    if config.proxy_port is None and (raw_port := os.environ.get(ENV_PROXY_PORT, "").strip()):
+        try:
+            port = int(raw_port)
+        except ValueError as error:
+            raise ValueError(
+                f"{ENV_PROXY_PORT} must be an integer between 1 and 65535, got {raw_port!r}"
+            ) from error
+        updates["proxy_port"] = validate_proxy_port(port)
+    if config.proxy_ca_cert is None and (raw_ca := os.environ.get(ENV_PROXY_CA_CERT, "").strip()):
+        ca_candidate = Path(raw_ca).expanduser().resolve()
+        if not ca_candidate.is_relative_to(resolved_shared) and ca_candidate.is_file():
+            updates["proxy_ca_cert"] = ca_candidate
     return config.model_copy(update=updates) if updates else config
 
 
