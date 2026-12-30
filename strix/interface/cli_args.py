@@ -478,7 +478,7 @@ Strix Cloud:
 
 def _validate_baseline_run(baseline_run: object) -> None:
     """Raise ``TypeError``/``ValueError`` unless ``baseline_run`` names a readable prior run."""
-    from strix.report.writer import read_vulnerabilities
+    from strix.report.writer import read_baseline_vulnerabilities
 
     if not isinstance(baseline_run, str):
         raise TypeError(f"{BASELINE_RUN_ARG} must be a run name")
@@ -493,7 +493,7 @@ def _validate_baseline_run(baseline_run: object) -> None:
         raise ValueError(f"{BASELINE_RUN_ARG} must be a run name, not a path")
     baseline_run_dir = run_dir_for(baseline_run)
     try:
-        read_vulnerabilities(baseline_run_dir)
+        read_baseline_vulnerabilities(baseline_run_dir)
     except (RuntimeError, TypeError) as exc:
         raise ValueError(f"{BASELINE_RUN_ARG} {baseline_run}: {exc}") from exc
 

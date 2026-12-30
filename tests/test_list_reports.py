@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from strix.report.state import BASELINE_REPORT_ID_PREFIX, ReportState, set_global_report_state
+from strix.report.writer import write_run_record
 from strix.tools.reporting.tool import (
     _do_get_report,
     _do_list_reports,
@@ -238,6 +239,19 @@ def test_hydrate_baseline_run_reads_dedupe_only_findings(
         {**baseline_report, "id": f"{BASELINE_REPORT_ID_PREFIX}{BASELINE_REPORT_ID}"}
     ]
     assert report_state.get_existing_vulnerabilities() == []
+
+
+def test_hydrate_baseline_run_accepts_clean_run(report_state: ReportState) -> None:
+    """A clean prior run writes ``run.json`` but no ``vulnerabilities.json``;
+    hydrating it yields an empty baseline instead of raising."""
+    baseline_dir = report_state.get_run_dir().parent / BASELINE_RUN_NAME
+    baseline_dir.mkdir()
+    write_run_record(baseline_dir, {"run_name": BASELINE_RUN_NAME})
+    assert not (baseline_dir / "vulnerabilities.json").exists()
+
+    report_state.hydrate_baseline_run(BASELINE_RUN_NAME)
+
+    assert report_state.get_dedupe_vulnerabilities() == []
 
 
 def test_hydrate_baseline_run_ignores_missing_selection(report_state: ReportState) -> None:

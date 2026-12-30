@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from strix.report.writer import write_run_record
+
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -201,7 +203,30 @@ def test_parse_arguments_rejects_unreadable_baseline_run(
     with pytest.raises(SystemExit):
         cli_main.parse_arguments()
 
-    assert "vulnerabilities.json" in capsys.readouterr().err
+    assert "not a known run" in capsys.readouterr().err
+
+
+def test_parse_arguments_accepts_clean_baseline_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A prior run with no findings writes ``run.json`` but no
+    ``vulnerabilities.json``; it is still a valid baseline."""
+    baseline_run_dir = tmp_path / RUNS_DIR_NAME / BASELINE_RUN_NAME
+    baseline_run_dir.mkdir(parents=True)
+    write_run_record(baseline_run_dir, {"run_name": BASELINE_RUN_NAME})
+    assert not (baseline_run_dir / VULNERABILITIES_FILENAME).exists()
+    _stub_settings(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["strix", "--target", TARGET_URL, "--baseline-run", BASELINE_RUN_NAME],
+    )
+
+    args = cli_main.parse_arguments()
+
+    assert args.baseline_run == BASELINE_RUN_NAME
 
 
 def test_parse_arguments_rejects_resume_with_target_list(

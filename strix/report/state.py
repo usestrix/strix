@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 import re
 import subprocess
@@ -21,6 +20,7 @@ from strix.report.pricing import resolve_litellm_model
 from strix.report.sarif import write_sarif
 from strix.report.writer import (
     VULNERABILITIES_FILENAME,
+    read_baseline_vulnerabilities,
     read_run_record,
     read_vulnerabilities,
     write_executive_report,
@@ -367,7 +367,7 @@ class ReportState:
         baseline_run_dir = run_dir_for(baseline_run_name)
         self.load_baseline_vulnerabilities(
             baseline_run_name,
-            read_vulnerabilities(baseline_run_dir),
+            read_baseline_vulnerabilities(baseline_run_dir),
         )
 
     def add_vulnerability_report(
