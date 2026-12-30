@@ -331,9 +331,9 @@ def test_action_approvals_and_system_prompt_reflect_android_device_mcp() -> None
         is_root=True,
         system_prompt_context={"authorized_targets": []},
     )
-    assert "ANDROID DEVICE COORDINATION" in with_device
-    assert "android_dynamic" in with_device
-    assert "ANDROID DEVICE COORDINATION" not in without_device
+    assert "`android` MCP connection (load `android_dynamic`)" in with_device
+    assert "ANDROID DEVICE COORDINATION" not in with_device
+    assert "`android` MCP connection (load `android_dynamic`)" not in without_device
 
 
 def test_coverage_gaps_track_android_static_and_dynamic_skills() -> None:

@@ -47,14 +47,22 @@ only detached.
    so `android_install` can install it. The MCP server does not execute host
    build scripts. Do not expect paths elsewhere in the sandbox to exist on the host.
 
+## Multi-agent coordination
+
+All agents share ONE Android device over the `android` MCP connection: tool
+calls are serialized, and the UI screen, installed app data, and `global
+http_proxy` are shared. Run static APK analysis (`jadx`, `apktool`,
+`androguard`) and backend API testing in parallel, but assign only ONE dynamic
+device subagent at a time to drive UI state or change app state so subagents do
+not clobber each other.
+
 ## Evidence and restrictions
 
 Distinguish test setup from attacker capability. A root shell, `run-as`, direct
 file modification, an injected test CA, or a privileged intent is not a valid
 exploit when the challenge allows only ordinary user input. Device automation
 may reproduce allowed taps and typing, but must not replace missing exploit
-logic. Coordinate with other agents before changing app state: all tools share
-the same device.
+logic.
 
 For every proposed solution, check the exact Android/library validation chain,
 including navigation graph IDs, parcelables, Intent data/ClipData, URI grants,

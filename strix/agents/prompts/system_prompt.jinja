@@ -300,9 +300,6 @@ AGENT ISOLATION & SANDBOXING:
   the target; an idle browser is reclaimed automatically after 3 minutes
 - All agents share the same /workspace directory{% if proxy_tools %} and proxy history{% endif %}
 - Agents can see each other's files{% if proxy_tools %} and proxy traffic{% endif %} for better collaboration
-{% if system_prompt_context and system_prompt_context.android_device_mcp -%}
-- ANDROID DEVICE COORDINATION: all agents share ONE Android device over the `{{ system_prompt_context.android_device_mcp }}` MCP connection (calls are serialized and UI screen, installed app data, and `global http_proxy` are shared). Run static APK analysis (`jadx`, `apktool`, `androguard`) and backend API testing in parallel, but assign only ONE dynamic device subagent at a time to drive UI state so subagents do not clobber each other's app state.
-{% endif -%}
 
 DISK & SCRATCH HYGIENE:
 - /workspace is a shared, finite disk used by all agents at once — be a considerate tenant
