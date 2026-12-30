@@ -10,8 +10,12 @@ from typing import cast
 
 from strix.config import apply_config_override
 from strix.config.settings import DEFAULT_MAX_TURNS
-from strix.core.paths import RUNS_DIR_NAME, run_dir_for, runtime_state_dir
-from strix.interface.scan_setup import attach_workspace_mount, build_targets_info
+from strix.core.paths import RUNS_DIR_NAME, android_state_dir, run_dir_for, runtime_state_dir
+from strix.interface.scan_setup import (
+    attach_workspace_mount,
+    build_targets_info,
+    check_android_mounts,
+)
 from strix.interface.update_check import self_update
 from strix.interface.utils import (
     check_mountable_dir,
@@ -612,15 +616,6 @@ def load_resume_state(args: argparse.Namespace) -> None:
             args.local_sources.extend(persisted_apk_sources)
         else:
             args.local_sources.extend(stage_android_apks(args.targets_info, args.resume))
-    persisted_android_mcp = state.get("android_mcp_config")
-    if (
-        isinstance(persisted_android_mcp, str)
-        and persisted_android_mcp
-        and Path(persisted_android_mcp).is_file()
-        and not args.mcp_config
-    ):
-        args.android_mcp_config = persisted_android_mcp
-        os.environ["STRIX_MCP_CONFIG"] = persisted_android_mcp
     # Remount the workspace the run was started with. The user already confirmed
     # this directory, so the target mount guard does not apply to it; it only has
     # to still be there.
@@ -649,6 +644,21 @@ def load_resume_state(args: argparse.Namespace) -> None:
                 f"is missing. Restore it before resuming, or start a fresh run."
             )
         attach_workspace_mount(args)
+    # A mounted run.json must never select arbitrary host commands on resume.
+    android_dir = android_state_dir(run_dir)
+    if android_dir.exists():
+        try:
+            check_android_mounts(args, android_dir)
+        except ValueError as exc:
+            raise ResumeError(f"--resume {args.resume}: {exc}") from exc
+        connection = android_dir / "connection"
+        recorded = state.get("android_mcp_config")
+        if not args.mcp_config:
+            for path in (connection / "mcp.json", connection / "mcp-merged.json"):
+                if recorded == str(path) and path.resolve() == path and path.is_file():
+                    args.android_mcp_config = str(path)
+                    os.environ["STRIX_MCP_CONFIG"] = str(path)
+                    break
     if state.get("diff_scope"):
         args.diff_scope = state.get("diff_scope")
     persisted_scan_mode = state.get("scan_mode")

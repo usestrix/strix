@@ -235,6 +235,14 @@ def test_prepare_run_and_resume_with_android_device_flag(
         for src in resume_args.local_sources
     )
 
+    record = run_dir / "run.json"
+    state = json.loads(record.read_text())
+    state["android_mcp_config"] = str(extra_mcp)
+    record.write_text(json.dumps(state))
+    monkeypatch.delenv("STRIX_MCP_CONFIG")
+    load_resume_state(resume_args)
+    assert "STRIX_MCP_CONFIG" not in os.environ
+
 
 def test_action_approvals_and_system_prompt_reflect_android_device_mcp() -> None:
     facts = build_execution_facts(
