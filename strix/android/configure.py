@@ -101,13 +101,13 @@ def main() -> None:
         "--proxy-port",
         type=int,
         default=None,
-        help="Optional host loopback proxy port (e.g. Caido) to wire via adb reverse on boot",
+        help="Host loopback proxy-only port to wire via adb reverse after CA installation",
     )
     parser.add_argument(
         "--proxy-ca-cert",
         type=Path,
         default=None,
-        help="Optional PEM Root CA certificate to install on Android when --proxy-port is set",
+        help="PEM Root CA certificate required to enable Android proxy routing",
     )
     args = parser.parse_args()
     config = DeviceConfig(

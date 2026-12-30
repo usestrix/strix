@@ -26,11 +26,11 @@ only detached.
    biometrics (`finger touch 1`), GPS (`geo fix <lon> <lat>`), SMS (`sms send`),
    and sensor/network controls. Use `android_logs` to diagnose rejected intents,
    crashes, permission failures, and missing components.
-5. **Network capture (Caido via `adb reverse`):** when Caido is active in the
-   scan, device boot automatically tunnels Android's `global http_proxy` to
-   Caido over `adb reverse` and installs Caido's Root CA into Android's
-   system/Conscrypt trust store (check `proxy` in `android_status` to confirm
-   `enabled` and `ca_installed`). Inspect and replay captured app traffic using
+5. **Network capture (Caido via `adb reverse`):** Android routing requires a
+   dedicated proxy-only listener and successful CA installation. Check
+   `proxy.enabled` and `proxy.https_capture` in `android_status`. If routing is
+   unavailable, report the coverage gap and any `proxy.ca_error`.
+   Inspect and replay captured app traffic using
    the standard Caido proxy tools (`list_requests`, `view_request`,
    `repeat_request`) or `caido_api` in the sandbox. Installing a system CA is
    for traffic observation — do not report MITM/TLS bypass on a path that only

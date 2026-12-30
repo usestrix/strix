@@ -136,10 +136,9 @@ class AndroidDevice:
             else:
                 self._start_avd()
             if self.config.proxy_port is not None:
-                self._proxy_wired = True
-                self.metadata["proxy"] = wire_proxy(
-                    self, self.config.proxy_port, self.config.proxy_ca_cert
-                )
+                proxy = wire_proxy(self, self.config.proxy_port, self.config.proxy_ca_cert)
+                self._proxy_wired = proxy["enabled"]
+                self.metadata["proxy"] = proxy
             self.metadata["status"] = "ready"
             self._record()
         except BaseException as error:

@@ -94,41 +94,45 @@ def wire_proxy(
     validated_port = validate_proxy_port(port)
     if validated_port is None:
         raise ValueError("proxy_port is required")
+    disabled = {
+        "enabled": False,
+        "host_port": validated_port,
+        "ca_installed": False,
+        "ca_stores": [],
+        "https_capture": False,
+    }
+    if ca_cert_path is None:
+        return {**disabled, "ca_error": "Proxy CA certificate unavailable"}
+    try:
+        ca_info = install_ca_on_device(device, ca_cert_path)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return {**disabled, "ca_error": str(error)}
+    if not ca_info["ca_installed"]:
+        return {**disabled, "ca_error": "No Android trust store accepted the proxy CA"}
+
     device._adb_raw("reverse", f"tcp:{validated_port}", f"tcp:{validated_port}", timeout=15)
-
-    ca_info: dict[str, Any] = {"ca_installed": False, "stores": []}
-    if ca_cert_path is not None:
-        try:
-            ca_info = install_ca_on_device(device, ca_cert_path)
-        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-            ca_info = {
-                "ca_installed": False,
-                "ca_cert_path": str(ca_cert_path),
-                "stores": [],
-                "ca_error": str(error),
-            }
-
-    device._adb_raw(
-        "shell",
-        "settings",
-        "put",
-        "global",
-        "http_proxy",
-        f"127.0.0.1:{validated_port}",
-        timeout=15,
-    )
-    result: dict[str, Any] = {
+    try:
+        device._adb_raw(
+            "shell",
+            "settings",
+            "put",
+            "global",
+            "http_proxy",
+            f"127.0.0.1:{validated_port}",
+            timeout=15,
+        )
+    except BaseException:
+        unwire_proxy(device, validated_port)
+        raise
+    return {
         "enabled": True,
         "proxy_url": f"http://127.0.0.1:{validated_port}",
         "host_port": validated_port,
-        "ca_installed": bool(ca_info.get("ca_installed")),
-        "ca_stores": list(ca_info.get("stores", [])),
+        "ca_installed": True,
+        "ca_stores": ca_info["stores"],
+        "ca_hash": ca_info["ca_hash"],
+        "https_capture": True,
     }
-    if ca_hash := ca_info.get("ca_hash"):
-        result["ca_hash"] = ca_hash
-    if ca_error := ca_info.get("ca_error"):
-        result["ca_error"] = ca_error
-    return result
 
 
 def unwire_proxy(device: AndroidDevice, port: int) -> None:

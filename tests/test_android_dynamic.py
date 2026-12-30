@@ -767,6 +767,7 @@ def test_device_boot_auto_wires_caido_proxy_and_unwires_on_close(
     assert proxy_meta["proxy_url"] == "http://127.0.0.1:49152"
     assert proxy_meta["host_port"] == 49152
     assert proxy_meta["ca_installed"] is True
+    assert proxy_meta["https_capture"] is True
     assert proxy_meta["ca_stores"] == ["system", "conscrypt"]
     assert len(proxy_meta["ca_hash"]) == 8
     assert ("reverse", "tcp:49152", "tcp:49152") in adb_calls
@@ -785,26 +786,39 @@ def test_device_boot_auto_wires_caido_proxy_and_unwires_on_close(
     assert ("reverse", "--remove", "tcp:49152") in adb_calls
 
 
-def test_wire_proxy_continues_without_ca_when_ca_install_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("failure", ["no_cert", "missing_file", "push_denied", "no_stores"])
+def test_device_leaves_network_alone_without_trusted_ca(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     adb_calls: list[tuple[Any, ...]] = []
-    device = AndroidDevice(DeviceConfig(serial=SERIAL, state_dir=tmp_path / "state"))
-    device.serial = SERIAL
-    device._adb = "/fake/adb"
+    ca_cert = tmp_path / "caido-ca.pem"
+    if failure in {"push_denied", "no_stores"}:
+        _write_test_ca(ca_cert)
+    device = AndroidDevice(
+        DeviceConfig(
+            serial=SERIAL,
+            state_dir=tmp_path / "state",
+            proxy_port=49152,
+            proxy_ca_cert=None if failure == "no_cert" else ca_cert,
+            root=False,
+        )
+    )
+    monkeypatch.setattr(emulator, "find_sdk_tool", lambda *_a, **_k: "/fake/adb")
+    monkeypatch.setattr(emulator, "attach_existing_device", lambda *_a, **_k: {"rooted": False})
 
     def fake_adb_raw(*args: str, **_kwargs: Any) -> bytes:
         adb_calls.append(args)
-        if args[0] == "push":
+        if args[0] == "push" and failure == "push_denied":
             raise ValueError("adb exited 1: permission denied")
-        return b""
+        return b"STORES:\n"
 
     monkeypatch.setattr(device, "_adb_raw", fake_adb_raw)
-    missing_ca = tmp_path / "missing.pem"
-    result = proxy.wire_proxy(device, 48080, missing_ca)
-    assert result["enabled"] is True
-    assert result["host_port"] == 48080
+    info = device.start()
+    assert info["status"] == "ready"
+    result = info["proxy"]
+    assert result["enabled"] is False
+    assert result["https_capture"] is False
     assert result["ca_installed"] is False
-    assert "ca_error" in result
-    assert ("reverse", "tcp:48080", "tcp:48080") in adb_calls
-    assert ("shell", "settings", "put", "global", "http_proxy", "127.0.0.1:48080") in adb_calls
+    assert result["ca_error"]
+    device.close()
+    assert not any(cmd[0] == "reverse" or "http_proxy" in cmd for cmd in adb_calls)
