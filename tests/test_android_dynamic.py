@@ -834,6 +834,7 @@ def test_proxy_mitm_and_passthrough_handle_https_traffic(tmp_path: Path) -> None
     try:
         proxy_port = cap.start()
         client_ctx = ssl.create_default_context(cafile=str(cap.ca.ca_cert_path))
+        client_ctx.verify_flags |= ssl.VERIFY_X509_STRICT
         with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as raw:
             raw.sendall(
                 f"CONNECT 127.0.0.1:{upstream.server_port} HTTP/1.1\r\n"
