@@ -68,9 +68,11 @@ def _overflow_error_types() -> tuple[type[BaseException], type[BaseException]]:
     """``(ContextWindowExceededError, BadRequestError)``, imported on first use.
 
     LiteLLM costs seconds to import, and nothing needs it until a model call is
-    actually made, so it stays off the launch path.
+    actually made, so it stays off the launch path. The BadRequestError is
+    OpenAI's: LiteLLM's subclasses it, and native OpenAI routes raise it as is.
     """
-    from litellm.exceptions import BadRequestError, ContextWindowExceededError
+    from litellm.exceptions import ContextWindowExceededError
+    from openai import BadRequestError
 
     return ContextWindowExceededError, BadRequestError
 
@@ -79,13 +81,13 @@ def is_context_overflow(exc: BaseException) -> bool:
     """Whether ``exc`` is a model context-window-overflow error.
 
     LiteLLM types most providers' overflow as ContextWindowExceededError, but its
-    OpenRouter branch raises a plain BadRequestError, so for that we fall back to
-    matching the provider message.
+    OpenRouter branch raises a plain BadRequestError, as does the OpenAI client on
+    native routes, so for those (and HTTP 413) we match the provider message.
     """
     context_window_exceeded, bad_request = _overflow_error_types()
     if isinstance(exc, context_window_exceeded):
         return True
-    if isinstance(exc, bad_request):
+    if isinstance(exc, bad_request) or getattr(exc, "status_code", None) == 413:
         msg = str(exc).lower()
         if any(x in msg for x in _OVERFLOW_EXCLUSIONS):
             return False
