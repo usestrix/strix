@@ -72,7 +72,6 @@ class AndroidDevice:
             "status": "not_started",
         }
         self.env = dict(os.environ)
-        self._stop: list[str] | None = None
         self._attempted = False
         self._adb = ""
         self._emulator_proc: subprocess.Popen[bytes] | None = None
@@ -177,12 +176,10 @@ class AndroidDevice:
         )
         self.serial = serial
         self._emulator_proc = proc
-        self._stop = [self._adb, "-s", serial, "emu", "kill"]
         self.metadata.update(
             serial=serial,
             console_port=port,
             emulator_pid=proc.pid,
-            cleanup_command=self._stop,
         )
         self._record()
         self._start_reaper()

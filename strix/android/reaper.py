@@ -11,7 +11,6 @@ import sys
 import time
 from pathlib import Path
 
-from strix.android.emulator import command
 from strix.report.writer import atomic_write_text
 
 
@@ -52,6 +51,8 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _terminate_pid(pid: int, *, grace_seconds: float = 10.0) -> None:
+    if not isinstance(pid, int) or pid <= 1:
+        raise ValueError("Missing or invalid owned emulator PID")
     if not _pid_alive(pid):
         return
     with contextlib.suppress(OSError):
@@ -82,18 +83,9 @@ def reap(state: Path) -> int:
     metadata.update(status="closing", cleanup="pending")
     atomic_write_text(state, json.dumps(metadata, indent=2))
     try:
-        cleanup_cmd = metadata.get("cleanup_command")
-        emulator_pid = metadata.get("emulator_pid")
-        cmd_error: Exception | None = None
-        if cleanup_cmd:
-            try:
-                command(cleanup_cmd, dict(os.environ), 60)
-            except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-                cmd_error = error
-        if isinstance(emulator_pid, int):
-            _terminate_pid(emulator_pid)
-        elif cmd_error is not None:
-            raise cmd_error
+        # A failed launch can share its proposed ADB serial with another scan.
+        # Only the process returned by our own launch belongs to this reaper.
+        _terminate_pid(metadata.get("emulator_pid"))
         metadata.update(status="closed", cleanup="removed")
         metadata.pop("cleanup_error", None)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:

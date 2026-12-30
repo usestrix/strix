@@ -48,6 +48,7 @@ def config(tmp_path: Path) -> DeviceConfig:
 def avd_runtime(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     calls: list[list[str]] = []
     launched: list[list[str]] = []
+    terminated: list[int] = []
     ports = iter([5560, 5562, 5564])
 
     monkeypatch.setattr(
@@ -68,20 +69,17 @@ def avd_runtime(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     def fake_popen(args: list[str], **_kwargs: Any) -> Any:
         launched.append(args)
-        return SimpleNamespace(pid=424242, poll=lambda: None, wait=lambda **_k: 0)
+        return SimpleNamespace(pid=424241 + len(launched), poll=lambda: None, wait=lambda **_k: 0)
 
     monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(reaper, "_terminate_pid", terminated.append)
 
     def start_reaper(session: AndroidDevice) -> None:
         def wait(timeout: int) -> int:
-            assert timeout == 130 and session._stop
-            try:
-                emulator.command(session._stop, session.env, 60)
-                session.metadata.update(status="closed", cleanup="removed")
-            except ValueError as error:
-                session.metadata.update(cleanup="unconfirmed", cleanup_error=str(error))
-            session._record()
-            return 0
+            assert timeout == 130
+            with monkeypatch.context() as patch:
+                patch.setattr(os, "read", lambda *_: b"")
+                return reaper.reap(session.directory / "device.json")
 
         monkeypatch.setattr(session, "_reaper", SimpleNamespace(wait=wait))
 
@@ -96,7 +94,7 @@ def avd_runtime(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             "rooted": True,
         },
     )
-    return {"calls": calls, "launched": launched}
+    return {"calls": calls, "launched": launched, "terminated": terminated}
 
 
 def test_avd_lifetime_is_owned_read_only_and_persistent(
@@ -131,10 +129,10 @@ def test_avd_lifetime_is_owned_read_only_and_persistent(
     started = len(avd_runtime["calls"])
     assert session.start() is info and len(avd_runtime["calls"]) == started
     session.close()
-    assert avd_runtime["calls"][-1] == ["/fake/adb", "-s", SERIAL, "emu", "kill"]
+    assert avd_runtime["terminated"] == [info["emulator_pid"]]
     assert json.loads((session.directory / "device.json").read_text())["cleanup"] == "removed"
     session.close()
-    assert len(avd_runtime["calls"]) == started + 1
+    assert len(avd_runtime["calls"]) == started
     with pytest.raises(ValueError, match="fresh scan"):
         session.start()
 
@@ -148,10 +146,10 @@ def test_concurrent_scans_own_separate_avd_ports(
     assert first.serial == "emulator-5560"
     assert second.serial == "emulator-5562"
     first.close()
-    assert avd_runtime["calls"][-1] == ["/fake/adb", "-s", "emulator-5560", "emu", "kill"]
+    assert avd_runtime["terminated"] == [first.metadata["emulator_pid"]]
     assert second.metadata["status"] == "ready"
     second.close()
-    assert avd_runtime["calls"][-1] == ["/fake/adb", "-s", "emulator-5562", "emu", "kill"]
+    assert avd_runtime["terminated"] == [424242, 424243]
 
 
 def test_adb_attach_backend_never_kills_existing_device(
@@ -198,12 +196,18 @@ def test_failed_boot_cleans_owned_avd(
     def fail(*_args: Any, **_kwargs: Any) -> None:
         raise ValueError("boot failed")
 
+    winner = AndroidDevice(config)
+    winner.start()
+    monkeypatch.setattr(emulator, "allocate_emulator_port", lambda: PORT)
     monkeypatch.setattr(emulator, "wait_for_boot", fail)
     session = AndroidDevice(config)
     with pytest.raises(ValueError, match="boot failed"):
         session.start()
-    assert avd_runtime["calls"][-1] == ["/fake/adb", "-s", SERIAL, "emu", "kill"]
+    assert session.serial == winner.serial
+    assert avd_runtime["terminated"] == [session.metadata["emulator_pid"]]
+    assert "cleanup_command" not in session.metadata
     assert session.metadata["error"] == "boot failed"
+    winner.close()
 
 
 def test_failed_cleanup_is_explicit(
@@ -215,11 +219,11 @@ def test_failed_cleanup_is_explicit(
     def fail(*_args: Any, **_kwargs: Any) -> str:
         raise ValueError("stop failed")
 
-    monkeypatch.setattr(emulator, "command", fail)
+    monkeypatch.setattr(reaper, "_terminate_pid", fail)
     with pytest.raises(ValueError, match="stop failed"):
         session.close()
     assert session.metadata["cleanup"] == "unconfirmed"
-    assert session.metadata["cleanup_command"] == ["/fake/adb", "-s", SERIAL, "emu", "kill"]
+    assert session.metadata["emulator_pid"] == 424242
     assert avd_runtime["calls"]
 
 
@@ -542,7 +546,11 @@ async def test_real_stdio_mcp_starts_avd_and_cleans_on_disconnect(
         installed = await session.call_tool("android_install", {"relative_apk": "input.apk"})
         assert not installed.isError
         assert not killed.exists()
-    assert killed.read_text().startswith("emulator-")
+    assert not killed.exists()
+    state = next(config.state_dir.glob("runs/*/device.json"))
+    metadata = json.loads(state.read_text())
+    assert metadata["cleanup"] == "removed"
+    assert not reaper._pid_alive(metadata["emulator_pid"])
 
 
 def test_frozen_workers_dispatch_without_a_python_interpreter(
@@ -656,7 +664,6 @@ def test_reaper_cleans_up_when_its_stdin_lifetime_pipe_closes(tmp_path: Path) ->
     state.write_text(
         json.dumps(
             {
-                "cleanup_command": [sys.executable, "-c", "pass"],
                 "emulator_pid": sleeper.pid,
             }
         )
