@@ -13,14 +13,13 @@ import asyncio
 import json
 import logging
 import os
-import tempfile
 import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from strix.config import Settings, codex, load_settings
-from strix.core.paths import run_dir_for
+from strix.core.paths import android_state_dir, run_dir_for
 from strix.interface.utils import (
     ANDROID_APK_WORKSPACE_SUBDIR,
     assign_workspace_subdirs,
@@ -336,6 +335,19 @@ def _merge_mcp_configs(android_mcp_path: Path) -> Path:
     return output_path
 
 
+def check_android_mounts(args: argparse.Namespace, android_dir: Path) -> None:
+    """Keep private Android state outside every sandbox mount, including APK staging."""
+    sources = [
+        *(getattr(args, "local_sources", None) or []),
+        *(getattr(args, "workspace_files", None) or []),
+    ]
+    for source in sources:
+        if path := source.get("source_path"):
+            mount = Path(path).expanduser().resolve()
+            if android_dir.is_relative_to(mount) or mount.is_relative_to(android_dir):
+                raise ValueError("Keep private Android state outside all shared targets")
+
+
 def _configure_android_device(args: argparse.Namespace) -> None:
     """Generate and attach a run-owned Android MCP config when ``--android-device`` is set."""
     if not getattr(args, "android_device", False):
@@ -344,17 +356,10 @@ def _configure_android_device(args: argparse.Namespace) -> None:
     from strix.android.device import DeviceConfig
 
     shared_dir = _android_shared_dir(args)
-    android_dir = (run_dir_for(args.run_name) / "android").resolve()
-    if android_dir.is_relative_to(shared_dir):
-        # For a "." target even strix_runs is writable by the sandbox.
-        # Keep the private directory for resume, which saves the config path.
-        root = (Path.home() / ".strix" / "android").resolve()
-        if root.is_relative_to(shared_dir):
-            root = Path(tempfile.gettempdir()).resolve()
-        if root.is_relative_to(shared_dir):
-            raise ValueError("No private Android state directory outside the shared target")
-        root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        android_dir = Path(tempfile.mkdtemp(prefix="strix-android-", dir=root))
+    android_dir = android_state_dir(run_dir_for(args.run_name))
+    if android_dir.resolve() != android_dir:
+        raise ValueError("Private Android state cannot be redirected through a symlink")
+    check_android_mounts(args, android_dir)
     android_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     config_kwargs: dict[str, Any] = {
@@ -372,7 +377,9 @@ def _configure_android_device(args: argparse.Namespace) -> None:
         config_kwargs["snapshot"] = snapshot
 
     device_config = DeviceConfig(**config_kwargs)
-    mcp_path = write_config(device_config, shared_dir, android_dir / "connection")
+    mcp_path = write_config(
+        device_config, shared_dir, android_dir / "connection", pin_state_dir=True
+    )
 
     mcp_path = _merge_mcp_configs(mcp_path)
 

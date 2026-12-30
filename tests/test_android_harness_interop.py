@@ -155,13 +155,17 @@ def test_android_current_directory_keeps_private_state_and_default_servers(
     device_path = Path(android.args[android.args.index("--config") + 1])
     config = DeviceConfig.model_validate_json(device_path.read_text())
     assert not config.state_dir.is_relative_to(target)
+    assert android.env[android_mcp.ENV_STATE_DIR] == str(config.state_dir)
     assert android.args[-1] == str(target.resolve())
 
 
 def test_prepare_run_and_resume_with_android_device_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     monkeypatch.setattr(utils, "_docker_staging_root", lambda: tmp_path / "tmp")
     monkeypatch.delenv("STRIX_MCP_CONFIG", raising=False)
 
@@ -174,7 +178,7 @@ def test_prepare_run_and_resume_with_android_device_flag(
 
     apk = _make_apk(tmp_path / "payments.apk")
     args = argparse.Namespace(
-        target=[str(apk)],
+        target=[str(apk), str(project)],
         target_list=None,
         targets_info=[],
         local_sources=[],
@@ -200,6 +204,7 @@ def test_prepare_run_and_resume_with_android_device_flag(
 
     mcp_path = Path(os.environ["STRIX_MCP_CONFIG"])
     assert mcp_path.is_file()
+    assert not mcp_path.is_relative_to(project)
     connections = json.loads(mcp_path.read_text())
     assert [c["name"] for c in connections] == ["docs", "android"]
 
@@ -208,7 +213,7 @@ def test_prepare_run_and_resume_with_android_device_flag(
     assert "android_install" in root_task
 
     # Simulate resuming the same run after clearing STRIX_MCP_CONFIG.
-    run_dir = tmp_path / "strix_runs" / args.run_name
+    run_dir = project / "strix_runs" / args.run_name
     state_dir = runtime_state_dir(run_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
     (state_dir / "agents.json").write_text("{}")

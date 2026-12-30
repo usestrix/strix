@@ -12,7 +12,9 @@ from strix.android.device import DeviceConfig
 from strix.tools.mcp.config import McpConnectionConfig
 
 
-def write_config(config: DeviceConfig, shared_dir: Path, output: Path) -> Path:
+def write_config(
+    config: DeviceConfig, shared_dir: Path, output: Path, *, pin_state_dir: bool = False
+) -> Path:
     shared_dir = shared_dir.expanduser().resolve(strict=True)
     output = output.expanduser().resolve()
     if not shared_dir.is_dir() or output.is_relative_to(shared_dir):
@@ -23,6 +25,9 @@ def write_config(config: DeviceConfig, shared_dir: Path, output: Path) -> Path:
     device_path = output / "device.json"
     device_path.write_text(config.model_dump_json(indent=2) + "\n")
     python_flags = worker_flags()
+    env = {"PYTHONPATH": str(Path(__file__).resolve().parents[2])} if python_flags else {}
+    if pin_state_dir:
+        env["STRIX_ANDROID_STATE_DIR"] = str(config.state_dir)
     connection = McpConnectionConfig(
         name="android",
         transport="stdio",
@@ -35,7 +40,7 @@ def write_config(config: DeviceConfig, shared_dir: Path, output: Path) -> Path:
             "--shared-dir",
             str(shared_dir),
         ],
-        env={"PYTHONPATH": str(Path(__file__).resolve().parents[2])} if python_flags else {},
+        env=env,
         session_timeout_seconds=900,
         max_concurrent_calls=1,
         active_tools=[

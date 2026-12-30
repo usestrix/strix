@@ -108,19 +108,17 @@ STRIX_IMAGE=strix-sandbox:local uv run strix -n \
 ```
 
 This automatically stages the APK for both the sandbox and the Android connector,
-generates the run's MCP config under `strix_runs/<run-name>/android/connection/`,
+generates the run's MCP config under `~/.strix/android/<run-key>/connection/`,
 stores all Android evidence (screenshots, `proxy-traffic.jsonl`, `device.json`,
-`emulator.log`) under `strix_runs/<run-name>/android/`, chains Android proxy
+`emulator.log`) under `~/.strix/android/<run-key>/runs/`, chains Android proxy
 traffic into the scan's Caido proxy, and preserves the connection across
 `--resume`. Pass `--android-window` to watch the emulator GUI or
 `--android-snapshot NAME` to boot from a pre-logged-in snapshot read-only.
 Combine with additional `--target` URLs or backend repos for full-stack mobile
 + API scans.
 
-When the target includes the run directory (for example, `-t .`), Strix saves the
-Android configuration and evidence in a private per-run directory under
-`~/.strix/android/` or, if that is also shared, the system temporary directory.
-The run record saves the connection path for resume.
+Strix derives the run key from the absolute run directory path. This keeps the
+configuration and evidence private even when the target is the current directory.
 
 ### Manual workspace setup (`strix.android.configure`)
 
