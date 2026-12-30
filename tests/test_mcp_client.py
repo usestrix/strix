@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from agents.mcp import MCPServer, MCPServerStdio, MCPServerStreamableHttp
 from agents.tool_context import ToolContext
-from mcp.types import CallToolResult, ImageContent, TextContent
+from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 from mcp.types import Tool as MCPTool
 from pydantic import ValidationError
 
@@ -681,6 +681,46 @@ async def test_search_then_get_one_schema_without_returning_other_schemas() -> N
         json.dumps({"connection": "docs", "tool": "fetch_page"}),
     )
     assert schema["input_schema"]["properties"] == {"page_id": {"type": "string"}}
+    assert "annotations" not in schema
+
+
+@pytest.mark.asyncio
+async def test_get_mcp_tool_schema_includes_optional_annotations() -> None:
+    registry = McpRegistry()
+    registry.add(
+        name="docs",
+        server=FakeMCPServer(
+            "docs",
+            [
+                MCPTool(
+                    name="fetch_page",
+                    description="Fetch page content",
+                    inputSchema={"type": "object"},
+                    annotations=ToolAnnotations(
+                        readOnlyHint=True,
+                        destructiveHint=False,
+                        openWorldHint=False,
+                    ),
+                )
+            ],
+        ),
+        config=McpConnectionConfig(
+            name="docs",
+            url="https://example.invalid/mcp",
+            active_tools=["fetch_page"],
+        ),
+    )
+
+    schema = await get_mcp_tool_schema.on_invoke_tool(
+        _ctx(registry),
+        json.dumps({"connection": "docs", "tool": "fetch_page"}),
+    )
+
+    assert schema["annotations"] == {
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "openWorldHint": False,
+    }
 
 
 @pytest.mark.asyncio

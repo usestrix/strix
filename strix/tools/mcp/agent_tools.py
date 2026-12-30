@@ -228,7 +228,9 @@ async def get_mcp_tool_schema(
     connection: str,
     tool: str,
 ) -> dict[str, Any] | str:
-    """Return one MCP tool's exact input schema.
+    """Return one MCP tool's input schema and any server-provided annotations.
+
+    Annotations are optional metadata hints, not guarantees about tool behavior.
 
     Args:
         connection: The connection name exactly as reported by ``list_mcps``.
@@ -250,12 +252,18 @@ async def get_mcp_tool_schema(
             f"Unknown tool {tool!r} on MCP connection {connection!r}. "
             "Call search_mcp_tools to find an available tool."
         )
-    return {
+    result = {
         "connection": connection,
         "name": match.name,
         "description": (match.description or "").strip() or None,
         "input_schema": match.inputSchema or {"type": "object"},
     }
+    if match.annotations is not None:
+        result["annotations"] = match.annotations.model_dump(
+            exclude_none=True,
+            by_alias=True,
+        )
+    return result
 
 
 @guard_function_tool
