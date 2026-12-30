@@ -117,10 +117,17 @@ _ANDROID_ARTIFACT_KINDS = {
 }
 
 
+def _android_runs_root(run_dir: Path) -> Path | None:
+    root = run_dir.absolute() / "android" / "runs"
+    if root.resolve() != root or not root.is_dir():
+        return None
+    return root
+
+
 def list_android_artifacts(run_dir: Path) -> dict[str, Any]:
-    """Enumerate Android device runs and retained evidence files under ``run_dir/android``."""
-    runs_root = (run_dir / "android" / "runs").resolve()
-    if not runs_root.is_dir():
+    """Enumerate Android device runs and retained evidence files."""
+    runs_root = _android_runs_root(run_dir)
+    if runs_root is None:
         return {"device_runs": []}
     device_runs: list[dict[str, Any]] = []
     for child in sorted(runs_root.iterdir(), key=lambda p: p.name):
@@ -128,7 +135,7 @@ def list_android_artifacts(run_dir: Path) -> dict[str, Any]:
             continue
         device_meta: dict[str, Any] = {}
         meta_file = child / "device.json"
-        if meta_file.is_file():
+        if not meta_file.is_symlink() and meta_file.is_file():
             try:
                 loaded = json.loads(meta_file.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
@@ -158,8 +165,10 @@ def list_android_artifacts(run_dir: Path) -> dict[str, Any]:
 
 
 def resolve_android_artifact(run_dir: Path, relative: str) -> Path | None:
-    """Resolve one safe evidence file under ``run_dir/android/runs``."""
-    runs_root = (run_dir / "android" / "runs").resolve()
+    """Resolve one safe evidence file for this run."""
+    runs_root = _android_runs_root(run_dir)
+    if runs_root is None:
+        return None
     cleaned = unquote(relative).lstrip("/")
     if not cleaned or ".." in Path(cleaned).parts:
         return None

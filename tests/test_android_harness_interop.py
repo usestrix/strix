@@ -129,6 +129,17 @@ def test_viewer_android_artifacts_list_and_resolve_safely(tmp_path: Path) -> Non
     assert resolve_android_artifact(run_dir, "../run.json") is None
 
 
+def test_android_viewer_rejects_redirected_artifact_root(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    outside = tmp_path / "private" / "runs" / "device"
+    outside.mkdir(parents=True)
+    (outside / "file.txt").write_text("private")
+    (run / "android").symlink_to(tmp_path / "private", target_is_directory=True)
+    assert list_android_artifacts(run) == {"device_runs": []}
+    assert resolve_android_artifact(run, "device/file.txt") is None
+
+
 def test_android_current_directory_keeps_private_state_and_default_servers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
