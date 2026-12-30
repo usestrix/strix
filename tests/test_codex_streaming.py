@@ -19,7 +19,13 @@ from agents.model_settings import ModelSettings
 from agents.models.interface import ModelTracing
 from agents.models.openai_responses import OpenAIResponsesModel
 from openai import AsyncOpenAI, BadRequestError
-from openai.types.responses import ResponseOutputMessage, ResponseOutputText
+from openai.types.responses import (
+    Response,
+    ResponseError,
+    ResponseFailedEvent,
+    ResponseOutputMessage,
+    ResponseOutputText,
+)
 
 from strix.config import codex
 from strix.config.models import _CodexResponsesModel
@@ -186,6 +192,29 @@ async def test_guarded_converts_guardrail_error() -> None:
         await _drain(model._guarded(stream))
     assert exc_info.value.model == "gpt-5.6-sol"
     assert stream.closed is True  # underlying stream is released
+
+
+def _failed_event(message: str) -> ResponseFailedEvent:
+    error = ResponseError.construct(code="cyber_policy", message=message)
+    return ResponseFailedEvent.construct(
+        type="response.failed", response=Response.construct(error=error)
+    )
+
+
+@pytest.mark.asyncio
+async def test_guarded_converts_failed_response_event() -> None:
+    # The backend can also reject with a response.failed event instead of an exception.
+    model = _CodexResponsesModel(model="gpt-6.2-sol", openai_client=_client("http://x/backend-api"))
+    rejected = _failed_event(
+        "this session was not authenticated with one of your authorized hardware keys."
+    )
+    stream = _TrackingStream([rejected], None)
+    with pytest.raises(codex.CodexContentGuardrailError, match="strix auth login chatgpt"):
+        await _drain(model._guarded(stream))
+    assert stream.closed is True
+
+    unrelated = _failed_event("The server had an error.")
+    assert await _drain(model._guarded(_TrackingStream([unrelated], None))) == [unrelated]
 
 
 @pytest.mark.asyncio

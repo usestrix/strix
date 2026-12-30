@@ -133,6 +133,10 @@ class CodexAuthError(Exception):
         super().__init__(message or code)
 
 
+# Daybreak accounts: the sign-in itself wasn't made with a registered hardware key.
+_HARDWARE_KEY_MARKER = "authorized hardware keys"
+
+
 class CodexContentGuardrailError(Exception):
     """The ChatGPT backend refused a request via its content guardrail.
     Terminal — retrying identical content never clears the block."""
@@ -140,6 +144,16 @@ class CodexContentGuardrailError(Exception):
     def __init__(self, model: str, original: BaseException | None = None) -> None:
         self.model = model
         self.original = original
+        if _HARDWARE_KEY_MARKER in str(original).lower():
+            super().__init__(
+                f"OpenAI withheld the response from '{model}': this ChatGPT sign-in was not "
+                f"authenticated with a hardware key registered for Daybreak. "
+                f"Run `strix auth login chatgpt`, open the printed URL in a private browser "
+                f"window, and sign in with the physical key (not a saved passkey), then re-run. "
+                f"If this persists, use an API key from a Daybreak-enabled OpenAI project "
+                f"(STRIX_LLM=openai/<model>)."
+            )
+            return
         super().__init__(
             f"'{model}' was blocked by ChatGPT's content guardrails "
             f"(flagged as a possible cybersecurity risk). "
@@ -150,6 +164,7 @@ class CodexContentGuardrailError(Exception):
 _GUARDRAIL_MARKERS = (
     "flagged for possible cybersecurity risk",
     "trusted access for cyber",
+    _HARDWARE_KEY_MARKER,
 )
 
 
