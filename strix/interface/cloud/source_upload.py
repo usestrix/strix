@@ -520,7 +520,9 @@ def _git_root(source: Path) -> Path | None:
         [git, "-C", str(source), "rev-parse", "--show-toplevel"],
         check=False,
         capture_output=True,
-        text=True,
+        # Git writes paths as UTF-8, whatever the locale codec is.
+        encoding="utf-8",
+        errors="surrogateescape",
     )
     if result.returncode != 0:
         return None
