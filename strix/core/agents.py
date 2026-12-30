@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from strix.core.sessions import session_write_lock
+from strix.report.state import get_global_report_state
 
 
 if TYPE_CHECKING:
@@ -382,9 +383,15 @@ class AgentCoordinator:
                 runtime.resumable = resumable
 
     async def mark_running(self, agent_id: str) -> None:
+        marked = False
         async with self._lock:
             if agent_id in self.statuses:
                 self._set_running_locked(agent_id)
+                marked = True
+        if marked:
+            report_state = get_global_report_state()
+            if report_state is not None:
+                report_state.reopen_completed_run()
         await self._maybe_snapshot()
 
     async def resume_silent_user_wait(self, agent_id: str) -> bool:
