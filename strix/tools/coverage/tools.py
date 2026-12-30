@@ -290,6 +290,8 @@ def _update_impl(
         }
         if existing.get("evidence"):
             superseded["evidence"] = existing["evidence"]
+        if existing.get("agent_id"):
+            superseded["agent_id"] = existing["agent_id"]
         if existing.get("agent_name"):
             superseded["agent_name"] = existing["agent_name"]
         history = existing.get("history")
