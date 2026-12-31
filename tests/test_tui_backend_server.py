@@ -29,6 +29,7 @@ from strix.interface.tui.live_view import TuiLiveView
 COMPACTION_AGENT_ID = "compact-agent"
 COMPACT_COMMAND = "/compact"
 COMPACTION_REQUEST_ID = "compact-request"
+STOP_REQUEST_ID = "stop-request"
 COMPACTION_SUCCESS_MESSAGE = "Context compaction complete."
 
 
@@ -248,7 +249,8 @@ async def test_compact_command_round_trip_over_tui_socket() -> None:
             request_id=COMPACTION_REQUEST_ID,
         )
         assert result["payload"]["ok"] is True
-        assert result["payload"]["result"] == {"compacted": True}
+        assert result["payload"]["result"] == {"accepted": True}
+        await asyncio.gather(*controller._compaction_tasks)
         assert coordinator.compacted == [COMPACTION_AGENT_ID]
         events = controller.live_view.events_for_agent(COMPACTION_AGENT_ID)
         assert [event["data"]["content"] for event in events] == [
@@ -256,6 +258,78 @@ async def test_compact_command_round_trip_over_tui_socket() -> None:
             COMPACTION_SUCCESS_MESSAGE,
         ]
     finally:
+        child.close()
+        await server.close()
+
+
+@pytest.mark.asyncio
+async def test_slow_compaction_does_not_block_stop_and_reports_feedback_once() -> None:
+    release = asyncio.Event()
+
+    class Coordinator:
+        def __init__(self) -> None:
+            self.compacted: list[str] = []
+            self.stopped: list[str] = []
+
+        async def compact_agent_session(self, agent_id: str) -> str:
+            self.compacted.append(agent_id)
+            await release.wait()
+            return COMPACTION_SUCCESS
+
+        async def cancel_descendants_graceful(self, agent_id: str) -> bool:
+            self.stopped.append(agent_id)
+            return True
+
+    coordinator = Coordinator()
+    controller = TuiController(args(), coordinator=coordinator)
+    controller.set_runtime(scan_loop=asyncio.get_running_loop())
+    controller.live_view.upsert_agent(COMPACTION_AGENT_ID, status="running")
+    backend, child = socket.socketpair()
+    child.setblocking(False)  # noqa: FBT003
+    server = TuiBackendServer(controller)
+    await start_server(server, backend, child)
+    try:
+        await receive_initial_state(child)
+        await send_message(
+            child,
+            {
+                "version": PROTOCOL_VERSION,
+                "type": "agent.send_message",
+                "request_id": COMPACTION_REQUEST_ID,
+                "payload": {"agent_id": COMPACTION_AGENT_ID, "message": COMPACT_COMMAND},
+            },
+        )
+        compact_result = await receive_until(
+            child, "command_result", request_id=COMPACTION_REQUEST_ID
+        )
+        assert compact_result["payload"]["ok"] is True
+        # The command returns immediately; the slow summary model is still running.
+        assert compact_result["payload"]["result"] == {"accepted": True}
+        assert coordinator.compacted == [COMPACTION_AGENT_ID]
+
+        # A stop frame sent while compaction is pending must still be processed.
+        await send_message(
+            child,
+            {
+                "version": PROTOCOL_VERSION,
+                "type": "agent.stop",
+                "request_id": STOP_REQUEST_ID,
+                "payload": {"agent_id": COMPACTION_AGENT_ID},
+            },
+        )
+        stop_result = await receive_until(child, "command_result", request_id=STOP_REQUEST_ID)
+        assert stop_result["payload"]["ok"] is True
+        assert stop_result["payload"]["result"] == {"stopped": True}
+        assert coordinator.stopped == [COMPACTION_AGENT_ID]
+
+        pending = list(controller._compaction_tasks)
+        release.set()
+        await asyncio.gather(*pending)
+        events = controller.live_view.events_for_agent(COMPACTION_AGENT_ID)
+        contents = [event["data"]["content"] for event in events]
+        assert contents.count(COMPACTION_SUCCESS_MESSAGE) == 1
+    finally:
+        release.set()
         child.close()
         await server.close()
 

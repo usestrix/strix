@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import os
 import threading
 from pathlib import Path
@@ -662,7 +663,8 @@ async def test_compact_command_compacts_without_sending_message(command: str) ->
         {"agent_id": COMPACTION_AGENT_ID, "message": command},
     )
 
-    assert result == {"compacted": True}
+    assert result == {"accepted": True}
+    await asyncio.gather(*controller._compaction_tasks)
     assert coordinator.compacted == [COMPACTION_AGENT_ID]
     assert coordinator.sent == []
     events = controller.live_view.events_for_agent(COMPACTION_AGENT_ID)
@@ -686,7 +688,8 @@ async def test_compact_command_reports_unavailable_compaction() -> None:
         {"agent_id": COMPACTION_AGENT_ID, "message": COMPACT_COMMAND},
     )
 
-    assert result == {"compacted": False}
+    assert result == {"accepted": True}
+    await asyncio.gather(*controller._compaction_tasks)
     events = controller.live_view.events_for_agent(COMPACTION_AGENT_ID)
     assert events[-1]["data"]["content"] == COMPACTION_UNAVAILABLE_MESSAGE
 
@@ -705,9 +708,61 @@ async def test_compact_command_reports_failed_compaction() -> None:
         {"agent_id": COMPACTION_AGENT_ID, "message": COMPACT_COMMAND},
     )
 
-    assert result == {"compacted": False}
+    assert result == {"accepted": True}
+    await asyncio.gather(*controller._compaction_tasks)
     events = controller.live_view.events_for_agent(COMPACTION_AGENT_ID)
     assert events[-1]["data"]["content"] == COMPACTION_FAILED_MESSAGE
+
+
+@pytest.mark.asyncio
+async def test_compact_command_reports_failure_when_compaction_raises() -> None:
+    class Coordinator:
+        async def compact_agent_session(self, _agent_id: str) -> str:
+            raise RuntimeError("summary model unreachable")
+
+    controller = TuiController(args(), coordinator=Coordinator())
+    controller.set_runtime(scan_loop=asyncio.get_running_loop())
+
+    result = await controller.handle(
+        "agent.send_message",
+        {"agent_id": COMPACTION_AGENT_ID, "message": COMPACT_COMMAND},
+    )
+
+    assert result == {"accepted": True}
+    await asyncio.gather(*controller._compaction_tasks)
+    events = controller.live_view.events_for_agent(COMPACTION_AGENT_ID)
+    assert events[-1]["data"]["content"] == COMPACTION_FAILED_MESSAGE
+
+
+@pytest.mark.asyncio
+async def test_quit_cancels_pending_compaction() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class Coordinator:
+        async def compact_agent_session(self, _agent_id: str) -> str:
+            started.set()
+            await release.wait()
+            return COMPACTION_SUCCESS
+
+    controller = TuiController(args(), coordinator=Coordinator())
+    controller.set_runtime(scan_loop=asyncio.get_running_loop())
+
+    await controller.handle(
+        "agent.send_message",
+        {"agent_id": COMPACTION_AGENT_ID, "message": COMPACT_COMMAND},
+    )
+    pending = list(controller._compaction_tasks)
+    assert pending
+    # Wait until the task is parked inside the gated compaction so cancellation
+    # unwinds through the running coroutine rather than a not-yet-started task.
+    await asyncio.wait_for(started.wait(), THREAD_JOIN_TIMEOUT_SECONDS)
+    assert not pending[0].done()
+
+    await controller.handle("app.quit", {})
+    with contextlib.suppress(asyncio.CancelledError):
+        await asyncio.gather(*pending)
+    assert all(task.cancelled() for task in pending)
 
 
 @pytest.mark.asyncio
