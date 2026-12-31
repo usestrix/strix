@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import math
 import webbrowser
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from strix.config import load_settings
 from strix.config.settings import DEFAULT_MAX_TURNS
+from strix.core.agents import COMPACTION_FAILED, COMPACTION_SUCCESS
 from strix.interface.tui.backend.live_view import TuiLiveView
 from strix.interface.tui.backend.projection import (
     MAX_TERMINAL_EVENTS,
@@ -32,7 +34,17 @@ if TYPE_CHECKING:
     from strix.report.state import ReportState
 
 
+logger = logging.getLogger(__name__)
+
 _STOPPABLE_AGENT_STATUSES = frozenset({"running", "waiting", "budget_paused"})
+_COMPACT_COMMANDS = frozenset({"/compact", "/compress"})
+_COMPACTION_SUCCESS_MESSAGE = "Context compaction complete."
+_COMPACTION_UNAVAILABLE_MESSAGE = "Context compaction could not be completed for this agent."
+_COMPACTION_FAILED_MESSAGE = "Context compaction failed. Please try again."
+_COMPACTION_RESULT_MESSAGES = {
+    COMPACTION_SUCCESS: _COMPACTION_SUCCESS_MESSAGE,
+    COMPACTION_FAILED: _COMPACTION_FAILED_MESSAGE,
+}
 
 ChangeCallback = Callable[[], None]
 StartCallback = Callable[[], Awaitable[None]]
@@ -115,6 +127,10 @@ class TuiController:
         self._on_verify = on_verify
         self._on_quit = on_quit
         self._on_change = on_change
+        # Compaction runs in the background so a slow summary model never holds
+        # the command reader open; tracked here so the tasks are not garbage
+        # collected and can be cancelled when the run quits.
+        self._compaction_tasks: set[asyncio.Task[None]] = set()
 
     def set_change_callback(self, callback: ChangeCallback) -> None:
         self._on_change = callback
@@ -463,6 +479,16 @@ class TuiController:
         if self.scan_loop is None or self.scan_loop.is_closed():
             raise RuntimeError("Scan loop is not ready")
         self.live_view.record_user_message(agent_id, message)
+        if message.strip().lower() in _COMPACT_COMMANDS:
+            # Compaction can block on the summary model for a long time. Running
+            # it inline would keep the command reader from handling later stop
+            # and approval frames, so start it as a tracked background task and
+            # accept the command immediately; the outcome is reported as a system
+            # message once it completes.
+            task = asyncio.get_running_loop().create_task(self._compact_session(agent_id))
+            self._compaction_tasks.add(task)
+            task.add_done_callback(self._compaction_tasks.discard)
+            return {"accepted": True}
         if self.scan_loop is asyncio.get_running_loop():
             delivered = await self.coordinator.send(
                 agent_id,
@@ -481,6 +507,40 @@ class TuiController:
             raise RuntimeError("Message could not be delivered")
         self.live_view.upsert_agent(agent_id, status="waiting", error_message=None)
         return {"sent": True}
+
+    async def _compact_session(self, agent_id: str) -> None:
+        """Compact ``agent_id`` off the command reader and report the outcome.
+
+        Runs on the controller loop, so recording the feedback and repainting
+        happen on the loop that owns the live view; the compaction call itself
+        is marshalled onto the scan loop by ``_run_on_scan_loop``."""
+        try:
+            compacted = await self._run_on_scan_loop(
+                self.coordinator.compact_agent_session(agent_id)
+            )
+            feedback = _COMPACTION_RESULT_MESSAGES.get(
+                compacted,
+                _COMPACTION_UNAVAILABLE_MESSAGE,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # A failing compaction must surface as feedback, never crash the loop.
+            logger.exception("Context compaction failed for agent %s", agent_id)
+            feedback = _COMPACTION_FAILED_MESSAGE
+        self.live_view.record_system_message(agent_id, feedback)
+        self.notify_changed()
+
+    async def _run_on_scan_loop(self, coroutine: Coroutine[Any, Any, Any]) -> Any:
+        scan_loop = self.scan_loop
+        if scan_loop is None:
+            raise RuntimeError("Scan loop is not ready")
+        if scan_loop is asyncio.get_running_loop():
+            return await coroutine
+        future: asyncio.Future[Any] = asyncio.wrap_future(
+            asyncio.run_coroutine_threadsafe(coroutine, scan_loop)
+        )
+        return await future
 
     async def _stop_agent(self, payload: dict[str, Any]) -> dict[str, Any]:
         agent_id = self._required_string(payload, "agent_id")
@@ -600,6 +660,8 @@ class TuiController:
             httpd.server_close()
 
     async def _quit(self, _payload: dict[str, Any]) -> dict[str, Any]:
+        for task in list(self._compaction_tasks):
+            task.cancel()
         self.close_viewer()
         if self._on_quit is not None:
             await self._on_quit()
