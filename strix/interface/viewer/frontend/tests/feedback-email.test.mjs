@@ -10,16 +10,17 @@ test("forgetting the linked account updates an open feedback draft", async (t) =
   );
   t.after(() => browser.close());
 
-  for (const { name, override, statusUnavailable, forgetDenied } of [
+  for (const { name, override, statusUnavailable, forgetDenied, relinked } of [
     { name: "remove the prefill" },
     { name: "keep an edited address", override: "another@work.example" },
     { name: "remove the prefill even if status becomes unavailable", statusUnavailable: true },
     { name: "keep the linked address when forgetting fails", forgetDenied: true },
+    { name: "recognize a new link made during removal", relinked: "new@work.example" },
   ]) {
     await t.test(name, async () => {
       const page = await browser.newPage();
       const linked = "person@work.example";
-      let verified = true;
+      let linkedEmail = linked;
       await page.route("**/*", async (route) => {
         const url = new URL(route.request().url());
         if (url.origin !== "https://viewer.invalid") return route.abort();
@@ -29,12 +30,12 @@ test("forgetting the linked account updates an open feedback draft", async (t) =
         }
         if (url.pathname === "/api/auth/forget") {
           if (forgetDenied) return route.fulfill({ status: 403, json: { error: "forbidden" } });
-          verified = false;
+          linkedEmail = relinked ?? null;
           return route.fulfill({ json: { ok: true } });
         }
-        if (url.pathname === "/api/auth/status" && !verified && statusUnavailable) return route.abort();
+        if (url.pathname === "/api/auth/status" && !linkedEmail && statusUnavailable) return route.abort();
         const responses = {
-          "/api/auth/status": { verified, email: verified ? linked : null },
+          "/api/auth/status": { verified: Boolean(linkedEmail), email: linkedEmail },
           "/api/run": { finished: true, run_name: "Example" },
           "/api/vulnerabilities": [],
         };
@@ -60,10 +61,12 @@ test("forgetting the linked account updates an open feedback draft", async (t) =
       if (forgetDenied) {
         await account.click();
         await button("Forget this email").waitFor();
+      } else if (relinked) {
+        await account.filter({ hasText: relinked }).waitFor({ timeout: 5000 });
       } else {
         await account.waitFor({ state: "detached", timeout: 5000 });
       }
-      const expected = forgetDenied ? linked : override ?? "";
+      const expected = override ?? linkedEmail ?? "";
       assert.equal(await email.inputValue(), expected);
       assert.equal(await message.inputValue(), "Draft message");
       assert.equal(await button("Send feedback").isEnabled(), Boolean(expected));
