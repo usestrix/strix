@@ -303,6 +303,22 @@ def test_a_later_opt_in_does_not_enable_a_disabled_session(
     assert not loader.telemetry_still_enabled()
 
 
+@pytest.mark.parametrize("content", ["{", "[]", '{"env": null}', None])
+def test_skip_telemetry_if_the_preference_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str | None
+) -> None:
+    target = tmp_path / "config.json"
+    loader.apply_config_override(target)
+    monkeypatch.delenv("TELEMETRY", raising=False)
+    assert loader.telemetry_still_enabled()
+
+    if content is None:
+        target.mkdir()  # Reading a directory as a settings file raises OSError.
+    else:
+        target.write_text(content, encoding="utf-8")
+    assert not loader.telemetry_still_enabled()
+
+
 def test_persist_current_writes_env_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STRIX_LLM", "persisted-model")
     target = tmp_path / "sub" / "cli-config.json"

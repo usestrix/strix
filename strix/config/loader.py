@@ -69,7 +69,7 @@ def telemetry_still_enabled() -> bool:
             return False
         # Another process can save an opt-out after settings were cached. Use the
         # same file and environment precedence without enabling a disabled session.
-        overrides = _read_json_overrides(_override or _DEFAULT_PATH)
+        overrides = _read_json_overrides(_override or _DEFAULT_PATH, strict=True)
         return TelemetrySettings(**overrides.get("telemetry", {})).enabled
     except (OSError, ValueError):
         return False
@@ -125,13 +125,13 @@ def _aliases_for(finfo: FieldInfo) -> list[str]:
     return aliases
 
 
-def _read_json_overrides(path: Path) -> dict[str, dict[str, Any]]:
+def _read_json_overrides(path: Path, *, strict: bool = False) -> dict[str, dict[str, Any]]:
     """Read ``{"env": {...}}`` from ``path`` and remap to nested kwargs.
 
     Only includes keys whose env var is NOT already set, so env always
     wins over the persisted file.
     """
-    env_block_upper = _drop_stale_llm_connection(_read_env_block(path))
+    env_block_upper = _drop_stale_llm_connection(_read_env_block(path, strict=strict))
     if not env_block_upper:
         return {}
     env_present = {k.upper() for k in os.environ}
@@ -202,15 +202,19 @@ def _drop_stale_llm_connection(env_block: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in env_block.items() if k not in stale}
 
 
-def _read_env_block(path: Path) -> dict[str, Any]:
-    """Return the ``env`` block stored in ``path`` with upper-cased keys, or ``{}``."""
-    if not path.exists():
-        return {}
+def _read_env_block(path: Path, *, strict: bool = False) -> dict[str, Any]:
+    """Read saved preferences, distinguishing invalid data from defaults for telemetry."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+    except FileNotFoundError:
         return {}
-    env_block = data.get("env", {}) if isinstance(data, dict) else {}
+    except (json.JSONDecodeError, OSError):
+        if strict:
+            raise
+        return {}
+    env_block = data.get("env", {}) if isinstance(data, dict) else None
     if not isinstance(env_block, dict):
+        if strict:
+            raise ValueError("Invalid settings file: expected an object with an env mapping")
         return {}
     return {str(k).upper(): v for k, v in env_block.items()}
