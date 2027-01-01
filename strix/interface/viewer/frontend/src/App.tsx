@@ -41,7 +41,7 @@ import { SIGNUP_URL, DEMO_URL, ctaUrl, trackCta } from "@/lib/cta";
 import { runTitle } from "@/lib/target-utils";
 import Sidebar from "@/components/Sidebar";
 import PastRunsView from "@/components/PastRunsView";
-import EmailReportView from "@/components/EmailReportView";
+import EmailReportView, { REPORT_RELAY_NOTICE } from "@/components/EmailReportView";
 import { RunDetails } from "@/components/RunDetails";
 import { TrustToast } from "@/components/TrustToast";
 import FeedbackView from "@/components/FeedbackView";
@@ -50,7 +50,7 @@ import { ProInlineCta } from "@/components/ProCta";
 export type View = "overview" | "issues" | "agents" | "history" | "email" | "feedback";
 
 const TRUST_BANNER =
-  "Your findings stay on your machine. They're rendered here locally in your browser and never uploaded or stored by Strix.";
+  "You view results locally. Email verification, report delivery, and feedback use the Strix relay.";
 
 const SEVERITY_ORDER: VulnerabilitySeverity[] = ["critical", "high", "medium", "low"];
 const POLL_MS = 500;
@@ -65,6 +65,7 @@ export default function App() {
   const [runs, setRuns] = useState<RunsPayload | null>(null);
   const [emailPurpose, setEmailPurpose] = useState<"report" | "verify">("report");
   const [emailSkipDisclosure, setEmailSkipDisclosure] = useState(false);
+  const [sendingReport, setSendingReport] = useState(false);
   // Whether this viewer can steer a live scan (true only inside the in-TUI
   // launcher that shares the running scan's coordinator + event loop).
   const [canSteer, setCanSteer] = useState(false);
@@ -225,13 +226,16 @@ export default function App() {
   }, []);
 
   const selectRun = useCallback((name: string) => {
+    if (name === activeRun) return;
+    // Leaving the email page before it remounts keeps the export choice local to this run.
+    setView((current) => (current === "email" ? "overview" : current));
     setActiveRun(name);
     setSelectedId(null);
     setRun(null);
     setError(null);
     // Reset the guard so the per-run default applies to the newly selected run.
     initialViewAppliedRef.current = false;
-  }, []);
+  }, [activeRun]);
 
   const goEmail = useCallback((skipDisclosure: boolean, surface: string) => {
     trackCta("email_report", surface);
@@ -304,7 +308,7 @@ export default function App() {
             </a>
             {run && <LiveIndicator finished={run.finished} />}
             <div className="ml-auto flex items-center gap-3">
-              {verified && runs && !runs.locked && runs.runs.length > 0 && (
+              {!sendingReport && verified && runs && !runs.locked && runs.runs.length > 0 && (
                 <RunSwitcher
                   runs={runs}
                   activeRun={activeRun}
@@ -346,6 +350,7 @@ export default function App() {
               auth={auth}
               purpose={emailPurpose}
               skipDisclosure={emailSkipDisclosure}
+              onSendingChange={setSendingReport}
               onAuthChanged={() => {
                 void refreshAuth();
                 void refreshRuns();
@@ -403,6 +408,7 @@ export default function App() {
                   reportMarkdown={run.reportMarkdown}
                   raw={run.raw}
                   finished={run.finished}
+                  recipient={verified ? auth.email : null}
                   onOpenEmail={openEmailFromOverview}
                 />
               ) : view === "agents" && agentCount > 0 ? (
@@ -636,13 +642,19 @@ function dedupeHeadings(md: string): string {
 }
 
 /** Primary local CTA: email an encrypted PDF. Verify-email affordance, no lock. */
-function EmailReportCta({ onOpenEmail }: { onOpenEmail: () => void }) {
+function EmailReportCta({
+  recipient,
+  onOpenEmail,
+}: {
+  recipient: string | null;
+  onOpenEmail: () => void;
+}) {
   return (
     <button
       onClick={onOpenEmail}
       className="group w-full cursor-pointer rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-4 text-left transition-colors hover:border-emerald-500/40"
     >
-      <div className="flex items-center gap-3">
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
         <div
           className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg"
           style={{ border: "1px solid rgba(16,185,129,0.3)", background: "rgba(16,185,129,0.08)" }}
@@ -652,7 +664,12 @@ function EmailReportCta({ onOpenEmail }: { onOpenEmail: () => void }) {
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-white">Email an encrypted PDF report of this run</p>
           <p className="mt-0.5 text-xs text-[#888]">
-            Encrypted with a key only you can see, email verified with a one-time code before sending.
+            {REPORT_RELAY_NOTICE}{" "}
+            {recipient ? (
+              <span className="break-all">Send to {recipient}</span>
+            ) : (
+              "Verify your email with a one-time code before sending."
+            )}
           </p>
         </div>
         <span className="flex-shrink-0 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-black transition-opacity group-hover:opacity-90">
@@ -670,6 +687,7 @@ function OverviewTab({
   reportMarkdown,
   raw,
   finished,
+  recipient,
   onOpenEmail,
 }: {
   summary: ParsedRunSummary;
@@ -678,6 +696,7 @@ function OverviewTab({
   reportMarkdown: string | null;
   raw: Record<string, unknown>;
   finished: boolean;
+  recipient: string | null;
   onOpenEmail: () => void;
 }) {
   const sections = (
@@ -707,7 +726,7 @@ function OverviewTab({
           finished, since a live scan would only email a partial report. */}
       {finished && (
         <div className="animate-card-in">
-          <EmailReportCta onOpenEmail={onOpenEmail} />
+          <EmailReportCta recipient={recipient} onOpenEmail={onOpenEmail} />
         </div>
       )}
 

@@ -386,7 +386,13 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
             if record is None:
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unverified"})
                 return
-            run_param = str(self._read_body().get("run") or "") or None
+            body = self._read_body()
+            # Older viewer bundles omit the recipient. When provided, it must match
+            # the same record used for delivery, even if another tab changed it.
+            if "recipient" in body and body["recipient"] != record["email"]:
+                self._send_json(HTTPStatus.CONFLICT, {"error": "recipient_changed"})
+                return
+            run_param = str(body.get("run") or "") or None
             run_dir = resolve_run_dir(state.base_dir, run_param, state.run_dir)
             if run_dir is None:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown run"})

@@ -8,6 +8,7 @@ import sqlite3
 import urllib.error
 import urllib.request
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 from urllib.parse import urlsplit
 
 from strix.core.paths import latest_run_dir, runs_base_dir
@@ -616,6 +617,39 @@ def test_report_send_requires_session_cookie(
             url, "/api/report/send", {"run": "does-not-exist"}, cookie=_session_cookie(url, token)
         )
         assert status == 404
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_report_send_checks_the_displayed_recipient(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = _make_run(tmp_path, "report", status="completed", end_time="2026-01-01T00:00:00Z")
+    _bundle(tmp_path, monkeypatch)
+    recipient = "current@work.example"
+    monkeypatch.setattr(
+        "strix.interface.viewer.auth.read_auth", lambda: {"email": recipient, "token": "t"}
+    )
+    build = Mock(return_value=(b"sample", "sample", "sample.pdf"))
+    send = Mock()
+    monkeypatch.setattr("strix.interface.viewer.report_pdf.build_encrypted_report", build)
+    monkeypatch.setattr("strix.interface.viewer.auth.report_send", send)
+
+    httpd, url, token = serve(run_dir, open_browser=False)
+    try:
+        cookie = _session_cookie(url, token)
+        status, data = _post(
+            url, "/api/report/send", {"recipient": "previous@work.example"}, cookie=cookie
+        )
+        assert status == 409
+        assert json.loads(data) == {"error": "recipient_changed"}
+        build.assert_not_called()
+        send.assert_not_called()
+
+        status, _ = _post(url, "/api/report/send", {"recipient": recipient}, cookie=cookie)
+        assert status == 200
+        send.assert_called_once()
     finally:
         httpd.shutdown()
         httpd.server_close()

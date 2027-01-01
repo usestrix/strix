@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Mail, ShieldCheck, Lock, Copy, Check, Loader2, AlertCircle, ArrowLeft } from "lucide-react";
 import {
   otpStart,
@@ -28,11 +28,15 @@ interface EmailReportViewProps {
    * the email step; already-verified users send immediately.
    */
   skipDisclosure?: boolean;
+  onSendingChange: (sending: boolean) => void;
   /** Refresh auth + runs after a successful verify (lifts state to App). */
   onAuthChanged: () => void;
   /** Leave this page (report "Done" -> overview; verify success -> history). */
   onExit: (dest: "overview" | "history") => void;
 }
+
+export const REPORT_RELAY_NOTICE =
+  "The Strix relay receives the encrypted PDF, filename, run name, and target. The password stays on this device.";
 
 const OTP_START_ERRORS: Record<string, string> = {
   work_email_required: "Please use your work email, not a personal one.",
@@ -60,16 +64,17 @@ export default function EmailReportView({
   auth,
   purpose,
   skipDisclosure = false,
+  onSendingChange,
   onAuthChanged,
   onExit,
 }: EmailReportViewProps) {
-  const verified = auth?.verified === true;
+  const verifiedEmail = auth?.verified ? auth.email : null;
   const verifyOnly = purpose === "verify";
   // Verify mode (and the Overview CTA, which skips the disclosure) start on the
   // email step; a verified user who skips the disclosure sends immediately.
   const [step, setStep] = useState<Step>(() => {
     if (verifyOnly) return "email";
-    if (skipDisclosure) return verified ? "sending" : "email";
+    if (skipDisclosure) return verifiedEmail ? "sending" : "email";
     return "disclosure";
   });
   const [email, setEmail] = useState(auth?.email ?? "");
@@ -82,16 +87,34 @@ export default function EmailReportView({
   const [copied, setCopied] = useState(false);
   const [sentTo, setSentTo] = useState("");
   const autoSentRef = useRef(false);
+  const mounted = useRef(false);
 
-  const doSend = async () => {
+  // Switching runs would discard the only copy of the password in the response.
+  useLayoutEffect(() => {
+    if (step !== "sending") return;
+    onSendingChange(true);
+    return () => onSendingChange(false);
+  }, [step, onSendingChange]);
+
+  const doSend = async (recipient: string) => {
     setStep("sending");
     setError(null);
-    const result = await sendReport(activeRun);
+    const result = await sendReport(activeRun, recipient).catch(() => ({
+      ok: false as const,
+      error: "unavailable",
+    }));
     if (result.ok) {
       track("report_sent");
+      setSentTo(recipient);
       setPassword(result.password);
       setFilename(result.filename);
       setStep("password");
+      return;
+    }
+    if (result.error === "recipient_changed") {
+      onAuthChanged();
+      setError("The linked email changed. Check the recipient before sending again.");
+      setStep("disclosure");
       return;
     }
     if (result.error === "reverify" || result.error === "unverified") {
@@ -106,16 +129,20 @@ export default function EmailReportView({
   const startFlow = () => {
     setError(null);
     setNotice(null);
-    if (verified) void doSend();
+    if (verifiedEmail) void doSend(verifiedEmail);
     else setStep("email");
   };
 
   // A verified user who skipped the disclosure (Overview CTA) sends on arrival.
   useEffect(() => {
-    if (!verifyOnly && skipDisclosure && verified && !autoSentRef.current) {
+    mounted.current = true;
+    if (!verifyOnly && skipDisclosure && verifiedEmail && !autoSentRef.current) {
       autoSentRef.current = true;
-      void doSend();
+      void doSend(verifiedEmail);
     }
+    return () => {
+      mounted.current = false;
+    };
     // Run once on mount; the page remounts fresh each time it is opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -155,16 +182,18 @@ export default function EmailReportView({
     setBusy(true);
     setError(null);
     const result = await otpVerify(email.trim(), value);
+    // Verification may finish after navigation. Refresh the linked account, but
+    // only start delivery while the original export page is still open.
+    if (result.verified) onAuthChanged();
+    if (!mounted.current) return;
     setBusy(false);
     if (!result.verified) {
       setError("That code did not match. Check it and try again.");
       return;
     }
     track("email_verified", { purpose });
-    setSentTo(result.email);
-    onAuthChanged();
     if (verifyOnly) onExit("history");
-    else void doSend();
+    else void doSend(result.email);
   };
 
   const copyPassword = async () => {
@@ -225,13 +254,13 @@ export default function EmailReportView({
               <div className="flex items-start gap-2.5">
                 <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-400" aria-hidden="true" />
                 <p className="text-xs leading-relaxed text-[#aaa]">
-                  We email an <span className="text-white">encrypted PDF</span>. Nothing else leaves your machine.
+                  {REPORT_RELAY_NOTICE}
                 </p>
               </div>
               <div className="flex items-start gap-2.5">
                 <Lock className="mt-0.5 h-4 w-4 flex-shrink-0 text-[#888]" aria-hidden="true" />
                 <p className="text-xs leading-relaxed text-[#aaa]">
-                  Only you hold the password; Strix can&apos;t read it.
+                  Save the password when it appears. You will need it to open the PDF.
                 </p>
               </div>
             </div>
@@ -241,8 +270,8 @@ export default function EmailReportView({
             >
               Export report
             </button>
-            {verified && auth?.email && (
-              <p className="text-center text-xs text-[#666]">Sending to {auth.email}</p>
+            {verifiedEmail && (
+              <p className="text-center text-xs text-[#666]">Sending to {verifiedEmail}</p>
             )}
           </div>
         )}
@@ -308,6 +337,7 @@ export default function EmailReportView({
             </button>
             <button
               type="button"
+              disabled={busy}
               onClick={() => {
                 setStep("email");
                 setError(null);
