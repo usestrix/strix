@@ -66,13 +66,13 @@ export default function EmailReportView({
   onAuthChanged,
   onExit,
 }: EmailReportViewProps) {
-  const verified = auth?.verified === true;
+  const verifiedEmail = auth?.verified ? auth.email : null;
   const verifyOnly = purpose === "verify";
   // Verify mode (and the Overview CTA, which skips the disclosure) start on the
   // email step; a verified user who skips the disclosure sends immediately.
   const [step, setStep] = useState<Step>(() => {
     if (verifyOnly) return "email";
-    if (skipDisclosure) return verified ? "sending" : "email";
+    if (skipDisclosure) return verifiedEmail ? "sending" : "email";
     return "disclosure";
   });
   const [email, setEmail] = useState(auth?.email ?? "");
@@ -85,16 +85,24 @@ export default function EmailReportView({
   const [copied, setCopied] = useState(false);
   const [sentTo, setSentTo] = useState("");
   const autoSentRef = useRef(false);
+  const mounted = useRef(false);
 
-  const doSend = async () => {
+  const doSend = async (recipient: string) => {
     setStep("sending");
     setError(null);
-    const result = await sendReport(activeRun);
+    const result = await sendReport(activeRun, recipient);
     if (result.ok) {
       track("report_sent");
+      setSentTo(recipient);
       setPassword(result.password);
       setFilename(result.filename);
       setStep("password");
+      return;
+    }
+    if (result.error === "recipient_changed") {
+      onAuthChanged();
+      setError("The linked email changed. Check the recipient before sending again.");
+      setStep("disclosure");
       return;
     }
     if (result.error === "reverify" || result.error === "unverified") {
@@ -109,16 +117,20 @@ export default function EmailReportView({
   const startFlow = () => {
     setError(null);
     setNotice(null);
-    if (verified) void doSend();
+    if (verifiedEmail) void doSend(verifiedEmail);
     else setStep("email");
   };
 
   // A verified user who skipped the disclosure (Overview CTA) sends on arrival.
   useEffect(() => {
-    if (!verifyOnly && skipDisclosure && verified && !autoSentRef.current) {
+    mounted.current = true;
+    if (!verifyOnly && skipDisclosure && verifiedEmail && !autoSentRef.current) {
       autoSentRef.current = true;
-      void doSend();
+      void doSend(verifiedEmail);
     }
+    return () => {
+      mounted.current = false;
+    };
     // Run once on mount; the page remounts fresh each time it is opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -158,16 +170,18 @@ export default function EmailReportView({
     setBusy(true);
     setError(null);
     const result = await otpVerify(email.trim(), value);
+    // Verification may finish after navigation. Refresh the linked account, but
+    // only start delivery while the original export page is still open.
+    if (result.verified) onAuthChanged();
+    if (!mounted.current) return;
     setBusy(false);
     if (!result.verified) {
       setError("That code did not match. Check it and try again.");
       return;
     }
     track("email_verified", { purpose });
-    setSentTo(result.email);
-    onAuthChanged();
     if (verifyOnly) onExit("history");
-    else void doSend();
+    else void doSend(result.email);
   };
 
   const copyPassword = async () => {
@@ -244,8 +258,8 @@ export default function EmailReportView({
             >
               Export report
             </button>
-            {verified && auth?.email && (
-              <p className="text-center text-xs text-[#666]">Sending to {auth.email}</p>
+            {verifiedEmail && (
+              <p className="text-center text-xs text-[#666]">Sending to {verifiedEmail}</p>
             )}
           </div>
         )}
@@ -311,6 +325,7 @@ export default function EmailReportView({
             </button>
             <button
               type="button"
+              disabled={busy}
               onClick={() => {
                 setStep("email");
                 setError(null);

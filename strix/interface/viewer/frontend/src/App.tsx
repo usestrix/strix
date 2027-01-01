@@ -225,6 +225,7 @@ export default function App() {
   }, []);
 
   const selectRun = useCallback((name: string) => {
+    if (name === activeRun) return;
     // Leaving the email page before it remounts keeps the export choice local to this run.
     setView((current) => (current === "email" ? "overview" : current));
     setActiveRun(name);
@@ -233,7 +234,7 @@ export default function App() {
     setError(null);
     // Reset the guard so the per-run default applies to the newly selected run.
     initialViewAppliedRef.current = false;
-  }, []);
+  }, [activeRun]);
 
   const goEmail = useCallback((skipDisclosure: boolean, surface: string) => {
     trackCta("email_report", surface);
