@@ -491,7 +491,7 @@ async def test_usage_is_recorded_against_the_model_the_agent_ran_on(
 
 def _ledger_with_an_unpriced_child(monkeypatch: pytest.MonkeyPatch) -> LLMUsageLedger:
     """The main model is priced by hand; a child's effort model has no price at all."""
-    monkeypatch.setattr(usage_module, "_configured_prices", lambda: (MAIN, (1.0, 1.0, None)))
+    monkeypatch.setattr(usage_module, "_configured_prices", lambda: (MAIN, (1.0, 1.0, None, None)))
     ledger = LLMUsageLedger()
     ledger.record(agent_id="root", usage=_USAGE, model=MAIN)
     ledger.record(agent_id="child", usage=_USAGE, model=_UNPRICED)

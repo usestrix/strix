@@ -26,7 +26,7 @@ def _usage(tokens: int = 1000) -> Usage:
 
 @pytest.fixture(autouse=True)
 def _prices(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(usage_module, "_configured_prices", lambda: (MAIN, (1.0, 1.0, None)))
+    monkeypatch.setattr(usage_module, "_configured_prices", lambda: (MAIN, (1.0, 1.0, None, None)))
     monkeypatch.setattr(
         usage_module,
         "_estimate_litellm_cost",

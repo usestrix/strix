@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 from typing import Any, cast
 
@@ -15,28 +16,148 @@ from strix.report.pricing import resolve_litellm_model
 
 logger = logging.getLogger(__name__)
 
-Prices = tuple[float | None, float | None, float | None]
+Prices = tuple[float | None, float | None, float | None, float | None]
 
 
 def _configured_prices() -> tuple[str | None, Prices | None]:
     llm = load_settings().llm
-    prices = (llm.input_cost_per_mtok, llm.output_cost_per_mtok, llm.cached_input_cost_per_mtok)
+    prices = (
+        llm.input_cost_per_mtok,
+        llm.output_cost_per_mtok,
+        llm.cached_input_cost_per_mtok,
+        llm.cached_input_write_cost_per_mtok,
+    )
     if all(price is None for price in prices):
         return None, None
     return (llm.model or "").strip() or None, prices
 
 
-def _configured_usage_cost(usage: Usage, prices: Prices) -> float:
-    input_rate, output_rate, cached_rate = prices
+def _clamped_input_counts(input_tokens: int, details: Any) -> tuple[int, int]:
+    """Return cached and cache-write tokens clamped to their own input tokens."""
+    cached = min(max(0, _int_or_zero(getattr(details, "cached_tokens", 0))), input_tokens)
+    cache_write = min(
+        max(0, _int_or_zero(getattr(details, "cache_write_tokens", 0))),
+        input_tokens - cached,
+    )
+    return cached, cache_write
+
+
+def _details_need_clamp(details: Any, cached: int, cache_write: int) -> bool:
+    return cached != getattr(details, "cached_tokens", None) or cache_write != getattr(
+        details, "cache_write_tokens", None
+    )
+
+
+def _clamp_usage_input_details(usage: Usage) -> Usage:
+    """Clamp cached/cache-write counts to this request's own input tokens.
+
+    Clamping per recorded request stops a later request's ordinary input from
+    restoring cache-write tokens an earlier request had to drop.
+    """
     input_tokens = max(0, _int_or_zero(getattr(usage, "input_tokens", 0)))
-    cached_details = getattr(usage, "input_tokens_details", None)
-    cached_tokens = max(0, _int_or_zero(getattr(cached_details, "cached_tokens", 0)))
-    cached_tokens = min(cached_tokens, input_tokens)
+    details = getattr(usage, "input_tokens_details", None)
+    cached, cache_write = _clamped_input_counts(input_tokens, details)
+    changed = details is not None and _details_need_clamp(details, cached, cache_write)
+    if not changed:
+        for entry in getattr(usage, "request_usage_entries", None) or []:
+            entry_details = getattr(entry, "input_tokens_details", None)
+            if entry_details is None:
+                continue
+            entry_input = max(0, _int_or_zero(getattr(entry, "input_tokens", 0)))
+            entry_cached, entry_write = _clamped_input_counts(entry_input, entry_details)
+            if _details_need_clamp(entry_details, entry_cached, entry_write):
+                changed = True
+                break
+    if not changed:
+        return usage
+
+    clamped = copy.deepcopy(usage)
+    if details is not None:
+        clamped.input_tokens_details.cached_tokens = cached
+        if hasattr(clamped.input_tokens_details, "cache_write_tokens"):
+            clamped.input_tokens_details.cache_write_tokens = cache_write
+    for entry in clamped.request_usage_entries:
+        entry_details = getattr(entry, "input_tokens_details", None)
+        if entry_details is None:
+            continue
+        entry_input = max(0, _int_or_zero(getattr(entry, "input_tokens", 0)))
+        entry_cached, entry_write = _clamped_input_counts(entry_input, entry_details)
+        entry_details.cached_tokens = entry_cached
+        if hasattr(entry_details, "cache_write_tokens"):
+            entry_details.cache_write_tokens = entry_write
+    return clamped
+
+
+def _priced_usage_from_reported(usage: Usage) -> Usage:
+    """Rebuild the clamped pricing aggregate from a hydrated reported usage.
+
+    Serialized usage keeps each recorded request in request_usage_entries, so
+    clamp those per request. Entries may cover only the requests recorded after
+    a legacy record without entries was resumed, so clamp the uncovered
+    residual aggregate on its own as well.
+    """
+    entries = list(getattr(usage, "request_usage_entries", None) or [])
+    if not entries:
+        return copy.deepcopy(_clamp_usage_input_details(usage))
+
+    entry_totals = [0, 0, 0, 0, 0]
+    for entry in entries:
+        entry_details = getattr(entry, "input_tokens_details", None)
+        entry_totals[0] += max(0, _int_or_zero(getattr(entry, "input_tokens", 0)))
+        entry_totals[1] += max(0, _int_or_zero(getattr(entry, "output_tokens", 0)))
+        entry_totals[2] += max(0, _int_or_zero(getattr(entry, "total_tokens", 0)))
+        entry_totals[3] += _int_or_zero(getattr(entry_details, "cached_tokens", 0))
+        entry_totals[4] += _int_or_zero(getattr(entry_details, "cache_write_tokens", 0))
+
+    details = getattr(usage, "input_tokens_details", None)
+    residual = Usage(
+        requests=max(0, _int_or_zero(getattr(usage, "requests", 0)) - len(entries)),
+        input_tokens=max(
+            0, max(0, _int_or_zero(getattr(usage, "input_tokens", 0))) - entry_totals[0]
+        ),
+        output_tokens=max(
+            0, max(0, _int_or_zero(getattr(usage, "output_tokens", 0))) - entry_totals[1]
+        ),
+        total_tokens=max(
+            0, max(0, _int_or_zero(getattr(usage, "total_tokens", 0))) - entry_totals[2]
+        ),
+    )
+    residual.input_tokens_details.cached_tokens = max(
+        0, _int_or_zero(getattr(details, "cached_tokens", 0)) - entry_totals[3]
+    )
+    if hasattr(residual.input_tokens_details, "cache_write_tokens"):
+        residual.input_tokens_details.cache_write_tokens = max(
+            0, _int_or_zero(getattr(details, "cache_write_tokens", 0)) - entry_totals[4]
+        )
+
+    priced = _clamp_usage_input_details(residual)
+    for entry in entries:
+        entry_usage = Usage(
+            requests=1,
+            input_tokens=entry.input_tokens,
+            output_tokens=entry.output_tokens,
+            total_tokens=entry.total_tokens,
+            input_tokens_details=copy.deepcopy(entry.input_tokens_details),
+            output_tokens_details=copy.deepcopy(entry.output_tokens_details),
+        )
+        priced.add(_clamp_usage_input_details(entry_usage))
+    return priced
+
+
+def _configured_usage_cost(usage: Usage, prices: Prices) -> float:
+    input_rate, output_rate, cached_rate, cached_write_rate = prices
+    input_tokens = max(0, _int_or_zero(getattr(usage, "input_tokens", 0)))
+    input_details = getattr(usage, "input_tokens_details", None)
+    cached_tokens, cached_write_tokens = _clamped_input_counts(input_tokens, input_details)
     output_tokens = max(0, _int_or_zero(getattr(usage, "output_tokens", 0)))
-    billable_input = input_tokens - cached_tokens
+    # Cached and cache-write tokens are subsets of input_tokens. Clamp both so a
+    # provider that reports overlapping counts cannot bill the same tokens twice.
+    billable_input = input_tokens - cached_tokens - cached_write_tokens
     cost = (
         billable_input * (input_rate or 0)
         + cached_tokens * (cached_rate if cached_rate is not None else input_rate or 0)
+        + cached_write_tokens
+        * (cached_write_rate if cached_write_rate is not None else input_rate or 0)
         + output_tokens * (output_rate or 0)
     ) / 1_000_000
     return _round_cost(cost)
@@ -64,6 +185,9 @@ class LLMUsageLedger:
     def __init__(self) -> None:
         self._total_usage = Usage()
         self._agent_usage: dict[str, Usage] = {}
+        # Clamped per request; only configured-price calculations read this,
+        # while recorded usage keeps the provider-reported counts.
+        self._priced_agent_usage: dict[str, Usage] = {}
         self._agent_metadata: dict[str, dict[str, str]] = {}
         self._agent_estimated_cost: dict[str, float] = {}
         self._agent_observed_cost: dict[str, dict[str, float]] = {}
@@ -113,6 +237,9 @@ class LLMUsageLedger:
         normalized_agent_id = str(agent_id or "unknown")
         self._total_usage.add(usage)
         self._agent_usage.setdefault(normalized_agent_id, Usage()).add(usage)
+        self._priced_agent_usage.setdefault(normalized_agent_id, Usage()).add(
+            _clamp_usage_input_details(usage)
+        )
 
         metadata = self._agent_metadata.setdefault(normalized_agent_id, {})
         if agent_name:
@@ -307,7 +434,8 @@ class LLMUsageLedger:
         if self._is_subscription_agent(agent_id):
             return 0.0
         if self._agent_metadata.get(agent_id, {}).get("model") == model:
-            return _configured_usage_cost(self._agent_usage[agent_id], prices)
+            priced_usage = self._priced_agent_usage.get(agent_id, self._agent_usage[agent_id])
+            return _configured_usage_cost(priced_usage, prices)
         if (observed := self._observed_agent_cost(agent_id)) is not None:
             return observed
         estimated = self._agent_estimated_cost.get(agent_id, 0.0)
@@ -433,6 +561,7 @@ class LLMUsageLedger:
     def _hydrate_current(self, raw_usage: Any) -> None:
         self._total_usage = Usage()
         self._agent_usage.clear()
+        self._priced_agent_usage.clear()
         self._agent_metadata.clear()
         self._agent_estimated_cost.clear()
         self._agent_observed_cost.clear()
@@ -504,6 +633,9 @@ class LLMUsageLedger:
         except Exception:
             logger.exception("Failed to hydrate llm_usage for agent %s", agent_id)
             self._agent_usage[agent_id] = Usage()
+        self._priced_agent_usage[agent_id] = _priced_usage_from_reported(
+            self._agent_usage[agent_id]
+        )
 
         metadata: dict[str, str] = {}
         agent_name = raw_agent.get("agent_name")
