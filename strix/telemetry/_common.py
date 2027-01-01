@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import platform
 import sys
+from contextlib import suppress
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, cast
@@ -35,14 +36,13 @@ def is_first_run() -> bool:
     if _FIRST_RUN_CACHED is not None:
         return _FIRST_RUN_CACHED
     marker = Path.home() / ".strix" / ".seen"
-    if marker.exists():
-        _FIRST_RUN_CACHED = False
-        return False
-    try:
+    with suppress(OSError):
         marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.touch()
-    except Exception:  # noqa: BLE001, S110
-        pass  # nosec B110
+        try:
+            marker.touch(exist_ok=False)
+        except FileExistsError:
+            _FIRST_RUN_CACHED = False
+            return False
     _FIRST_RUN_CACHED = True
     return True
 
