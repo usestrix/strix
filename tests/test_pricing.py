@@ -223,6 +223,25 @@ def test_cache_write_tokens_clamped_to_remaining_input(monkeypatch: pytest.Monke
     assert ledger.total_cost == 0.000036
 
 
+def test_cache_write_clamp_is_applied_per_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STRIX_LLM_INPUT_COST_PER_MTOK", "5")
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_COST_PER_MTOK", "2")
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_WRITE_COST_PER_MTOK", "6")
+    ledger = LLMUsageLedger()
+
+    ledger.record(
+        agent_id="a",
+        usage=_usage(10, 0, cached_tokens=6, cache_write_tokens=9),
+        model="gateway/unpriced-model",
+    )
+    ledger.record(agent_id="a", usage=_usage(10, 0), model="gateway/unpriced-model")
+
+    # The first request clamps to 6 cached + 4 cache-write; the second request's
+    # 10 ordinary input tokens cannot restore the 5 writes the first one dropped:
+    # 6 * $2 + 4 * $6 + 10 * $5 = $0.000086
+    assert ledger.total_cost == 0.000086
+
+
 def test_cache_write_rate_alone_activates_configured_pricing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
