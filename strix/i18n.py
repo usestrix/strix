@@ -51,7 +51,7 @@ def _detect_language() -> str:
     1. _language (set by --language CLI flag or set_language())
     2. STRIX_LANGUAGE env var
     3. Config file (--config override or ~/.strix/cli-config.json)
-    4. LANG / LC_ALL / LC_MESSAGES system locale (first 2 chars)
+    4. LC_ALL / LC_MESSAGES / LANG system locale (first 2 chars, POSIX order)
     5. "en" default
     """
     # 1. Explicitly set (CLI flag)
@@ -70,13 +70,17 @@ def _detect_language() -> str:
     if config_lang is not None:
         return config_lang
 
-    # 4. System locale
-    for var in ("LANG", "LC_ALL", "LC_MESSAGES"):
-        locale_val = os.environ.get(var, "")
-        if len(locale_val) >= 2:
-            candidate = locale_val[:2].lower()
-            if candidate in SUPPORTED_LANGUAGES:
-                return candidate
+    # 4. System locale: LC_ALL overrides LC_MESSAGES, which overrides LANG.
+    # The first set variable decides; an unsupported value there falls back
+    # to English instead of leaking a weaker variable's language.
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        locale_val = os.environ.get(var, "").strip()
+        if not locale_val:
+            continue
+        candidate = locale_val[:2].lower()
+        if candidate in SUPPORTED_LANGUAGES:
+            return candidate
+        break
 
     # 5. Default
     return "en"

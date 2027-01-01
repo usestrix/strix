@@ -119,6 +119,26 @@ class TestDetectLanguage:
             mod._language = None
             assert _detect_language() == "es"
 
+    def test_lc_all_overrides_lang_and_lc_messages(self, tmp_path: Path) -> None:
+        set_config_path(tmp_path / "missing.json")
+        env = {"LANG": "es_ES.UTF-8", "LC_MESSAGES": "es_ES.UTF-8", "LC_ALL": "en_US.UTF-8"}
+        with patch.dict(os.environ, env, clear=True):
+            mod._language = None
+            assert _detect_language() == "en"
+
+    def test_lc_messages_overrides_lang(self, tmp_path: Path) -> None:
+        set_config_path(tmp_path / "missing.json")
+        env = {"LANG": "es_ES.UTF-8", "LC_MESSAGES": "en_US.UTF-8"}
+        with patch.dict(os.environ, env, clear=True):
+            mod._language = None
+            assert _detect_language() == "en"
+
+    def test_c_locale_lc_all_overrides_spanish_lang(self, tmp_path: Path) -> None:
+        set_config_path(tmp_path / "missing.json")
+        with patch.dict(os.environ, {"LANG": "es_ES.UTF-8", "LC_ALL": "C"}, clear=True):
+            mod._language = None
+            assert _detect_language() == "en"
+
     def test_canonical_config_format(self, tmp_path: Path) -> None:
         """Test that config file reads canonical format {"env": {"STRIX_LANGUAGE": "es"}}."""
         config = tmp_path / "cli-config.json"
