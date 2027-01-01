@@ -314,10 +314,10 @@ export default function Sidebar({
           </div>
         </nav>
 
-        {/* User footer — verified-email footer. */}
+        {/* Keep removal available for a saved address after verification expires. */}
         <section className="flex min-w-[160px] flex-col gap-0.5" ref={userMenuRef}>
           <div className="relative p-2">
-            {verified && email ? (
+            {email ? (
               <button
                 onClick={() => setShowUserMenu((v) => !v)}
                 className="relative flex w-full cursor-pointer items-center gap-2 rounded-md bg-transparent px-2.5 py-2 transition-colors hover:bg-[rgba(255,255,255,0.06)]"
@@ -327,12 +327,16 @@ export default function Sidebar({
                   style={{ width: 20, height: 20 }}
                 >
                   <span className="text-[9px] font-semibold text-white">
-                    {email[0]?.toUpperCase() || "U"}
+                    {verified ? email[0].toUpperCase() : "S"}
                   </span>
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col text-left">
-                  <span className="truncate text-[13px] font-medium text-[#ededed]">{email}</span>
-                  <span className="truncate text-[11px] text-[#555]">Linked to this machine</span>
+                  <span className="truncate text-[13px] font-medium text-[#ededed]">
+                    {verified ? email : "Saved email"}
+                  </span>
+                  <span className="truncate text-[11px] text-[#555]">
+                    {verified ? "Linked to this machine" : "Not verified"}
+                  </span>
                 </span>
               </button>
             ) : (
@@ -349,10 +353,12 @@ export default function Sidebar({
               </div>
             )}
 
-            {showUserMenu && verified && email && (
+            {showUserMenu && email && (
               <div className="absolute bottom-full left-2 right-2 z-50 mb-1 overflow-hidden rounded-lg border border-[#333] bg-black shadow-xl">
                 <div className="border-b border-[#333] px-3 py-2">
-                  <p className="truncate text-[13px] font-medium text-white">Linked email</p>
+                  <p className="truncate text-[13px] font-medium text-white">
+                    {verified ? "Linked email" : "Saved email"}
+                  </p>
                   <p className="truncate text-[11px] text-[#666]">{email}</p>
                 </div>
                 <button
