@@ -8,8 +8,28 @@ from typing import Any
 import pytest
 from agents.usage import Usage
 
+from strix.config import loader
 from strix.report.state import ReportState
 from strix.telemetry import posthog, scarf
+
+
+PRICE_ENV = (
+    "STRIX_LLM_INPUT_COST_PER_MTOK",
+    "STRIX_LLM_OUTPUT_COST_PER_MTOK",
+    "STRIX_LLM_CACHED_INPUT_COST_PER_MTOK",
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_metered_cost(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    # These assertions cover the metered, no-manual-price telemetry delta.
+    # A chatgpt/ model intentionally reports zero cost, so pin api-key mode
+    # instead of inheriting the developer's subscription settings.
+    for name in PRICE_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("STRIX_LLM", "openai/test")
+    monkeypatch.setattr(loader, "_override", tmp_path / "missing.json")
+    monkeypatch.setattr(loader, "_cached", None)
 
 
 def _usage(requests: int, input_tokens: int, output_tokens: int, total_tokens: int) -> Usage:
