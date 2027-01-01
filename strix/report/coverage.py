@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import logging
+import unicodedata
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -65,7 +66,10 @@ _INCOMPLETE_RUN_STATUSES = frozenset({"failed", "interrupted", "stopped", "runni
 #: so holding one implies no coverage obligation.
 _RISK_SKILL_CATEGORY = "vulnerabilities"
 
-#: How each vulnerability skill can legitimately appear in a ledger row.
+#: How each vulnerability skill can legitimately appear in a ledger row, in
+#: English. Spanish rows are in ``_SKILL_PHRASINGS_ES``; the two maps are
+#: matched together because the report cannot know which language an agent
+#: wrote its rows in.
 #:
 #: Matching a skill to a row is textual, and a skill's filename is not how a
 #: pentester writes the class down: an agent carrying ``path_traversal_lfi_rfi``
@@ -149,6 +153,100 @@ _SKILL_PHRASINGS: dict[str, tuple[str, ...]] = {
     "xxe": ("xxe", "xml external entity", "xml entity"),
 }
 
+#: Spanish phrasings for the same ledger rows. A Spanish scan writes its rows
+#: in Spanish (the agent's language directive), so English-only matching
+#: published a false gap for every class the agent had actually assessed.
+_SKILL_PHRASINGS_ES: dict[str, tuple[str, ...]] = {
+    "agentic_system_security": (
+        "agéntico",
+        "herramienta de agente",
+        "mcp",
+        "confusión de autoridad",
+        "invocación de herramientas",
+    ),
+    "argument_injection": (
+        "inyección de argumentos",
+        "inyección de opciones",
+        "argv",
+    ),
+    "authentication_jwt": ("autenticación", "jwt", "sesión"),
+    "broken_function_level_authorization": (
+        "autorización a nivel de función",
+        "control de acceso funcional",
+        "control de acceso a funciones",
+        "control de acceso a la función",
+        "control de acceso a nivel de función",
+        "escalada de privilegios",
+    ),
+    "browser_security": (
+        "navegador",
+        "postmessage",
+        "service worker",
+        "fuga de estado entre orígenes",
+    ),
+    "business_logic": ("lógica de negocio", "falla de lógica"),
+    "csrf": ("csrf", "falsificación de solicitud entre sitios"),
+    "header_injection": ("inyección de cabeceras", "cabecera host", "crlf"),
+    "http_request_smuggling": ("contrabando de solicitudes", "desincronización"),
+    "idor": (
+        "idor",
+        "autorización a nivel de objeto",
+        "bola",
+        "referencia directa a objetos",
+    ),
+    "information_disclosure": (
+        "divulgación de información",
+        "fuga de información",
+        "datos sensibles",
+        "exposición de datos",
+    ),
+    "insecure_deserialization": ("deserialización",),
+    "insecure_file_uploads": ("carga de archivos", "subida de archivos"),
+    "llm_prompt_injection": ("inyección de prompts", "inyección de instrucciones"),
+    "mass_assignment": ("asignación masiva", "vinculación de parámetros"),
+    "nosql_injection": ("nosql",),
+    "open_redirect": ("redirección abierta", "redirección"),
+    "path_traversal_lfi_rfi": (
+        "recorrido de rutas",
+        "salto de directorios",
+        "inclusión local de archivos",
+        "inclusión remota de archivos",
+        "lfi",
+        "rfi",
+    ),
+    "prototype_pollution": ("contaminación de prototipos",),
+    "query_language_injection": (
+        "inyección de lenguaje de consultas",
+        "jsonpath",
+        "jmespath",
+        "odata",
+        "lucene",
+        "inyección ldap",
+        "inyección cypher",
+        "inyección xpath",
+    ),
+    "race_conditions": ("condición de carrera", "toctou"),
+    "rce": (
+        "rce",
+        "ejecución remota de código",
+        "ejecución de código",
+        "inyección de comandos",
+    ),
+    "semantic_confusion": (
+        "confusión semántica",
+        "diferencial de parser",
+        "normalización",
+        "desajuste de validador",
+    ),
+    "sql_injection": ("inyección sql", "inyección de sql", "sqli"),
+    "ssrf": ("ssrf", "falsificación de solicitud del lado del servidor"),
+    "ssti": ("ssti", "inyección de plantillas"),
+    "subdomain_takeover": ("toma de subdominios", "secuestro de subdominios"),
+    "weak_password_detection": ("contraseña", "credencial", "fuerza bruta"),
+    "xss": ("xss", "scripting entre sitios", "inyección de scripts"),
+    "xxe": ("xxe", "entidad externa xml", "entidades externas xml"),
+}
+
 
 def read_agent_graph(state_dir: Path) -> dict[str, Any]:
     """Load the coordinator's snapshot, or ``{}`` when it isn't readable.
@@ -170,8 +268,13 @@ def read_agent_graph(state_dir: Path) -> dict[str, Any]:
 
 
 def _normalized(text: str) -> str:
-    """Lowercase *text* with punctuation flattened to spaces, for matching."""
-    return "".join(char if char.isalnum() else " " for char in text.lower())
+    """Lowercase *text* with accents folded and punctuation flattened to spaces.
+
+    Folding accents keeps "inyección" matching a row typed as "inyeccion".
+    """
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    plain = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return "".join(char if char.isalnum() else " " for char in plain)
 
 
 def _skill_leaf(skill: str) -> str:
@@ -227,7 +330,7 @@ def agents_from_graph(graph: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _skill_phrasings(skill: str) -> list[list[str]]:
     """Word lists that would each count as a ledger row naming *skill*."""
-    phrasings = _SKILL_PHRASINGS.get(skill) or (skill,)
+    phrasings = (_SKILL_PHRASINGS.get(skill) or (skill,)) + _SKILL_PHRASINGS_ES.get(skill, ())
     return [terms for phrase in phrasings if (terms := _normalized(phrase).split())]
 
 
