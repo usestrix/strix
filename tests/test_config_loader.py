@@ -273,6 +273,36 @@ def test_concurrent_save_preserves_telemetry_opt_out(
     assert json.loads(target.read_text(encoding="utf-8"))["env"]["STRIX_RUN_RECORD_TIMINGS"] == "1"
 
 
+def test_saved_opt_out_applies_to_a_running_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "config.json"
+    loader.apply_config_override(target)
+    monkeypatch.delenv("TELEMETRY", raising=False)
+    cached = loader.load_settings()
+    assert loader.telemetry_still_enabled()
+
+    target.write_text('{"env": {"STRIX_TELEMETRY": "0"}}', encoding="utf-8")
+    assert not loader.telemetry_still_enabled()
+    assert loader.load_settings() is cached
+
+    monkeypatch.setenv("STRIX_TELEMETRY", "1")
+    assert loader.telemetry_still_enabled()
+
+
+def test_a_later_opt_in_does_not_enable_a_disabled_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "config.json"
+    loader.apply_config_override(target)
+    monkeypatch.delenv("TELEMETRY", raising=False)
+    target.write_text('{"env": {"STRIX_TELEMETRY": "0"}}', encoding="utf-8")
+    assert not loader.telemetry_still_enabled()
+
+    target.write_text('{"env": {"STRIX_TELEMETRY": "1"}}', encoding="utf-8")
+    assert not loader.telemetry_still_enabled()
+
+
 def test_persist_current_writes_env_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STRIX_LLM", "persisted-model")
     target = tmp_path / "sub" / "cli-config.json"

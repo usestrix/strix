@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, Any
 
 import requests
 
-from strix.config import load_settings
+from strix.config.loader import telemetry_still_enabled
 from strix.skills import get_loaded_skill_names
 from strix.telemetry._common import (
     SEND_TIMEOUT,
@@ -27,7 +27,7 @@ _POSTHOG_HOST = "https://us.i.posthog.com"
 
 
 def _is_enabled() -> bool:
-    return load_settings().telemetry.enabled
+    return telemetry_still_enabled()
 
 
 def _send(event: str, properties: dict[str, Any]) -> bool:

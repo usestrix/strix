@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Union, get_args, get_origin
 from filelock import FileLock
 from pydantic import AliasChoices, BaseModel
 
-from strix.config.settings import LlmSettings, Settings
+from strix.config.settings import LlmSettings, Settings, TelemetrySettings
 from strix.utils.secret_files import write_secret_text
 
 
@@ -60,6 +60,19 @@ def apply_config_override(path: Path) -> None:
     _override = path
     _cached = None
     logger.info("config override applied: %s", path)
+
+
+def telemetry_still_enabled() -> bool:
+    """Honor a later opt-out without replacing the running process's settings."""
+    try:
+        if not load_settings().telemetry.enabled:
+            return False
+        # Another process can save an opt-out after settings were cached. Use the
+        # same file and environment precedence without enabling a disabled session.
+        overrides = _read_json_overrides(_override or _DEFAULT_PATH)
+        return TelemetrySettings(**overrides.get("telemetry", {})).enabled
+    except (OSError, ValueError):
+        return False
 
 
 def persist_current() -> None:
