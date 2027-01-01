@@ -242,6 +242,58 @@ def test_cache_write_clamp_is_applied_per_request(monkeypatch: pytest.MonkeyPatc
     assert ledger.total_cost == 0.000086
 
 
+def test_cache_write_clamp_is_preserved_after_resume_hydration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STRIX_LLM_INPUT_COST_PER_MTOK", "5")
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_COST_PER_MTOK", "2")
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_WRITE_COST_PER_MTOK", "6")
+    original = LLMUsageLedger()
+    original.record(
+        agent_id="a",
+        usage=_usage(10, 0, cached_tokens=6, cache_write_tokens=9),
+        model="gateway/unpriced-model",
+    )
+    original.record(agent_id="a", usage=_usage(10, 0), model="gateway/unpriced-model")
+    hydrated = LLMUsageLedger()
+
+    hydrated.hydrate(original.to_record())
+
+    assert hydrated.total_cost == 0.000086
+
+
+def test_reported_usage_details_are_not_rewritten_when_pricing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STRIX_LLM_INPUT_COST_PER_MTOK", "5")
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_COST_PER_MTOK", "2")
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_WRITE_COST_PER_MTOK", "6")
+    ledger = LLMUsageLedger()
+
+    ledger.record(
+        agent_id="a",
+        usage=_usage(10, 0, cached_tokens=6, cache_write_tokens=9),
+        model="gateway/unpriced-model",
+    )
+
+    record = ledger.to_record()
+    assert record["input_tokens_details"][0] == {
+        "cached_tokens": 6,
+        "cache_write_tokens": 9,
+    }
+    agent = record["agents"][0]
+    assert agent["input_tokens_details"][0] == {
+        "cached_tokens": 6,
+        "cache_write_tokens": 9,
+    }
+    assert agent["request_usage_entries"][0]["input_tokens_details"] == {
+        "cached_tokens": 6,
+        "cache_write_tokens": 9,
+    }
+    # Configured pricing still clamps the overlapping counts per request.
+    assert ledger.total_cost == 0.000036
+
+
 def test_cache_write_rate_alone_activates_configured_pricing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -88,6 +88,45 @@ def _clamp_usage_input_details(usage: Usage) -> Usage:
     return clamped
 
 
+def _priced_usage_from_reported(usage: Usage) -> Usage:
+    """Rebuild the clamped pricing aggregate from a hydrated reported usage.
+
+    Serialized usage keeps each recorded request in request_usage_entries, so
+    clamp those per request; older or partial records fall back to clamping
+    the aggregate as a whole.
+    """
+    entries = list(getattr(usage, "request_usage_entries", None) or [])
+    if entries:
+        entry_totals = [0, 0, 0, 0]
+        for entry in entries:
+            entry_details = getattr(entry, "input_tokens_details", None)
+            entry_totals[0] += max(0, _int_or_zero(getattr(entry, "input_tokens", 0)))
+            entry_totals[1] += max(0, _int_or_zero(getattr(entry, "output_tokens", 0)))
+            entry_totals[2] += _int_or_zero(getattr(entry_details, "cached_tokens", 0))
+            entry_totals[3] += _int_or_zero(getattr(entry_details, "cache_write_tokens", 0))
+        details = getattr(usage, "input_tokens_details", None)
+        covered = (
+            entry_totals[0] == max(0, _int_or_zero(getattr(usage, "input_tokens", 0)))
+            and entry_totals[1] == max(0, _int_or_zero(getattr(usage, "output_tokens", 0)))
+            and entry_totals[2] == _int_or_zero(getattr(details, "cached_tokens", 0))
+            and entry_totals[3] == _int_or_zero(getattr(details, "cache_write_tokens", 0))
+        )
+        if covered:
+            priced = Usage()
+            for entry in entries:
+                entry_usage = Usage(
+                    requests=1,
+                    input_tokens=entry.input_tokens,
+                    output_tokens=entry.output_tokens,
+                    total_tokens=entry.total_tokens,
+                    input_tokens_details=copy.deepcopy(entry.input_tokens_details),
+                    output_tokens_details=copy.deepcopy(entry.output_tokens_details),
+                )
+                priced.add(_clamp_usage_input_details(entry_usage))
+            return priced
+    return _clamp_usage_input_details(usage)
+
+
 def _configured_usage_cost(usage: Usage, prices: Prices) -> float:
     input_rate, output_rate, cached_rate, cached_write_rate = prices
     input_tokens = max(0, _int_or_zero(getattr(usage, "input_tokens", 0)))
@@ -129,6 +168,9 @@ class LLMUsageLedger:
     def __init__(self) -> None:
         self._total_usage = Usage()
         self._agent_usage: dict[str, Usage] = {}
+        # Clamped per request; only configured-price calculations read this,
+        # while recorded usage keeps the provider-reported counts.
+        self._priced_agent_usage: dict[str, Usage] = {}
         self._agent_metadata: dict[str, dict[str, str]] = {}
         self._agent_estimated_cost: dict[str, float] = {}
         self._agent_observed_cost: dict[str, dict[str, float]] = {}
@@ -174,11 +216,13 @@ class LLMUsageLedger:
     ) -> bool:
         if usage is None or not _usage_has_activity(usage):
             return False
-        usage = _clamp_usage_input_details(usage)
 
         normalized_agent_id = str(agent_id or "unknown")
         self._total_usage.add(usage)
         self._agent_usage.setdefault(normalized_agent_id, Usage()).add(usage)
+        self._priced_agent_usage.setdefault(normalized_agent_id, Usage()).add(
+            _clamp_usage_input_details(usage)
+        )
 
         metadata = self._agent_metadata.setdefault(normalized_agent_id, {})
         if agent_name:
@@ -373,7 +417,8 @@ class LLMUsageLedger:
         if self._is_subscription_agent(agent_id):
             return 0.0
         if self._agent_metadata.get(agent_id, {}).get("model") == model:
-            return _configured_usage_cost(self._agent_usage[agent_id], prices)
+            priced_usage = self._priced_agent_usage.get(agent_id, self._agent_usage[agent_id])
+            return _configured_usage_cost(priced_usage, prices)
         if (observed := self._observed_agent_cost(agent_id)) is not None:
             return observed
         estimated = self._agent_estimated_cost.get(agent_id, 0.0)
@@ -499,6 +544,7 @@ class LLMUsageLedger:
     def _hydrate_current(self, raw_usage: Any) -> None:
         self._total_usage = Usage()
         self._agent_usage.clear()
+        self._priced_agent_usage.clear()
         self._agent_metadata.clear()
         self._agent_estimated_cost.clear()
         self._agent_observed_cost.clear()
@@ -570,6 +616,9 @@ class LLMUsageLedger:
         except Exception:
             logger.exception("Failed to hydrate llm_usage for agent %s", agent_id)
             self._agent_usage[agent_id] = Usage()
+        self._priced_agent_usage[agent_id] = _priced_usage_from_reported(
+            self._agent_usage[agent_id]
+        )
 
         metadata: dict[str, str] = {}
         agent_name = raw_agent.get("agent_name")
