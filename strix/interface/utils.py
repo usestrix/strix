@@ -357,7 +357,7 @@ def _build_llm_usage_stats(
     stats_text.append("Output Tokens ", style="dim")
     stats_text.append(format_token_count(output_tokens), style="white")
 
-    if subscription:
+    if subscription and cost == 0:
         stats_text.append("  ·  ", style="dim white")
         stats_text.append("Cost ", style="dim")
         stats_text.append("$0.00", style="#22c55e")
@@ -449,7 +449,7 @@ def build_tui_stats_text(report_state: Any) -> Text:
             style="white",
         )
         cost = _float_stat(usage, "cost")
-        if subscription:
+        if subscription and cost == 0:
             stats_text.append(" · ", style="white")
             stats_text.append("$0.00", style="white")
         elif cost > 0:
@@ -1243,7 +1243,7 @@ def read_target_list_file(path_str: str) -> list[str]:
     try:
         targets = [
             target
-            for line in path.read_text(encoding="utf-8").splitlines()
+            for line in path.read_text(encoding="utf-8-sig").splitlines()
             if (target := line.strip()) and not target.startswith("#")
         ]
     except UnicodeDecodeError as e:
@@ -1408,6 +1408,18 @@ def _is_within(path: Path, ancestor: Path) -> bool:
     return path_parts[: len(ancestor_parts)] == ancestor_parts
 
 
+def _is_runtime_state(path: Path) -> bool:
+    # Linux desktops expose removable volumes and user filesystems under /run.
+    # Keep runtime sockets and credentials outside the set of mountable trees.
+    if not path.is_relative_to("/run"):
+        return False
+    match path.relative_to("/run").parts:
+        case ("media", _, *_) | ("user", _, "gvfs" | "doc", _, *_):
+            return False
+        case _:
+            return True
+
+
 def check_mountable_dir(path: Path) -> None:
     resolved = path.resolve()
     if not resolved.is_dir():
@@ -1427,6 +1439,7 @@ def check_mountable_dir(path: Path) -> None:
     if (
         str(resolved).casefold() in exact
         or resolved.parent == resolved
+        or _is_runtime_state(resolved)
         or any(_is_within(resolved, tree) for tree in trees)
     ):
         raise ValueError(

@@ -177,6 +177,7 @@ def _drop_stale_llm_connection(env_block: dict[str, Any]) -> dict[str, Any]:
     stale = {alias for aliases in linked_aliases for alias in aliases}
     # The saved effort models belonged to the old connection; the reverse does not hold.
     stale.update(a.upper() for a in _aliases_for(LlmSettings.model_fields["effort_models"]))
+    stale.update(a.upper() for a in _aliases_for(LlmSettings.model_fields["model_connections"]))
     return {k: v for k, v in env_block.items() if k not in stale}
 
 

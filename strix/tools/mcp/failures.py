@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Literal, cast
 
+import anyio
 import httpx
 from agents.exceptions import UserError
 from mcp.shared.exceptions import McpError
@@ -28,6 +29,24 @@ _PRIORITY: dict[FailureKind, int] = {
     "unknown": 7,
 }
 _HTTP_ERROR_RE = re.compile(r"\bHTTP error\s+(\d{3})\b", re.IGNORECASE)
+# Fixed messages the SDK substitutes for a transport error it will not retain.
+_SDK_TIMEOUT_MESSAGE = "Connection timeout."
+_SDK_TRANSPORT_MESSAGES = ("Connection lost.", "Request failed.")
+# Ordered: the first matching entry wins, so TimeoutError precedes its base OSError.
+_TYPE_KINDS: tuple[
+    tuple[type[BaseException] | tuple[type[BaseException], ...], FailureKind, str], ...
+] = (
+    (httpx.TimeoutException, "timeout", "request timed out"),
+    (httpx.TransportError, "transport", "transport error"),
+    (McpError, "protocol", "MCP protocol error"),
+    (TimeoutError, "timeout", "request timed out"),
+    (
+        (anyio.BrokenResourceError, anyio.ClosedResourceError, anyio.EndOfStream),
+        "transport",
+        "stream closed",
+    ),
+    (OSError, "transport", "connection error"),
+)
 
 
 @dataclass(frozen=True)
@@ -92,6 +111,18 @@ def _from_status(
     )
 
 
+def _from_sdk_message(message: str) -> FailureInfo | None:
+    match = _HTTP_ERROR_RE.search(message)
+    if match:
+        status = int(match.group(1))
+        return _from_status(status, f"HTTP {status}")
+    if _SDK_TIMEOUT_MESSAGE in message:
+        return FailureInfo("timeout", reason="request timed out")
+    if any(marker in message for marker in _SDK_TRANSPORT_MESSAGES):
+        return FailureInfo("transport", reason="transport error")
+    return None
+
+
 def _direct(exc: BaseException) -> FailureInfo | None:
     if isinstance(exc, httpx.HTTPStatusError):
         response = exc.response
@@ -103,29 +134,52 @@ def _direct(exc: BaseException) -> FailureInfo | None:
             request_method=request.method,
             request_path=request.url.path,
         )
-    if isinstance(exc, httpx.TimeoutException):
-        return FailureInfo("timeout", reason="request timed out")
-    if isinstance(exc, httpx.TransportError):
-        return FailureInfo("transport", reason="transport error")
-    if isinstance(exc, McpError):
-        return FailureInfo("protocol", reason="MCP protocol error")
     if isinstance(exc, UserError):
-        match = _HTTP_ERROR_RE.search(str(exc))
-        if match:
-            return _from_status(int(match.group(1)))
+        return _from_sdk_message(str(exc))
+    for types, kind, reason in _TYPE_KINDS:
+        if isinstance(exc, types):
+            return FailureInfo(kind, reason=reason)
     return None
 
 
-def classify(exc: BaseException) -> FailureInfo:
-    """Return the most specific non-sensitive classification in an exception tree."""
-    direct = _direct(exc)
-    matches: list[FailureInfo] = [direct] if direct is not None else []
+def _related(exc: BaseException) -> list[BaseException]:
+    related: list[BaseException] = []
     if isinstance(exc, BaseExceptionGroup):
         group = cast("BaseExceptionGroup[BaseException]", exc)
-        matches.extend(classify(child) for child in group.exceptions)
+        related.extend(group.exceptions)
+    related.extend(linked for linked in (exc.__cause__, exc.__context__) if linked is not None)
+    return related
+
+
+def _matches(exc: BaseException, seen: set[int]) -> list[FailureInfo]:
+    if id(exc) in seen:
+        return []
+    seen.add(id(exc))
+    direct = _direct(exc)
+    matches = [direct] if direct is not None else []
+    for linked in _related(exc):
+        matches.extend(_matches(linked, seen))
+    return matches
+
+
+def _type_names(exc: BaseException) -> str:
+    if isinstance(exc, BaseExceptionGroup):
+        group = cast("BaseExceptionGroup[BaseException]", exc)
+        names = sorted({_type_names(child) for child in group.exceptions})
+        return ",".join(names)
+    return type(exc).__name__
+
+
+def classify(exc: BaseException) -> FailureInfo:
+    """Return the most specific non-sensitive classification in an exception tree.
+
+    The tree covers exception-group members and chained causes. A failure nothing
+    matches keeps only its exception type names, never a message.
+    """
+    matches = _matches(exc, set())
     if matches:
         return min(matches, key=lambda info: _PRIORITY[info.kind])
-    return FailureInfo("unknown", reason="unknown failure")
+    return FailureInfo("unknown", reason=f"unclassified {_type_names(exc)}")
 
 
 class HttpStatusRecorder:

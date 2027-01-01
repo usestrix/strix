@@ -12,8 +12,9 @@ from typing import Any, Literal, get_args
 
 from agents import RunContextWrapper, function_tool
 
+from strix.core.agent_processes import KEEP_PROCESSES_KEY
 from strix.core.agents import ACTIVE_STATUSES, Status, coordinator_from_context
-from strix.core.execution import notify_parent_on_terminal
+from strix.core.execution import notify_parent_on_terminal, reap_stopped_agents
 from strix.core.hooks import LLM_TURN_KEY
 from strix.report.state import get_global_report_state
 from strix.skills import validate_requested_skills
@@ -625,6 +626,7 @@ async def agent_finish(
     success: bool = True,
     report_to_parent: bool = True,
     final_recommendations: list[str] | None = None,
+    keep_background_processes: bool = False,
 ) -> str:
     """Subagent termination — post a completion report to the parent.
 
@@ -635,6 +637,9 @@ async def agent_finish(
     2. Posts a structured completion report to the parent's inbox
        (when ``report_to_parent`` is true).
     3. Stops this subagent's execution.
+    4. Stops every process this subagent left running in the sandbox
+       (servers, listeners, anything started in the background), unless
+       ``keep_background_processes`` is true.
 
     **Vulnerability findings must already be filed via
     ``create_vulnerability_report`` (or ``create_dependency_report``
@@ -674,6 +679,10 @@ async def agent_finish(
         final_recommendations: Optional next-step suggestions for the
             parent (e.g., "prioritize testing X", "spawn an agent to
             cover Y").
+        keep_background_processes: Leave the processes you started
+            running after you finish. Default ``False``: they are stopped
+            so they do not hold memory for the rest of the scan. Set
+            ``True`` only for a service other agents were told to use.
     """
     inner = _ctx(ctx)
     coordinator = coordinator_from_context(inner)
@@ -730,6 +739,7 @@ async def agent_finish(
         )
         parent_notified = True
 
+    inner[KEEP_PROCESSES_KEY] = bool(keep_background_processes)
     await coordinator.set_status(me, "completed")
     if not parent_notified:
         # Silence here would leave a parent waiting on a report that is never coming.
@@ -845,6 +855,10 @@ async def stop_agent(
         orphaned = [aid for aid in stopped if coordinator.parent_of.get(aid) not in (None, me)]
     for aid in orphaned:
         await notify_parent_on_terminal(coordinator, aid, "stopped")
+
+    # A running agent cleans up as its turn ends; a parked one never runs again.
+    parked = [aid for aid in stopped if statuses.get(aid) in ACTIVE_STATUSES - {"running"}]
+    await reap_stopped_agents(coordinator, inner, parked)
 
     logger.info(
         "stop_agent: target=%s cascade=%s reason=%r",

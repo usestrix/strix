@@ -74,6 +74,8 @@ class LlmCallContext:
     agent_id: str | None = None
     agent_name: str | None = None
     retry_attempt: int = 0
+    # Exact harness identifier, before the SDK/LiteLLM strips provider prefixes.
+    model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1193,6 +1195,7 @@ class RequestLoggingModel(Model):
         eager = None if self._abandoned_only else request()
         reply = HttpReply()
         token = _http_reply.set(reply)
+        model_token = _call_context.set(replace(current_call_context(), model=self._model_name))
         try:
             response = await self._inner.get_response(
                 system_instructions,
@@ -1222,6 +1225,7 @@ class RequestLoggingModel(Model):
             raise
         finally:
             _reset_http_reply(token)
+            _call_context.reset(model_token)
         if self._should_emit(None):
             emit(
                 self._event(
@@ -1269,6 +1273,7 @@ class RequestLoggingModel(Model):
         finish_reason: str | None = None
         reply = HttpReply()
         token = _http_reply.set(reply)
+        model_token = _call_context.set(replace(current_call_context(), model=self._model_name))
         try:
             async for event in self._inner.stream_response(
                 system_instructions,
@@ -1317,6 +1322,9 @@ class RequestLoggingModel(Model):
             raise
         finally:
             _reset_http_reply(token)
+            # Async generators may be finalized in another task at shutdown.
+            with contextlib.suppress(ValueError):
+                _call_context.reset(model_token)
         if self._should_emit(None):
             emit(
                 self._event(

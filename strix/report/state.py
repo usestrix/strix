@@ -1,8 +1,10 @@
+import asyncio
 import json
 import logging
 import re
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
@@ -32,6 +34,12 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+# Token usage changes after every model reply, and one save rewrites every
+# artifact, so usage-triggered saves are spaced out: at least this many seconds
+# apart, and at least this multiple of how long the last save took.
+_USAGE_SAVE_MIN_INTERVAL = 5.0
+_USAGE_SAVE_COST_MULTIPLE = 20.0
 
 _global_report_state: Optional["ReportState"] = None
 
@@ -223,7 +231,6 @@ class ReportState:
         self._llm_usage = LLMUsageLedger()
         self._telemetry_llm_usage_baseline: dict[str, Any] = {}
         auth_mode = codex.auth_mode(load_settings().llm.model)
-        self._llm_usage.zero_cost = auth_mode == "subscription"
         self.run_record: dict[str, Any] = {
             "run_id": self.run_id,
             "run_name": self.run_name,
@@ -236,6 +243,10 @@ class ReportState:
         }
         self._run_dir: Path | None = None
         self._saved_vuln_ids: set[str] = set()
+        self._llm_usage_record_stale = False
+        self._last_save_at: float | None = None
+        self._last_save_seconds = 0.0
+        self._pending_usage_save: asyncio.TimerHandle | None = None
 
         self.caido_url: str | None = None
         self.vulnerability_found_callback: Callable[[dict[str, Any]], None] | None = None
@@ -654,10 +665,46 @@ class ReportState:
             model=model,
             usage=usage,
         ):
-            self.save_run_data()
+            self._llm_usage_record_stale = True
+            self._save_usage_soon()
 
-    def record_observed_llm_cost(self, cost: float) -> None:
-        self._llm_usage.record_observed_cost(cost)
+    def _save_usage_soon(self) -> None:
+        """Persist new usage now, or once the save interval has passed.
+
+        With many agents a save per model reply keeps the event loop busy
+        writing files instead of reading model streams.
+        """
+        if self._pending_usage_save is not None:
+            return
+        wait = 0.0
+        if self._last_save_at is not None:
+            interval = max(
+                _USAGE_SAVE_MIN_INTERVAL, self._last_save_seconds * _USAGE_SAVE_COST_MULTIPLE
+            )
+            wait = self._last_save_at + interval - time.monotonic()
+        if wait <= 0:
+            self.save_run_data()
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # No loop to defer on: the next save of any kind carries the usage.
+            return
+        self._pending_usage_save = loop.call_later(wait, self._save_pending_usage)
+
+    def _save_pending_usage(self) -> None:
+        self._pending_usage_save = None
+        self.save_run_data()
+
+    def record_observed_llm_cost(
+        self,
+        cost: float,
+        *,
+        agent_id: str | None = None,
+        model: str | None = None,
+    ) -> None:
+        self._llm_usage.record_observed_cost(cost, agent_id=agent_id, model=model)
+        self._llm_usage_record_stale = True
 
     def record_llm_provider(
         self,
@@ -689,6 +736,8 @@ class ReportState:
         return providers
 
     def get_total_llm_usage(self) -> dict[str, Any]:
+        if self._llm_usage_record_stale:
+            self._sync_llm_usage_record()
         return dict(self.run_record.get("llm_usage") or self._build_llm_usage_record())
 
     def get_process_llm_usage(self) -> dict[str, int | float]:
@@ -858,6 +907,17 @@ class ReportState:
     def _write_artifacts(self) -> None:
         """Write scan artifacts under ``run_dir``, raising when the index or
         run record cannot be written."""
+        if self._pending_usage_save is not None:
+            self._pending_usage_save.cancel()
+            self._pending_usage_save = None
+        started = time.monotonic()
+        try:
+            self._write_artifacts_now()
+        finally:
+            self._last_save_at = time.monotonic()
+            self._last_save_seconds = self._last_save_at - started
+
+    def _write_artifacts_now(self) -> None:
         run_dir = self.get_run_dir()
         run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -947,6 +1007,7 @@ class ReportState:
 
     def _sync_llm_usage_record(self) -> None:
         self.run_record["llm_usage"] = self._build_llm_usage_record()
+        self._llm_usage_record_stale = False
 
     def _build_llm_usage_record(self) -> dict[str, Any]:
         return self._llm_usage.to_record()
@@ -1134,10 +1195,70 @@ def litellm_cost_callback(
     report_state = get_global_report_state()
     if report_state is None:
         return
+    # Deferred: request_log pulls in the agents SDK, which strix.report must not import.
+    from strix.llm.request_log import current_call_context
+
+    call_kwargs: dict[str, Any] = {}
+    context = current_call_context()
+    agent_id = context.agent_id
+    if agent_id:
+        call_kwargs["agent_id"] = agent_id
+    model = context.model or _callback_model_name(kwargs, completion_response)
+    if model:
+        call_kwargs["model"] = model
     try:
-        report_state.record_observed_llm_cost(cost)
+        report_state.record_observed_llm_cost(cost, **call_kwargs)
     except Exception:
         logger.exception("Failed to record observed LiteLLM cost")
+
+
+async def async_litellm_cost_callback(
+    kwargs: Any,
+    completion_response: Any,
+    start_time: Any = None,
+    end_time: Any = None,
+) -> None:
+    """Async LiteLLM ``_async_success_callback`` adapter.
+
+    Keeps the calling task's context when LiteLLM schedules the callback. The
+    synchronous thread-pool fallback loses it and can count the same call twice.
+    """
+    litellm_cost_callback(kwargs, completion_response, start_time, end_time)
+
+
+def sync_litellm_cost_callback(
+    kwargs: Any,
+    completion_response: Any,
+    start_time: Any = None,
+    end_time: Any = None,
+) -> None:
+    """Sync LiteLLM ``success_callback`` adapter.
+
+    LiteLLM can also run this bucket for async calls, which the async adapter counts.
+    """
+    call_type = kwargs.get("call_type") if isinstance(kwargs, dict) else None
+    if getattr(call_type, "value", call_type) in ("completion", "responses"):
+        litellm_cost_callback(kwargs, completion_response, start_time, end_time)
+
+
+def _callback_model_name(kwargs: Any, completion_response: Any) -> str | None:
+    fields = cast("dict[str, Any]", kwargs) if isinstance(kwargs, dict) else {}
+    model = fields.get("model")
+    if not isinstance(model, str) or not model:
+        if isinstance(completion_response, dict):
+            model = cast("dict[str, Any]", completion_response).get("model")
+        else:
+            model = getattr(completion_response, "model", None)
+    if not isinstance(model, str) or not model:
+        return None
+    litellm_params = fields.get("litellm_params")
+    litellm_params = (
+        cast("dict[str, Any]", litellm_params) if isinstance(litellm_params, dict) else {}
+    )
+    provider = litellm_params.get("custom_llm_provider")
+    if isinstance(provider, str) and provider and not model.startswith(f"{provider}/"):
+        return f"{provider}/{model}"
+    return model
 
 
 def _usage_reported_cost(completion_response: Any) -> float | None:

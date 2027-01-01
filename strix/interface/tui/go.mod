@@ -2,6 +2,8 @@ module github.com/usestrix/strix/tui
 
 go 1.24.0
 
+toolchain go1.27.5
+
 require (
 	github.com/alecthomas/chroma/v2 v2.14.0
 	github.com/atotto/clipboard v0.1.4

@@ -303,13 +303,14 @@ async def _summarize(
     model: str, prompt: str, max_tokens: int, provider: ModelProvider | None = None
 ) -> str | None:
     llm = load_settings().llm
+    connection = llm.model_connections.get(model, llm)
     model_settings = make_model_settings(
         None,
         model_name=model,
         request_timeout=llm.timeout,
         prompt_cache=False,
-        extra_headers=llm.extra_headers,
-        extra_body=llm.extra_body,
+        extra_headers=connection.extra_headers,
+        extra_body=connection.extra_body,
         has_tools=False,
     ).resolve(ModelSettings(max_tokens=max_tokens))
     try:

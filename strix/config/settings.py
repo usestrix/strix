@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Annotated, Any, Literal
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -27,14 +27,29 @@ _BASE_CONFIG = SettingsConfigDict(
 )
 
 
+class ModelConnection(BaseModel):
+    """An independent sub-agent connection; never inherits the main model's secrets."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    api_key: str = Field(min_length=1, repr=False)
+    api_base: str = Field(pattern=r"^https?://", min_length=1)
+    api_type: ApiType | None = None
+    extra_headers: dict[str, str] = Field(default_factory=dict, repr=False)
+    extra_body: dict[str, Any] = Field(default_factory=dict, repr=False)
+
+
 class LlmSettings(BaseSettings):
-    model_config = _BASE_CONFIG
+    model_config = SettingsConfigDict(**_BASE_CONFIG, hide_input_in_errors=True)
 
     model: str | None = Field(default=None, alias="STRIX_LLM")
-    # Sub-agent models from lowest to highest effort, on the same connection as
-    # ``STRIX_LLM``. An agent picks an effort level per sub-agent, never a model.
+    # Sub-agent models from lowest to highest effort. Unmapped models share the
+    # ``STRIX_LLM`` connection. An agent picks an effort level, never a model.
     effort_models: Annotated[list[str], NoDecode] = Field(
         default_factory=list, alias="STRIX_EFFORT_LLMS"
+    )
+    model_connections: dict[str, ModelConnection] = Field(
+        default_factory=dict, alias="STRIX_MODEL_CONNECTIONS", repr=False
     )
     api_type: ApiType | None = Field(
         default=None,
