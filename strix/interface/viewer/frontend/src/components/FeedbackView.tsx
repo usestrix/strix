@@ -27,10 +27,16 @@ export default function FeedbackView({
   const [message, setMessage] = useState("");
   // Follow the linked address until the user edits the field, including clearing it.
   const [editedEmail, setEditedEmail] = useState<string | null>(null);
-  const email = editedEmail ?? defaultEmail ?? "";
+  const [previousDefault, setPreviousDefault] = useState(defaultEmail);
   const [step, setStep] = useState<"form" | "sending" | "sent">("form");
   const [error, setError] = useState<string | null>(null);
 
+  // Never associate an unsent message with a different address automatically.
+  if (previousDefault !== defaultEmail) {
+    setPreviousDefault(defaultEmail);
+    if (message && editedEmail === null) setEditedEmail("");
+  }
+  const email = editedEmail ?? defaultEmail ?? "";
   const canSend = message.trim().length > 0 && email.trim().length > 0 && step !== "sending";
 
   const send = async () => {

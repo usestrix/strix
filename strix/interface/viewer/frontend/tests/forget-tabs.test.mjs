@@ -5,6 +5,14 @@ import { openViewer } from "./viewer-fixture.mjs";
 const button = (page, name) => page.getByRole("button", { name });
 const account = (page) => button(page, /Linked to this machine/);
 
+async function notifyRemoval(page) {
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel("strix-viewer-email");
+    channel.postMessage("forgotten");
+    channel.close();
+  });
+}
+
 for (const onReturn of [false, true]) {
   const when = onReturn ? "on return without BroadcastChannel" : "while still open";
   test("other tabs drop forgotten details and keep drafts " + when, async (t) => {
@@ -141,12 +149,17 @@ test("a later link survives a delayed notice and an out-of-order status reply", 
   await linked(first).waitFor();
   await button(page, "Feedback & support").click();
   const address = page.getByLabel("Your work email");
-  await address.fill("manual@work.example");
+  const message = page.getByLabel("Your feedback");
+  await message.fill("Unsent feedback");
   const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
 
   email = second;
   await focus();
   await linked(second).waitFor();
+  assert.equal(await address.inputValue(), "");
+  assert.equal(await message.inputValue(), "Unsent feedback");
+  assert.equal(await button(page, "Send feedback").isEnabled(), false);
+  await address.fill("manual@work.example");
 
   email = null;
   hold = true;
@@ -160,12 +173,39 @@ test("a later link survives a delayed notice and an out-of-order status reply", 
   await (await request.response()).finished();
 
   const check = page.waitForResponse("**/api/auth/status");
-  await page.evaluate(() => {
-    const channel = new BroadcastChannel("strix-viewer-email");
-    channel.postMessage("forgotten");
-    channel.close();
-  });
+  await notifyRemoval(page);
   await (await check).finished();
   await linked(third).waitFor();
   assert.equal(await address.inputValue(), "manual@work.example");
+});
+
+test("a failed focus check cannot supersede a confirmed removal", async (t) => {
+  let removed = false;
+  let delayed = true;
+  const pending = Promise.withResolvers();
+  const page = await openViewer(t, async (path) => {
+    if (path !== "/api/auth/status") return;
+    if (!removed) return { json: { verified: true, email: "person@work.example" } };
+    if (!delayed) return { status: 503, json: {} };
+    delayed = false;
+    await pending.promise;
+    return { json: { verified: false, email: null } };
+  });
+  await account(page).waitFor();
+  await button(page, "Feedback & support").click();
+  const message = page.getByLabel("Your feedback");
+  await message.fill("Unsent feedback");
+
+  removed = true;
+  const check = page.waitForRequest("**/api/auth/status");
+  await notifyRemoval(page);
+  const earlier = await check;
+  const failure = page.waitForResponse("**/api/auth/status");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.equal((await failure).status(), 503);
+  pending.resolve();
+  await (await earlier.response()).finished();
+  await account(page).waitFor({ state: "detached" });
+  assert.equal(await page.getByLabel("Your work email").inputValue(), "");
+  assert.equal(await message.inputValue(), "Unsent feedback");
 });

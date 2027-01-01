@@ -70,6 +70,7 @@ export default function App() {
   const [canSteer, setCanSteer] = useState(false);
 
   const authRequest = useRef(0);
+  const removalPending = useRef(false);
   const historyRequest = useRef(0);
   const appliedHistoryRequest = useRef(0);
 
@@ -81,20 +82,24 @@ export default function App() {
   const clearLinkedData = useCallback(() => {
     // Ignore responses started before removal, without remounting open forms.
     authRequest.current++;
+    removalPending.current = false;
     setAuth({ verified: false, email: null });
     clearHistory();
   }, [clearHistory]);
 
   const refreshAuth = useCallback(async (reason: "refresh" | "return" | "removal" = "refresh") => {
+    // A focus check may supersede the request started by a removal notice.
+    if (reason === "removal") removalPending.current = true;
     const request = ++authRequest.current;
     try {
       const next = await fetchAuthStatus();
       if (request !== authRequest.current) return;
-      if (reason !== "refresh" && !next.verified) clearHistory();
+      if ((removalPending.current || reason !== "refresh") && !next.verified) clearHistory();
+      removalPending.current = false;
       setAuth(next);
     } catch {
       // Only a confirmed removal warrants clearing data when status is unavailable.
-      if (reason === "removal" && request === authRequest.current) clearLinkedData();
+      if (removalPending.current && request === authRequest.current) clearLinkedData();
     }
   }, [clearHistory, clearLinkedData]);
 

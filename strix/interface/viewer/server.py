@@ -315,9 +315,8 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
             # The cached verified email is only disclosed to a caller holding this
             # process's session capability, so a cookie-less client on an exposed
             # --host port cannot read it; everyone else looks unverified.
-            # Verification is reported through is_verified() so an expired record
-            # is advertised as unverified -- otherwise the SPA would suppress
-            # re-verification while history stays locked, stranding the user.
+            # Use one snapshot so a concurrent removal or relink cannot pair
+            # one address with the verification status of another record.
             if not self._has_session():
                 self._send_json(HTTPStatus.OK, {"verified": False, "email": None})
                 return
@@ -325,7 +324,7 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
             self._send_json(
                 HTTPStatus.OK,
                 {
-                    "verified": auth.is_verified(),
+                    "verified": auth.record_is_verified(record),
                     "email": record.get("email") if record else None,
                 },
             )

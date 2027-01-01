@@ -106,7 +106,11 @@ def is_verified() -> bool:
     forever, keeping the local gate in step with the relay (which rejects an
     expired token on report send).
     """
-    record = read_auth()
+    return record_is_verified(read_auth())
+
+
+def record_is_verified(record: dict[str, Any] | None) -> bool:
+    """Check the same snapshot used to display the linked address."""
     if record is None:
         return False
     expiry = _expiry(record)
