@@ -286,9 +286,13 @@ export async function fetchAuthStatus(): Promise<AuthStatus> {
 }
 
 export async function otpStart(email: string): Promise<OtpStartResult> {
-  const { ok, data } = await postJson("/api/auth/otp/start", { email });
-  if (ok && data.ok === true) return { ok: true };
-  return { ok: false, error: String(data.error ?? "unavailable") };
+  try {
+    const { ok, data } = await postJson("/api/auth/otp/start", { email });
+    if (ok && data.ok === true) return { ok: true };
+    return { ok: false, error: String(data.error ?? "unavailable") };
+  } catch {
+    return { ok: false, error: "unavailable" };
+  }
 }
 
 export async function otpVerify(email: string, code: string): Promise<OtpVerifyResult> {
