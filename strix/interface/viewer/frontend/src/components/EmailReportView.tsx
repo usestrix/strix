@@ -72,7 +72,9 @@ export default function EmailReportView({
     if (skipDisclosure) return verified ? "sending" : "email";
     return "disclosure";
   });
-  const [email, setEmail] = useState(auth?.email ?? "");
+  // Inherit the saved address only until the user edits or clears the field.
+  const [editedEmail, setEmail] = useState<string | null>(null);
+  const email = editedEmail ?? auth?.email ?? "";
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
