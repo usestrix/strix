@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from strix.interface.tui import approval_history
+from strix.telemetry import posthog, scarf
 
 
 @pytest.fixture(autouse=True)
@@ -63,3 +64,10 @@ def _isolate_approval_history(
     monkeypatch.setattr(
         approval_history, "HISTORY_DIR", tmp_path_factory.mktemp("approval-history")
     )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_product_analytics(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep test events out of product analytics regardless of the user's settings."""
+    monkeypatch.setattr(posthog, "_is_enabled", lambda: False)
+    monkeypatch.setattr(scarf, "_is_enabled", lambda: False)
