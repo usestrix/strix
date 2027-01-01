@@ -260,6 +260,7 @@ export default function EmailReportView({
               <input
                 type="email"
                 autoFocus
+                readOnly={busy}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@company.com"
