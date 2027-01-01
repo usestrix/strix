@@ -429,7 +429,7 @@ async def test_scan_fails_on_quota_as_before_when_not_opted_in(
 
     monkeypatch.setattr(execution, "Runner", _Runner)
     monkeypatch.setattr(execution, "_compact_session", _noop_compact)
-    monkeypatch.setattr(execution, "_transient_model_retry_delay", lambda _attempt: 0.0)
+    monkeypatch.setattr(execution, "_transient_model_retry_delay", lambda *_args: 0.0)
     monkeypatch.setattr("strix.core.hooks.get_global_report_state", lambda: None)
 
     await coordinator.register("root", "root", None)
