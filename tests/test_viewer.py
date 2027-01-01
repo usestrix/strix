@@ -722,9 +722,9 @@ def test_concurrent_servers_use_distinct_cookies(
     run_b = _make_run(tmp_path / "b", "run-b", status="running", end_time=None)
     _bundle(tmp_path, monkeypatch)
     monkeypatch.setattr(
-        "strix.interface.viewer.auth.read_auth", lambda: {"email": "a@b.com", "token": "t"}
+        "strix.interface.viewer.auth.read_auth",
+        lambda: {"email": "a@b.com", "token": "t", "verified_at": "2999-01-01T00:00:00Z"},
     )
-    monkeypatch.setattr("strix.interface.viewer.auth.is_verified", lambda: True)
 
     httpd_a, url_a, token_a = serve(run_a, open_browser=False)
     httpd_b, url_b, token_b = serve(run_b, open_browser=False)
