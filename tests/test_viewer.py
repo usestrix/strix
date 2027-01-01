@@ -771,3 +771,70 @@ def test_server_rejects_path_traversal(tmp_path: Path, monkeypatch: pytest.Monke
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_build_run_state_keeps_non_finite_tool_output_as_text(tmp_path: Path) -> None:
+    run_dir = _make_run(tmp_path, "nonfinite", status="completed", end_time="2026-01-01T00:00:00Z")
+    agents_db = run_dir / ".state" / "agents.db"
+
+    outputs = [
+        ("c_nan", "NaN", "NaN"),
+        ("c_inf", "Infinity", "Infinity"),
+        ("c_ninf", "-Infinity", "-Infinity"),
+        ("c_overflow", '{"value": 1e400}', '{"value": 1e400}'),
+        ("c_finite", '{"value": 1.25}', {"value": 1.25}),
+    ]
+    rows: list[tuple[str, dict[str, object]]] = []
+    for call_id, raw_output, _expected in outputs:
+        rows.append(
+            (
+                "root",
+                {
+                    "type": "function_call",
+                    "call_id": call_id,
+                    "name": "fixture_tool",
+                    "arguments": "{}",
+                },
+            )
+        )
+        rows.append(
+            (
+                "root",
+                {
+                    "type": "function_call_output",
+                    "call_id": call_id,
+                    "output": raw_output,
+                },
+            )
+        )
+
+    with sqlite3.connect(agents_db) as conn:
+        conn.execute(
+            """
+            create table agent_messages (
+                id integer primary key,
+                session_id text not null,
+                message_data text not null,
+                created_at text not null
+            )
+            """
+        )
+        conn.executemany(
+            """
+            insert into agent_messages (session_id, message_data, created_at)
+            values (?, ?, '2026-01-01T00:00:00+00:00')
+            """,
+            [(agent_id, json.dumps(message)) for agent_id, message in rows],
+        )
+
+    state = build_run_state(run_dir)
+    # Must serialize as strict RFC 8259 JSON without NaN/Infinity tokens.
+    json.dumps(state, allow_nan=False)
+
+    tools_by_call = {
+        event["data"]["call_id"]: event["data"]["result"]
+        for event in state["events"]
+        if event["type"] == "tool"
+    }
+    for call_id, _raw_output, expected in outputs:
+        assert tools_by_call[call_id] == expected
