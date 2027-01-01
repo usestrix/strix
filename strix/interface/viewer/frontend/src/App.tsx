@@ -324,6 +324,20 @@ export default function App() {
               </a>
             </div>
           </div>
+          {auth?.email && (
+            <details key={auth.email} className="px-3 pb-3 text-sm text-[#aaa] sm:px-6 lg:hidden">
+              <summary className="cursor-pointer">{verified ? "Linked email" : "Saved email"}</summary>
+              <div className="mt-2 flex flex-wrap items-center gap-3">
+                <span className="min-w-0 break-all">{auth.email}</span>
+                <button
+                  onClick={() => void onForget()}
+                  className="cursor-pointer py-2 text-red-400"
+                >
+                  Forget this email
+                </button>
+              </div>
+            </details>
+          )}
         </div>
 
         <div className="max-w-[88rem] mx-auto px-3 sm:px-6 py-8 sm:py-12 space-y-6">
