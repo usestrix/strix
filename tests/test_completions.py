@@ -166,3 +166,48 @@ def test_completion_rejects_unknown_shell(capsys: Any) -> None:
     assert "Choose zsh, bash, or fish" in error
     assert "\x1b" not in error
     assert "\\x1b" in error
+
+
+def test_filesystem_completion_dot_prefixes_match_dotfiles_without_corrupting_names(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "src").mkdir()
+    (tmp_path / ".hidden").mkdir()
+    (tmp_path / "request.json").write_text("{}", encoding="utf-8")
+    (tmp_path / ".env").write_text("KEY=1", encoding="utf-8")
+    (tmp_path / "sub" / ".config").mkdir(parents=True)
+    (tmp_path / "sub" / "app").mkdir(parents=True)
+
+    assert completion_candidates(["cloud", "scans", "start", "--source", "."]) == [".hidden/"]
+    assert completion_candidates(["cloud", "scans", "start", "--source=."]) == ["--source=.hidden/"]
+    assert completion_candidates(["cloud", "scans", "start", "--data", "@."]) == [
+        "@.env",
+        "@.hidden/",
+    ]
+    assert completion_candidates(["cloud", "scans", "start", "--data=@."]) == [
+        "--data=@.env",
+        "--data=@.hidden/",
+    ]
+    assert completion_candidates(["cloud", "scans", "start", "--source", "sub/."]) == [
+        "sub/.config/"
+    ]
+
+
+def test_filesystem_completion_tilde_and_parent_segments(tmp_path: Any, monkeypatch: Any) -> None:
+    home = tmp_path / "home_dir"
+    (home / "project").mkdir(parents=True)
+    (home / "notes.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+    work = tmp_path / "work"
+    (work / "sub").mkdir(parents=True)
+    monkeypatch.chdir(work)
+
+    assert completion_candidates(["cloud", "scans", "start", "--source", "~"]) == ["~/"]
+    assert completion_candidates(["cloud", "scans", "start", "--data", "@~"]) == ["@~/"]
+    assert completion_candidates(["cloud", "scans", "start", "--source", "~/"]) == ["~/project/"]
+    assert completion_candidates(["cloud", "scans", "start", "--source", ".."]) == ["../"]
+    assert completion_candidates(["cloud", "scans", "start", "--source", "sub/.."]) == ["sub/../"]
+    assert completion_candidates(["cloud", "scans", "start", "--source", "missing/.."]) == []

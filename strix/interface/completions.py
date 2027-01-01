@@ -293,22 +293,29 @@ def _path_candidates(
     marker: str = "",
 ) -> list[str]:
     raw = value.removeprefix(marker) if marker else value
-    ends_with_separator = raw.endswith(("/", "\\"))
-    expanded = Path(raw or ".").expanduser()
-    directory = expanded if ends_with_separator else expanded.parent
-    name_prefix = "" if ends_with_separator else expanded.name
-    raw_base = raw if ends_with_separator else raw[: len(raw) - len(name_prefix)]
+    if raw == "~":
+        try:
+            return [f"{marker}~/"] if Path("~").expanduser().is_dir() else []
+        except (OSError, RuntimeError):
+            return []
+
+    sep_index = max(raw.rfind("/"), raw.rfind("\\"))
+    raw_base = raw[: sep_index + 1] if sep_index >= 0 else ""
+    name_prefix = raw[sep_index + 1 :]
     try:
+        directory = Path(raw_base or ".").expanduser()
         entries = directory.iterdir()
         matches = [
             entry
             for entry in entries
             if entry.name.startswith(name_prefix) and (not directories_only or entry.is_dir())
         ]
-    except OSError:
+    except (OSError, RuntimeError):
         return []
 
     candidates: list[str] = []
+    if name_prefix == "..":
+        candidates.append(f"{marker}{raw_base}../")
     for entry in sorted(matches, key=lambda item: item.name.casefold()):
         candidate = marker + raw_base + entry.name
         if entry.is_dir():
