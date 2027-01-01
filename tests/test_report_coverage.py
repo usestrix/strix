@@ -209,6 +209,37 @@ def test_spanish_ledger_row_clears_its_skill_gap() -> None:
     assert not [gap for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
 
 
+def test_object_level_spanish_row_does_not_clear_the_function_level_gap() -> None:
+    """A generic "autorización" alias let an object-level row satisfy the
+    function-level authorization class, hiding a real gap."""
+    doc = _document(
+        entries=[
+            _entry(
+                risk_area="Autorización a nivel de objeto", surface="POST /api/orders/{id}"
+            )
+        ],
+        agent_graph=_graph(
+            metadata={"agent-1": {"skills": ["broken_function_level_authorization"]}}
+        ),
+    )
+
+    gaps = [gap["risk_area"] for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
+    assert gaps == ["broken function level authorization"]
+
+
+def test_function_level_spanish_row_clears_the_function_level_gap() -> None:
+    doc = _document(
+        entries=[
+            _entry(risk_area="Autorización a nivel de función", surface="POST /api/admin/users")
+        ],
+        agent_graph=_graph(
+            metadata={"agent-1": {"skills": ["broken_function_level_authorization"]}}
+        ),
+    )
+
+    assert not [gap for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
+
+
 def _vulnerability_skill_names() -> set[str]:
     return {skill["name"] for skill in get_available_skills()["vulnerabilities"]}
 

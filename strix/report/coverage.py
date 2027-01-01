@@ -172,8 +172,7 @@ _SKILL_PHRASINGS_ES: dict[str, tuple[str, ...]] = {
     "authentication_jwt": ("autenticación", "jwt", "sesión"),
     "broken_function_level_authorization": (
         "autorización a nivel de función",
-        "autorización",
-        "control de acceso",
+        "control de acceso funcional",
         "escalada de privilegios",
     ),
     "browser_security": (
