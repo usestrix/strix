@@ -53,6 +53,7 @@ import json
 import logging
 import os
 import re
+import unicodedata
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
@@ -957,7 +958,66 @@ _VULN_CLASS_KEYWORDS = (
     "regex denial of service",
     "redos",
     "supply chain",
+    "prototype pollution",
+    "mass assignment",
+    "argument injection",
+    "subdomain takeover",
 )
+
+# Spanish phrasings for the curated class keywords, mapped back to the
+# canonical English keyword. The scan language must not change a finding's
+# class: "Inyección SQL …" and "SQL Injection …" both resolve to
+# "sql injection".
+_CLASS_KEYWORD_TRANSLATIONS: dict[str, tuple[str, ...]] = {
+    "missing authentication": ("falta de autenticación", "autenticación faltante"),
+    "missing authorization": ("falta de autorización", "autorización faltante"),
+    "broken access control": ("control de acceso roto", "control de acceso deficiente"),
+    "incorrect authorization": ("autorización incorrecta",),
+    "default credentials": ("credenciales por defecto", "credenciales predeterminadas"),
+    "hardcoded credentials": ("credenciales codificadas", "credenciales hardcodeadas"),
+    "hardcoded secret": ("secreto codificado", "secreto hardcodeado"),
+    "hardcoded password": ("contraseña codificada", "contraseña hardcodeada"),
+    "default admin": ("administrador por defecto",),
+    "default password": ("contraseña por defecto", "contraseña predeterminada"),
+    "session fixation": ("fijación de sesión",),
+    "open redirect": ("redirección abierta",),
+    "path traversal": ("recorrido de rutas", "travesía de rutas", "salto de rutas"),
+    "directory traversal": ("recorrido de directorios",),
+    "command injection": ("inyección de comandos",),
+    "sql injection": ("inyección sql", "inyección de sql"),
+    "code injection": ("inyección de código",),
+    "template injection": ("inyección de plantillas", "inyección de template"),
+    "xpath injection": ("inyección xpath",),
+    "ldap injection": ("inyección ldap",),
+    "log injection": ("inyección de registros", "inyección de logs"),
+    "header injection": ("inyección de cabeceras",),
+    "csv injection": ("inyección csv",),
+    "prompt injection": ("inyección de prompts", "inyección de instrucciones"),
+    "deserialization": ("deserialización",),
+    "xss": ("scripting entre sitios",),
+    "csrf": ("falsificación de solicitud entre sitios",),
+    "xxe": ("entidad externa xml",),
+    "race condition": ("condición de carrera",),
+    "information disclosure": ("divulgación de información", "fuga de información"),
+    "insecure direct object reference": ("referencia directa a objetos insegura",),
+    "tenant bypass": ("elusión de inquilino", "salto de inquilino"),
+    "auth bypass": ("elusión de autenticación", "omisión de autenticación"),
+    "rate limiting": ("limitación de tasa",),
+    "rate limit": ("límite de tasa",),
+    "weak cryptography": ("criptografía débil",),
+    "weak hash": ("hash débil",),
+    "weak random": ("generador aleatorio débil",),
+    "insecure random": ("aleatorio inseguro",),
+    "tls verification": ("verificación tls",),
+    "certificate verification": ("verificación de certificados",),
+    "denial of service": ("denegación de servicio",),
+    "regex denial of service": ("denegación de servicio regex",),
+    "supply chain": ("cadena de suministro",),
+    "prototype pollution": ("contaminación de prototipos",),
+    "mass assignment": ("asignación masiva",),
+    "argument injection": ("inyección de argumentos",),
+    "subdomain takeover": ("toma de subdominios", "secuestro de subdominios"),
+}
 
 
 def _primary_fingerprint(
@@ -982,11 +1042,10 @@ def _primary_fingerprint(
     uri="SECURITY.md" and have no real start_line. Hashing by
     (rule_id, "SECURITY.md") alone would collapse every locationless
     finding of the same CWE into a single alert. To distinguish them,
-    the synthetic path adds the class keyword extracted from the title
-    (same logic ``_class_fingerprint`` uses). The class keyword
-    catalogue is closed and stable, so cross-run identity holds — same
-    vulnerability class on the same rule_id always lands on the same
-    hash, and two different classes on the same rule_id don't collide.
+    the synthetic path adds the vulnerability class taken from the
+    report's own identifiers (same ``_class_identity`` the class
+    fingerprint uses), never from the title language, so cross-run
+    identity holds whatever language the agent wrote in.
 
     Returns None when no anchor is available AND not synthetic.
     """
@@ -1023,12 +1082,12 @@ def _primary_fingerprint(
         parts.append(f"route:{route}")
 
     if is_synthetic:
-        # Augment with class keyword so locationless findings of
-        # different vuln classes don't collide. rule_id is already in
-        # the composite so we don't also need to stamp the CWE.
-        title = _string_value(report.get("title")) or ""
-        if title:
-            parts.append(f"synth_class:{_class_keyword(title)}")
+        # Augment with the vulnerability class so locationless findings of
+        # different classes don't collide. Derived from structured fields,
+        # not the title, so a Spanish title hashes like its English peer.
+        identity = _class_identity(report)
+        if identity:
+            parts.append(f"synth_class:{identity}")
 
     composite = "|".join(parts)
     return hashlib.sha256(composite.encode("utf-8")).hexdigest()
@@ -1051,40 +1110,81 @@ def _class_fingerprint(rule_id: str, report: dict[str, Any]) -> str | None:
     primary fingerprint (typical case: file rename, or a fix that moves
     the vulnerable code to a new module).
 
-    Composite of (rule_id, vuln-class keyword extracted from title).
-    Title is LLM-authored so it's stochastic at the prose level, but
-    the class keyword extraction picks up the discrete vulnerability
-    category, which is much more stable than the full title.
-
-    Falls back to the first 5 lowercased words of the title when no
-    curated keyword matches. Acceptable as a fallback because the
-    class fingerprint is a tiebreaker, not a primary reconciliation key.
+    Composite of (rule_id, ``_class_identity`` of the report). The class
+    identity prefers the structured fields the report carries in any
+    language (CVE before CWE) and keeps the title-derived class keyword
+    alongside them, so two classes sharing a broad CWE stay distinct while
+    a title written in Spanish keeps the same class hash as its English
+    peer.
     """
-    title = _string_value(report.get("title")) or ""
-    keyword = _class_keyword(title) if title else ""
-    if not keyword:
+    identity = _class_identity(report)
+    if not identity:
         return None
-    composite = f"rule:{rule_id}|class:{keyword}"
+    composite = f"rule:{rule_id}|class:{identity}"
     return hashlib.sha256(composite.encode("utf-8")).hexdigest()
 
 
-def _class_keyword(title: str) -> str:
-    """Pick the first matching curated keyword in ``title``, or fall
-    back to the first 5 lowercased alpha-numeric words.
+def _class_identity(report: dict[str, Any]) -> str:
+    """Language-independent vulnerability class input for the fingerprints.
 
-    Shared between ``_class_fingerprint`` (file-rename carryover) and
-    ``_primary_fingerprint`` (synthetic-location distinguisher) so the
-    two fingerprints stay aligned on what counts as "the same class".
+    The translation directive lets agents write finding titles in the scan
+    language, so the title alone cannot decide cross-run identity. A CVE is
+    the most specific identifier a finding carries (two advisories that
+    share a broad CWE are still distinct findings). Otherwise the normalised
+    CWE is combined with the catalogued class keyword, so classes that share
+    a CWE do not collapse. The keyword comes only from the curated English
+    catalogue or its Spanish translations, never from raw title words: a
+    title in either language lands on the same keyword, and a title whose
+    class is not catalogued keeps the bare CWE so its hash stays
+    language-independent too. The finding id is left out on purpose: it is a
+    per-run ordinal, not a class identity.
+    """
+    cve = _string_value(report.get("cve"))
+    if cve:
+        return cve
+    cwe_raw = _string_value(report.get("cwe"))
+    cwe = _normalise_cwe(cwe_raw) if cwe_raw else None
+    title = _string_value(report.get("title")) or ""
+    keyword = _canonical_class_keyword(_fold_accents(title.lower()))
+    if cwe and keyword:
+        return f"{cwe}:{keyword}"
+    if cwe:
+        return cwe
+    return _class_keyword(title)
+
+
+def _class_keyword(title: str) -> str:
+    """Pick the first matching curated keyword in ``title`` (English or a
+    known Spanish phrasing of the same class), or fall back to the first 5
+    lowercased alpha-numeric words.
+
     Returns empty string when title is empty or whitespace-only.
     """
     if not title:
         return ""
-    lower = title.lower()
-    for kw in _VULN_CLASS_KEYWORDS:
-        if kw in lower:
-            return kw
+    lower = _fold_accents(title.lower())
+    canonical = _canonical_class_keyword(lower)
+    if canonical:
+        return canonical
     words = re.findall(r"[a-z0-9]+", lower)[:5]
     return " ".join(words)
+
+
+def _fold_accents(text: str) -> str:
+    """Strip combining marks so accented and plain spellings match."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
+def _canonical_class_keyword(lower_title: str) -> str:
+    """The curated class keyword for an already-folded title, or an empty string."""
+    for kw in _VULN_CLASS_KEYWORDS:
+        if kw in lower_title:
+            return kw
+    for kw, phrases in _CLASS_KEYWORD_TRANSLATIONS.items():
+        if any(_fold_accents(phrase) in lower_title for phrase in phrases):
+            return kw
+    return ""
 
 
 def _rule_name(rule_id: str, title: str) -> str:

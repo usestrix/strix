@@ -329,6 +329,31 @@ class TestCliHelpKeys:
         assert t("cli.example_web_app") == "Web application penetration test"
         assert t("cli.example_cloud_list") == "list every cloud resource"
 
+    @pytest.mark.parametrize("argv", [["strix", "--help"], ["strix", "-hv"]])
+    def test_root_help_includes_the_subcommand_block(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        argv: list[str],
+    ) -> None:
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(SystemExit) as exc_info:
+            cli_args.parse_arguments()
+        assert exc_info.value.code == 0
+        out = capsys.readouterr().out
+        assert t("cli.subcommands_header") in out
+
+    def test_version_before_help_prints_only_the_version(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(sys, "argv", ["strix", "-v", "--help"])
+        with pytest.raises(SystemExit) as exc_info:
+            cli_args.parse_arguments()
+        assert exc_info.value.code == 0
+        out = capsys.readouterr().out
+        assert "strix " in out
+        assert t("cli.subcommands_header") not in out
+
     def test_parse_arguments_spanish_help_output(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -500,6 +525,21 @@ class TestArgparseBuiltins:
             set_config_path(tmp_path / "missing.json")
             assert get_language() == "en"
 
+    def test_config_flag_applies_language_and_keeps_the_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = tmp_path / "cli-config.json"
+        config.write_text(json.dumps({"env": {"STRIX_LANGUAGE": "es"}}), encoding="utf-8")
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["strix", "--config", str(config), "--target", "https://example.com", "-n"],
+        )
+        with patch.dict(os.environ, {}, clear=True):
+            args = cli_args.parse_arguments()
+        assert get_language() == "es"
+        assert args.config == str(config)
+
     def test_missing_en_locale_falls_back_cleanly(self, tmp_path: Path) -> None:
         with patch.object(mod, "_locales_dir", tmp_path / "empty_locales"):
             mod._locales.clear()
@@ -664,6 +704,18 @@ class TestReportWriterLocalization:
         content = (tmp_path / "penetration_test_report.md").read_text(encoding="utf-8")
         assert "# Informe de Prueba de Penetración de Seguridad" in content
         assert "**Generado:**" in content
+
+
+class TestResumeErrorAdvice:
+    def test_resume_errors_do_not_recommend_a_nonexistent_option(self) -> None:
+        """Strix has no --run-name option, so the recovery advice must name a
+        step the CLI accepts instead."""
+        for lang in SUPPORTED_LANGUAGES:
+            set_language(lang)
+            for key in ("cli.error_resume_missing_agents", "cli.error_resume_missing_repo"):
+                message = t(key)
+                assert "--run-name" not in message
+                assert "--resume" in message
 
 
 class TestSettingsLanguageField:

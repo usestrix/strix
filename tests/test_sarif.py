@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from strix.report.sarif import write_sarif
+from strix.report.sarif import _class_identity, write_sarif
 
 
 if TYPE_CHECKING:
@@ -83,6 +83,125 @@ def test_write_sarif_fingerprint_stable_across_title_rewording(tmp_path: Path) -
     fp_a = _read(a)["runs"][0]["results"][0]["partialFingerprints"]
     fp_b = _read(b)["runs"][0]["results"][0]["partialFingerprints"]
     assert fp_a == fp_b
+
+
+def test_write_sarif_spanish_title_keeps_findings_identity(tmp_path: Path) -> None:
+    # The translation directive lets agents title findings in the scan language;
+    # a locationless finding's fingerprints must not change with that language.
+    en = tmp_path / "en"
+    es = tmp_path / "es"
+    en.mkdir()
+    es.mkdir()
+    write_sarif(
+        en,
+        [
+            _finding(
+                id="vuln-0001",
+                cwe="CWE-89",
+                title="SQL Injection in get_user",
+                code_locations=None,
+            )
+        ],
+    )
+    write_sarif(
+        es,
+        [
+            _finding(
+                id="vuln-0001",
+                cwe="CWE-89",
+                title="Inyección SQL en get_user",
+                code_locations=None,
+            )
+        ],
+    )
+
+    en_result = _read(en)["runs"][0]["results"][0]
+    es_result = _read(es)["runs"][0]["results"][0]
+    assert en_result["partialFingerprints"] == es_result["partialFingerprints"]
+    assert (
+        en_result["properties"]["strix_vuln_class_hash"]
+        == es_result["properties"]["strix_vuln_class_hash"]
+    )
+
+
+def test_class_identity_ignores_the_per_run_finding_id() -> None:
+    # A finding id is a per-run ordinal, not a vulnerability class: with no
+    # CWE/CVE the class identity must come from the title, like the baseline.
+    first = _class_identity({"id": "vuln-0001", "title": "SQL Injection in get_user"})
+    renumbered = _class_identity({"id": "vuln-0002", "title": "SQL Injection in get_user"})
+
+    assert first == "sql injection"
+    assert first == renumbered
+
+
+def test_class_identity_prefers_cve_over_cwe() -> None:
+    # Two advisories that share a broad CWE are still distinct findings.
+    first = _class_identity(
+        {"cwe": "CWE-94", "cve": "CVE-2021-23337", "title": "CVE-2021-23337 in lodash"}
+    )
+    second = _class_identity(
+        {"cwe": "CWE-94", "cve": "CVE-2021-23338", "title": "CVE-2021-23338 in qs"}
+    )
+
+    assert first == "CVE-2021-23337"
+    assert second == "CVE-2021-23338"
+
+
+def test_class_keyword_maps_spanish_titles_to_the_english_class() -> None:
+    assert _class_identity({"cwe": "CWE-89", "title": "SQL Injection in get_user"}) == (
+        "CWE-89:sql injection"
+    )
+    assert _class_identity({"cwe": "CWE-89", "title": "Inyección SQL en get_user"}) == (
+        "CWE-89:sql injection"
+    )
+    assert _class_identity({"cwe": "CWE-200", "title": "Inyeccion SQL en get_user"}) == (
+        "CWE-200:sql injection"
+    )
+
+
+def test_class_identity_stays_language_independent_for_uncurated_titles() -> None:
+    # A title whose class is not catalogued keeps the bare CWE in either
+    # language instead of hashing raw title words.
+    english = _class_identity({"cwe": "CWE-200", "title": "Zany widget mishandling"})
+    spanish = _class_identity({"cwe": "CWE-200", "title": "Manejo estrafalario de widgets"})
+
+    assert english == "CWE-200"
+    assert spanish == "CWE-200"
+
+
+def test_class_identity_maps_catalogued_spanish_classes() -> None:
+    assert _class_identity({"cwe": "CWE-1321", "title": "Prototype pollution in lodash"}) == (
+        "CWE-1321:prototype pollution"
+    )
+    assert _class_identity(
+        {"cwe": "CWE-1321", "title": "Contaminación de prototipos en lodash"}
+    ) == "CWE-1321:prototype pollution"
+
+
+def test_write_sarif_classes_sharing_a_cwe_keep_distinct_fingerprints(tmp_path: Path) -> None:
+    write_sarif(
+        tmp_path,
+        [
+            _finding(
+                id="vuln-0001",
+                cwe="CWE-20",
+                title="SQL Injection in search",
+                code_locations=None,
+            ),
+            _finding(
+                id="vuln-0002",
+                cwe="CWE-20",
+                title="XSS in comment",
+                code_locations=None,
+            ),
+        ],
+    )
+    results = _read(tmp_path)["runs"][0]["results"]
+    fps = {json.dumps(r["partialFingerprints"], sort_keys=True) for r in results}
+    hashes = {r["properties"]["strix_vuln_class_hash"] for r in results}
+
+    assert len(fps) == 2
+    assert len(hashes) == 2
 
 
 def test_write_sarif_distinct_findings_get_distinct_fingerprints(tmp_path: Path) -> None:

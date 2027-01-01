@@ -141,6 +141,17 @@ def _positive_int(value: str) -> int:
     return parsed
 
 
+def _root_subcommand_help() -> str:
+    """The subcommands the root help lists below the scan options."""
+    return (
+        f"{t('cli.subcommands_header')}\n"
+        f"  strix cloud ...          {t('cli.subcommand_cloud')}\n"
+        f"  strix auth ...           {t('cli.subcommand_auth')}\n"
+        f"  strix view [RUN]         {t('cli.subcommand_view')}\n"
+        f"  strix completions SHELL  {t('cli.subcommand_completions')}"
+    )
+
+
 def parse_arguments() -> argparse.Namespace:
     # Pre-scan for --language before argparse runs so help text can be translated
     _pre_resolve_language()
@@ -148,7 +159,9 @@ def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=t("cli.description"),
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=f"""
+        epilog="\n".join(
+            (
+                f"""
 {t("cli.examples_header")}
   # {t("cli.example_web_app")}
   strix --target https://example.com
@@ -200,6 +213,9 @@ Strix Cloud:
   {t("cli.example_cloud_run"):<32} https://app.strix.ai
   {t("cli.example_cloud_enterprise"):<32} https://strix.ai/demo
         """,
+                _root_subcommand_help(),
+            )
+        ),
     )
 
     parser.add_argument(
@@ -390,9 +406,12 @@ Strix Cloud:
         set_language(args.language)
 
     if args.config:
-        config_file = validate_config_file(args.config)
-        apply_config_override(config_file)
-        set_config_path(config_file)
+        # apply_config_override takes the validated config file Path; language
+        # resolution gets a Path built straight from the flag, never the
+        # validated data itself.
+        config_path = validate_config_file(args.config)
+        apply_config_override(config_path)
+        set_config_path(Path(args.config).expanduser())
 
     if args.mcp_config:
         mcp_config_path = Path(args.mcp_config).expanduser()

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from strix.report.coverage import (
     _SKILL_PHRASINGS,
+    _SKILL_PHRASINGS_ES,
     build_coverage_document,
     read_agent_graph,
     write_coverage,
@@ -197,6 +198,17 @@ def test_multi_token_skill_matches_how_a_pentester_writes_it() -> None:
     assert not [gap for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
 
 
+def test_spanish_ledger_row_clears_its_skill_gap() -> None:
+    """A Spanish scan records its ledger rows in Spanish; matching only English
+    phrasings published a false gap for a class the agent had assessed."""
+    doc = _document(
+        entries=[_entry(risk_area="Inyección de argumentos", surface="/api/export")],
+        agent_graph=_graph(metadata={"agent-1": {"skills": ["argument_injection"]}}),
+    )
+
+    assert not [gap for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
+
+
 def _vulnerability_skill_names() -> set[str]:
     return {skill["name"] for skill in get_available_skills()["vulnerabilities"]}
 
@@ -213,6 +225,15 @@ def test_declared_phrasings_name_real_skills() -> None:
     stale = set(_SKILL_PHRASINGS) - _vulnerability_skill_names()
 
     assert not stale, f"phrasings for skills that no longer exist: {sorted(stale)}"
+
+
+def test_every_vulnerability_skill_declares_its_spanish_phrasings() -> None:
+    """A skill without Spanish phrasings publishes a false gap in a Spanish scan."""
+    missing = _vulnerability_skill_names() - set(_SKILL_PHRASINGS_ES)
+    stale = set(_SKILL_PHRASINGS_ES) - _vulnerability_skill_names()
+
+    assert not missing, f"add Spanish ledger phrasings for: {sorted(missing)}"
+    assert not stale, f"Spanish phrasings for skills that no longer exist: {sorted(stale)}"
 
 
 def _delegating_graph(**overrides: Any) -> dict[str, Any]:

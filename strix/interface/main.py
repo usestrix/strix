@@ -60,24 +60,6 @@ from strix.telemetry.logging import setup_console_logging
 
 logger = logging.getLogger(__name__)
 
-_ROOT_SUBCOMMAND_HELP = """
-Additional commands:
-  strix cloud ...          Use the managed Strix platform
-  strix auth ...           Manage model-subscription sign-in
-  strix view [RUN]         View a completed or running scan
-  strix completions SHELL  Generate zsh, bash, or fish tab completion
-"""
-
-
-def _format_root_subcommand_help() -> str:
-    return (
-        f"{t('cli.subcommands_header')}\n"
-        f"  strix cloud ...          {t('cli.subcommand_cloud')}\n"
-        f"  strix auth ...           {t('cli.subcommand_auth')}\n"
-        f"  strix view [RUN]         {t('cli.subcommand_view')}\n"
-        f"  strix completions SHELL  {t('cli.subcommand_completions')}"
-    )
-
 
 def _exception_messages(exc: BaseException) -> tuple[str, ...]:
     messages: list[str] = []
@@ -448,12 +430,9 @@ def main() -> None:
     if "-h" in pre_dd_argv or "--help" in pre_dd_argv:
         subcommands = ("view", "auth", "completion", "completions", "cloud")
         if len(sys.argv) < 2 or sys.argv[1] not in subcommands:
-            try:
-                parse_arguments()
-            except SystemExit as exc:
-                if exc.code == 0:
-                    Console().print(_format_root_subcommand_help(), markup=False)
-                raise SystemExit(exc.code) from None
+            # argparse renders help (including the subcommand block in the
+            # parser epilog) or the version and exits, whichever comes first.
+            parse_arguments()
 
     # `strix view [<run>]` is a viewer-only subcommand, dispatched before the
     # scan argument parser (which requires a target) and before any scan setup.
