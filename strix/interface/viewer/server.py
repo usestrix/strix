@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
-from strix.config import load_settings
+from strix.config.loader import telemetry_still_enabled
 from strix.core.paths import run_record_path
 from strix.interface.viewer import auth
 from strix.interface.viewer.transcript import (
@@ -48,12 +48,7 @@ logger = logging.getLogger(__name__)
 
 def _with_viewer_telemetry(index: bytes) -> bytes:
     """Supply only the analytics choice before the browser renders its first link."""
-    try:
-        enabled = load_settings().telemetry.enabled
-    except (OSError, ValueError):
-        # A settings error should leave the viewer usable without analytics.
-        return index
-    if not enabled:
+    if not telemetry_still_enabled():
         return index
     marker = b'<meta name="strix-telemetry" content="enabled">'
     return index.replace(b"</head>", marker + b"</head>", 1)

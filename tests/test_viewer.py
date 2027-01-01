@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import unittest.mock
 import urllib.error
 import urllib.request
 from typing import TYPE_CHECKING
@@ -20,6 +21,7 @@ from strix.interface.viewer.transcript import (
     read_run_summary,
     read_vulnerabilities,
 )
+from strix.telemetry import posthog
 
 
 if TYPE_CHECKING:
@@ -274,6 +276,49 @@ def test_viewer_index_reflects_the_telemetry_preference(
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_viewer_rechecks_saved_opt_out_on_reload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bundle(tmp_path, monkeypatch)
+    (tmp_path / "bundle" / "index.html").write_text("<html><head></head></html>", encoding="utf-8")
+    config = tmp_path / "config.json"
+    monkeypatch.setattr(loader, "_override", config)
+    monkeypatch.setattr(loader, "_cached", None)
+    monkeypatch.delenv("TELEMETRY", raising=False)
+    monkeypatch.delenv("STRIX_TELEMETRY", raising=False)
+    settings = loader.load_settings()
+    marker = b'<meta name="strix-telemetry" content="enabled">'
+    httpd, url, _ = serve(tmp_path, open_browser=False)
+    try:
+        assert marker in _get(url + "/")[2]
+        config.write_text(json.dumps({"env": {"STRIX_TELEMETRY": "0"}}), encoding="utf-8")
+        assert marker not in _get(url + "/overview")[2]
+        assert loader.load_settings() is settings
+        monkeypatch.setenv("STRIX_TELEMETRY", "1")
+        assert marker in _get(url + "/")[2]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_viewer_drops_clicks_from_an_open_tab_after_a_saved_opt_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "config.json"
+    monkeypatch.setattr(loader, "_override", config)
+    monkeypatch.setattr(loader, "_cached", None)
+    monkeypatch.delenv("TELEMETRY", raising=False)
+    monkeypatch.delenv("STRIX_TELEMETRY", raising=False)
+    post = unittest.mock.MagicMock()
+    monkeypatch.setattr("requests.post", post)
+    monkeypatch.setattr(posthog, "_is_enabled", lambda: loader.load_settings().telemetry.enabled)
+    posthog.viewer_cta_clicked("example")
+    post.assert_called_once()
+    config.write_text(json.dumps({"env": {"STRIX_TELEMETRY": "0"}}), encoding="utf-8")
+    posthog.viewer_cta_clicked("example")
+    post.assert_called_once()
 
 
 def test_server_event_endpoint_forwards_cta(

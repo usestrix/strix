@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any
 import requests
 
 from strix.config import load_settings
+from strix.config.loader import telemetry_still_enabled
 from strix.skills import get_loaded_skill_names
 from strix.telemetry._common import (
     SEND_TIMEOUT,
@@ -31,7 +32,8 @@ def _is_enabled() -> bool:
 
 
 def _send(event: str, properties: dict[str, Any]) -> bool:
-    if not _is_enabled():
+    # A tab loaded before an opt-out can still submit events.
+    if (event.startswith("viewer_") and not telemetry_still_enabled()) or not _is_enabled():
         logger.debug("posthog disabled; skipping event %s", event)
         return False
     try:
