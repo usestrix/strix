@@ -45,6 +45,13 @@ def test_write_read_forget_roundtrip() -> None:
     auth.forget()
 
 
+def test_forget_propagates_removal_errors() -> None:
+    # The viewer must not confirm removal when the path cannot be unlinked.
+    auth.AUTH_PATH.mkdir(parents=True)
+    with pytest.raises(OSError):
+        auth.forget()
+
+
 def test_is_verified_enforces_expiry() -> None:
     # An expired record still reads back, but no longer unlocks history.
     auth.write_auth(email="a@b.com", token="t", verified_at=_iso(timedelta(hours=-1)))  # nosec B106

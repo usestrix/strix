@@ -256,10 +256,10 @@ export default function App() {
   }, [refreshAuth, refreshRuns]);
 
   const onForget = useCallback(async () => {
-    await forgetAuth();
-    await refreshAuth();
+    if (!(await forgetAuth())) return;
+    setAuth({ verified: false, email: null });
     await refreshRuns();
-  }, [refreshAuth, refreshRuns]);
+  }, [refreshRuns]);
 
   return (
     <ActionApprovalsProvider key={activeRun ?? "current"} runName={activeRun} enabled={!!run && !run.finished} transcript={run?.transcript}>

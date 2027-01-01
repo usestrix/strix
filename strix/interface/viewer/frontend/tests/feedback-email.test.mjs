@@ -10,8 +10,13 @@ test("forgetting the linked account updates an open feedback draft", async (t) =
   );
   t.after(() => browser.close());
 
-  for (const override of [null, "another@work.example"]) {
-    await t.test(override ? "keep an edited address" : "remove the prefill", async () => {
+  for (const { name, override, statusUnavailable, forgetDenied } of [
+    { name: "remove the prefill" },
+    { name: "keep an edited address", override: "another@work.example" },
+    { name: "remove the prefill even if status becomes unavailable", statusUnavailable: true },
+    { name: "keep the linked address when forgetting fails", forgetDenied: true },
+  ]) {
+    await t.test(name, async () => {
       const page = await browser.newPage();
       const linked = "person@work.example";
       let verified = true;
@@ -23,9 +28,11 @@ test("forgetting the linked account updates an open feedback draft", async (t) =
           return route.fulfill({ path: fileURLToPath(new URL("../../static" + file, import.meta.url)) });
         }
         if (url.pathname === "/api/auth/forget") {
+          if (forgetDenied) return route.fulfill({ status: 403, json: { error: "forbidden" } });
           verified = false;
           return route.fulfill({ json: { ok: true } });
         }
+        if (url.pathname === "/api/auth/status" && !verified && statusUnavailable) return route.abort();
         const responses = {
           "/api/auth/status": { verified, email: verified ? linked : null },
           "/api/run": { finished: true, run_name: "Example" },
@@ -47,11 +54,19 @@ test("forgetting the linked account updates an open feedback draft", async (t) =
       if (override) await email.fill(override);
 
       await account.click();
+      const response = page.waitForResponse("**/api/auth/forget");
       await button("Forget this email").click();
-      await account.waitFor({ state: "detached" });
-      assert.equal(await email.inputValue(), override ?? "");
+      await (await response).finished();
+      if (forgetDenied) {
+        await account.click();
+        await button("Forget this email").waitFor();
+      } else {
+        await account.waitFor({ state: "detached", timeout: 5000 });
+      }
+      const expected = forgetDenied ? linked : override ?? "";
+      assert.equal(await email.inputValue(), expected);
       assert.equal(await message.inputValue(), "Draft message");
-      assert.equal(await button("Send feedback").isEnabled(), Boolean(override));
+      assert.equal(await button("Send feedback").isEnabled(), Boolean(expected));
       await page.close();
     });
   }
