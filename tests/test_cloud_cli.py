@@ -55,6 +55,42 @@ def _token_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STRIX_API_TOKEN", "test-token")
 
 
+@pytest.mark.parametrize("include", [None, True, False])
+def test_domains_update_include_subdomains_body(
+    monkeypatch: pytest.MonkeyPatch, include: bool | None
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_request(method: str, path: str, **kwargs: Any) -> FakeResponse:
+        seen.update(method=method, path=path, body=kwargs.get("body"))
+        return FakeResponse(payload={"id": "domain-1"})
+
+    monkeypatch.setattr(http, "request", fake_request)
+    args = ["domains", "update", "domain-1", "--context", "Application context", "--json"]
+    expected: dict[str, Any] = {"context": "Application context"}
+    if include is not None:
+        args.append("--include-subdomains" if include else "--no-include-subdomains")
+        expected["include_subdomains"] = include
+    assert cloud.run_cloud(args) == 0
+    assert seen == {
+        "method": "PATCH",
+        "path": "/domains/domain-1",
+        "body": expected,
+    }
+
+
+def test_domains_update_include_subdomains_help(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cloud.run_cloud(["domains", "update", "--help"]) == 0
+    output = " ".join(capsys.readouterr().out.split())
+    assert "--include-subdomains" in output
+    assert "--no-include-subdomains" in output
+    assert "Update domain context, the include subdomains note" in output
+    assert "Add or remove the include subdomains note at the start of the domain context." in output
+    assert "This field does not enforce scope." in output
+    assert cloud.run_cloud(["domains", "add", "--help"]) == 0
+    assert "include-subdomains" not in capsys.readouterr().out
+
+
 def test_help_returns_zero() -> None:
     assert cloud.run_cloud([]) == 0
     assert cloud.run_cloud(["--help"]) == 0

@@ -46,6 +46,9 @@ strix cloud vulns list --severity critical
 strix cloud credits                           # credit balance
 ```
 
+Use `strix cloud domains update <domain-id> --include-subdomains` to add the include subdomains note at the start of the domain context.
+Use `--no-include-subdomains` to remove the note. These options change only the context note and do not change scan scope.
+
 Write commands take request fields as flags. Every write command also accepts one JSON object with `--data`:
 
 ```bash
