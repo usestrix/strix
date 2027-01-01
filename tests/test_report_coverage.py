@@ -240,6 +240,19 @@ def test_function_level_spanish_row_clears_the_function_level_gap() -> None:
     assert not [gap for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
 
 
+def test_ordinary_spanish_function_access_control_wording_clears_the_gap() -> None:
+    doc = _document(
+        entries=[
+            _entry(risk_area="Control de acceso a funciones", surface="POST /api/admin/users")
+        ],
+        agent_graph=_graph(
+            metadata={"agent-1": {"skills": ["broken_function_level_authorization"]}}
+        ),
+    )
+
+    assert not [gap for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
+
+
 def _vulnerability_skill_names() -> set[str]:
     return {skill["name"] for skill in get_available_skills()["vulnerabilities"]}
 
