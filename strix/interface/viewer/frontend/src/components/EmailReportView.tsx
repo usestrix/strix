@@ -34,6 +34,9 @@ interface EmailReportViewProps {
   onExit: (dest: "overview" | "history") => void;
 }
 
+export const REPORT_RELAY_NOTICE =
+  "The Strix relay receives the encrypted PDF, filename, run name, and target. The password stays on this device.";
+
 const OTP_START_ERRORS: Record<string, string> = {
   work_email_required: "Please use your work email, not a personal one.",
   rate_limited: "Too many requests. Wait a minute and try again.",
@@ -225,13 +228,13 @@ export default function EmailReportView({
               <div className="flex items-start gap-2.5">
                 <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-400" aria-hidden="true" />
                 <p className="text-xs leading-relaxed text-[#aaa]">
-                  We email an <span className="text-white">encrypted PDF</span>. Nothing else leaves your machine.
+                  {REPORT_RELAY_NOTICE}
                 </p>
               </div>
               <div className="flex items-start gap-2.5">
                 <Lock className="mt-0.5 h-4 w-4 flex-shrink-0 text-[#888]" aria-hidden="true" />
                 <p className="text-xs leading-relaxed text-[#aaa]">
-                  Only you hold the password; Strix can&apos;t read it.
+                  Save the password when it appears. You will need it to open the PDF.
                 </p>
               </div>
             </div>
