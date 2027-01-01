@@ -54,3 +54,25 @@ for (const scenario of ["failed refresh", "late response", "declined removal"]) 
     assert.equal(await button("View runs").isVisible(), true);
   });
 }
+
+test("a failed refresh does not invalidate an earlier response before removal", async (t) => {
+  let requests = 0;
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  const page = await openViewer(t, async (path) => {
+    if (path === "/api/auth/status") return { json: { verified: true, email: "person@work.example" } };
+    if (path === "/api/runs") {
+      if (++requests > 1) return { status: 503, json: {} };
+      await pending;
+      const runs = [{ name: "ExampleHistory", finished: true, severity_counts: {} }];
+      return { json: { locked: false, count: 1, runs } };
+    }
+  });
+
+  await page.getByRole("button", { name: /Linked to this machine/ }).waitFor();
+  const failed = page.waitForResponse("**/api/runs");
+  await page.getByRole("button", { name: /Past runs/ }).click();
+  assert.equal((await failed).status(), 503);
+  release();
+  await page.getByRole("button", { name: /ExampleHistory/ }).waitFor();
+});
