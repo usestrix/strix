@@ -9,6 +9,7 @@ from pathlib import Path
 from types import UnionType
 from typing import TYPE_CHECKING, Any, Union, get_args, get_origin
 
+from filelock import FileLock
 from pydantic import AliasChoices, BaseModel
 
 from strix.config.settings import LlmSettings, Settings
@@ -73,9 +74,16 @@ def persist_current() -> None:
     target = _override or _DEFAULT_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
 
+    # Lock a stable sibling because the settings file is atomically replaced.
+    # Hold it through the entire merge so a stale save cannot undo an opt-out.
+    with FileLock(target.with_name(f".{target.name}.lock"), mode=0o600, timeout=10):
+        _merge_and_write(target, s)
+
+
+def _merge_and_write(target: Path, settings: Settings) -> None:
     env_block = _drop_stale_llm_connection(_read_env_block(target))
-    for sub_name in type(s).model_fields:
-        sub_model = getattr(s, sub_name)
+    for sub_name in type(settings).model_fields:
+        sub_model = getattr(settings, sub_name)
         if not isinstance(sub_model, BaseModel):
             continue
         for finfo in type(sub_model).model_fields.values():
