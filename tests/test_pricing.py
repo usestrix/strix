@@ -223,6 +223,22 @@ def test_cache_write_tokens_clamped_to_remaining_input(monkeypatch: pytest.Monke
     assert ledger.total_cost == 0.000036
 
 
+def test_cache_write_rate_alone_activates_configured_pricing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_WRITE_COST_PER_MTOK", "6")
+    ledger = LLMUsageLedger()
+
+    ledger.record(
+        agent_id="a",
+        usage=_usage(10, 0, cache_write_tokens=4),
+        model="gateway/unpriced-model",
+    )
+
+    # Only the write rate is set: 4 cache-write tokens * $6, everything else $0.
+    assert ledger.total_cost == 0.000024
+
+
 @pytest.mark.parametrize("value", ["invalid", "-1", "nan", "inf"])
 def test_invalid_cache_write_rate_is_rejected(value: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_WRITE_COST_PER_MTOK", value)

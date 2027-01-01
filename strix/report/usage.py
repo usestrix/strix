@@ -40,6 +40,8 @@ def _configured_usage_cost(usage: Usage, prices: Prices) -> float:
     cached_write_tokens = max(0, _int_or_zero(getattr(input_details, "cache_write_tokens", 0)))
     cached_write_tokens = min(cached_write_tokens, input_tokens - cached_tokens)
     output_tokens = max(0, _int_or_zero(getattr(usage, "output_tokens", 0)))
+    # Cached and cache-write tokens are subsets of input_tokens. Clamp both so a
+    # provider that reports overlapping counts cannot bill the same tokens twice.
     billable_input = input_tokens - cached_tokens - cached_write_tokens
     cost = (
         billable_input * (input_rate or 0)
