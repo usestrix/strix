@@ -69,17 +69,26 @@ export default function App() {
   // launcher that shares the running scan's coordinator + event loop).
   const [canSteer, setCanSteer] = useState(false);
 
+  const authRequest = useRef(0);
   const refreshAuth = useCallback(async () => {
+    const request = ++authRequest.current;
     try {
-      setAuth(await fetchAuthStatus());
+      const next = await fetchAuthStatus();
+      if (request === authRequest.current) setAuth(next);
     } catch {
       /* auth status is best-effort; the launched run stays viewable */
     }
   }, []);
 
+  const historyRequest = useRef(0);
+  const appliedHistoryRequest = useRef(0);
   const refreshRuns = useCallback(async () => {
+    const request = ++historyRequest.current;
     try {
-      setRuns(await fetchRuns());
+      const next = await fetchRuns();
+      if (request <= appliedHistoryRequest.current) return;
+      appliedHistoryRequest.current = request;
+      setRuns(next);
     } catch {
       /* history list is best-effort */
     }
@@ -255,11 +264,68 @@ export default function App() {
     await refreshRuns();
   }, [refreshAuth, refreshRuns]);
 
+  const clearLinkedData = useCallback(() => {
+    // A response started before removal must not bring back the address or labels.
+    authRequest.current++;
+    appliedHistoryRequest.current = historyRequest.current;
+    setAuth({ verified: false, email: null });
+    setRuns((previous) => previous && { locked: true, count: previous.count, runs: [] });
+  }, []);
+
+  const removalChannel = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    let channel: BroadcastChannel;
+    try {
+      channel = new BroadcastChannel("strix-viewer-email");
+    } catch {
+      // Some browsers restrict channels. Checking on return still works.
+      return;
+    }
+    removalChannel.current = channel;
+    channel.onmessage = (event) => {
+      if (event.data === "forgotten") clearLinkedData();
+    };
+    return () => {
+      removalChannel.current = null;
+      channel.close();
+    };
+  }, [clearLinkedData]);
+
+  // A separate viewer port cannot share the channel. Recheck on return
+  // without replacing a draft's recipient with a different account.
+  useEffect(() => {
+    const email = auth?.email;
+    if (!email) return;
+    let active = true;
+    const check = async () => {
+      if (document.hidden) return;
+      const request = authRequest.current;
+      try {
+        const next = await fetchAuthStatus();
+        if (active && request === authRequest.current && next.email !== email) clearLinkedData();
+      } catch {
+        // A failed status lookup does not confirm removal.
+      }
+    };
+    window.addEventListener("focus", check);
+    window.addEventListener("pageshow", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [auth?.email, clearLinkedData]);
+
   const onForget = useCallback(async () => {
-    await forgetAuth();
+    if (!(await forgetAuth())) return;
+    clearLinkedData();
+    removalChannel.current?.postMessage("forgotten");
     await refreshAuth();
     await refreshRuns();
-  }, [refreshAuth, refreshRuns]);
+  }, [clearLinkedData, refreshAuth, refreshRuns]);
 
   return (
     <ActionApprovalsProvider key={activeRun ?? "current"} runName={activeRun} enabled={!!run && !run.finished} transcript={run?.transcript}>
