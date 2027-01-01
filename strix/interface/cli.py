@@ -155,6 +155,9 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
         report_state.cleanup()
 
     def signal_handler(_signum: int, _frame: Any) -> None:
+        # cleanup writes run.json, so state the reason before it runs.
+        if report_state.scan_ended_exit_reason is None:
+            report_state.scan_ended_exit_reason = "interrupted"
         report_state.cleanup(status="interrupted")
         sys.exit(1)
 
