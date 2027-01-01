@@ -262,6 +262,34 @@ def test_cache_write_clamp_is_preserved_after_resume_hydration(
     assert hydrated.total_cost == 0.000086
 
 
+def test_legacy_resume_without_entries_keeps_clamped_cost_after_another_resume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STRIX_LLM_INPUT_COST_PER_MTOK", "5")
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_COST_PER_MTOK", "2")
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_WRITE_COST_PER_MTOK", "6")
+    original = LLMUsageLedger()
+    original.record(agent_id="a", usage=_usage(10), model="gateway/unpriced-model")
+    legacy = original.to_record()
+    legacy["request_usage_entries"] = []
+    for agent in legacy["agents"]:
+        agent["request_usage_entries"] = []
+
+    resumed = LLMUsageLedger()
+    resumed.hydrate(legacy)
+    resumed.record(
+        agent_id="a",
+        usage=_usage(10, 0, cached_tokens=6, cache_write_tokens=9),
+        model="gateway/unpriced-model",
+    )
+    assert resumed.total_cost == 0.000086
+
+    hydrated_again = LLMUsageLedger()
+    hydrated_again.hydrate(resumed.to_record())
+
+    assert hydrated_again.total_cost == 0.000086
+
+
 def test_reported_usage_details_are_not_rewritten_when_pricing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

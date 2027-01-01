@@ -92,39 +92,56 @@ def _priced_usage_from_reported(usage: Usage) -> Usage:
     """Rebuild the clamped pricing aggregate from a hydrated reported usage.
 
     Serialized usage keeps each recorded request in request_usage_entries, so
-    clamp those per request; older or partial records fall back to clamping
-    the aggregate as a whole.
+    clamp those per request. Entries may cover only the requests recorded after
+    a legacy record without entries was resumed, so clamp the uncovered
+    residual aggregate on its own as well.
     """
     entries = list(getattr(usage, "request_usage_entries", None) or [])
-    if entries:
-        entry_totals = [0, 0, 0, 0]
-        for entry in entries:
-            entry_details = getattr(entry, "input_tokens_details", None)
-            entry_totals[0] += max(0, _int_or_zero(getattr(entry, "input_tokens", 0)))
-            entry_totals[1] += max(0, _int_or_zero(getattr(entry, "output_tokens", 0)))
-            entry_totals[2] += _int_or_zero(getattr(entry_details, "cached_tokens", 0))
-            entry_totals[3] += _int_or_zero(getattr(entry_details, "cache_write_tokens", 0))
-        details = getattr(usage, "input_tokens_details", None)
-        covered = (
-            entry_totals[0] == max(0, _int_or_zero(getattr(usage, "input_tokens", 0)))
-            and entry_totals[1] == max(0, _int_or_zero(getattr(usage, "output_tokens", 0)))
-            and entry_totals[2] == _int_or_zero(getattr(details, "cached_tokens", 0))
-            and entry_totals[3] == _int_or_zero(getattr(details, "cache_write_tokens", 0))
+    if not entries:
+        return copy.deepcopy(_clamp_usage_input_details(usage))
+
+    entry_totals = [0, 0, 0, 0, 0]
+    for entry in entries:
+        entry_details = getattr(entry, "input_tokens_details", None)
+        entry_totals[0] += max(0, _int_or_zero(getattr(entry, "input_tokens", 0)))
+        entry_totals[1] += max(0, _int_or_zero(getattr(entry, "output_tokens", 0)))
+        entry_totals[2] += max(0, _int_or_zero(getattr(entry, "total_tokens", 0)))
+        entry_totals[3] += _int_or_zero(getattr(entry_details, "cached_tokens", 0))
+        entry_totals[4] += _int_or_zero(getattr(entry_details, "cache_write_tokens", 0))
+
+    details = getattr(usage, "input_tokens_details", None)
+    residual = Usage(
+        requests=max(0, _int_or_zero(getattr(usage, "requests", 0)) - len(entries)),
+        input_tokens=max(
+            0, max(0, _int_or_zero(getattr(usage, "input_tokens", 0))) - entry_totals[0]
+        ),
+        output_tokens=max(
+            0, max(0, _int_or_zero(getattr(usage, "output_tokens", 0))) - entry_totals[1]
+        ),
+        total_tokens=max(
+            0, max(0, _int_or_zero(getattr(usage, "total_tokens", 0))) - entry_totals[2]
+        ),
+    )
+    residual.input_tokens_details.cached_tokens = max(
+        0, _int_or_zero(getattr(details, "cached_tokens", 0)) - entry_totals[3]
+    )
+    if hasattr(residual.input_tokens_details, "cache_write_tokens"):
+        residual.input_tokens_details.cache_write_tokens = max(
+            0, _int_or_zero(getattr(details, "cache_write_tokens", 0)) - entry_totals[4]
         )
-        if covered:
-            priced = Usage()
-            for entry in entries:
-                entry_usage = Usage(
-                    requests=1,
-                    input_tokens=entry.input_tokens,
-                    output_tokens=entry.output_tokens,
-                    total_tokens=entry.total_tokens,
-                    input_tokens_details=copy.deepcopy(entry.input_tokens_details),
-                    output_tokens_details=copy.deepcopy(entry.output_tokens_details),
-                )
-                priced.add(_clamp_usage_input_details(entry_usage))
-            return priced
-    return _clamp_usage_input_details(usage)
+
+    priced = _clamp_usage_input_details(residual)
+    for entry in entries:
+        entry_usage = Usage(
+            requests=1,
+            input_tokens=entry.input_tokens,
+            output_tokens=entry.output_tokens,
+            total_tokens=entry.total_tokens,
+            input_tokens_details=copy.deepcopy(entry.input_tokens_details),
+            output_tokens_details=copy.deepcopy(entry.output_tokens_details),
+        )
+        priced.add(_clamp_usage_input_details(entry_usage))
+    return priced
 
 
 def _configured_usage_cost(usage: Usage, prices: Prices) -> float:
