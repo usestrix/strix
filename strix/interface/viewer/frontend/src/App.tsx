@@ -65,6 +65,7 @@ export default function App() {
   const [runs, setRuns] = useState<RunsPayload | null>(null);
   const [emailPurpose, setEmailPurpose] = useState<"report" | "verify">("report");
   const [emailSkipDisclosure, setEmailSkipDisclosure] = useState(false);
+  const [sendingReport, setSendingReport] = useState(false);
   // Whether this viewer can steer a live scan (true only inside the in-TUI
   // launcher that shares the running scan's coordinator + event loop).
   const [canSteer, setCanSteer] = useState(false);
@@ -307,7 +308,7 @@ export default function App() {
             </a>
             {run && <LiveIndicator finished={run.finished} />}
             <div className="ml-auto flex items-center gap-3">
-              {verified && runs && !runs.locked && runs.runs.length > 0 && (
+              {!sendingReport && verified && runs && !runs.locked && runs.runs.length > 0 && (
                 <RunSwitcher
                   runs={runs}
                   activeRun={activeRun}
@@ -349,6 +350,7 @@ export default function App() {
               auth={auth}
               purpose={emailPurpose}
               skipDisclosure={emailSkipDisclosure}
+              onSendingChange={setSendingReport}
               onAuthChanged={() => {
                 void refreshAuth();
                 void refreshRuns();

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Mail, ShieldCheck, Lock, Copy, Check, Loader2, AlertCircle, ArrowLeft } from "lucide-react";
 import {
   otpStart,
@@ -28,6 +28,7 @@ interface EmailReportViewProps {
    * the email step; already-verified users send immediately.
    */
   skipDisclosure?: boolean;
+  onSendingChange: (sending: boolean) => void;
   /** Refresh auth + runs after a successful verify (lifts state to App). */
   onAuthChanged: () => void;
   /** Leave this page (report "Done" -> overview; verify success -> history). */
@@ -63,6 +64,7 @@ export default function EmailReportView({
   auth,
   purpose,
   skipDisclosure = false,
+  onSendingChange,
   onAuthChanged,
   onExit,
 }: EmailReportViewProps) {
@@ -87,10 +89,20 @@ export default function EmailReportView({
   const autoSentRef = useRef(false);
   const mounted = useRef(false);
 
+  // Switching runs would discard the only copy of the password in the response.
+  useLayoutEffect(() => {
+    if (step !== "sending") return;
+    onSendingChange(true);
+    return () => onSendingChange(false);
+  }, [step, onSendingChange]);
+
   const doSend = async (recipient: string) => {
     setStep("sending");
     setError(null);
-    const result = await sendReport(activeRun, recipient);
+    const result = await sendReport(activeRun, recipient).catch(() => ({
+      ok: false as const,
+      error: "unavailable",
+    }));
     if (result.ok) {
       track("report_sent");
       setSentTo(recipient);

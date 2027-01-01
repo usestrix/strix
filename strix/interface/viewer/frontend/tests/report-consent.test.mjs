@@ -108,3 +108,18 @@ test("a changed recipient requires confirmation before retrying", async (t) => {
   await page.getByText("sample", { exact: true }).waitFor();
   assert.deepEqual(sends, [{ run: null, recipient: account.email }]);
 });
+
+test("the run switcher waits for the one-time password during delivery", async (t) => {
+  const { page, button, overview } = await openViewer(t);
+  const switcher = button("Switch pentest");
+  await switcher.waitFor();
+  const pending = Promise.withResolvers();
+  await page.route("**/api/report/send", (route) => pending.resolve(route));
+  await overview.click();
+  const delivery = await pending.promise;
+  await page.getByText(/Generating and encrypting/).waitFor();
+  assert.equal(await switcher.isVisible(), false);
+  await delivery.fulfill({ json: { ok: true, password: "sample", filename: "sample.pdf" } });
+  await page.getByText("sample", { exact: true }).waitFor();
+  await switcher.waitFor();
+});
