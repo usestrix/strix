@@ -167,6 +167,10 @@ Configure Strix using environment variables or a config file.
   Token block size that providers cache prompts in. A turn counts as a cache miss in the run report only when the cached tokens fall at least this many tokens short of the previous prompt and the prompt did not shrink. Lower it for providers with smaller blocks (DeepSeek and GLM use 64; vLLM defaults to 16).
 </ParamField>
 
+<ParamField path="STRIX_CONTEXT_FALLBACK_OUTPUT_TOKENS" default="8192" type="integer">
+  Output token limit assumed for a model LiteLLM has no metadata for, such as a self-hosted model served under its own name. It caps the summary Strix asks for when it compacts an agent's history (`STRIX_CONTEXT_SUMMARY_TOKENS` is never allowed above it). Raise it when your server allows longer answers, for example for a reasoning model whose thinking counts against the same allowance. Models LiteLLM knows use their own limit.
+</ParamField>
+
 ### Dedicated deduplication model
 
 Finding deduplication is a cheap, structured classification task. By default it

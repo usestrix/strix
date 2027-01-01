@@ -24,8 +24,6 @@ _STRIPPABLE_PREFIXES = (
     "ollama_chat/",
 )
 
-_DEFAULT_OUTPUT_TOKENS = 8_192
-
 
 def _lookup_key(model: str) -> str:
     for prefix in _STRIPPABLE_PREFIXES:
@@ -69,8 +67,9 @@ def context_window(model: str) -> int:
 
 
 def output_limit(model: str) -> int:
-    """Max output tokens for ``model`` (a conservative default when unmapped)."""
-    return _model_info(model)["max_output_tokens"] or _DEFAULT_OUTPUT_TOKENS
+    """Max output tokens for ``model`` (configured fallback when unmapped)."""
+    resolved = _model_info(model)["max_output_tokens"]
+    return resolved or load_settings().context.fallback_output_tokens
 
 
 def count_tokens(model: str, text: str) -> int:
