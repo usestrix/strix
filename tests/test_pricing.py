@@ -23,6 +23,7 @@ PRICE_ENV = (
     "STRIX_LLM_INPUT_COST_PER_MTOK",
     "STRIX_LLM_OUTPUT_COST_PER_MTOK",
     "STRIX_LLM_CACHED_INPUT_COST_PER_MTOK",
+    "STRIX_LLM_CACHED_INPUT_WRITE_COST_PER_MTOK",
 )
 
 
@@ -35,13 +36,19 @@ def _isolated_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(loader, "_cached", None)
 
 
-def _usage(input_tokens: int, output_tokens: int = 0, cached_tokens: int = 0) -> Usage:
+def _usage(
+    input_tokens: int,
+    output_tokens: int = 0,
+    cached_tokens: int = 0,
+    cache_write_tokens: int = 0,
+) -> Usage:
     usage = Usage()
     usage.requests = 1
     usage.input_tokens = input_tokens
     usage.output_tokens = output_tokens
     usage.total_tokens = input_tokens + output_tokens
     usage.input_tokens_details.cached_tokens = cached_tokens
+    usage.input_tokens_details.cache_write_tokens = cache_write_tokens
     return usage
 
 
@@ -166,6 +173,61 @@ def test_cached_tokens_fall_back_to_input_rate(monkeypatch: pytest.MonkeyPatch) 
     )
 
     assert ledger.total_cost == 0.000057
+
+
+def test_cache_write_tokens_use_configured_write_rate(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STRIX_LLM_INPUT_COST_PER_MTOK", "5")
+    monkeypatch.setenv("STRIX_LLM_OUTPUT_COST_PER_MTOK", "7")
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_COST_PER_MTOK", "2")
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_WRITE_COST_PER_MTOK", "6")
+    ledger = LLMUsageLedger()
+
+    ledger.record(
+        agent_id="a",
+        usage=_usage(10, 1, cached_tokens=2, cache_write_tokens=4),
+        model="gateway/unpriced-model",
+    )
+
+    # 4 billable input * $5 + 2 cached * $2 + 4 cache-write * $6 + 1 output * $7
+    assert ledger.total_cost == 0.000055
+
+
+def test_cache_write_tokens_fall_back_to_input_rate(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STRIX_LLM_INPUT_COST_PER_MTOK", "5")
+    monkeypatch.setenv("STRIX_LLM_OUTPUT_COST_PER_MTOK", "7")
+    ledger = LLMUsageLedger()
+
+    ledger.record(
+        agent_id="a",
+        usage=_usage(10, 1, cached_tokens=2, cache_write_tokens=4),
+        model="gateway/unpriced-model",
+    )
+
+    # Same total as when cache-write tokens were billed at the input rate.
+    assert ledger.total_cost == 0.000057
+
+
+def test_cache_write_tokens_clamped_to_remaining_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STRIX_LLM_INPUT_COST_PER_MTOK", "5")
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_COST_PER_MTOK", "2")
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_WRITE_COST_PER_MTOK", "6")
+    ledger = LLMUsageLedger()
+
+    ledger.record(
+        agent_id="a",
+        usage=_usage(10, 0, cached_tokens=6, cache_write_tokens=9),
+        model="gateway/unpriced-model",
+    )
+
+    # cached + cache-write cannot exceed input_tokens: 6 cached * $2 + 4 write * $6
+    assert ledger.total_cost == 0.000036
+
+
+@pytest.mark.parametrize("value", ["invalid", "-1", "nan", "inf"])
+def test_invalid_cache_write_rate_is_rejected(value: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STRIX_LLM_CACHED_INPUT_WRITE_COST_PER_MTOK", value)
+    with pytest.raises(ValidationError):
+        LlmSettings()
 
 
 def test_hydrated_usage_uses_configured_rates_not_persisted_cost(

@@ -169,7 +169,7 @@ def test_observed_child_replaces_only_its_estimate_with_manual_root_prices(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        usage_module, "_configured_prices", lambda: ("openai/cheap", (1.0, 1.0, None))
+        usage_module, "_configured_prices", lambda: ("openai/cheap", (1.0, 1.0, None, None))
     )
     ledger = _ledger({"root": ("openai/cheap", 1000), "child": ("openai/pricey", 1000)})
     ledger.record_observed_cost(2.0, agent_id="child", model="openai/pricey")
