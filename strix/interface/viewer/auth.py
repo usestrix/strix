@@ -12,7 +12,6 @@ expiry when a report is actually sent.
 from __future__ import annotations
 
 import base64
-import contextlib
 import json
 import logging
 from datetime import UTC, datetime
@@ -122,8 +121,7 @@ def write_auth(email: str, token: str, verified_at: str) -> None:
 
 def forget() -> None:
     """Delete the stored auth record. No-op if it is absent."""
-    with contextlib.suppress(OSError):
-        AUTH_PATH.unlink()
+    AUTH_PATH.unlink(missing_ok=True)
 
 
 # --- relay client -----------------------------------------------------------

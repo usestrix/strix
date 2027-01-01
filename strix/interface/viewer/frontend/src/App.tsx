@@ -70,18 +70,34 @@ export default function App() {
   const [canSteer, setCanSteer] = useState(false);
 
   const authRequest = useRef(0);
-  const refreshAuth = useCallback(async () => {
+  const historyRequest = useRef(0);
+  const appliedHistoryRequest = useRef(0);
+
+  const clearHistory = useCallback(() => {
+    appliedHistoryRequest.current = historyRequest.current;
+    setRuns((previous) => previous && { locked: true, count: previous.count, runs: [] });
+  }, []);
+
+  const clearLinkedData = useCallback(() => {
+    // Ignore responses started before removal, without remounting open forms.
+    authRequest.current++;
+    setAuth({ verified: false, email: null });
+    clearHistory();
+  }, [clearHistory]);
+
+  const refreshAuth = useCallback(async (reason: "refresh" | "return" | "removal" = "refresh") => {
     const request = ++authRequest.current;
     try {
       const next = await fetchAuthStatus();
-      if (request === authRequest.current) setAuth(next);
+      if (request !== authRequest.current) return;
+      if (reason !== "refresh" && !next.verified) clearHistory();
+      setAuth(next);
     } catch {
-      /* auth status is best-effort; the launched run stays viewable */
+      // Only a confirmed removal warrants clearing data when status is unavailable.
+      if (reason === "removal" && request === authRequest.current) clearLinkedData();
     }
-  }, []);
+  }, [clearHistory, clearLinkedData]);
 
-  const historyRequest = useRef(0);
-  const appliedHistoryRequest = useRef(0);
   const refreshRuns = useCallback(async () => {
     const request = ++historyRequest.current;
     try {
@@ -264,14 +280,6 @@ export default function App() {
     await refreshRuns();
   }, [refreshAuth, refreshRuns]);
 
-  const clearLinkedData = useCallback(() => {
-    // A response started before removal must not bring back the address or labels.
-    authRequest.current++;
-    appliedHistoryRequest.current = historyRequest.current;
-    setAuth({ verified: false, email: null });
-    setRuns((previous) => previous && { locked: true, count: previous.count, runs: [] });
-  }, []);
-
   const removalChannel = useRef<BroadcastChannel | null>(null);
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;
@@ -284,40 +292,30 @@ export default function App() {
     }
     removalChannel.current = channel;
     channel.onmessage = (event) => {
-      if (event.data === "forgotten") clearLinkedData();
+      // A queued notice can arrive after another address has already been linked.
+      if (event.data === "forgotten") void refreshAuth("removal");
     };
     return () => {
       removalChannel.current = null;
       channel.close();
     };
-  }, [clearLinkedData]);
+  }, [refreshAuth]);
 
-  // A separate viewer port cannot share the channel. Recheck on return
-  // without replacing a draft's recipient with a different account.
+  // A separate viewer port cannot share the channel. Recheck on return.
   useEffect(() => {
-    const email = auth?.email;
-    if (!email) return;
-    let active = true;
-    const check = async () => {
-      if (document.hidden) return;
-      const request = authRequest.current;
-      try {
-        const next = await fetchAuthStatus();
-        if (active && request === authRequest.current && next.email !== email) clearLinkedData();
-      } catch {
-        // A failed status lookup does not confirm removal.
-      }
+    if (!auth?.email) return;
+    const check = () => {
+      if (!document.hidden) void refreshAuth("return");
     };
     window.addEventListener("focus", check);
     window.addEventListener("pageshow", check);
     document.addEventListener("visibilitychange", check);
     return () => {
-      active = false;
       window.removeEventListener("focus", check);
       window.removeEventListener("pageshow", check);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [auth?.email, clearLinkedData]);
+  }, [auth?.email, refreshAuth]);
 
   const onForget = useCallback(async () => {
     if (!(await forgetAuth())) return;

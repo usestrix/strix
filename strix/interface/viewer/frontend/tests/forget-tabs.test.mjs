@@ -120,3 +120,52 @@ test("a refused removal keeps the other tab linked, and a late list cannot undo 
   assert.equal(await item.isVisible(), false);
   assert.equal(await account(other).isVisible(), false);
 });
+
+test("a later link survives a delayed notice and an out-of-order status reply", async (t) => {
+  const first = "first@work.example";
+  const second = "second@work.example";
+  const third = "third@work.example";
+  let email = first;
+  let hold = false;
+  const pending = Promise.withResolvers();
+  const page = await openViewer(t, async (path) => {
+    if (path !== "/api/auth/status") return;
+    const current = email;
+    if (hold) {
+      hold = false;
+      await pending.promise;
+    }
+    return { json: { verified: Boolean(current), email: current } };
+  });
+  const linked = (address) => account(page).filter({ hasText: address });
+  await linked(first).waitFor();
+  await button(page, "Feedback & support").click();
+  const address = page.getByLabel("Your work email");
+  await address.fill("manual@work.example");
+  const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+  email = second;
+  await focus();
+  await linked(second).waitFor();
+
+  email = null;
+  hold = true;
+  const stale = page.waitForRequest("**/api/auth/status");
+  await focus();
+  const request = await stale;
+  email = third;
+  await focus();
+  await linked(third).waitFor();
+  pending.resolve();
+  await (await request.response()).finished();
+
+  const check = page.waitForResponse("**/api/auth/status");
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel("strix-viewer-email");
+    channel.postMessage("forgotten");
+    channel.close();
+  });
+  await (await check).finished();
+  await linked(third).waitFor();
+  assert.equal(await address.inputValue(), "manual@work.example");
+});
