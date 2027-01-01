@@ -77,9 +77,12 @@ export default function App() {
     }
   }, []);
 
+  const historyRequest = useRef(0);
   const refreshRuns = useCallback(async () => {
+    const request = ++historyRequest.current;
     try {
-      setRuns(await fetchRuns());
+      const next = await fetchRuns();
+      if (request === historyRequest.current) setRuns(next);
     } catch {
       /* history list is best-effort */
     }
@@ -256,7 +259,11 @@ export default function App() {
   }, [refreshAuth, refreshRuns]);
 
   const onForget = useCallback(async () => {
-    await forgetAuth();
+    if (!(await forgetAuth())) return;
+    // Drop cached labels and ignore responses started before removal, even
+    // if either follow-up request fails.
+    historyRequest.current++;
+    setRuns((previous) => previous && { locked: true, count: previous.count, runs: [] });
     await refreshAuth();
     await refreshRuns();
   }, [refreshAuth, refreshRuns]);
