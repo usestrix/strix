@@ -10,6 +10,7 @@ import urllib.request
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from strix.config import loader
 from strix.core.paths import latest_run_dir, runs_base_dir
 from strix.interface.viewer.cli import _state_label, run_view
 from strix.interface.viewer.server import serve
@@ -245,6 +246,31 @@ def test_server_serves_api_and_static(tmp_path: Path, monkeypatch: pytest.Monkey
         status, ctype, body = _get(f"{url}/agents/root")
         assert status == 200
         assert b"<div id=root>" in body
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_viewer_index_reflects_the_telemetry_preference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assets = tmp_path / "bundle"
+    assets.mkdir()
+    (assets / "index.html").write_text("<html><head></head><body></body></html>", encoding="utf-8")
+    monkeypatch.setattr("strix.interface.viewer.server.bundle_dir", lambda: assets)
+    monkeypatch.setattr(loader, "_override", tmp_path / "config.json")
+    monkeypatch.delenv("TELEMETRY", raising=False)
+    marker = b'<meta name="strix-telemetry" content="enabled">'
+    httpd, url, _ = serve(tmp_path, open_browser=False)
+    try:
+        for value in ("1", "0", "invalid"):
+            monkeypatch.setenv("STRIX_TELEMETRY", value)
+            monkeypatch.setattr(loader, "_cached", None)
+            for route in ("/", "/overview"):
+                status, _, html = _get(url + route)
+                assert status == 200
+                assert (marker in html) is (value == "1")
+                assert html.endswith(b"</body></html>")
     finally:
         httpd.shutdown()
         httpd.server_close()
