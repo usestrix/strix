@@ -253,6 +253,33 @@ def test_ordinary_spanish_function_access_control_wording_clears_the_gap() -> No
     assert not [gap for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
 
 
+def test_function_scope_in_another_class_does_not_clear_the_function_level_gap() -> None:
+    doc = _document(
+        entries=[_entry(risk_area="Inyección SQL a nivel de función", surface="/api/search")],
+        agent_graph=_graph(
+            metadata={"agent-1": {"skills": ["broken_function_level_authorization"]}}
+        ),
+    )
+
+    gaps = [gap["risk_area"] for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
+    assert gaps == ["broken function level authorization"]
+
+
+def test_function_level_access_control_wording_clears_the_gap() -> None:
+    doc = _document(
+        entries=[
+            _entry(
+                risk_area="Control de acceso a nivel de función", surface="POST /api/admin/users"
+            )
+        ],
+        agent_graph=_graph(
+            metadata={"agent-1": {"skills": ["broken_function_level_authorization"]}}
+        ),
+    )
+
+    assert not [gap for gap in doc["gaps"] if gap["kind"] == "unrecorded_risk_class"]
+
+
 def _vulnerability_skill_names() -> set[str]:
     return {skill["name"] for skill in get_available_skills()["vulnerabilities"]}
 

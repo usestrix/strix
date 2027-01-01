@@ -175,7 +175,7 @@ _SKILL_PHRASINGS_ES: dict[str, tuple[str, ...]] = {
         "control de acceso funcional",
         "control de acceso a funciones",
         "control de acceso a la función",
-        "a nivel de función",
+        "control de acceso a nivel de función",
         "escalada de privilegios",
     ),
     "browser_security": (
