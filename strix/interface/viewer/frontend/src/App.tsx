@@ -256,7 +256,10 @@ export default function App() {
   }, [refreshAuth, refreshRuns]);
 
   const onForget = useCallback(async () => {
-    await forgetAuth();
+    if (!(await forgetAuth())) return;
+    // Drop the old address even if the status refresh fails. Another viewer
+    // may already have linked a different address while the response was in flight.
+    setAuth({ verified: false, email: null });
     await refreshAuth();
     await refreshRuns();
   }, [refreshAuth, refreshRuns]);
