@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
+from strix.config.loader import telemetry_still_enabled
 from strix.core.paths import run_record_path
 from strix.interface.viewer import auth
 from strix.interface.viewer.transcript import (
@@ -43,6 +44,14 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+def _with_viewer_telemetry(index: bytes) -> bytes:
+    """Supply only the analytics choice before the browser renders its first link."""
+    if not telemetry_still_enabled():
+        return index
+    marker = b'<meta name="strix-telemetry" content="enabled">'
+    return index.replace(b"</head>", marker + b"</head>", 1)
 
 
 def bundle_dir() -> Path:
@@ -561,10 +570,14 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                 return
             content = target.read_bytes()
+            if is_index:
+                content = _with_viewer_telemetry(content)
             content_type, _ = mimetypes.guess_type(str(target))
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", content_type or "application/octet-stream")
             self.send_header("Content-Length", str(len(content)))
+            if is_index:
+                self.send_header("Cache-Control", "no-store")
             if is_index and self._token_presented(query):
                 # Exchange the bootstrap token for the per-process session
                 # capability. Issued only when the correct token is presented,

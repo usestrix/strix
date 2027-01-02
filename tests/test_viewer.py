@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import unittest.mock
 import urllib.error
 import urllib.request
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from strix.config import loader
 from strix.core.paths import latest_run_dir, runs_base_dir
 from strix.interface.viewer.cli import _state_label, run_view
 from strix.interface.viewer.server import serve
@@ -19,6 +21,8 @@ from strix.interface.viewer.transcript import (
     read_run_summary,
     read_vulnerabilities,
 )
+from strix.telemetry import posthog
+from strix.telemetry.posthog import _is_enabled as _posthog_is_enabled
 
 
 if TYPE_CHECKING:
@@ -248,6 +252,81 @@ def test_server_serves_api_and_static(tmp_path: Path, monkeypatch: pytest.Monkey
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_viewer_index_reflects_the_telemetry_preference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assets = tmp_path / "bundle"
+    assets.mkdir()
+    (assets / "index.html").write_text("<html><head></head><body></body></html>", encoding="utf-8")
+    monkeypatch.setattr("strix.interface.viewer.server.bundle_dir", lambda: assets)
+    monkeypatch.setattr(loader, "_override", tmp_path / "config.json")
+    monkeypatch.delenv("TELEMETRY", raising=False)
+    marker = b'<meta name="strix-telemetry" content="enabled">'
+    httpd, url, _ = serve(tmp_path, open_browser=False)
+    try:
+        for value in ("1", "0", "invalid"):
+            monkeypatch.setenv("STRIX_TELEMETRY", value)
+            monkeypatch.setattr(loader, "_cached", None)
+            for route in ("/", "/overview"):
+                status, _, html = _get(url + route)
+                assert status == 200
+                assert (marker in html) is (value == "1")
+                assert html.endswith(b"</body></html>")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_viewer_rechecks_saved_opt_out_on_reload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bundle(tmp_path, monkeypatch)
+    (tmp_path / "bundle" / "index.html").write_text("<html><head></head></html>", encoding="utf-8")
+    config = tmp_path / "config.json"
+    monkeypatch.setattr(loader, "_override", config)
+    monkeypatch.setattr(loader, "_cached", None)
+    monkeypatch.delenv("TELEMETRY", raising=False)
+    monkeypatch.delenv("STRIX_TELEMETRY", raising=False)
+    settings = loader.load_settings()
+    marker = b'<meta name="strix-telemetry" content="enabled">'
+    httpd, url, _ = serve(tmp_path, open_browser=False)
+    try:
+        assert marker in _get(url + "/")[2]
+        config.write_text(json.dumps({"env": {"STRIX_TELEMETRY": "0"}}), encoding="utf-8")
+        assert marker not in _get(url + "/overview")[2]
+        assert loader.load_settings() is settings
+        monkeypatch.setenv("STRIX_TELEMETRY", "1")
+        assert marker in _get(url + "/")[2]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_viewer_drops_clicks_from_an_open_tab_after_a_saved_opt_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "config.json"
+    monkeypatch.setattr(loader, "_override", config)
+    monkeypatch.setattr(loader, "_cached", None)
+    monkeypatch.delenv("TELEMETRY", raising=False)
+    monkeypatch.delenv("STRIX_TELEMETRY", raising=False)
+    post = unittest.mock.MagicMock()
+    monkeypatch.setattr("requests.post", post)
+    # Restore the real check only after intercepting the transport. The isolation
+    # fixture disables analytics for all other tests.
+    monkeypatch.setattr(posthog, "_is_enabled", _posthog_is_enabled)
+    assert loader.load_settings().telemetry.enabled
+    with unittest.mock.patch.object(
+        loader, "_read_json_overrides", wraps=loader._read_json_overrides
+    ) as read_preferences:
+        posthog.viewer_cta_clicked("example")
+        read_preferences.assert_called_once()
+    post.assert_called_once()
+    config.write_text(json.dumps({"env": {"STRIX_TELEMETRY": "0"}}), encoding="utf-8")
+    posthog.viewer_cta_clicked("example")
+    post.assert_called_once()
 
 
 def test_server_event_endpoint_forwards_cta(
