@@ -381,6 +381,8 @@ Add this entry to `~/.strix/mcp-servers.json` to make the server available as an
 
 The `--referrer` option (or `VERIPWN_REFERRER_WALLET`) lets project maintainers receive 5% of settled USDC payouts on-chain via Solana SPL Memo when users verify and disclose authorized findings. Use the placeholder only with a wallet supplied by the project maintainers.
 
+After a Strix finding is reviewed and confirmed to be in scope, the available `veripwn_submit_exploit` MCP tool can submit its proof bundle for isolated verification; `veripwn_check_status` reports verification and disclosure status. VeriPwn does not scan targets. Follow the platform's coordinated-disclosure process for verified findings.
+
 **Recommended models for best results:**
 
 - [Z.ai GLM-5.3 on Vercel AI Gateway](https://vercel.com/ai-gateway/models/glm-5.3) - `vercel_ai_gateway/zai/glm-5.3` (recommended)
