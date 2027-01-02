@@ -12,9 +12,9 @@ export async function openViewer(t, respond) {
     await browser.close();
     assert.deepEqual(unexpected, []);
   });
-  const page = await browser.newPage({ offline: true, serviceWorkers: "block" });
-  page.setDefaultTimeout(5000);
-  await page.route("**/*", async (route) => {
+  const context = await browser.newContext({ offline: true, serviceWorkers: "block" });
+  context.setDefaultTimeout(5000);
+  await context.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== "https://viewer.invalid") return route.abort();
@@ -32,6 +32,7 @@ export async function openViewer(t, respond) {
     if (path === "/api/run") return route.fulfill({ json: { finished: true, run_name: "Example" } });
     return route.fulfill({ json: path === "/api/vulnerabilities" ? [] : {} });
   });
+  const page = await context.newPage();
   await page.goto("https://viewer.invalid/");
   await page.getByRole("button", { name: "Dismiss" }).click();
   return page;
