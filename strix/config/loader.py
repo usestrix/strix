@@ -93,10 +93,10 @@ def persist_current() -> None:
         _merge_and_write(target, s)
 
 
-def _merge_and_write(target: Path, settings: Settings) -> None:
+def _merge_and_write(target: Path, s: Settings) -> None:
     env_block = _drop_stale_llm_connection(_read_env_block(target))
-    for sub_name in type(settings).model_fields:
-        sub_model = getattr(settings, sub_name)
+    for sub_name in type(s).model_fields:
+        sub_model = getattr(s, sub_name)
         if not isinstance(sub_model, BaseModel):
             continue
         for finfo in type(sub_model).model_fields.values():
