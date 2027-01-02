@@ -71,6 +71,7 @@ export default function App() {
 
   const authRequest = useRef(0);
   const removalPending = useRef(false);
+  const hasSeenLink = useRef(false);
   const historyRequest = useRef(0);
   const appliedHistoryRequest = useRef(0);
 
@@ -96,6 +97,7 @@ export default function App() {
       if (request !== authRequest.current) return;
       if ((removalPending.current || reason !== "refresh") && !next.verified) clearHistory();
       removalPending.current = false;
+      if (next.email) hasSeenLink.current = true;
       setAuth(next);
     } catch {
       // Only a confirmed removal warrants clearing data when status is unavailable.
@@ -306,11 +308,11 @@ export default function App() {
     };
   }, [refreshAuth]);
 
-  // A separate viewer port cannot share the channel. Recheck on return.
+  // A separate viewer port cannot share the channel. Keep checking on return
+  // after a removal, even if a failed or empty reply cleared the previous link.
   useEffect(() => {
-    if (!auth?.email) return;
     const check = () => {
-      if (!document.hidden) void refreshAuth("return");
+      if (!document.hidden && hasSeenLink.current) void refreshAuth("return");
     };
     window.addEventListener("focus", check);
     window.addEventListener("pageshow", check);
@@ -320,7 +322,7 @@ export default function App() {
       window.removeEventListener("pageshow", check);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [auth?.email, refreshAuth]);
+  }, [refreshAuth]);
 
   const onForget = useCallback(async () => {
     if (!(await forgetAuth())) return;

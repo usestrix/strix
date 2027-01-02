@@ -171,12 +171,15 @@ test("a later link survives a delayed notice and an out-of-order status reply", 
   await linked(third).waitFor();
   pending.resolve();
   await (await request.response()).finished();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.equal(await linked(third).isVisible(), true);
 
   const check = page.waitForResponse("**/api/auth/status");
   await notifyRemoval(page);
   await (await check).finished();
   await linked(third).waitFor();
   assert.equal(await address.inputValue(), "manual@work.example");
+  assert.equal(await message.inputValue(), "Unsent feedback");
 });
 
 test("a failed focus check cannot supersede a confirmed removal", async (t) => {
@@ -209,3 +212,50 @@ test("a failed focus check cannot supersede a confirmed removal", async (t) => {
   assert.equal(await page.getByLabel("Your work email").inputValue(), "");
   assert.equal(await message.inputValue(), "Unsent feedback");
 });
+
+for (const unavailable of [false, true]) {
+  const reason = unavailable ? "a failed status check" : "an empty status reply";
+  test("a returning tab recovers a newer link after " + reason, async (t) => {
+    const first = "first@work.example";
+    const next = "new@work.example";
+    let email = first;
+    let offline = false;
+    const page = await openViewer(t, (path) => {
+      if (path !== "/api/auth/status") return;
+      if (offline) return { status: 503, json: {} };
+      return { json: { verified: Boolean(email), email } };
+    });
+    const linked = (address) => account(page).filter({ hasText: address });
+    const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await linked(first).waitFor();
+    if (unavailable) {
+      // The notice arrives after another tab has already linked the new address.
+      email = next;
+      await focus();
+      await linked(next).waitFor();
+    }
+    await button(page, "Feedback & support").click();
+    const message = page.getByLabel("Your feedback");
+    const address = page.getByLabel("Your work email");
+    await message.fill("Unsent feedback");
+    assert.equal(await address.inputValue(), email);
+
+    if (unavailable) {
+      offline = true;
+      await notifyRemoval(page);
+    } else {
+      email = null;
+      await focus();
+    }
+    await account(page).waitFor({ state: "detached" });
+    assert.equal(await address.inputValue(), "");
+
+    email = next;
+    offline = false;
+    await focus();
+    await linked(next).waitFor();
+    assert.equal(await address.inputValue(), "");
+    assert.equal(await message.inputValue(), "Unsent feedback");
+    assert.equal(await button(page, "Send feedback").isEnabled(), false);
+  });
+}
