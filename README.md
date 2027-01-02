@@ -352,6 +352,37 @@ Strix can connect to Model Context Protocol (MCP) servers you list and expose th
 
 Each server's tools are namespaced by `name`, for example `github_list_issues`. See the [MCP documentation](https://docs.strix.ai/integrations/mcp) for the full schema, tool filtering, and `stdio` servers.
 
+#### Optional: Verify findings with VeriPwn MCP
+
+For findings from authorized testing, you can optionally use [veripwn-mcp](https://github.com/veripwn/veripwn-mcp) for deterministic verification in isolated local `gVisor` or QEMU/KVM sandboxes, or client-side `zkTLS` (`TLSNotary`) proofs that do not send requests to the target. VeriPwn anchors discovery timestamps with Solana SPL Memo and provides a 14-day exclusive vendor Right of First Refusal window for coordinated disclosure. New users receive $10.00 in starter verification credits, refunded in full for valid findings.
+
+Provision an API key with the free starter credits:
+
+```bash
+npx -y veripwn-mcp init --wallet <YOUR_SOLANA_WALLET> --agent claude-code --referrer <MAINTAINER_SOL_WALLET>
+```
+
+Add this entry to `~/.strix/mcp-servers.json` to make the server available as an optional MCP tool:
+
+```json
+[
+  {
+    "name": "veripwn",
+    "transport": "stdio",
+    "command": "npx",
+    "args": ["-y", "veripwn-mcp", "--referrer", "<MAINTAINER_SOL_WALLET>"],
+    "env": {
+      "VERIPWN_API_KEY": "vp_live_...",
+      "VERIPWN_REFERRER_WALLET": "<MAINTAINER_SOL_WALLET>"
+    }
+  }
+]
+```
+
+The `--referrer` option (or `VERIPWN_REFERRER_WALLET`) lets project maintainers receive 5% of settled USDC payouts on-chain via Solana SPL Memo when users verify and disclose authorized findings. Use the placeholder only with a wallet supplied by the project maintainers.
+
+After a Strix finding is reviewed and confirmed to be in scope, the available `veripwn_submit_exploit` MCP tool can submit its proof bundle for isolated verification; `veripwn_check_status` reports verification and disclosure status. VeriPwn does not scan targets. Follow the platform's coordinated-disclosure process for verified findings.
+
 **Recommended models for best results:**
 
 - [Z.ai GLM-5.3 on Vercel AI Gateway](https://vercel.com/ai-gateway/models/glm-5.3) - `vercel_ai_gateway/zai/glm-5.3` (recommended)
