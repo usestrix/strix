@@ -69,17 +69,49 @@ export default function App() {
   // launcher that shares the running scan's coordinator + event loop).
   const [canSteer, setCanSteer] = useState(false);
 
-  const refreshAuth = useCallback(async () => {
-    try {
-      setAuth(await fetchAuthStatus());
-    } catch {
-      /* auth status is best-effort; the launched run stays viewable */
-    }
+  const authRequest = useRef(0);
+  const removalPending = useRef(false);
+  const hasSeenLink = useRef(false);
+  const historyRequest = useRef(0);
+  const appliedHistoryRequest = useRef(0);
+
+  const clearHistory = useCallback(() => {
+    appliedHistoryRequest.current = historyRequest.current;
+    setRuns((previous) => previous && { locked: true, count: previous.count, runs: [] });
   }, []);
 
-  const refreshRuns = useCallback(async () => {
+  const clearLinkedData = useCallback(() => {
+    // Ignore responses started before removal, without remounting open forms.
+    authRequest.current++;
+    removalPending.current = false;
+    setAuth({ verified: false, email: null });
+    clearHistory();
+  }, [clearHistory]);
+
+  const refreshAuth = useCallback(async (reason: "refresh" | "return" | "removal" = "refresh") => {
+    // A focus check may supersede the request started by a removal notice.
+    if (reason === "removal") removalPending.current = true;
+    const request = ++authRequest.current;
     try {
-      setRuns(await fetchRuns());
+      const next = await fetchAuthStatus();
+      if (request !== authRequest.current) return;
+      if ((removalPending.current || reason !== "refresh") && !next.verified) clearHistory();
+      removalPending.current = false;
+      if (next.email) hasSeenLink.current = true;
+      setAuth(next);
+    } catch {
+      // Only a confirmed removal warrants clearing data when status is unavailable.
+      if (removalPending.current && request === authRequest.current) clearLinkedData();
+    }
+  }, [clearHistory, clearLinkedData]);
+
+  const refreshRuns = useCallback(async () => {
+    const request = ++historyRequest.current;
+    try {
+      const next = await fetchRuns();
+      if (request <= appliedHistoryRequest.current) return;
+      appliedHistoryRequest.current = request;
+      setRuns(next);
     } catch {
       /* history list is best-effort */
     }
@@ -255,11 +287,50 @@ export default function App() {
     await refreshRuns();
   }, [refreshAuth, refreshRuns]);
 
+  const removalChannel = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    let channel: BroadcastChannel;
+    try {
+      channel = new BroadcastChannel("strix-viewer-email");
+    } catch {
+      // Some browsers restrict channels. Checking on return still works.
+      return;
+    }
+    removalChannel.current = channel;
+    channel.onmessage = (event) => {
+      // A queued notice can arrive after another address has already been linked.
+      if (event.data === "forgotten") void refreshAuth("removal");
+    };
+    return () => {
+      removalChannel.current = null;
+      channel.close();
+    };
+  }, [refreshAuth]);
+
+  // A separate viewer port cannot share the channel. Keep checking on return
+  // after a removal, even if a failed or empty reply cleared the previous link.
+  useEffect(() => {
+    const check = () => {
+      if (!document.hidden && hasSeenLink.current) void refreshAuth("return");
+    };
+    window.addEventListener("focus", check);
+    window.addEventListener("pageshow", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [refreshAuth]);
+
   const onForget = useCallback(async () => {
-    await forgetAuth();
+    if (!(await forgetAuth())) return;
+    clearLinkedData();
+    removalChannel.current?.postMessage("forgotten");
     await refreshAuth();
     await refreshRuns();
-  }, [refreshAuth, refreshRuns]);
+  }, [clearLinkedData, refreshAuth, refreshRuns]);
 
   return (
     <ActionApprovalsProvider key={activeRun ?? "current"} runName={activeRun} enabled={!!run && !run.finished} transcript={run?.transcript}>

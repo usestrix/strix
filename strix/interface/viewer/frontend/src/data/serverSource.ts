@@ -299,8 +299,13 @@ export async function otpVerify(email: string, code: string): Promise<OtpVerifyR
   return { verified: false, error: String(data.error ?? "invalid_code") };
 }
 
-export async function forgetAuth(): Promise<void> {
-  await postJson("/api/auth/forget", {});
+export async function forgetAuth(): Promise<boolean> {
+  try {
+    const { ok, data } = await postJson("/api/auth/forget", {});
+    return ok && data.ok === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function sendReport(runName?: string | null): Promise<SendReportResult> {

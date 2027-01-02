@@ -522,25 +522,31 @@ def test_no_other_page_may_frame_the_viewer(
 def test_auth_status_reflects_expiry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     run_dir = _make_run(tmp_path, "status", status="running", end_time=None)
     _bundle(tmp_path, monkeypatch)
-    monkeypatch.setattr(
-        "strix.interface.viewer.auth.read_auth", lambda: {"email": "a@b.com", "token": "t"}
-    )
-    verified = {"value": True}
-    monkeypatch.setattr("strix.interface.viewer.auth.is_verified", lambda: verified["value"])
+    reads = 0
+
+    def read_record() -> dict[str, str]:
+        nonlocal reads
+        reads += 1
+        # A second read sees a different address. Each reply needs one snapshot.
+        if reads == 1:
+            return {"email": "first@example.com", "verified_at": "2999-01-01T00:00:00Z"}
+        return {"email": "second@example.com", "verified_at": "2000-01-01T00:00:00Z"}
+
+    monkeypatch.setattr("strix.interface.viewer.auth.read_auth", read_record)
 
     httpd, url, token = serve(run_dir, open_browser=False)
     try:
         cookie = _session_cookie(url, token)
         _, _, body = _get(f"{url}/api/auth/status", cookie=cookie)
-        assert json.loads(body) == {"verified": True, "email": "a@b.com"}
+        assert json.loads(body) == {"verified": True, "email": "first@example.com"}
+        assert reads == 1
 
         # Once expired, status must advertise unverified so the SPA re-prompts.
-        verified["value"] = False
         _, _, body = _get(f"{url}/api/auth/status", cookie=cookie)
-        assert json.loads(body)["verified"] is False
+        assert json.loads(body) == {"verified": False, "email": "second@example.com"}
+        assert reads == 2
 
         # A cookie-less caller never sees the cached email or verified state.
-        verified["value"] = True
         _, _, body = _get(f"{url}/api/auth/status")
         assert json.loads(body) == {"verified": False, "email": None}
     finally:
@@ -716,9 +722,9 @@ def test_concurrent_servers_use_distinct_cookies(
     run_b = _make_run(tmp_path / "b", "run-b", status="running", end_time=None)
     _bundle(tmp_path, monkeypatch)
     monkeypatch.setattr(
-        "strix.interface.viewer.auth.read_auth", lambda: {"email": "a@b.com", "token": "t"}
+        "strix.interface.viewer.auth.read_auth",
+        lambda: {"email": "a@b.com", "token": "t", "verified_at": "2999-01-01T00:00:00Z"},
     )
-    monkeypatch.setattr("strix.interface.viewer.auth.is_verified", lambda: True)
 
     httpd_a, url_a, token_a = serve(run_a, open_browser=False)
     httpd_b, url_b, token_b = serve(run_b, open_browser=False)
