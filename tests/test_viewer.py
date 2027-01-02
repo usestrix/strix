@@ -22,6 +22,7 @@ from strix.interface.viewer.transcript import (
     read_vulnerabilities,
 )
 from strix.telemetry import posthog
+from strix.telemetry.posthog import _is_enabled as _posthog_is_enabled
 
 
 if TYPE_CHECKING:
@@ -313,8 +314,15 @@ def test_viewer_drops_clicks_from_an_open_tab_after_a_saved_opt_out(
     monkeypatch.delenv("STRIX_TELEMETRY", raising=False)
     post = unittest.mock.MagicMock()
     monkeypatch.setattr("requests.post", post)
-    monkeypatch.setattr(posthog, "_is_enabled", lambda: loader.load_settings().telemetry.enabled)
-    posthog.viewer_cta_clicked("example")
+    # Restore the real check only after intercepting the transport. The isolation
+    # fixture disables analytics for all other tests.
+    monkeypatch.setattr(posthog, "_is_enabled", _posthog_is_enabled)
+    assert loader.load_settings().telemetry.enabled
+    with unittest.mock.patch.object(
+        loader, "_read_json_overrides", wraps=loader._read_json_overrides
+    ) as read_preferences:
+        posthog.viewer_cta_clicked("example")
+        read_preferences.assert_called_once()
     post.assert_called_once()
     config.write_text(json.dumps({"env": {"STRIX_TELEMETRY": "0"}}), encoding="utf-8")
     posthog.viewer_cta_clicked("example")
