@@ -60,7 +60,18 @@ Skills are specialized knowledge packages that enhance agent capabilities. See [
 2. **Fork and branch** - Work from the `main` branch
 3. **Make your changes** - Follow existing code style
 4. **Write/update tests** - Ensure coverage for new features
-5. **Run quality checks** - `make check-all` should pass
+5. **Run quality checks** - Check the lockfile and Python code with the same commands as CI.
+
+   ```bash
+   uv lock --check
+   uv run --frozen ruff check .
+   uv run --frozen ruff format --check .
+   uv run --frozen mypy strix/
+   uv run --frozen bandit -r strix/ -c pyproject.toml
+   ```
+
+   `make check-all` skips the lockfile check and adds Pyright. Run `uv lock --check` separately if you use that target. Pyright is advisory. Compare `uv run pyright strix/` on your branch and on `main` to check for new diagnostics.
+
 6. **Submit PR** - Link to issue and provide context
 
 ### PR Guidelines
@@ -69,7 +80,7 @@ Skills are specialized knowledge packages that enhance agent capabilities. See [
 - **Small, focused changes** - One feature/fix per PR
 - **Include examples** - Show before/after behavior
 - **Update documentation** - If adding features
-- **Pass all checks** - Tests, linting, type checking
+- **Pass all checks** - Tests and the CI lint checks (see step 5 above)
 
 ### Code Style
 
