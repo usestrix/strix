@@ -15,7 +15,13 @@ test("forgetting the linked account updates an open feedback draft", async (t) =
     { name: "keep an edited address", override: "another@work.example" },
     { name: "remove the prefill even if status becomes unavailable", statusUnavailable: true },
     { name: "keep the linked address when forgetting fails", forgetDenied: true },
-    { name: "recognize a new link made during removal", relinked: "new@work.example" },
+    { name: "show the new link without assigning it to a draft", relinked: "new@work.example" },
+    { name: "keep a cleared contact after relinking", relinked: "new@work.example", override: "" },
+    {
+      name: "keep a manually chosen contact after relinking",
+      relinked: "new@work.example",
+      override: "another@work.example",
+    },
   ]) {
     await t.test(name, async () => {
       const page = await browser.newPage();
@@ -52,7 +58,7 @@ test("forgetting the linked account updates an open feedback draft", async (t) =
       const email = page.getByLabel("Your work email");
       await message.fill("Draft message");
       assert.equal(await email.inputValue(), linked);
-      if (override) await email.fill(override);
+      if (override !== undefined) await email.fill(override);
 
       await account.click();
       const response = page.waitForResponse("**/api/auth/forget");
@@ -66,7 +72,7 @@ test("forgetting the linked account updates an open feedback draft", async (t) =
       } else {
         await account.waitFor({ state: "detached", timeout: 5000 });
       }
-      const expected = override ?? linkedEmail ?? "";
+      const expected = override ?? (forgetDenied ? linked : "");
       assert.equal(await email.inputValue(), expected);
       assert.equal(await message.inputValue(), "Draft message");
       assert.equal(await button("Send feedback").isEnabled(), Boolean(expected));
