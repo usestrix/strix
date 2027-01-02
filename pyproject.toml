@@ -40,6 +40,7 @@ dependencies = [
   "boto3>=1.28.0",
   "pydantic>=2.11.3",
   "pydantic-settings>=2.13.0",
+  "filelock>=3.20.0",
   "rich",
   "docker>=7.1.0",
   "requests>=2.32.0",

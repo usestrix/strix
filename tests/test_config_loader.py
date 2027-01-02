@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
+import os
 from typing import TYPE_CHECKING
 
 import pytest
@@ -11,9 +13,11 @@ from pydantic.fields import FieldInfo
 
 from strix.config import loader
 from strix.config.settings import ContextSettings
+from strix.utils.secret_files import write_secret_text
 
 
 if TYPE_CHECKING:
+    from multiprocessing.synchronize import Event
     from pathlib import Path
 
 
@@ -222,6 +226,97 @@ def test_apply_config_override_invalidates_cache(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 # persist_current
 # --------------------------------------------------------------------------- #
+
+
+def _save_opt_out(target: Path, ready: Event, saved: Event) -> None:
+    os.environ["STRIX_TELEMETRY"] = "0"
+    os.environ.pop("STRIX_RUN_RECORD_TIMINGS", None)
+    loader.apply_config_override(target)
+    loader.load_settings()
+    ready.set()
+    loader.persist_current()
+    saved.set()
+
+
+def test_concurrent_save_preserves_telemetry_opt_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "config.json"
+    target.write_text('{"env": {}}', encoding="utf-8")
+    loader.apply_config_override(target)
+    monkeypatch.delenv("TELEMETRY", raising=False)
+    monkeypatch.setenv("STRIX_RUN_RECORD_TIMINGS", "1")
+    context = multiprocessing.get_context("spawn")
+    ready, saved = context.Event(), context.Event()
+    writer = context.Process(target=_save_opt_out, args=(target, ready, saved))
+
+    def overlap(path: Path, text: str) -> None:
+        # The first writer has already read the old preferences. Without
+        # serialization the opt-out can finish before this stale write.
+        writer.start()
+        assert ready.wait(15)
+        saved.wait(1)
+        write_secret_text(path, text)
+
+    monkeypatch.setattr(loader, "write_secret_text", overlap)
+    try:
+        loader.persist_current()
+        writer.join(15)
+        assert writer.exitcode == 0
+    finally:
+        if writer.is_alive():
+            writer.terminate()
+            writer.join(5)
+
+    loader.apply_config_override(target)
+    assert loader.load_settings().telemetry.enabled is False
+    assert json.loads(target.read_text(encoding="utf-8"))["env"]["STRIX_RUN_RECORD_TIMINGS"] == "1"
+
+
+def test_saved_opt_out_applies_to_a_running_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "config.json"
+    loader.apply_config_override(target)
+    monkeypatch.delenv("TELEMETRY", raising=False)
+    cached = loader.load_settings()
+    assert loader.telemetry_still_enabled()
+
+    target.write_text('{"env": {"STRIX_TELEMETRY": "0"}}', encoding="utf-8")
+    assert not loader.telemetry_still_enabled()
+    assert loader.load_settings() is cached
+
+    monkeypatch.setenv("STRIX_TELEMETRY", "1")
+    assert loader.telemetry_still_enabled()
+
+
+def test_a_later_opt_in_does_not_enable_a_disabled_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "config.json"
+    loader.apply_config_override(target)
+    monkeypatch.delenv("TELEMETRY", raising=False)
+    target.write_text('{"env": {"STRIX_TELEMETRY": "0"}}', encoding="utf-8")
+    assert not loader.telemetry_still_enabled()
+
+    target.write_text('{"env": {"STRIX_TELEMETRY": "1"}}', encoding="utf-8")
+    assert not loader.telemetry_still_enabled()
+
+
+@pytest.mark.parametrize("content", ["{", "[]", '{"env": null}', None])
+def test_skip_telemetry_if_the_preference_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str | None
+) -> None:
+    target = tmp_path / "config.json"
+    loader.apply_config_override(target)
+    monkeypatch.delenv("TELEMETRY", raising=False)
+    assert loader.telemetry_still_enabled()
+
+    if content is None:
+        target.mkdir()  # Reading a directory as a settings file raises OSError.
+    else:
+        target.write_text(content, encoding="utf-8")
+    assert not loader.telemetry_still_enabled()
 
 
 def test_persist_current_writes_env_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
